@@ -325,7 +325,8 @@ function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMe
           candidate.sequence === message.sequence),
     );
     if (exactIndex >= 0) {
-      merged[exactIndex] = mergeMessageFields(merged[exactIndex], message);
+      const existingMessage = merged[exactIndex];
+      if (existingMessage) merged[exactIndex] = mergeMessageFields(existingMessage, message);
       continue;
     }
 
@@ -333,6 +334,7 @@ function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMe
     for (let index = merged.length - 1; index >= 0; index -= 1) {
       if (used.has(index)) continue;
       const candidate = merged[index];
+      if (!candidate) continue;
       if (typeof candidate.sequence === "number" && typeof message.sequence === "number") continue;
       if (candidate.role !== message.role || candidate.content !== message.content) continue;
       if (
@@ -352,7 +354,8 @@ function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMe
 
     if (matchingIndex >= 0) {
       used.add(matchingIndex);
-      merged[matchingIndex] = mergeMessageFields(merged[matchingIndex], message);
+      const matched = merged[matchingIndex];
+      if (matched) merged[matchingIndex] = mergeMessageFields(matched, message);
     } else {
       merged.push(message);
     }
@@ -538,6 +541,7 @@ export async function searchLocalMessages(query: string, limit = 15): Promise<Se
     const messages = store.messages[thread.thread_id] ?? [];
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
+      if (!message) continue;
       const content = typeof message.content === "string" ? message.content : "";
       const matchIndex = content.toLowerCase().indexOf(q);
       if (matchIndex < 0) continue;

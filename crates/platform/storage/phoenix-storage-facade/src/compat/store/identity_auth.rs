@@ -4,8 +4,6 @@
 use super::*;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn create_user(
         &self,
         id: phoenix_security::identity::UserId,
@@ -20,7 +18,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_user(
         &self,
         id: phoenix_security::identity::UserId,
@@ -28,7 +25,6 @@ impl Store {
         self.repositories.identity.get_user(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_user_by_email(
         &self,
         email: &str,
@@ -36,17 +32,14 @@ impl Store {
         self.repositories.identity.get_user_by_email(email).await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_users(&self) -> phoenix_core::Result<usize> {
         self.repositories.identity.count_users().await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_users(&self) -> phoenix_core::Result<Vec<crate::identity::UserRow>> {
         self.repositories.identity.list_users().await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_user_password(
         &self,
         id: phoenix_security::identity::UserId,
@@ -58,7 +51,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_user_roles(
         &self,
         id: phoenix_security::identity::UserId,
@@ -67,7 +59,6 @@ impl Store {
         self.repositories.identity.set_user_roles(id, roles).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_user_status(
         &self,
         id: phoenix_security::identity::UserId,
@@ -76,7 +67,6 @@ impl Store {
         self.repositories.identity.set_user_status(id, status).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_user_display_name(
         &self,
         id: phoenix_security::identity::UserId,
@@ -88,12 +78,13 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
-    pub async fn touch_user_login(&self, id: phoenix_security::identity::UserId) -> phoenix_core::Result<()> {
+    pub async fn touch_user_login(
+        &self,
+        id: phoenix_security::identity::UserId,
+    ) -> phoenix_core::Result<()> {
         self.repositories.identity.touch_user_login(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_session(
         &self,
         id: phoenix_security::identity::SessionId,
@@ -109,7 +100,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_session_by_token_hash(
         &self,
         token_hash: &str,
@@ -120,7 +110,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn revoke_session(
         &self,
         id: phoenix_security::identity::SessionId,
@@ -128,7 +117,6 @@ impl Store {
         self.repositories.identity.revoke_session(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn revoke_user_sessions(
         &self,
         user_id: phoenix_security::identity::UserId,
@@ -139,7 +127,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn purge_expired_sessions(&self, before: &str) -> phoenix_core::Result<usize> {
         self.repositories
             .identity
@@ -147,7 +134,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_personal_access_token(
         &self,
         id: phoenix_security::identity::TokenId,
@@ -163,7 +149,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_personal_access_token_by_hash(
         &self,
         token_hash: &str,
@@ -174,7 +159,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn touch_personal_access_token(
         &self,
         id: phoenix_security::identity::TokenId,
@@ -185,7 +169,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_personal_access_tokens(
         &self,
         user_id: phoenix_security::identity::UserId,
@@ -196,7 +179,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn revoke_personal_access_token(
         &self,
         id: phoenix_security::identity::TokenId,
@@ -208,7 +190,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resource_owner(
         &self,
         resource: crate::ownership::OwnedResource,
@@ -220,7 +201,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn check_ownership(
         &self,
         resource: crate::ownership::OwnedResource,
@@ -233,7 +213,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_resource_owner(
         &self,
         resource: crate::ownership::OwnedResource,
@@ -246,7 +225,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn claim_legacy_rows(
         &self,
         owner: phoenix_security::identity::UserId,
@@ -254,12 +232,10 @@ impl Store {
         self.repositories.identity.claim_legacy_rows(owner).await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_legacy_rows(&self) -> phoenix_core::Result<usize> {
         self.repositories.ownership.count_legacy_rows().await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_owned_ids(
         &self,
         resource: crate::ownership::OwnedResource,
@@ -272,7 +248,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn ensure_local_peer_identity(
         &self,
         name: &str,
@@ -284,7 +259,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_peer_identity(
         &self,
         fingerprint: &str,
@@ -297,7 +271,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn peer_identity(
         &self,
         fingerprint: &str,
@@ -305,7 +278,6 @@ impl Store {
         self.repositories.peers.peer_identity(fingerprint).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_peer_identities(
         &self,
         limit: usize,
@@ -313,7 +285,6 @@ impl Store {
         self.repositories.peers.list_peer_identities(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_peer_invite(
         &self,
         suggested_name: &str,
@@ -326,14 +297,12 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_open_peer_invite(
         &self,
     ) -> phoenix_core::Result<Option<crate::peers::PeerInviteRow>> {
         self.repositories.peers.latest_open_peer_invite().await
     }
 
-    #[allow(unused_variables)]
     pub async fn accept_peer_invite(
         &self,
         code: &str,
@@ -346,7 +315,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn pair_with_peer(
         &self,
         peer_id: &str,
@@ -359,7 +327,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn peer_pairing(
         &self,
         peer_id: &str,
@@ -367,19 +334,16 @@ impl Store {
         self.repositories.peers.peer_pairing(peer_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_peer_pairings(
         &self,
     ) -> phoenix_core::Result<Vec<crate::peers::PeerPairingRow>> {
         self.repositories.peers.list_peer_pairings().await
     }
 
-    #[allow(unused_variables)]
     pub async fn revoke_peer_pairing(&self, peer_id: &str) -> phoenix_core::Result<bool> {
         self.repositories.peers.revoke_peer_pairing(peer_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_peer_receipt(
         &self,
         message_id: &str,
@@ -393,7 +357,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn peer_receipt(
         &self,
         message_id: &str,
@@ -404,7 +367,6 @@ impl Store {
             .peer_receipt(message_id, to_peer_id)
             .await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -474,7 +436,10 @@ impl crate::IdentityRepository for Store {
             .set_user_display_name(id, display_name)
             .await
     }
-    async fn touch_user_login(&self, id: phoenix_security::identity::UserId) -> phoenix_core::Result<()> {
+    async fn touch_user_login(
+        &self,
+        id: phoenix_security::identity::UserId,
+    ) -> phoenix_core::Result<()> {
         self.repositories.identity.touch_user_login(id).await
     }
     async fn create_session(
@@ -500,7 +465,10 @@ impl crate::IdentityRepository for Store {
             .get_session_by_token_hash(token_hash)
             .await
     }
-    async fn revoke_session(&self, id: phoenix_security::identity::SessionId) -> phoenix_core::Result<bool> {
+    async fn revoke_session(
+        &self,
+        id: phoenix_security::identity::SessionId,
+    ) -> phoenix_core::Result<bool> {
         self.repositories.identity.revoke_session(id).await
     }
     async fn revoke_user_sessions(

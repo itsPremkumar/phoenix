@@ -2,6 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { FolderPicker } from "./FolderPicker";
 import { listWorkspaceDir } from "@/lib/workspace-fs";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
@@ -148,6 +149,14 @@ export function ProjectsSection(props: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Destructive-action confirmation rendered by the app's ConfirmDialog. */
+  const [confirm, setConfirm] = useState<null | {
+    title: string;
+    description?: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    run: () => Promise<unknown>;
+  }>(null);
   const [name, setName] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [threads, setThreads] = useState<Record<string, ProjectThread[]>>({});
@@ -275,8 +284,9 @@ export function ProjectsSection(props: {
     const taken = new Set<string>();
     const picked: string[] = [];
     for (const role of roles) {
+      const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
       const match = available.find(
-        (name) => !taken.has(name) && name.toLowerCase().includes(role.toLowerCase().split("-")[0]),
+        (name) => !taken.has(name) && name.toLowerCase().includes(roleHead),
       );
       if (match) {
         taken.add(match);
@@ -699,7 +709,7 @@ export function ProjectsSection(props: {
         */}
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-xs font-semibold flex-1 min-w-40">Create project session</p>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {createSettingsOpen
               ? "settings open"
               : draftBots.length > 0 || templateId !== "blank" || draftInstructions.trim()
@@ -715,7 +725,7 @@ export function ProjectsSection(props: {
           >
             <Settings2 className="size-3.5" /> Settings
             {draftBots.length > 0 && (
-              <span className="rounded-full bg-primary text-primary-foreground text-[10px] px-1.5">
+              <span className="rounded-full bg-primary text-primary-foreground text-xs px-1.5">
                 {draftBots.length}
               </span>
             )}
@@ -741,7 +751,7 @@ export function ProjectsSection(props: {
         </Field>
 
         {!createSettingsOpen && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             A project can be created from its name alone. Open <strong>Settings</strong> to pick a
             template, write instructions or staff it now — agents can also be added from inside the
             project afterwards.
@@ -774,14 +784,17 @@ export function ProjectsSection(props: {
             </Field>
 
             {template.roles.length > 0 && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Looks for: {template.roles.join(", ")}.
                 {suggestBots(template.roles).length < template.roles.length && (
                   <>
                     {" "}
                     No bot matched{" "}
                     {template.roles
-                      .filter((role) => !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(role.toLowerCase().split("-")[0])))
+                      .filter((role) => {
+                        const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
+                        return !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(roleHead));
+                      })
                       .join(", ")}{" "}
                     — create or rename a bot with that role, or pick one by hand below.
                   </>
@@ -956,15 +969,15 @@ export function ProjectsSection(props: {
                           className="accent-primary"
                         />
                         <span className="min-w-0">
-                          <span className="block text-[11px] font-medium truncate">{bot.display_name || bot.name}</span>
-                          <span className="block text-[10px] text-muted-foreground font-mono truncate">@{bot.name}</span>
+                          <span className="block text-xs font-medium truncate">{bot.display_name || bot.name}</span>
+                          <span className="block text-xs text-muted-foreground font-mono truncate">@{bot.name}</span>
                         </span>
                       </label>
                     );
                   })}
                 </div>
                 {staffRows(props.bots, draftBotQuery, draftBots).length === 0 && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     No agent matches “{draftBotQuery.trim()}” — the roster reported{" "}
                     {props.bots.length} agent{props.bots.length === 1 ? "" : "s"} in total.
                   </p>
@@ -987,14 +1000,14 @@ export function ProjectsSection(props: {
             read is counted as unknown rather than folded into "single agent".
           */}
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] font-semibold">Crew type:</span>
+            <span className="text-xs font-semibold">Crew type:</span>
             {(["all", "crew", "solo", "empty"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
                 onClick={() => setShapeFilter(option)}
                 aria-pressed={shapeFilter === option}
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                className={`rounded-full px-2.5 py-0.5 text-xs font-medium border transition-colors ${
                   shapeFilter === option
                     ? "bg-primary text-primary-foreground border-primary"
                     : "border-border/60 bg-card text-muted-foreground hover:text-foreground"
@@ -1010,7 +1023,7 @@ export function ProjectsSection(props: {
               </button>
             ))}
             {shapeCounts.unknown > 0 && (
-              <span className="text-[11px] text-amber-700 dark:text-amber-400">
+              <span className="text-xs text-agent-status-attention">
                 {shapeCounts.unknown} project{shapeCounts.unknown === 1 ? "" : "s"}: crew not reported
               </span>
             )}
@@ -1038,7 +1051,7 @@ export function ProjectsSection(props: {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <label className="text-[11px] font-semibold" htmlFor="project-bot-filter">
+            <label className="text-xs font-semibold" htmlFor="project-bot-filter">
               Show projects for:
             </label>
             <select
@@ -1055,7 +1068,7 @@ export function ProjectsSection(props: {
               ))}
             </select>
             {botFilter !== "all" && (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {visibleProjects.length} project{visibleProjects.length === 1 ? "" : "s"} involve {botLabel(botFilter)}
               </span>
             )}
@@ -1070,6 +1083,7 @@ export function ProjectsSection(props: {
                 const members = membersByProject[p.id] || [];
                 const selectedCount = (selectedBots[p.id] || []).length;
                 const shapeMeta = SHAPE_META[shapeOf(p.id)];
+                const firstCompany = companiesByProject?.get(p.id)?.[0];
                 // Who can still be added: the roster minus the project's own
                 // members, filtered by the search box, staged picks first.
                 const addable = staffRows(
@@ -1079,13 +1093,13 @@ export function ProjectsSection(props: {
                 );
                 return (
                   <div key={p.id} className="rounded-xl border border-border/60 bg-card">
-                    <div className="flex items-start gap-2 px-4 py-3 cursor-pointer" onClick={() => toggle(p)} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && toggle(p)}>
+                    <div className="flex items-start gap-2 px-4 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => toggle(p)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(p); } }}>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <p className="text-sm font-semibold truncate">{p.name}</p>
                           {/* The id is what every other API call needs, and it was
                               previously unreachable from the UI. */}
-                          <span className="text-[10px] font-mono text-muted-foreground inline-flex items-center gap-0.5" title={`Project id: ${p.id}`}>
+                          <span className="text-xs font-mono text-muted-foreground inline-flex items-center gap-0.5" title={`Project id: ${p.id}`}>
                             <Hash className="size-2.5" />
                             <span>{p.id.length <= 20 ? p.id : p.id.slice(0, 8)}</span>
                           </span>
@@ -1114,7 +1128,7 @@ export function ProjectsSection(props: {
                                 props.onOpenCompany?.(company.company_id);
                               }}
                               disabled={!props.onOpenCompany}
-                              className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium inline-flex items-center gap-0.5 hover:bg-primary/20 disabled:opacity-60 disabled:hover:bg-primary/10"
+                              className="text-xs px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium inline-flex items-center gap-0.5 hover:bg-primary/20 disabled:opacity-60 disabled:hover:bg-primary/10"
                               title={`This project is linked to ${company.name || company.company_id}. Open it in Companies.`}
                             >
                               <Building2 className="size-2.5" /> {company.name || company.company_id}
@@ -1128,7 +1142,7 @@ export function ProjectsSection(props: {
                                 props.onOpenCompany?.(p.company_id!);
                               }}
                               disabled={!props.onOpenCompany}
-                              className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium inline-flex items-center gap-0.5 hover:bg-primary/20 disabled:opacity-60 disabled:hover:bg-primary/10"
+                              className="text-xs px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium inline-flex items-center gap-0.5 hover:bg-primary/20 disabled:opacity-60 disabled:hover:bg-primary/10"
                               title={`Company: ${p.company_id}`}
                             >
                               <Building2 className="size-2.5" /> {p.company_id}
@@ -1136,7 +1150,7 @@ export function ProjectsSection(props: {
                           )}
                           {companyReadFailures.length > 0 ? (
                             <span
-                              className="text-[10px] text-muted-foreground"
+                              className="text-xs text-muted-foreground"
                               title={`${companyReadFailures.length} company read failed, so a project here may sit under a company that was not listed.`}
                             >
                               company partly unread
@@ -1147,20 +1161,20 @@ export function ProjectsSection(props: {
                             never rendered outside the expanded editor, so a project
                             said nothing about itself until you opened and edited it. */}
                         {p.instructions ? (
-                          <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">{p.instructions}</p>
+                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{p.instructions}</p>
                         ) : (
-                          <p className="text-[11px] text-muted-foreground/80 mt-0.5 italic">no instructions set</p>
+                          <p className="text-xs text-muted-foreground/80 mt-0.5 italic">no instructions set</p>
                         )}
                         <div className="flex gap-1 mt-1.5 flex-wrap items-center">
                           <span
-                            className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium inline-flex items-center gap-0.5"
+                            className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium inline-flex items-center gap-0.5"
                             title={`${total} conversation${total === 1 ? "" : "s"} in this project`}
                           >
                             <MessagesSquare className="size-2.5" />
                             <span>{total} chat{total === 1 ? "" : "s"}</span>
                           </span>
                           <span
-                            className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium inline-flex items-center gap-0.5"
+                            className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium inline-flex items-center gap-0.5"
                             title={`${members.length} bot${members.length === 1 ? "" : "s"} attached`}
                           >
                             <Users className="size-2.5" />
@@ -1168,7 +1182,7 @@ export function ProjectsSection(props: {
                           </span>
                           {p.folder && (
                             <span
-                              className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-mono inline-flex items-center gap-0.5 max-w-[220px] truncate"
+                              className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-mono inline-flex items-center gap-0.5 max-w-[220px] truncate"
                               title={`Folder: ${p.folder}`}
                             >
                               <Folder className="size-2.5 shrink-0" />
@@ -1176,24 +1190,24 @@ export function ProjectsSection(props: {
                             </span>
                           )}
                           {p.updated_at && (
-                            <span className="text-[10px] text-muted-foreground" title={p.updated_at}>
+                            <span className="text-xs text-muted-foreground" title={p.updated_at}>
                               updated {new Date(p.updated_at).toLocaleDateString()}
                             </span>
                           )}
                           {members.slice(0, 4).map((member) => (
-                            <span key={member.bot_name} className="text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 font-medium">
+                            <span key={member.bot_name} className="text-xs px-1.5 py-0.5 rounded-full bg-agent-status-busy/10 text-agent-status-busy font-medium">
                               <Users className="size-2.5 mr-0.5 inline" /> {botLabel(member.bot_name)}
                             </span>
                           ))}
                           {members.length > 4 && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">+{members.length - 4} bots</span>
+                            <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">+{members.length - 4} bots</span>
                           )}
                           {teamLoading[p.id] ? (
-                            <span className="text-[10px] text-muted-foreground">loading project team…</span>
+                            <span className="text-xs text-muted-foreground">loading project team…</span>
                           ) : teamErrors[p.id] ? (
-                            <span className="text-[10px] text-destructive">project team unavailable</span>
+                            <span className="text-xs text-destructive">project team unavailable</span>
                           ) : members.length === 0 && groups.length === 0 ? (
-                            <span className="text-[10px] text-muted-foreground">no bots or chats assigned yet</span>
+                            <span className="text-xs text-muted-foreground">no bots or chats assigned yet</span>
                           ) : null}
                         </div>
                       </div>
@@ -1225,7 +1239,7 @@ export function ProjectsSection(props: {
                             setEditing({ id: p.id, name: p.name, instructions: p.instructions });
                             setEditMeta({ company_id: p.company_id ?? "", folder: p.folder ?? "" });
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[11px] font-semibold hover:bg-muted"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-xs font-semibold hover:bg-muted"
                           title={`Edit ${p.name} — rename it or change its instructions`}
                         >
                           <Pencil className="size-3" /> Edit
@@ -1239,7 +1253,7 @@ export function ProjectsSection(props: {
                         <button
                           type="button"
                           onClick={() => openInspector(p.id)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[11px] font-semibold hover:bg-muted"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-xs font-semibold hover:bg-muted"
                           title={`Read every detail the Gateway knows about ${p.name}`}
                         >
                           View more <ChevronRight className="size-3" />
@@ -1306,16 +1320,16 @@ export function ProjectsSection(props: {
                       itself as "no company to open". The card's own badges
                       carry the full list when there is more than one.
                     */}
-                    {props.onOpenCompany && companiesByProject?.get(p.id)?.[0] ? (
+                    {props.onOpenCompany && firstCompany ? (
                       <Btn
                         variant="ghost"
-                        onClick={() => props.onOpenCompany?.(companiesByProject.get(p.id)![0].company_id)}
-                        title={`Open ${companiesByProject.get(p.id)![0].name || companiesByProject.get(p.id)![0].company_id} in Companies`}
+                        onClick={() => props.onOpenCompany?.(firstCompany.company_id)}
+                        title={`Open ${firstCompany.name || firstCompany.company_id} in Companies`}
                       >
                         <Building2 className="size-3.5" /> Company
                       </Btn>
                     ) : null}
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       Skills and crew are on the hub&apos;s Overview.
                     </span>
                   </div>
@@ -1329,10 +1343,10 @@ export function ProjectsSection(props: {
                   <div className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-3">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div>
-                        <p className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+                        <p className="text-xs font-semibold inline-flex items-center gap-1.5">
                           <Users className="size-3.5 text-primary" /> Staff &amp; agents {teamLoading[p.id] ? "(loading…)" : `(${members.length})`}
                         </p>
-                        <p className="text-[10px] text-muted-foreground mt-0.5">
+                        <p className="text-xs text-muted-foreground mt-0.5">
                           Attach the agents this project works with. Two or more open a shared room.
                         </p>
                       </div>
@@ -1344,16 +1358,16 @@ export function ProjectsSection(props: {
                     {teamErrors[p.id] && <ErrorBox message={teamErrors[p.id]!} onRetry={() => void refreshTeam(p.id)} />}
 
                     {teamLoading[p.id] ? (
-                      <p className="text-[11px] text-muted-foreground">Loading project team…</p>
+                      <p className="text-xs text-muted-foreground">Loading project team…</p>
                     ) : members.length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         No agents are attached yet — open <strong>Add agent</strong> to pick
                         some.
                       </p>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
                         {members.map((member) => (
-                          <span key={member.bot_name} className="inline-flex items-center gap-1 rounded-lg border border-border/70 bg-card px-2 py-1 text-[11px]">
+                          <span key={member.bot_name} className="inline-flex items-center gap-1 rounded-lg border border-border/70 bg-card px-2 py-1 text-xs">
                             {/*
                               A staff chip is a project UI, so picking an agent
                               here has to reach that agent's full record —
@@ -1412,7 +1426,7 @@ export function ProjectsSection(props: {
                             {addAgentOpen ? "Hide roster" : "Add agent"}
                           </Btn>
                           {selectedCount > 0 && (
-                            <span className="text-[10px] text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {selectedCount} staged, not added yet
                             </span>
                           )}
@@ -1429,7 +1443,7 @@ export function ProjectsSection(props: {
                         {addAgentOpen && (
                           <div className="space-y-2">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <label className="text-[10px] font-semibold text-muted-foreground" htmlFor={`role-${p.id}`}>
+                              <label className="text-xs font-semibold text-muted-foreground" htmlFor={`role-${p.id}`}>
                                 New bot role
                               </label>
                               <input
@@ -1437,7 +1451,7 @@ export function ProjectsSection(props: {
                                 value={memberRole}
                                 onChange={(event) => setMemberRole(event.target.value)}
                                 maxLength={64}
-                                className="bg-card border border-border/70 rounded-lg px-2 py-1 text-[11px] min-w-32"
+                                className="bg-card border border-border/70 rounded-lg px-2 py-1 text-xs min-w-32"
                                 placeholder="worker"
                               />
                             </div>
@@ -1492,15 +1506,15 @@ export function ProjectsSection(props: {
                                       className="accent-primary"
                                     />
                                     <span className="min-w-0">
-                                      <span className="block text-[11px] font-medium truncate">{bot.display_name || bot.name}</span>
-                                      <span className="block text-[10px] text-muted-foreground font-mono truncate">@{bot.name}</span>
+                                      <span className="block text-xs font-medium truncate">{bot.display_name || bot.name}</span>
+                                      <span className="block text-xs text-muted-foreground font-mono truncate">@{bot.name}</span>
                                     </span>
                                   </label>
                                 );
                               })}
                             </div>
                             {addable.length === 0 && (
-                              <p className="text-[11px] text-muted-foreground">
+                              <p className="text-xs text-muted-foreground">
                                 {staffQuery.trim()
                                   ? `No agent outside this project matches “${staffQuery.trim()}”.`
                                   : "Every agent on the roster is already on this project."}
@@ -1525,7 +1539,7 @@ export function ProjectsSection(props: {
                   */}
                   <div className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <p className="text-[11px] font-semibold">Project details</p>
+                      <p className="text-xs font-semibold">Project details</p>
                       {editing?.id !== p.id && (
                         <Btn
                           variant="ghost"
@@ -1631,11 +1645,11 @@ export function ProjectsSection(props: {
                   </div>
 
                   <div>
-                    <p className="text-[11px] font-semibold mb-1.5">
+                    <p className="text-xs font-semibold mb-1.5">
                       Conversations by bot ({groupsFor(p.id).reduce((n, g) => n + g.items.length, 0)})
                     </p>
                     {groupsFor(p.id).length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         {(threads[p.id] || []).length === 0
                           ? "Empty — move a chat here from the sidebar menu."
                           : "None of the workspace's loaded conversations are in this project, but the project's own record lists some below."}
@@ -1644,19 +1658,19 @@ export function ProjectsSection(props: {
                       <div className="space-y-2.5">
                         {groupsFor(p.id).map((g) => (
                           <div key={g.key} className="rounded-xl bg-muted/30 border border-border/40 p-2">
-                            <p className="text-[11px] font-bold px-1 pb-1.5">
+                            <p className="text-xs font-bold px-1 pb-1.5">
                               {g.label} <span className="font-normal text-muted-foreground">({g.items.length})</span>
                             </p>
                             <div className="space-y-1">
                               {g.items.map((t) => (
                                 <div key={t.thread_id} className="flex items-center gap-2 rounded-lg bg-card border border-border/40 px-2.5 py-1.5">
-                                  <button type="button" onClick={() => props.onOpenThread(t.thread_id)} className="text-[11px] font-medium flex-1 text-left truncate hover:text-primary" title={t.updated_at ? new Date(t.updated_at).toLocaleString() : "no last-activity time reported"}>
+                                  <button type="button" onClick={() => props.onOpenThread(t.thread_id)} className="text-xs font-medium flex-1 text-left truncate hover:text-primary" title={t.updated_at ? new Date(t.updated_at).toLocaleString() : "no last-activity time reported"}>
                                     {t.title}
                                   </button>
                                   {t.updated_at ? (
-                                    <span className="text-[10px] text-muted-foreground shrink-0">{new Date(t.updated_at).toLocaleDateString()}</span>
+                                    <span className="text-xs text-muted-foreground shrink-0">{new Date(t.updated_at).toLocaleDateString()}</span>
                                   ) : (
-                                    <span className="text-[10px] text-muted-foreground/80 shrink-0" title="The server reported no last-activity time for this conversation.">no date</span>
+                                    <span className="text-xs text-muted-foreground/80 shrink-0" title="The server reported no last-activity time for this conversation.">no date</span>
                                   )}
                                   <button
                                     type="button"
@@ -1672,7 +1686,7 @@ export function ProjectsSection(props: {
                                         props.onThreadsChanged?.();
                                       });
                                     }}
-                                    className="text-[11px] text-muted-foreground hover:text-destructive"
+                                    className="text-xs text-muted-foreground hover:text-destructive"
                                     title="Remove from project"
                                   >
                                     Remove
@@ -1696,11 +1710,11 @@ export function ProjectsSection(props: {
                       rather than dropped.
                     */}
                     {serverOnlyThreads(p.id).length > 0 && (
-                      <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2">
-                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                      <div className="mt-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 p-2">
+                        <p className="text-xs font-semibold text-agent-status-attention">
                           On the server but not in this list ({serverOnlyThreads(p.id).length})
                         </p>
-                        <p className="text-[10px] text-amber-700/80 dark:text-amber-400/80 mb-1.5">
+                        <p className="text-xs text-agent-status-attention/80 mb-1.5">
                           The project holds these conversations, but the workspace list has not loaded them. They are shown
                           from the project’s own record.
                         </p>
@@ -1710,15 +1724,15 @@ export function ProjectsSection(props: {
                               <button
                                 type="button"
                                 onClick={() => props.onOpenThread(t.thread_id)}
-                                className="text-[11px] font-medium flex-1 text-left truncate hover:text-primary"
+                                className="text-xs font-medium flex-1 text-left truncate hover:text-primary"
                               >
                                 {t.display_name}
                               </button>
-                              <span className="text-[10px] text-muted-foreground shrink-0 font-mono" title={t.thread_id}>
+                              <span className="text-xs text-muted-foreground shrink-0 font-mono" title={t.thread_id}>
                                 {t.thread_id.slice(0, 8)}
                               </span>
                               {t.updated_at ? (
-                                <span className="text-[10px] text-muted-foreground shrink-0">{new Date(t.updated_at).toLocaleDateString()}</span>
+                                <span className="text-xs text-muted-foreground shrink-0">{new Date(t.updated_at).toLocaleDateString()}</span>
                               ) : null}
                             </div>
                           ))}
@@ -1754,28 +1768,39 @@ export function ProjectsSection(props: {
                         📂 Files{filesFor === p.id ? " (open)" : ""}
                       </Btn>
                     )}
-                    <Btn variant="danger" onClick={() => window.confirm(`Delete project "${p.name}"? Chats inside are kept.`) && act(() => deleteProject(p.id), "Deleted.")}>
+                    <Btn
+                      variant="danger"
+                      onClick={() =>
+                        setConfirm({
+                          title: `Delete project "${p.name}"?`,
+                          description: "Chats inside are kept.",
+                          confirmLabel: "Delete project",
+                          destructive: true,
+                          run: () => act(() => deleteProject(p.id), "Deleted."),
+                        })
+                      }
+                    >
                       <Trash2 className="size-3.5" /> Delete
                     </Btn>
                   </div>
                   {filesFor === p.id && (
                     <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-1">
-                      <p className="text-[11px] text-muted-foreground break-all">
+                      <p className="text-xs text-muted-foreground break-all">
                         {p.folder}
                       </p>
                       {filesError && (
-                        <p className="text-[11px] text-destructive" role="alert">
+                        <p className="text-xs text-destructive" role="alert">
                           {filesError}
                         </p>
                       )}
                       {projectFiles.length === 0 && !filesError && (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           The folder is empty — the agent's work products will appear here.
                         </p>
                       )}
                       <ul className="space-y-0.5">
                         {projectFiles.map((entry) => (
-                          <li key={entry.name} className="text-[11px] flex items-center gap-2">
+                          <li key={entry.name} className="text-xs flex items-center gap-2">
                             <span aria-hidden="true">{entry.kind === "dir" ? "📁" : "📄"}</span>
                             <span className="truncate">{entry.name}</span>
                           </li>
@@ -1792,6 +1817,20 @@ export function ProjectsSection(props: {
     )}
   </>
 )}
+    <ConfirmDialog
+      open={confirm !== null}
+      onCancel={() => setConfirm(null)}
+      onConfirm={async () => {
+        const pending = confirm;
+        if (!pending) return;
+        await pending.run();
+        setConfirm(null);
+      }}
+      title={confirm?.title ?? ""}
+      {...(confirm?.description === undefined ? {} : { description: confirm.description })}
+      confirmLabel={confirm?.confirmLabel ?? "Confirm"}
+      destructive={confirm?.destructive ?? false}
+    />
     </Section>
   );
 }

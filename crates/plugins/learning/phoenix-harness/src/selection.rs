@@ -413,7 +413,6 @@ fn persist(selection: &Selection, root: &Path, run_dir: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn run_selection(
     task_id: &str,
     k: usize,
@@ -595,7 +594,6 @@ pub fn trivial_selection(
     Ok(selection)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn reflect_adoption(
     task_id: &str,
     selection: &mut Selection,
@@ -623,11 +621,13 @@ pub async fn reflect_adoption(
         adapter.as_ref(),
         task_id,
         &candidates.values().cloned().collect::<Vec<_>>(),
-        Some(&harnesses.join(&selection.chosen_label)),
-        None,
-        &pool,
-        decisions,
-        None,
+        context::ContextBuildOptions {
+            harness_dir: Some(&harnesses.join(&selection.chosen_label)),
+            library_dir: None,
+            pool: &pool,
+            decisions,
+            obs_trunc: None,
+        },
     )?;
     let base_harness = adapter.base_harness();
     if base_harness.is_dir() {

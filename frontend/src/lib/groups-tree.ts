@@ -179,8 +179,10 @@ export function buildTree(
     // Attached to the first parent that exists. A room with several visibility
     // parents appears under one of them, which is what a tree can express.
     const parent = parents[0];
-    if (!childIds.has(parent)) childIds.set(parent, []);
-    childIds.get(parent)!.push(node.room_id);
+    if (parent === undefined) continue;
+    const kids = childIds.get(parent);
+    if (kids) kids.push(node.room_id);
+    else childIds.set(parent, [node.room_id]);
   }
 
   const build = (id: string, depth: number, seen: Set<string>): TreeEntry | null => {

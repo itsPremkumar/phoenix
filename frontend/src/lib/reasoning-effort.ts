@@ -179,10 +179,11 @@ export function effortOptions(
     },
   ];
   for (const rung of supported) {
+    const hint = HINTS[rung];
     options.push({
       value: rung,
       label: labels[rung] ?? rung,
-      hint: HINTS[rung],
+      ...(hint !== undefined ? { hint } : {}),
       isModelDefault: rung === modelDefault,
     });
   }

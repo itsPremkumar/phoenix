@@ -4,13 +4,10 @@
 use super::*;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn insert_group(&self, group: &crate::groups::GroupRow) -> phoenix_core::Result<()> {
         self.repositories.group_graph.insert_group(group).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_group(
         &self,
         id: &str,
@@ -34,7 +31,6 @@ impl Store {
             .find(|g| g.id == id || g.name == id))
     }
 
-    #[allow(unused_variables)]
     pub async fn get_group_by_name(
         &self,
         name: &str,
@@ -45,7 +41,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_groups(
         &self,
         parent_id: Option<&str>,
@@ -69,7 +64,6 @@ impl Store {
             .collect())
     }
 
-    #[allow(unused_variables)]
     pub async fn update_group(
         &self,
         id: &str,
@@ -84,7 +78,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn move_group(
         &self,
         id: &str,
@@ -96,12 +89,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_group(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.group_graph.delete_group(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn is_descendant(
         &self,
         candidate: &str,
@@ -113,7 +104,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn group_ancestors(
         &self,
         id: &str,
@@ -121,7 +111,6 @@ impl Store {
         self.repositories.group_graph.group_ancestors(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn group_descendants(
         &self,
         id: &str,
@@ -129,7 +118,6 @@ impl Store {
         self.repositories.group_graph.group_descendants(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn add_group_member(
         &self,
         group_id: &str,
@@ -142,7 +130,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_group_member(
         &self,
         group_id: &str,
@@ -154,7 +141,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn exclude_group_member(
         &self,
         group_id: &str,
@@ -166,7 +152,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_members(
         &self,
         group_id: &str,
@@ -177,7 +162,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn is_group_member(
         &self,
         group_id: &str,
@@ -189,7 +173,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_group_message(
         &self,
         message: &crate::groups::GroupMessageRow,
@@ -200,7 +183,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_messages(
         &self,
         group_id: &str,
@@ -212,7 +194,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_group_message(
         &self,
         id: &str,
@@ -223,7 +204,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_group_message(
         &self,
         id: &str,
@@ -237,7 +217,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_group_message_content(
         &self,
         id: &str,
@@ -249,7 +228,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_group_message(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .group_graph
@@ -307,7 +285,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_group_unread(
         &self,
         group_id: &str,
@@ -319,7 +296,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn react_to_group_message(
         &self,
         message_id: &str,
@@ -332,7 +308,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn group_message_reactions(
         &self,
         message_id: &str,
@@ -343,7 +318,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_group_message_read(
         &self,
         message_id: &str,
@@ -355,7 +329,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn group_message_readers(
         &self,
         message_id: &str,
@@ -366,7 +339,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_group_presence(
         &self,
         group_id: &str,
@@ -380,7 +352,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_presence(
         &self,
         group_id: &str,
@@ -391,7 +362,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_group_activity(
         &self,
         activity: &crate::groups::GroupActivityRow,
@@ -402,7 +372,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_activity(
         &self,
         group_id: &str,
@@ -415,7 +384,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn claim_group_resource(
         &self,
         id: &str,
@@ -430,7 +398,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn release_group_claim(
         &self,
         group_id: &str,
@@ -442,7 +409,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_claims(
         &self,
         group_id: &str,
@@ -453,7 +419,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_group_rule(
         &self,
         rule: &crate::groups::GroupRuleRow,
@@ -461,7 +426,6 @@ impl Store {
         self.repositories.group_graph.insert_group_rule(rule).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_rules(
         &self,
         group_id: &str,
@@ -472,12 +436,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_group_rule(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.group_graph.delete_group_rule(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_group_link(
         &self,
         link: &crate::groups::GroupLinkRow,
@@ -485,7 +447,6 @@ impl Store {
         self.repositories.group_graph.insert_group_link(link).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_links(
         &self,
         group_id: &str,
@@ -496,7 +457,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn reorder_group_links(
         &self,
         group_id: &str,
@@ -508,12 +468,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_group_link(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.group_graph.delete_group_link(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn append_group_event(
         &self,
         event: &crate::groups::GroupEventRow,
@@ -524,7 +482,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_events(
         &self,
         group_id: &str,
@@ -536,7 +493,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn add_group_parent(
         &self,
         group_id: &str,
@@ -549,7 +505,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_group_parent(
         &self,
         group_id: &str,
@@ -562,7 +517,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_parents(
         &self,
         group_id: &str,
@@ -573,7 +527,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn authority_parent(&self, group_id: &str) -> phoenix_core::Result<Option<String>> {
         self.repositories
             .group_graph
@@ -581,7 +534,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn visibility_parents(&self, group_id: &str) -> phoenix_core::Result<Vec<String>> {
         self.repositories
             .group_graph
@@ -589,7 +541,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_relays(
         &self,
         message_id: &str,
@@ -600,7 +551,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn relay_group_message(
         &self,
         message_id: &str,
@@ -613,7 +563,6 @@ impl Store {
             .relay_group_message(message_id, from_group_id, to_group_id, max_hops)
             .await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -1099,7 +1048,12 @@ impl crate::GroupGraphRepository for Store {
 mod tests {
     use crate::runtime::SurrealRepositories;
 
-    fn group_row(id: &str, name: &str, owner: &str, parent: Option<&str>) -> crate::groups::GroupRow {
+    fn group_row(
+        id: &str,
+        name: &str,
+        owner: &str,
+        parent: Option<&str>,
+    ) -> crate::groups::GroupRow {
         crate::groups::GroupRow {
             id: id.into(),
             name: name.into(),

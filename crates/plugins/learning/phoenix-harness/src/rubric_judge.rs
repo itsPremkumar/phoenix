@@ -41,7 +41,6 @@ struct CriterionVerdict {
     criterion: String,
     verdict: String,
     #[serde(default)]
-    #[allow(dead_code)]
     reason: String,
 }
 

@@ -1,19 +1,20 @@
+/// # Errors
+///
+/// Returns [`serde_json::Error`] when the input is not valid JSON even after
+/// truncation and control-character repair.
 pub fn safely_parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error> {
-    match serde_json::from_str(s) {
-        Ok(value) => Ok(value),
-        Err(_) => {
-            for candidate in [
-                repair_truncated_json(s),
-                json_escape_control_chars_in_string(s),
-            ] {
-                if let Ok(value) = serde_json::from_str(&candidate) {
-                    return Ok(value);
-                }
+    if let Ok(value) = serde_json::from_str(s) { Ok(value) } else {
+        for candidate in [
+            repair_truncated_json(s),
+            json_escape_control_chars_in_string(s),
+        ] {
+            if let Ok(value) = serde_json::from_str(&candidate) {
+                return Ok(value);
             }
-
-            let repaired = repair_truncated_json(&json_escape_control_chars_in_string(s));
-            serde_json::from_str(&repaired)
         }
+
+        let repaired = repair_truncated_json(&json_escape_control_chars_in_string(s));
+        serde_json::from_str(&repaired)
     }
 }
 
@@ -65,7 +66,10 @@ fn repair_truncated_json(s: &str) -> String {
     repaired
 }
 
+#[must_use]
 pub fn json_escape_control_chars_in_string(s: &str) -> String {
+    use std::fmt::Write as _;
+
     let mut r = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -77,7 +81,7 @@ pub fn json_escape_control_chars_in_string(s: &str) -> String {
                     '\r' => r.push_str("\\r"),
                     '\t' => r.push_str("\\t"),
                     _ => {
-                        r.push_str(&format!("\\u{:04x}", c as u32));
+                        let _ = write!(r, "\\u{:04x}", c as u32);
                     }
                 }
             }
@@ -87,6 +91,7 @@ pub fn json_escape_control_chars_in_string(s: &str) -> String {
     r
 }
 
+#[must_use]
 pub fn looks_truncated(args: &str) -> bool {
     let trimmed = args.trim_end();
     if trimmed.is_empty() {
@@ -101,10 +106,12 @@ pub fn looks_truncated(args: &str) -> bool {
         if in_string {
             if escape_next {
                 escape_next = false;
-            } else if c == '\\' {
-                escape_next = true;
-            } else if c == '"' {
-                in_string = false;
+            } else {
+                match c {
+                    '\\' => escape_next = true,
+                    '"' => in_string = false,
+                    _ => {}
+                }
             }
             continue;
         }
@@ -127,6 +134,7 @@ pub fn looks_truncated(args: &str) -> bool {
     in_string || escape_next || !depth.is_empty()
 }
 
+#[must_use]
 pub fn truncation_error_message(args: &str) -> Option<String> {
     if args.is_empty() {
         return None;
@@ -219,6 +227,7 @@ fn unwrap_double_encoded_object(value: serde_json::Value) -> serde_json::Value {
     value
 }
 
+#[must_use]
 pub fn parse_tool_arguments(args: &str) -> Option<serde_json::Value> {
     if args.is_empty() {
         return Some(serde_json::Value::Object(serde_json::Map::new()));
@@ -257,26 +266,26 @@ mod tests {
     fn test_safely_parse_json() {
         let valid_json = r#"{"key1": "value1","key2": "value2"}"#;
         let result = safely_parse_json(valid_json).unwrap();
-        assert_eq!(result["key1"], "value1");
-        assert_eq!(result["key2"], "value2");
+        assert_eq!(result.get("key1").unwrap(), "value1");
+        assert_eq!(result.get("key2").unwrap(), "value2");
 
         let invalid_json = "{\"key1\": \"value1\n\",\"key2\": \"value2\"}";
         let result = safely_parse_json(invalid_json).unwrap();
-        assert_eq!(result["key1"], "value1\n");
-        assert_eq!(result["key2"], "value2");
+        assert_eq!(result.get("key1").unwrap(), "value1\n");
+        assert_eq!(result.get("key2").unwrap(), "value2");
 
         let good_json = r#"{"test": "value"}"#;
         let result = safely_parse_json(good_json).unwrap();
-        assert_eq!(result["test"], "value");
+        assert_eq!(result.get("test").unwrap(), "value");
 
         let truncated_json = r#"{"key": "unclosed_string","nested": {"items": [1, 2, 3"#;
         let result = safely_parse_json(truncated_json).unwrap();
-        assert_eq!(result["key"], "unclosed_string");
-        assert_eq!(result["nested"]["items"], json!([1, 2, 3]));
+        assert_eq!(result.get("key").unwrap(), "unclosed_string");
+        assert_eq!(result.get("nested").unwrap().get("items").unwrap(), &json!([1, 2, 3]));
 
         let dangling_escape_json = String::from(r#"{"path":"abc\"#);
         let result = safely_parse_json(&dangling_escape_json).unwrap();
-        assert_eq!(result["path"], "abc\\");
+        assert_eq!(result.get("path").unwrap(), "abc\\");
 
         let empty_json = "{}";
         let result = safely_parse_json(empty_json).unwrap();
@@ -284,7 +293,7 @@ mod tests {
 
         let escaped_json = r#"{"key": "value with\nnewline"}"#;
         let result = safely_parse_json(escaped_json).unwrap();
-        assert_eq!(result["key"], "value with\nnewline");
+        assert_eq!(result.get("key").unwrap(), "value with\nnewline");
     }
 
     #[test]
@@ -335,9 +344,9 @@ mod tests {
     #[test]
     fn test_truncation_error_message_valid_json() {
         assert!(truncation_error_message(r#"{"key":"value"}"#).is_none());
-        assert!(truncation_error_message(r#"{}"#).is_none());
+        assert!(truncation_error_message(r"{}").is_none());
         assert!(truncation_error_message(r#"{"a":[1,2],"b":{"c":3}}"#).is_none());
-        assert!(truncation_error_message(r#"[1,2,3]"#).is_none());
+        assert!(truncation_error_message(r"[1,2,3]").is_none());
         assert!(truncation_error_message(r#"{"a":{"b":"c"}}"#).is_none());
         assert!(truncation_error_message("").is_none());
     }
@@ -353,9 +362,9 @@ mod tests {
 
         assert!(!looks_truncated(r#"{"key":"value"}"#));
         assert!(!looks_truncated(r#"{"a":[1,2],"b":{"c":3}}"#));
-        assert!(!looks_truncated(r#"[1,2,3]"#));
+        assert!(!looks_truncated(r"[1,2,3]"));
         assert!(!looks_truncated(r#"{"a":{"b":"c"}}"#));
-        assert!(!looks_truncated(r#"{}"#));
+        assert!(!looks_truncated(r"{}"));
         assert!(!looks_truncated(""));
     }
 
@@ -372,7 +381,7 @@ mod tests {
     fn test_parse_tool_arguments_control_char_recovery() {
         let args = "{\"key\": \"value\nwith newline\"}";
         let parsed = parse_tool_arguments(args).expect("control-char JSON should parse");
-        assert_eq!(parsed["key"], "value\nwith newline");
+        assert_eq!(parsed.get("key").unwrap(), "value\nwith newline");
     }
 
     #[test]
@@ -408,15 +417,15 @@ mod tests {
     fn test_parse_tool_arguments_markdown_fenced() {
         let fenced = "```json\n{\"command\": \"ls\"}\n```";
         let parsed = parse_tool_arguments(fenced).expect("fenced JSON should parse");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
 
         let fenced_no_lang = "```\n{\"command\": \"ls\"}\n```";
         let parsed = parse_tool_arguments(fenced_no_lang).expect("fenced JSON should parse");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
 
         let fenced_inline = "```json{\"command\": \"ls\"}```";
         let parsed = parse_tool_arguments(fenced_inline).expect("fenced JSON should parse");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
     }
 
     #[test]
@@ -424,24 +433,24 @@ mod tests {
         let double_encoded = r#""{\"command\": \"ls\"}""#;
         let parsed = parse_tool_arguments(double_encoded).expect("double-encoded should parse");
         assert!(parsed.is_object(), "expected object, got {parsed:?}");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
 
         let twice = serde_json::to_string(&serde_json::json!(r#"{"command": "ls"}"#)).unwrap();
         let twice = serde_json::to_string(&serde_json::json!(twice)).unwrap();
         let parsed = parse_tool_arguments(&twice).expect("twice-encoded should parse");
         assert!(parsed.is_object(), "expected object, got {parsed:?}");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
     }
 
     #[test]
     fn test_parse_tool_arguments_xml_wrapped() {
         let wrapped = r#"<tool_call>{"command": "ls"}</tool_call>"#;
         let parsed = parse_tool_arguments(wrapped).expect("xml-wrapped JSON should parse");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
 
         let with_attrs = r#"<tool_call id="1">{"command": "ls"}</tool_call>"#;
         let parsed = parse_tool_arguments(with_attrs).expect("xml-wrapped JSON should parse");
-        assert_eq!(parsed["command"], "ls");
+        assert_eq!(parsed.get("command").unwrap(), "ls");
     }
 
     #[test]
@@ -449,7 +458,7 @@ mod tests {
         assert!(parse_tool_arguments(r#"<a><b>{"x": 1}</b></a>"#).is_none());
         assert!(parse_tool_arguments("```json\n{\"x\": 1}\n``` extra").is_none());
         assert!(parse_tool_arguments(r#"<tool_call>{"x": 1}</other>"#).is_none());
-        assert!(parse_tool_arguments(r#"</tool_call>"#).is_none());
+        assert!(parse_tool_arguments(r"</tool_call>").is_none());
         assert!(parse_tool_arguments("```").is_none());
     }
 
@@ -478,7 +487,7 @@ mod tests {
 
     #[test]
     fn test_truncation_error_message_malformed() {
-        let malformed = r##"{"key": }"##;
+        let malformed = r#"{"key": }"#;
         let msg =
             truncation_error_message(malformed).expect("malformed args should produce an error");
         assert!(msg.contains("malformed"), "msg: {msg}");

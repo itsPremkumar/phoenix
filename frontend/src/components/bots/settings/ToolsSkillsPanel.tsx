@@ -201,7 +201,7 @@ export function ToolsSkillsPanel({
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tools &amp; skills</h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             What this bot may use. The Gateway&apos;s stored selection is the only source of truth; a list it did not
             report is not an empty one.
           </p>
@@ -259,25 +259,25 @@ export function ToolsSkillsPanel({
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
               {saving ? "Saving" : "Save changes"}
             </Btn>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {dirty ? "Your changes replace the stored selection." : "No changes to save."}
             </span>
           </div>
 
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Version {settings.version ?? "not reported"} · updated {settings.updated_at ?? "not reported"}
           </p>
         </div>
       ) : (
         <div className="space-y-2" data-subview="skills-hub">
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Browse the skills this installation offers. Installing is a server action; the message after it is the
             Gateway&apos;s own answer.
           </p>
 
           {!install.available && (
             <div
-              className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+              className="flex items-start gap-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention"
               role="status"
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -310,7 +310,7 @@ export function ToolsSkillsPanel({
                   key={skill}
                   className="flex items-center gap-2 rounded-lg border border-border/50 px-2.5 py-1.5"
                 >
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{skill}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{skill}</span>
                   <Btn
                     variant="ghost"
                     disabled={!install.available || installing !== null}
@@ -376,13 +376,13 @@ function NameList({
     <div data-list={noun}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium">{title}</p>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {reported === null ? "not reported" : `${reported.length} enabled`}
         </span>
       </div>
 
       {reported === null && (
-        <p className="mt-1 text-[11px] text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           The Gateway did not report the enabled {noun} for this bot. Nothing is shown as enabled.
         </p>
       )}
@@ -418,14 +418,14 @@ function NameList({
                     }`}
                   />
                 </button>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{item}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">{item}</span>
                 <span
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] ${
+                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-xs ${
                     state === "enabled"
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      ? "border-agent-status-online/40 bg-agent-status-online/10 text-agent-status-online"
                       : state === "disabled"
                         ? "border-border/60 bg-muted/30 text-muted-foreground"
-                        : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                        : "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
                   }`}
                 >
                   {state}
@@ -454,7 +454,7 @@ function TabButton({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={`rounded-lg border px-2.5 py-1 text-[11px] transition-colors ${
+      className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
         active
           ? "border-primary/40 bg-primary/10 text-foreground"
           : "border-border/60 text-muted-foreground hover:bg-muted/40"

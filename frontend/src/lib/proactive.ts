@@ -180,6 +180,13 @@ function rows<T>(payload: unknown): T[] {
   return Array.isArray(data) ? (data as T[]) : [];
 }
 
+/** One object answer, or null when the payload is not a record. */
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 export async function fetchCandidates(
   status: ProactiveCandidateStatusFilter,
   limit = 100,
@@ -320,6 +327,37 @@ export async function fetchGoalEvents(goalId: string): Promise<ProactiveGoalEven
 export async function fetchGoalTasks(goalId: string): Promise<GoalTaskPreview[]> {
   const payload = await get<unknown>(`/goals/${encodeURIComponent(goalId)}/tasks`);
   return rows<GoalTaskPreview>(payload);
+}
+
+/**
+ * Delete one task from a goal's plan
+ * (`DELETE /api/goals/{goal_id}/tasks/{task_id}`).
+ *
+ * The route removes only the task row: child tasks are detached and the goal
+ * itself is untouched. Its normal answer is 204 (no body), so an empty payload
+ * is success. If the server echoes an envelope instead, it is only trusted when
+ * it agrees: `deleted: false`, an id for a different goal/task, or an
+ * unreadable body all reject rather than reporting a deletion that did not
+ * happen.
+ */
+export async function deleteGoalTask(goalId: string, taskId: string): Promise<void> {
+  const payload = await send<unknown>(
+    `/goals/${encodeURIComponent(goalId)}/tasks/${encodeURIComponent(taskId)}`,
+    "DELETE",
+  );
+  if (payload === null || payload === undefined || payload === "") return;
+  const row = recordOf(payload);
+  if (row === null) throw new Error("The server returned an unreadable task-delete answer.");
+  const envelope = recordOf(row.data) ?? row;
+  if (envelope.deleted === false) throw new Error("The server did not delete the task.");
+  const echoedGoal = typeof envelope.goal_id === "string" ? envelope.goal_id : null;
+  const echoedTask = typeof envelope.task_id === "string" ? envelope.task_id : null;
+  if ((echoedGoal !== null && echoedGoal !== goalId) || (echoedTask !== null && echoedTask !== taskId)) {
+    throw new Error("The server answered for a different task; refresh before retrying.");
+  }
+  if (envelope.deleted !== undefined && envelope.deleted !== true) {
+    throw new Error("The server did not delete the task.");
+  }
 }
 
 /** The plan analysis the review step renders verbatim; its shape is the plan's. */

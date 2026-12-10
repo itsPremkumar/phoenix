@@ -4,190 +4,164 @@
 use super::*;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn proactive_upsert_item(
         &self,
-        item: &crate::proactive::ProactiveItem,
+        _item: &crate::proactive::ProactiveItem,
     ) -> phoenix_core::Result<()> {
         unavailable("proactive_upsert_item")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_get_item(
         &self,
-        id: &str,
+        _id: &str,
     ) -> phoenix_core::Result<Option<crate::proactive::ProactiveItem>> {
         unavailable("proactive_get_item")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_list_items(
         &self,
-        status: Option<&str>,
-        owner_id: Option<&str>,
-        limit: usize,
+        _status: Option<&str>,
+        _owner_id: Option<&str>,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::proactive::ProactiveItem>> {
         unavailable("proactive_list_items")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_decide_item(
         &self,
-        id: &str,
-        decision: &str,
-        decided_by: &str,
-        note: Option<&str>,
-        snooze_until: Option<&str>,
+        _id: &str,
+        _decision: &str,
+        _decided_by: &str,
+        _note: Option<&str>,
+        _snooze_until: Option<&str>,
     ) -> phoenix_core::Result<Option<crate::proactive::ProactiveItem>> {
         unavailable("proactive_decide_item")
     }
 
-    #[allow(unused_variables)]
-    pub async fn proactive_wake_snoozed(&self, now: &str) -> phoenix_core::Result<u64> {
+    pub async fn proactive_wake_snoozed(&self, _now: &str) -> phoenix_core::Result<u64> {
         unavailable("proactive_wake_snoozed")
     }
 
-    #[allow(unused_variables)]
-    pub async fn proactive_expire_items(&self, now: &str) -> phoenix_core::Result<u64> {
+    pub async fn proactive_expire_items(&self, _now: &str) -> phoenix_core::Result<u64> {
         unavailable("proactive_expire_items")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_insert_feedback(
         &self,
-        id: &str,
-        item_id: &str,
-        owner_id: Option<&str>,
-        decision: &str,
-        note: Option<&str>,
+        _id: &str,
+        _item_id: &str,
+        _owner_id: Option<&str>,
+        _decision: &str,
+        _note: Option<&str>,
     ) -> phoenix_core::Result<()> {
         unavailable("proactive_insert_feedback")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_feedback_stats(
         &self,
     ) -> phoenix_core::Result<Vec<crate::proactive::KindDecisionCounts>> {
         unavailable("proactive_feedback_stats")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_upsert_watch(
         &self,
-        rule: &crate::proactive::WatchRule,
+        _rule: &crate::proactive::WatchRule,
     ) -> phoenix_core::Result<()> {
         unavailable("proactive_upsert_watch")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_list_watches(
         &self,
-        owner_id: Option<&str>,
+        _owner_id: Option<&str>,
     ) -> phoenix_core::Result<Vec<crate::proactive::WatchRule>> {
         unavailable("proactive_list_watches")
     }
 
-    #[allow(unused_variables)]
-    pub async fn proactive_delete_watch(&self, id: &str) -> phoenix_core::Result<bool> {
+    pub async fn proactive_delete_watch(&self, _id: &str) -> phoenix_core::Result<bool> {
         unavailable("proactive_delete_watch")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_set_watch_enabled(
         &self,
-        id: &str,
-        enabled: bool,
+        _id: &str,
+        _enabled: bool,
     ) -> phoenix_core::Result<Option<crate::proactive::WatchRule>> {
         unavailable("proactive_set_watch_enabled")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_mark_watch_triggered(
         &self,
-        id: &str,
-        at: &str,
+        _id: &str,
+        _at: &str,
     ) -> phoenix_core::Result<()> {
         unavailable("proactive_mark_watch_triggered")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_ensure_system_watches(&self) -> phoenix_core::Result<usize> {
         unavailable("proactive_ensure_system_watches")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_get_state(
         &self,
-        key: &str,
+        _key: &str,
     ) -> phoenix_core::Result<Option<serde_json::Value>> {
         unavailable("proactive_get_state")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_set_state(
         &self,
-        key: &str,
-        value: serde_json::Value,
+        _key: &str,
+        _value: serde_json::Value,
     ) -> phoenix_core::Result<()> {
         unavailable("proactive_set_state")
     }
 
-    #[allow(unused_variables)]
-    pub async fn proactive_count_items_since(&self, cutoff: &str) -> phoenix_core::Result<u64> {
+    pub async fn proactive_count_items_since(&self, _cutoff: &str) -> phoenix_core::Result<u64> {
         unavailable("proactive_count_items_since")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_pending_signatures(&self) -> phoenix_core::Result<Vec<String>> {
         unavailable("proactive_pending_signatures")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_recent_signatures(
         &self,
-        window_minutes: u32,
+        _window_minutes: u32,
     ) -> phoenix_core::Result<Vec<(String, String)>> {
         unavailable("proactive_recent_signatures")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_last_item_created_at(&self) -> phoenix_core::Result<Option<String>> {
         unavailable("proactive_last_item_created_at")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_count_runs_state_since(
         &self,
-        state: &str,
-        modifier: &str,
+        _state: &str,
+        _modifier: &str,
     ) -> phoenix_core::Result<u64> {
         unavailable("proactive_count_runs_state_since")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_runs_finished_since(
         &self,
-        cutoff: &str,
-        limit: usize,
+        _cutoff: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::proactive::RunOutcome>> {
         unavailable("proactive_runs_finished_since")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_approvals_waiting_since(
         &self,
-        cutoff: &str,
-        limit: usize,
+        _cutoff: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::proactive::WaitingApproval>> {
         unavailable("proactive_approvals_waiting_since")
     }
 
-    #[allow(unused_variables)]
     pub async fn proactive_pending_approval_count(&self) -> phoenix_core::Result<u64> {
         unavailable("proactive_pending_approval_count")
     }
-
 }
 
 #[async_trait::async_trait]

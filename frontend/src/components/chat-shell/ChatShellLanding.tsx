@@ -1,23 +1,57 @@
 // ChatShellLanding.tsx — the empty-chat landing.
 //
 // WHAT THIS SURFACE IS FOR: it is the screen you see before the first message,
-// so it has one job — say hello and get out of the way. It used to also carry a
-// paragraph naming the operator, the specialist and the project, a "How can I
-// help you today?" line, and four starter cards. Together those took the whole
-// viewport and pushed the transcript and composer below the fold, while the
-// agent's name and role were printed two or three times in the same screen (the
-// chat header already names the specialist, and the starter block named it
-// again). The sentences also carried a setup instruction aimed at a developer
-// ("Set your name in Settings to be greeted by it") and jargon ("standalone
-// mode") that meant nothing to the person reading it.
+// so it has one job — say hello, offer a few ways in, and get out of the way.
+// It used to also carry a paragraph naming the operator, the specialist and the
+// project, a "How can I help you today?" line, and four starter cards that were
+// really API probes. Together those took the whole viewport and pushed the
+// transcript and composer below the fold, while the agent's name and role were
+// printed two or three times in the same screen (the chat header already names
+// the specialist, and the starter block named it again).
 //
-// So the landing is now the avatar and the greeting, nothing else. Switching
-// specialists lives in the chat header, where the specialist is already named.
+// The landing is now the avatar, the greeting and three starters. A starter is
+// a DRAFT, not a send: it hands its prompt to `onPickStarter`, which fills the
+// composer and stops there. The operator edits and sends when they mean to.
+// Switching specialists lives in the chat header, where the specialist is
+// already named.
 "use client";
 
 import React from "react";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { landingGreeting, operatorIdentity } from "@/lib/operator";
+
+/** One suggested opener: a short label and the draft it seeds. */
+export interface LandingStarter {
+  id: string;
+  label: string;
+  prompt: string;
+}
+
+/**
+ * The three suggested starters.
+ *
+ * They are openers, not canned runs: each prompt asks the agent to work from
+ * the operator's own material rather than inventing an answer, and none of
+ * them sends itself. Kept as one exported declaration so the rendered list and
+ * the test that counts it cannot drift apart.
+ */
+export const LANDING_STARTERS: readonly LandingStarter[] = [
+  {
+    id: "explain",
+    label: "Explain this codebase",
+    prompt: "Explain how this codebase is organized: the main entry points, the module boundaries, and where a change usually starts.",
+  },
+  {
+    id: "plan",
+    label: "Plan a feature",
+    prompt: "Help me plan a feature. Ask what I want to build, then outline the approach, the files it touches, the risks, and the tests it needs.",
+  },
+  {
+    id: "debug",
+    label: "Debug an issue",
+    prompt: "Help me debug an issue. I will describe the symptom and paste the error; start from that evidence instead of guessing.",
+  },
+];
 
 export interface ChatShellLandingProps {
   /**
@@ -51,14 +85,17 @@ export interface ChatShellLandingProps {
    * default can never overstate familiarity.
    */
   returning?: boolean;
-  /** Accepted and ignored: starter prompts are no longer offered here. */
+  /**
+   * Seed the composer with a starter prompt. Omit it and the starters are not
+   * rendered at all: a suggestion with no way to act on it is dead copy.
+   */
   onPickStarter?: (prompt: string) => void;
   /** Accepted and ignored: the project inspector is reachable from elsewhere. */
   onReviewProject?: () => void;
 }
 
 export function ChatShellLanding(props: ChatShellLandingProps) {
-  const { botAvatar, userName = null, returning = false } = props;
+  const { botAvatar, userName = null, returning = false, onPickStarter } = props;
 
   return (
     /* `justify-center` was the clipping cause, not `my-*`. A flex container
@@ -78,7 +115,7 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
     >
       {/* ── Hero Avatar Icon with Subtle Glow ─────────────────────── */}
       <div className="relative group">
-        <div className="absolute -inset-1 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 opacity-40 blur-lg group-hover:opacity-75 transition-opacity" />
+        <div className="absolute -inset-1 rounded-full bg-gradient-to-r from-agent-accent-1 via-agent-accent-2 to-agent-accent-3 opacity-40 blur-lg group-hover:opacity-75 transition-opacity" />
         {/* `size-18` is NOT in Tailwind's default spacing scale (it steps
             14 -> 16 -> 20) and `tailwind.config.cjs` extends only `colors` and
             `borderRadius`, so the class generated nothing at all. The circle
@@ -87,7 +124,7 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
             rendering wrong with no lint, no build error and no test. An
             arbitrary value keeps the intended 4.5rem without inventing a new
             theme scale. `lib/tailwind-class-guard.test.mjs` pins this. */}
-        <div className="relative size-[4.5rem] rounded-full bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center elev-3 border border-white/20">
+        <div className="relative size-[4.5rem] rounded-full bg-gradient-to-br from-agent-accent-2 to-agent-accent-1 text-primary-foreground flex items-center justify-center elev-3 border border-agent-line-strong">
           {botAvatar ? (
             <span className="text-3xl">{botAvatar}</span>
           ) : (
@@ -108,6 +145,25 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
       <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
         {landingGreeting(operatorIdentity(userName), returning)}
       </h2>
+
+      {onPickStarter && (
+        <div
+          role="group"
+          aria-label="Suggested starters"
+          className="grid w-full max-w-xl gap-2 sm:grid-cols-3"
+        >
+          {LANDING_STARTERS.map((starter) => (
+            <button
+              key={starter.id}
+              type="button"
+              onClick={() => onPickStarter(starter.prompt)}
+              className="rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+            >
+              {starter.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

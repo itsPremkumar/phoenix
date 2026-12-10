@@ -76,7 +76,7 @@ function Count(props: {
             <span title="The Gateway did not report this counter">—</span>
           )}
         </div>
-        <div className="text-[10px] text-muted-foreground mt-1 truncate">
+        <div className="text-xs text-muted-foreground mt-1 truncate">
           {reported ? props.label : `${props.label} — not reported`}
         </div>
       </div>
@@ -132,13 +132,13 @@ export function BotLivenessStrip({
           label="Healthy"
           value={s.healthy}
           icon={<Activity className="size-4" />}
-          tone="bg-emerald-500/10 text-emerald-600"
+          tone="bg-agent-status-online/10 text-agent-status-online"
         />
         <Count
           label="Stale"
           value={s.stale}
           icon={<TimerOff className="size-4" />}
-          tone="bg-amber-500/10 text-amber-600"
+          tone="bg-agent-status-attention/10 text-agent-status-attention"
         />
         <Count
           label="Stalled"
@@ -165,7 +165,7 @@ export function BotLivenessStrip({
           tone="bg-primary/10 text-primary"
         />
       </div>
-      <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <Gauge className="size-3.5 opacity-60" />
           Fleet health score{" "}

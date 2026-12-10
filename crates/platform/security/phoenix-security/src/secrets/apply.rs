@@ -74,7 +74,6 @@ pub fn apply(
     let mut dotenvs: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for target in plan.dotenv_targets() {
         let file = target.file.clone().unwrap_or_default();
-        let name = target.segments()[1].clone();
         let entry = dotenvs.entry(file.clone()).or_default();
         if entry.is_empty() {
             for (key, value) in read_dotenv(std::path::Path::new(&file)) {

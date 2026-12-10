@@ -21,6 +21,7 @@ import type { PolicyRule, PolicyDecision, ApprovalRequest } from "@/lib/policy";
 import { listBenchmarkSuites, listBenchmarkResults, runBenchmarkSuite } from "@/lib/benchmarks";
 import type { BenchmarkSuite, BenchmarkCaseResult, BenchmarkRunReport } from "@/lib/benchmarks";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Play, Plus, Trash2, Check, X, RotateCcw, FlaskConical, ShieldCheck, GitBranch, Hammer } from "lucide-react";
 
@@ -150,6 +151,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [propEvidence, setPropEvidence] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; destructive?: boolean; run: () => Promise<void> } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -187,19 +189,22 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const onEvaluate = (p: SkillEvolutionProposal) => runAction(p.id, "Evaluate", () => evaluateSkillEvolution(p.id));
 
   const onPromote = (p: SkillEvolutionProposal) => {
-    if (
-      !window.confirm(
-        `Promote proposal ${p.id} for skill "${p.skill_name}"?\n\nThe active skill is only replaced if the gateway accepts the explicit approval (approve:true); auto-promote is off.`
-      )
-    ) {
-      return;
-    }
-    return runAction(p.id, "Promote", () => promoteSkillEvolution(p.id, { approve: true, reason: "promoted from Forge UI" }));
+    setConfirming({
+      title: `Promote proposal ${p.id}?`,
+      description: `The active skill "${p.skill_name}" is only replaced if the gateway accepts the explicit approval (approve:true); auto-promote is off.`,
+      confirmLabel: "Promote",
+      run: () => runAction(p.id, "Promote", () => promoteSkillEvolution(p.id, { approve: true, reason: "promoted from Forge UI" })),
+    });
   };
 
   const onRollback = (p: SkillEvolutionProposal) => {
-    if (!window.confirm(`Roll back proposal ${p.id}? The retained pre-promotion body is restored.`)) return;
-    return runAction(p.id, "Rollback", () => rollbackSkillEvolution(p.id, "rolled back from Forge UI"));
+    setConfirming({
+      title: `Roll back proposal ${p.id}?`,
+      description: "The retained pre-promotion body is restored.",
+      confirmLabel: "Roll back",
+      destructive: true,
+      run: () => runAction(p.id, "Rollback", () => rollbackSkillEvolution(p.id, "rolled back from Forge UI")),
+    });
   };
 
   const onDistill = async () => {
@@ -278,7 +283,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="space-y-2">
-          <p className="text-[11px] font-semibold flex items-center gap-1.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5">
             <Hammer className="size-3.5 text-primary" /> Evolution proposals
           </p>
           {loading ? (
@@ -301,7 +306,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={statusTone(p.status)}>{p.status}</Badge>
                     <span className="text-xs font-semibold">{p.skill_name || "(unnamed skill)"}</span>
-                    <span className="text-[10px] font-mono text-muted-foreground">
+                    <span className="text-xs font-mono text-muted-foreground">
                       candidate v{p.candidate_version || "?"}
                       {p.base_version ? ` (base v${p.base_version})` : ""}
                     </span>
@@ -310,7 +315,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
 
                   <div className="flex items-center gap-1 flex-wrap">
                     {p.evidence.length === 0 ? (
-                      <span className="text-[11px] text-muted-foreground">No evidence references recorded.</span>
+                      <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
                     ) : (
                       p.evidence.map((e, i) => (
                         <Badge key={`${e.ref}-${i}`} tone="cyan">
@@ -323,55 +328,55 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   {p.evaluation ? (
                     <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[11px] font-semibold">Offline evaluation</span>
+                        <span className="text-xs font-semibold">Offline evaluation</span>
                         {typeof p.evaluation.validation_kind === "string" && (
                           <Badge tone={p.evaluation.validation_kind === "structural-only" ? "amber" : "blue"}>
                             {p.evaluation.validation_kind}
                           </Badge>
                         )}
                         {typeof p.evaluation.checks_passed === "number" && (
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks passed
                           </span>
                         )}
                         {typeof p.evaluation.score === "number" && (
-                          <span className="text-[10px] text-muted-foreground">score {p.evaluation.score}</span>
+                          <span className="text-xs text-muted-foreground">score {p.evaluation.score}</span>
                         )}
                       </div>
                       {p.evaluation.validation_kind === "structural-only" && (
-                        <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                        <p className="text-xs text-agent-status-attention">
                           Structural checks only — runtime behavior was not executed.
                         </p>
                       )}
                       {p.evaluation.error && (
-                        <p className="text-[10px] text-destructive">Evaluation error: {p.evaluation.error}</p>
+                        <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
                       )}
                       {(p.evaluation.findings ?? []).map((f, i) => (
-                        <p key={i} className="text-[10px] text-muted-foreground">
+                        <p key={i} className="text-xs text-muted-foreground">
                           {f}
                         </p>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       No offline evaluation recorded yet — this candidate is unverified.
                     </p>
                   )}
 
                   {p.moderation ? (
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       moderation: <Badge tone="gray">{p.moderation.status ?? "unknown"}</Badge>{" "}
                       {p.moderation.model ? `model ${p.moderation.model}` : "no model configured"}
                       {p.moderation.reason ? ` — ${p.moderation.reason}` : ""}
                     </p>
                   ) : (
-                    <p className="text-[10px] text-muted-foreground">No moderation result recorded.</p>
+                    <p className="text-xs text-muted-foreground">No moderation result recorded.</p>
                   )}
 
                   {(p.notes ?? []).length > 0 && (
                     <ul className="space-y-0.5">
                       {(p.notes ?? []).map((n, i) => (
-                        <li key={i} className="text-[10px] text-muted-foreground">
+                        <li key={i} className="text-xs text-muted-foreground">
                           • {n}
                         </li>
                       ))}
@@ -379,7 +384,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   )}
 
                   {p.reject_reason && (
-                    <p className="text-[10px] text-destructive">reject reason: {p.reject_reason}</p>
+                    <p className="text-xs text-destructive">reject reason: {p.reject_reason}</p>
                   )}
 
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
@@ -387,14 +392,14 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                       variant="ghost"
                       disabled={busyId === p.id}
                       onClick={() => onEvaluate(p)}
-                      title="Run the offline validation + moderation pass"
+                      ariaLabel="Evaluate: run the offline validation + moderation pass"
                     >
                       Evaluate
                     </Btn>
                     <Btn
                       disabled={busyId === p.id}
                       onClick={() => onPromote(p)}
-                      title="Requires explicit approval; auto-promote is off"
+                      ariaLabel="Promote: requires explicit approval; auto-promote is off"
                     >
                       <Check className="size-3.5" /> Promote
                     </Btn>
@@ -402,7 +407,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                       variant="danger"
                       disabled={busyId === p.id}
                       onClick={() => onRollback(p)}
-                      title="Restore the retained pre-promotion body"
+                      ariaLabel="Rollback: restore the retained pre-promotion body"
                     >
                       <RotateCcw className="size-3.5" /> Rollback
                     </Btn>
@@ -414,7 +419,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         </div>
 
         <div className="space-y-2">
-          <p className="text-[11px] font-semibold flex items-center gap-1.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5">
             <FlaskConical className="size-3.5 text-primary" /> Distill &amp; publish a draft
           </p>
           <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
@@ -431,7 +436,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
               <Btn disabled={busy} onClick={onDistill}>
                 Distill draft
               </Btn>
-              <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} title="Publishes exactly the markdown shown below">
+              <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: publishes exactly the markdown shown below">
                 <Plus className="size-3.5" /> Publish
               </Btn>
             </div>
@@ -440,7 +445,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
             {draft && (
               <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-semibold">Draft: {String(draft.name ?? dName)}</span>
+                  <span className="text-xs font-semibold">Draft: {String(draft.name ?? dName)}</span>
                   {typeof draft.is_valid === "boolean" && (
                     <Badge tone={draft.is_valid ? "green" : "amber"}>
                       is_valid: {String(draft.is_valid)}
@@ -449,7 +454,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   <BasisChips record={draft} />
                 </div>
                 {draftFindings.map((f, i) => (
-                  <p key={i} className="text-[10px] text-muted-foreground">
+                  <p key={i} className="text-xs text-muted-foreground">
                     {String(f)}
                   </p>
                 ))}
@@ -463,13 +468,13 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
               </div>
             )}
           </div>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Distill is a draft builder only — nothing is written until Publish. Publish answers with{" "}
             <span className="font-mono">{"{status, name, path}"}</span> or a 409/422 rejection.
           </p>
 
           <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-            <p className="text-[11px] font-semibold">Propose an evolution (201 — active skill untouched)</p>
+            <p className="text-xs font-semibold">Propose an evolution (201 — active skill untouched)</p>
             <Field label="Existing skill name">
               <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
             </Field>
@@ -494,6 +499,20 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming?.title ?? "Confirm action"}
+        {...(confirming?.description ? { description: confirming.description } : {})}
+        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
+        destructive={confirming?.destructive ?? false}
+        onCancel={() => setConfirming(null)}
+        onConfirm={async () => {
+          if (!confirming) return;
+          await confirming.run();
+          setConfirming(null);
+        }}
+      />
     </div>
   );
 }
@@ -522,6 +541,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   const [gateOutcome, setGateOutcome] = useState<{ promoted: boolean; reason: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -625,10 +645,15 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   };
 
   const onRollbackCandidate = () => {
-    if (!window.confirm(`Roll back candidate ${candidateId.trim()}?`)) return;
-    return withForm("Rollback", async () => {
-      if (!candidateId.trim()) throw new Error("Candidate ID is required.");
-      return rollbackEvolutionCandidate(candidateId.trim(), rollbackReason);
+    setConfirming({
+      title: `Roll back candidate ${candidateId.trim()}?`,
+      confirmLabel: "Roll back",
+      run: async () => {
+        await withForm("Rollback", async () => {
+          if (!candidateId.trim()) throw new Error("Candidate ID is required.");
+          return rollbackEvolutionCandidate(candidateId.trim(), rollbackReason);
+        });
+      },
     });
   };
 
@@ -636,7 +661,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-[11px] font-semibold flex items-center gap-1.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5">
             <GitBranch className="size-3.5 text-primary" /> Runtime identity
           </p>
           {loading && !identity && !identityError ? (
@@ -644,7 +669,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
           ) : identityError ? (
             <ErrorBox message={`Identity is unavailable, not unknown-by-default. (${identityError})`} onRetry={load} />
           ) : identity ? (
-            <div className="space-y-1.5 text-[11px]">
+            <div className="space-y-1.5 text-xs">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-mono">{identity.agentId}</span>
                 <Badge tone="blue">v{identity.alphaVersion}</Badge>
@@ -673,11 +698,11 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
           )}
 
           <div className="pt-2 border-t border-border/50 space-y-1.5">
-            <p className="text-[11px] font-semibold">Update state</p>
+            <p className="text-xs font-semibold">Update state</p>
             {updateError ? (
               <ErrorBox message={`Update state is unavailable, not idle. (${updateError})`} onRetry={load} />
             ) : updateState ? (
-              <div className="space-y-1 text-[11px]">
+              <div className="space-y-1 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge tone={statusTone(updateState.state)}>{updateState.state}</Badge>
                   <span className="text-muted-foreground">checked {fmtEpochSafe(updateState.checkedAt)}</span>
@@ -687,7 +712,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                   {updateState.latestTag ?? "no tag recorded"}
                 </p>
                 {updateState.error && <p className="text-destructive">{updateState.error}</p>}
-                <Btn variant="ghost" disabled={checking} onClick={onCheck} title="Runs a GitHub latest-release check from the gateway">
+                <Btn variant="ghost" disabled={checking} onClick={onCheck} ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway">
                   {checking ? "Checking…" : "Check for updates"}
                 </Btn>
               </div>
@@ -699,7 +724,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
         </div>
 
         <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-[11px] font-semibold">Evolution ledger</p>
+          <p className="text-xs font-semibold">Evolution ledger</p>
           {loading && !events.length && !ledgerError ? (
             <SkeletonList rows={3} />
           ) : ledgerError ? (
@@ -712,7 +737,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
           ) : (
             <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
               {events.map((ev, i) => (
-                <div key={i} className="rounded-lg bg-muted/40 px-2 py-1.5 text-[10px] flex items-start gap-2 flex-wrap">
+                <div key={i} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
                   <Badge tone={statusTone(ev.event)}>{ev.event}</Badge>
                   {ev.candidate_id && <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>}
                   <span className="text-muted-foreground ml-auto">{fmtEpoch(ev.at)}</span>
@@ -726,7 +751,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
       </div>
 
       <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-        <p className="text-[11px] font-semibold">Candidate tools (propose → benchmark → gate → rollback)</p>
+        <p className="text-xs font-semibold">Candidate tools (propose → benchmark → gate → rollback)</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-2">
             <Field label="Surface">
@@ -755,19 +780,19 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
             <Field label="Gate baseline (JSON)">
               <textarea className={`${inputCls} font-mono h-16`} value={baseline} onChange={(e) => setBaseline(e.target.value)} />
             </Field>
-            <label className="flex items-center gap-2 text-[11px]">
+            <label className="flex items-center gap-2 text-xs">
               <input type="checkbox" checked={humanApproved} onChange={(e) => setHumanApproved(e.target.checked)} />
               human_approved
             </label>
-            <label className="flex items-center gap-2 text-[11px] text-amber-600 dark:text-amber-400">
+            <label className="flex items-center gap-2 text-xs text-agent-status-attention">
               <input type="checkbox" checked={autonomous} onChange={(e) => setAutonomous(e.target.checked)} />
               autonomous_mode (off unless a human explicitly grants it)
             </label>
-            <Btn disabled={busy} onClick={onGate} title="Omission never grants autonomy — both flags default to false">
+            <Btn disabled={busy} onClick={onGate} ariaLabel="Gate: omission never grants autonomy - both flags default to false">
               <ShieldCheck className="size-3.5" /> Gate
             </Btn>
             {gateOutcome && (
-              <div className="rounded-lg bg-muted/40 p-2 space-y-1 text-[11px]">
+              <div className="rounded-lg bg-muted/40 p-2 space-y-1 text-xs">
                 <Badge tone={gateOutcome.promoted ? "green" : "amber"}>
                   {gateOutcome.promoted ? "promoted" : "not promoted"}
                 </Badge>
@@ -784,6 +809,20 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
         </div>
         {formError && <ErrorBox message={formError} />}
       </div>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming?.title ?? "Confirm action"}
+        {...(confirming?.description ? { description: confirming.description } : {})}
+        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
+        destructive
+        onCancel={() => setConfirming(null)}
+        onConfirm={async () => {
+          if (!confirming) return;
+          await confirming.run();
+          setConfirming(null);
+        }}
+      />
     </div>
   );
 }
@@ -828,6 +867,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   const [newReason, setNewReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -887,8 +927,14 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
     });
 
   const onRemove = (p: PolicyRule) => {
-    if (!window.confirm(`Remove policy ${p.policy_id} (${p.action_pattern})?`)) return;
-    return withForm("Remove policy", () => removePolicy(p.policy_id));
+    setConfirming({
+      title: `Remove policy ${p.policy_id}?`,
+      description: p.action_pattern,
+      confirmLabel: "Remove",
+      run: async () => {
+        await withForm("Remove policy", () => removePolicy(p.policy_id));
+      },
+    });
   };
 
   const onCreateApproval = () =>
@@ -904,7 +950,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-[11px] font-semibold flex items-center gap-1.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5">
             <ShieldCheck className="size-3.5 text-primary" /> Evaluate an action
           </p>
           <Field label="Action" hint="e.g. shell.exec, files.delete, chat.send">
@@ -928,8 +974,8 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                 <Badge tone={statusTone(decision.verdict)}>{decision.verdict}</Badge>
                 <BasisChips record={decision} />
               </div>
-              <p className="text-[11px] text-muted-foreground">{decision.reason}</p>
-              <p className="text-[11px]">
+              <p className="text-xs text-muted-foreground">{decision.reason}</p>
+              <p className="text-xs">
                 matched rule:{" "}
                 {decision.matched_rule ? (
                   <span className="font-mono">{decision.matched_rule}</span>
@@ -942,8 +988,8 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
         </div>
 
         <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-[11px] font-semibold">Operator policies</p>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs font-semibold">Operator policies</p>
+          <p className="text-xs text-muted-foreground">
             These are the operator-added rows only — base rules live server-side and are not editable from here.
           </p>
           {loading ? (
@@ -955,7 +1001,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
           ) : (
             <div className="space-y-1.5">
               {policies.map((p) => (
-                <div key={p.policy_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-[11px] space-y-1">
+                <div key={p.policy_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={statusTone(p.auto)}>{p.auto}</Badge>
                     <span className="font-mono">{p.action_pattern}</span>
@@ -963,12 +1009,12 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                       actor {p.actor} • project {p.project_id}
                     </span>
                     <BasisChips record={p} />
-                    <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} title="DELETE this policy">
+                    <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} ariaLabel="Delete this policy">
                       <Trash2 className="size-3.5" />
                     </Btn>
                   </div>
                   {p.note && <p className="text-muted-foreground">{p.note}</p>}
-                  <p className="text-[10px] text-muted-foreground">added {fmtCreatedAt(p.created_at)}</p>
+                  <p className="text-xs text-muted-foreground">added {fmtCreatedAt(p.created_at)}</p>
                 </div>
               ))}
             </div>
@@ -995,7 +1041,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
       </div>
 
       <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-        <p className="text-[11px] font-semibold">Human approvals</p>
+        <p className="text-xs font-semibold">Human approvals</p>
         {loading ? (
           <SkeletonList rows={2} />
         ) : error ? (
@@ -1005,7 +1051,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
         ) : (
           <div className="space-y-1.5">
             {approvals.map((r) => (
-              <div key={r.request_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-[11px] flex items-center gap-2 flex-wrap">
+              <div key={r.request_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
                 <Badge tone={statusTone(r.status)}>{r.status}</Badge>
                 <span className="font-mono">{r.action}</span>
                 <span className="text-muted-foreground">
@@ -1013,8 +1059,8 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                 </span>
                 <BasisChips record={r} />
                 {r.reason && <span className="w-full text-muted-foreground">{r.reason}</span>}
-                <span className="text-[10px] text-muted-foreground">{fmtCreatedAt(r.created_at)}</span>
-                {r.decided_by && <span className="text-[10px] text-muted-foreground">decided by {r.decided_by}</span>}
+                <span className="text-xs text-muted-foreground">{fmtCreatedAt(r.created_at)}</span>
+                {r.decided_by && <span className="text-xs text-muted-foreground">decided by {r.decided_by}</span>}
                 {r.status === "pending" && (
                   <span className="ml-auto flex gap-1.5">
                     <Btn disabled={busy} onClick={() => onDecide(r, true)}>
@@ -1042,6 +1088,20 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
         </div>
         {formError && <ErrorBox message={formError} />}
       </div>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming?.title ?? "Confirm action"}
+        {...(confirming?.description ? { description: confirming.description } : {})}
+        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
+        destructive
+        onCancel={() => setConfirming(null)}
+        onConfirm={async () => {
+          if (!confirming) return;
+          await confirming.run();
+          setConfirming(null);
+        }}
+      />
     </div>
   );
 }
@@ -1113,7 +1173,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-[11px] font-semibold flex items-center gap-1.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5">
             <Play className="size-3.5 text-primary" /> Registered suites
           </p>
           {loading && suites.length === 0 && !suitesError ? (
@@ -1128,7 +1188,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
           ) : (
             <div className="space-y-1.5">
               {suites.map((s) => (
-                <div key={`${s.name}@${s.version}`} className="rounded-lg bg-muted/40 px-2.5 py-2 text-[11px] flex items-center gap-2 flex-wrap">
+                <div key={`${s.name}@${s.version}`} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
                   <span className="font-mono font-semibold">{s.name}</span>
                   <Badge tone="blue">{s.version}</Badge>
                   <span className="text-muted-foreground">{s.cases} cases</span>
@@ -1138,7 +1198,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                     className="ml-auto"
                     disabled={running !== null}
                     onClick={() => onRun(s.name)}
-                    title="Runs every case in this suite now"
+                    ariaLabel="Run every case in this suite now"
                   >
                     <Play className="size-3.5" /> {running === s.name ? "Running…" : "Run"}
                   </Btn>
@@ -1151,21 +1211,21 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
           {report && (
             <div className="rounded-lg border border-border/60 p-2.5 space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-semibold font-mono">
+                <span className="text-xs font-semibold font-mono">
                   {report.suite}@{report.version}
                 </span>
                 <Badge tone={report.failed === 0 ? "green" : "red"}>
                   {report.passed}/{report.total} passed
                 </Badge>
-                <span className="text-[10px] text-muted-foreground">failed {report.failed}</span>
+                <span className="text-xs text-muted-foreground">failed {report.failed}</span>
                 <BasisChips record={report} />
               </div>
               {report.results.length === 0 ? (
-                <p className="text-[10px] text-muted-foreground">The run returned no per-case rows.</p>
+                <p className="text-xs text-muted-foreground">The run returned no per-case rows.</p>
               ) : (
                 <div className="space-y-1">
                   {report.results.map((r) => (
-                    <div key={r.result_id || r.case_id} className="text-[10px] flex items-center gap-2 flex-wrap">
+                    <div key={r.result_id || r.case_id} className="text-xs flex items-center gap-2 flex-wrap">
                       <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
                       <span className="font-mono">{r.case_id}</span>
                       <span className="text-muted-foreground">score {r.score}</span>
@@ -1180,7 +1240,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
         </div>
 
         <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-[11px] font-semibold">Recorded results</p>
+          <p className="text-xs font-semibold">Recorded results</p>
           {loading && results.length === 0 && !resultsError ? (
             <SkeletonList rows={3} />
           ) : resultsError ? (
@@ -1193,17 +1253,17 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
           ) : (
             <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
               {results.map((r) => (
-                <div key={r.result_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-[11px] space-y-1">
+                <div key={r.result_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
                     <span className="font-mono">{r.case_id}</span>
                     <span className="text-muted-foreground">{r.suite}</span>
                     <BasisChips record={r} />
                   </div>
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     score {r.score} • {r.duration_sec}s • {fmtEpoch(r.created_at)}
                   </div>
-                  {r.detail && <p className="text-[10px] text-muted-foreground">{r.detail}</p>}
+                  {r.detail && <p className="text-xs text-muted-foreground">{r.detail}</p>}
                 </div>
               ))}
             </div>
@@ -1211,7 +1271,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
         </div>
       </div>
 
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Suite case counts are the API&apos;s own tally of registered cases — not results. Pass/fail figures only ever
         come from a run answer (passed/total) or a recorded result row.
       </p>

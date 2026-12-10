@@ -63,9 +63,9 @@ export function MemoryContextPanel({ name }: { name: string }) {
       <Field label="Context files" hint="Paths loaded into the bot's context, in order.">
         <div className="space-y-1.5">
           {!filesReported && files.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">not reported</p>
+            <p className="text-xs text-muted-foreground">not reported</p>
           ) : files.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               The Gateway reported an empty list.
             </p>
           ) : (
@@ -80,6 +80,7 @@ export function MemoryContextPanel({ name }: { name: string }) {
                     type="button"
                     className="rounded-lg border border-border/60 p-1 text-destructive hover:bg-destructive/10"
                     title="Remove this context file"
+                    aria-label={`Remove ${file}`}
                     onClick={() =>
                       editor.setField(
                         "context_files",

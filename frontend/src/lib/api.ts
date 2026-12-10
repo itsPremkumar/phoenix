@@ -169,7 +169,10 @@ export async function fetchThreadsResult(limit?: number): Promise<FetchResult<Th
       else if (data && typeof data === "object" && Array.isArray(data.threads)) list = data.threads;
       else throw new Error("The server returned an unreadable thread list.");
       const mapped = list.map(threadFromResponse);
-      const boundary = mapped.length > 0 ? `${mapped[0].thread_id}:${mapped[mapped.length - 1].thread_id}` : "";
+      const firstThread = mapped[0];
+      const lastThread = mapped[mapped.length - 1];
+      const boundary =
+        firstThread && lastThread ? `${firstThread.thread_id}:${lastThread.thread_id}` : "";
       if (mapped.length === pageSize && boundary && boundary === previousBoundary) {
         throw new Error("Thread pagination did not advance; sync stopped to avoid an endless loop.");
       }

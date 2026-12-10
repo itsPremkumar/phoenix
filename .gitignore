@@ -88,6 +88,13 @@ test-results/
 *.tsbuildinfo
 .verification/
 
+# Generated browser/tooling scratch (Playwright profiles, Node compile cache,
+# typecheck captures) - never commit
+.pw-tmp/
+.playwright/
+node-compile-cache/
+typecheck-errors*.txt
+
 # Pre-existing local agent checkout (user work, never commit; 29k files)
 /hermes-agent/
 

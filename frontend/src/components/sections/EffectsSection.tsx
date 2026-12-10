@@ -134,7 +134,7 @@ function EntryRow(props: {
     <div className="px-3 py-2 space-y-1.5" data-effects-entry={entry.tool_call_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium font-mono">{entry.tool_call_id || "id not reported"}</span>
+          <span className="text-xs font-medium font-mono">{entry.tool_call_id || "id not reported"}</span>
           <Badge tone="gray">{entry.tool_name || "tool not reported"}</Badge>
           <Badge tone={statusTone(entry.status)} title="The ledger's own status string">
             {entry.status === "" ? "status not reported" : entry.status}
@@ -148,14 +148,14 @@ function EntryRow(props: {
           Inspect
         </Btn>
       </div>
-      <div className="text-[10px] text-muted-foreground flex items-center gap-2 flex-wrap">
+      <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
         <span>{entry.created_at === null ? "created not reported" : relTime(entry.created_at)}</span>
         <span>{entry.thread_id === null || entry.thread_id === "" ? "no thread reported" : `thread ${entry.thread_id}`}</span>
         <span>{entry.run_id === null || entry.run_id === "" ? "no run reported" : `run ${entry.run_id}`}</span>
         <span>{entry.user_id === null || entry.user_id === "" ? "no owner reported" : `owner ${entry.user_id}`}</span>
         <span>{entry.needs_reconciliation === true ? "needs reconciliation" : entry.needs_reconciliation === false ? "no reconciliation flagged" : "reconciliation need not reported"}</span>
       </div>
-      <div className="text-[10px] text-muted-foreground font-mono break-all">
+      <div className="text-xs text-muted-foreground font-mono break-all">
         args {entry.arguments_digest ?? "digest not reported"} · result {entry.result_digest ?? "digest not reported"}
       </div>
     </div>
@@ -212,7 +212,7 @@ function ReconcilePanel(props: {
         </Btn>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
         <p>
           <span className="text-muted-foreground">status:</span> {entry.status === "" ? "not reported" : entry.status}
         </p>
@@ -238,8 +238,8 @@ function ReconcilePanel(props: {
           <span className="text-muted-foreground">updated:</span> {entry.updated_at === null ? "not reported" : relTime(entry.updated_at)}
         </p>
       </div>
-      <p className="text-[11px]">{entry.detail === null || entry.detail === "" ? "no reason recorded on this entry" : entry.detail}</p>
-      <p className="text-[10px] text-muted-foreground font-mono break-all">
+      <p className="text-xs">{entry.detail === null || entry.detail === "" ? "no reason recorded on this entry" : entry.detail}</p>
+      <p className="text-xs text-muted-foreground font-mono break-all">
         args {entry.arguments_digest ?? "digest not reported"} · result {entry.result_digest ?? "digest not reported"} — this API carries digests
         only; arguments and results never cross it.
       </p>
@@ -263,15 +263,15 @@ function ReconcilePanel(props: {
           message={`The server reports this entry cannot take a verdict (status: ${entry.status === "" ? "not reported" : entry.status}). A settled or in-flight entry is refused with 409; this panel does not offer a form the ledger would reject.`}
         />
       ) : !canReconcile ? (
-        <p className="text-[11px] text-muted-foreground">reconcilability not reported — the Gateway sent no `reconcilable` claim for this entry, so no verdict is offered.</p>
+        <p className="text-xs text-muted-foreground">reconcilability not reported — the Gateway sent no `reconcilable` claim for this entry, so no verdict is offered.</p>
       ) : (
         <div className="space-y-2 border-t border-border/50 pt-3">
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Record what the external system actually did. This writes a verdict to the ledger; it never cancels, resumes or replays a run.
             The server decides whether you may — a refusal is shown as it was written.
           </p>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Verdict</span>
+            <span className="text-xs font-semibold">Verdict</span>
             <select className={inputCls} value={props.verdict} onChange={(e) => props.onVerdictChange(e.target.value)}>
               {RECONCILE_VERDICTS.map((value) => (
                 <option key={value} value={value}>
@@ -281,20 +281,20 @@ function ReconcilePanel(props: {
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Why this verdict — what was checked to establish it</span>
+            <span className="text-xs font-semibold">Why this verdict — what was checked to establish it</span>
             <textarea className={`${inputCls} min-h-20`} value={props.reason} onChange={(e) => props.onReasonChange(e.target.value)} rows={3} />
-            <span className={`block text-[11px] font-normal ${reasonTooLong || reasonEmpty ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}>
+            <span className={`block text-xs font-normal ${reasonTooLong || reasonEmpty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
               {props.reason.length}/2000 characters — the server requires 1–2000 and stores this as the entry's reason.
             </span>
           </label>
-          <label className="flex items-start gap-2 text-[11px]">
+          <label className="flex items-start gap-2 text-xs">
             <input type="checkbox" className="mt-0.5" checked={props.acknowledged} onChange={(e) => props.onAcknowledgeChange(e.target.checked)} />
             <span>
               I understand this records a permanent verdict on a ledger row. An <code>undetermined</code> verdict reopens the entry rather than
               settling it.
             </span>
           </label>
-          <Btn onClick={props.onSubmit} disabled={submitDisabled} title="Record the verdict">
+          <Btn onClick={props.onSubmit} disabled={submitDisabled}>
             {props.submitting ? "Recording…" : "Record verdict"}
           </Btn>
         </div>
@@ -421,7 +421,7 @@ export function EffectsSection() {
       title="Effect journal"
       hint="Every external effect Phoenix recorded, and the verdict an operator gave the ones it could not account for. Digests only — arguments and results never cross this API. Recording a verdict never cancels, resumes or replays a run."
       actions={
-        <Btn onClick={() => void load()} disabled={loading} title="Re-read the summary and the list">
+        <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the summary and the list">
           <RefreshCw className="size-3.5" />
           {loading ? "Refreshing…" : "Refresh"}
         </Btn>
@@ -450,7 +450,7 @@ export function EffectsSection() {
 
         <div className="flex items-end gap-2 flex-wrap">
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Status</span>
+            <span className="text-xs font-semibold">Status</span>
             <select className={`${inputCls} w-44`} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
               <option value="">all statuses</option>
               {SIDE_EFFECT_STATUSES.map((value) => (
@@ -461,7 +461,7 @@ export function EffectsSection() {
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Level</span>
+            <span className="text-xs font-semibold">Level</span>
             <select className={`${inputCls} w-44`} value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)}>
               <option value="">all levels</option>
               {SIDE_EFFECT_LEVELS.map((value) => (
@@ -472,7 +472,7 @@ export function EffectsSection() {
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Page size</span>
+            <span className="text-xs font-semibold">Page size</span>
             <select className={`${inputCls} w-28`} value={String(limit)} onChange={(e) => setLimit(Number(e.target.value))}>
               {[25, 50, 100, 250, 500].map((value) => (
                 <option key={value} value={value}>
@@ -505,7 +505,7 @@ export function EffectsSection() {
         <div className="rounded-xl border border-border/60">
           <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-semibold">Entries</span>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {list === null
                 ? loading
                   ? "reading…"
@@ -543,13 +543,13 @@ export function EffectsSection() {
             </div>
           )}
           {entries !== null && entries.length > 0 && list !== null && list.count !== null && list.count > entries.length && (
-            <p className="px-3 py-2 text-[10px] text-muted-foreground border-t border-border/40">
+            <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/40">
               Showing {entries.length} of {list.count} — the page is bounded by the limit above, not by the ledger's total.
             </p>
           )}
         </div>
 
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           read-only routes GET /side-effects/summary and GET /side-effects · POST /side-effects/&#123;tool_call_id&#125;/reconcile · scope shown
           above comes from the server: a member sees their own entries, an admin sees every scope. Nothing on this screen decides who you are.
         </p>

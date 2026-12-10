@@ -21,6 +21,10 @@ pub struct InvalidConversation {
 }
 
 impl Conversation {
+/// # Errors
+///
+/// Returns [`InvalidConversation`] when the messages need repair; the error
+/// carries the issue list and the original conversation.
     pub fn new<I>(messages: I) -> Result<Self, InvalidConversation>
     where
         I: IntoIterator<Item = Message>,
@@ -35,10 +39,12 @@ impl Conversation {
         Self(messages.into_iter().collect())
     }
 
+    #[must_use]
     pub fn empty() -> Self {
         Self::new_unvalidated([])
     }
 
+    #[must_use]
     pub fn messages(&self) -> &Vec<Message> {
         &self.0
     }
@@ -78,7 +84,9 @@ impl Conversation {
             .filter(|m| m.id.is_some() && m.id == message.id)
         {
             if message.metadata.inference.is_some() {
-                last.metadata.inference = message.metadata.inference.clone();
+                last.metadata
+                    .inference
+                    .clone_from(&message.metadata.inference);
             }
             last.metadata.output_token_limit_reached |= message.metadata.output_token_limit_reached;
             match (last.content.last_mut(), message.content.last()) {
@@ -99,7 +107,7 @@ impl Conversation {
                 {
                     last.thinking.push_str(&new.thinking);
                     if !new.signature.is_empty() {
-                        last.signature = new.signature.clone();
+                        last.signature.clone_from(&new.signature);
                     }
                 }
                 (_, _) => {
@@ -111,18 +119,22 @@ impl Conversation {
         }
     }
 
+    #[must_use]
     pub fn last(&self) -> Option<&Message> {
         self.0.last()
     }
 
+    #[must_use]
     pub fn first(&self) -> Option<&Message> {
         self.0.first()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -187,14 +199,14 @@ impl Conversation {
 
     fn validate(self) -> Result<Self, InvalidConversation> {
         let (_messages, issues) = fix_messages(self.0.clone());
-        if !issues.is_empty() {
+        if issues.is_empty() {
+            Ok(self)
+        } else {
             let reason = issues.join("\n");
             Err(InvalidConversation {
                 reason,
                 conversation: self,
             })
-        } else {
-            Ok(self)
         }
     }
 }
@@ -222,13 +234,14 @@ impl<'a> IntoIterator for &'a Conversation {
     }
 }
 
-pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String>) {
-    let all_messages = conversation.messages();
-
+#[must_use]
+pub fn fix_conversation(conversation: &Conversation) -> (Conversation, Vec<String>) {
     enum MessageSlot {
         Visible(usize),
         NonVisible(Message),
     }
+
+    let all_messages = conversation.messages();
 
     let mut agent_visible_messages = Vec::new();
     let shadow_map: Vec<MessageSlot> = all_messages
@@ -312,7 +325,7 @@ fn merge_text_content_items(messages: Vec<Message>) -> (Vec<Message>, Vec<String
             let content_len = message.content.len();
             let message = merge_text_content_in_message(message);
             if content_len != message.content.len() {
-                issues.push(String::from("Merged text content"))
+                issues.push(String::from("Merged text content"));
             }
             messages.push(message);
             (messages, issues)
@@ -492,10 +505,12 @@ fn fix_tool_calling(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     (messages, issues)
 }
 
+#[must_use]
 pub fn merge_consecutive_messages(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     merge_consecutive(messages, false)
 }
 
+#[must_use]
 pub fn merge_consecutive_messages_for_request(messages: Vec<Message>) -> Vec<Message> {
     merge_consecutive(messages, true).0
 }
@@ -516,7 +531,7 @@ fn merge_consecutive(
                         && last.metadata.turn_context == message.metadata.turn_context))
             {
                 last.content.extend(message.content);
-                issues.push(format!("Merged consecutive {} messages", effective));
+                issues.push(format!("Merged consecutive {effective} messages"));
                 continue;
             }
         }
@@ -597,6 +612,7 @@ impl std::fmt::Display for EffectiveRole {
     }
 }
 
+#[must_use]
 pub fn effective_role(message: &Message) -> EffectiveRole {
     if message.role == Role::User && has_tool_response(message) {
         EffectiveRole::Tool
@@ -640,18 +656,21 @@ fn populate_if_empty(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) 
     (messages, issues)
 }
 
+#[must_use]
 pub fn debug_conversation_fix(
     messages: &[Message],
     fixed: &[Message],
     issues: &[String],
 ) -> String {
+    use std::fmt::Write as _;
+
     let mut output = String::new();
 
     output.push_str("=== CONVERSATION FIX DEBUG ===\n\n");
 
     output.push_str("BEFORE:\n");
     for (i, msg) in messages.iter().enumerate() {
-        output.push_str(&format!("  [{}] {}\n", i, msg.debug()));
+        let _ = writeln!(output, "  [{i}] {}", msg.debug());
     }
 
     output.push_str("\nISSUES FOUND:\n");
@@ -659,13 +678,13 @@ pub fn debug_conversation_fix(
         output.push_str("  (none)\n");
     } else {
         for issue in issues {
-            output.push_str(&format!("  - {}\n", issue));
+            let _ = writeln!(output, "  - {issue}");
         }
     }
 
     output.push_str("\nAFTER:\n");
     for (i, msg) in fixed.iter().enumerate() {
-        output.push_str(&format!("  [{}] {}\n", i, msg.debug()));
+        let _ = writeln!(output, "  [{i}] {}", msg.debug());
     }
 
     output.push_str("\n==============================\n");
@@ -700,9 +719,9 @@ mod tests {
     }
 
     fn run_verify(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages.clone()));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages.clone()));
 
-        let (_fixed, issues_with_fixed) = fix_conversation(fixed.clone());
+        let (_fixed, issues_with_fixed) = fix_conversation(&fixed);
         assert_eq!(
             issues_with_fixed.len(),
             0,
@@ -736,26 +755,22 @@ mod tests {
         ];
 
         for i in 1..=all_messages.len() {
-            let messages = Conversation::new_unvalidated(all_messages[..i].to_vec());
+            let messages = Conversation::new_unvalidated(all_messages.get(..i).unwrap().to_vec());
             if messages.last().unwrap().role == Role::User {
-                let (fixed, issues) = fix_conversation(messages.clone());
+                let (fixed, issues) = fix_conversation(&messages);
                 assert_eq!(
                     fixed.len(),
                     messages.len(),
-                    "Step {}: Length should match",
-                    i
+                    "Step {i}: Length should match"
                 );
                 assert!(
                     issues.is_empty(),
-                    "Step {}: Should have no issues, but found: {:?}",
-                    i,
-                    issues
+                    "Step {i}: Should have no issues, but found: {issues:?}"
                 );
                 assert_eq!(
                     fixed.messages(),
                     messages.messages(),
-                    "Step {}: Messages should be unchanged",
-                    i
+                    "Step {i}: Messages should be unchanged"
                 );
             }
         }
@@ -798,11 +813,11 @@ mod tests {
             "Removed tool request 'bad_req' from user message",
         );
 
-        assert_eq!(fixed[0].role, Role::User);
-        assert_eq!(fixed[1].role, Role::Assistant);
-        assert_eq!(fixed[2].role, Role::User);
+        assert_eq!(fixed.first().unwrap().role, Role::User);
+        assert_eq!(fixed.get(1).unwrap().role, Role::Assistant);
+        assert_eq!(fixed.get(2).unwrap().role, Role::User);
 
-        assert_eq!(fixed[0].content.len(), 2);
+        assert_eq!(fixed.first().unwrap().content.len(), 2);
     }
 
     #[test]
@@ -812,14 +827,14 @@ mod tests {
             .with_text("<turn-context>frozen</turn-context>")
             .with_visibility(false, true);
 
-        let (fixed, _) = fix_conversation(Conversation::new_unvalidated(vec![visible, hidden]));
+        let (fixed, _) = fix_conversation(&Conversation::new_unvalidated(vec![visible, hidden]));
         assert_eq!(
             fixed.messages().len(),
             2,
             "the persistable form keeps the agent-only event separate"
         );
-        assert!(fixed.messages()[0].is_user_visible());
-        assert!(!fixed.messages()[1].is_user_visible());
+        assert!(fixed.messages().first().unwrap().is_user_visible());
+        assert!(!fixed.messages().get(1).unwrap().is_user_visible());
 
         let merged =
             crate::conversation::merge_consecutive_messages_for_request(fixed.messages().clone());
@@ -828,7 +843,7 @@ mod tests {
             1,
             "the request form merges to satisfy role alternation"
         );
-        assert_eq!(merged[0].content.len(), 2);
+        assert_eq!(merged.first().unwrap().content.len(), 2);
     }
 
     #[test]
@@ -840,7 +855,7 @@ mod tests {
             .with_text("<turn-context>frozen</turn-context>")
             .with_metadata(MessageMetadata::agent_only().with_turn_context());
 
-        let (fixed, _) = fix_conversation(Conversation::new_unvalidated(vec![
+        let (fixed, _) = fix_conversation(&Conversation::new_unvalidated(vec![
             preserved_prompt,
             carried_event,
         ]));
@@ -849,8 +864,8 @@ mod tests {
             2,
             "the persistable form must not fold a turn-context event into the prompt"
         );
-        assert!(!fixed.messages()[0].is_turn_context());
-        assert!(fixed.messages()[1].is_turn_context());
+        assert!(!fixed.messages().first().unwrap().is_turn_context());
+        assert!(fixed.messages().get(1).unwrap().is_turn_context());
 
         let merged =
             crate::conversation::merge_consecutive_messages_for_request(fixed.messages().clone());
@@ -902,8 +917,8 @@ mod tests {
             "Added placeholder user message to empty conversation",
         );
 
-        assert_eq!(fixed[0].role, Role::User);
-        assert_eq!(fixed[0].as_concat_text(), "Hello");
+        assert_eq!(fixed.first().unwrap().role, Role::User);
+        assert_eq!(fixed.first().unwrap().as_concat_text(), "Hello");
     }
 
     #[test]
@@ -929,7 +944,7 @@ mod tests {
             Message::user().with_text("thanks!"),
         ]);
 
-        let (fixed, issues) = fix_conversation(conversation);
+        let (fixed, issues) = fix_conversation(&conversation);
 
         assert_eq!(fixed.len(), 5);
         assert_has_issues_unordered!(
@@ -937,7 +952,7 @@ mod tests {
             issues,
             "Removed orphaned tool request 'toolu_bdrk_018adWbP4X26CfoJU5hkhu3i'",
             "Merged consecutive assistant messages"
-        )
+        );
     }
 
     #[test]
@@ -962,7 +977,7 @@ mod tests {
         ];
 
         let (_fixed, issues) = run_verify(messages);
-        assert!(issues.is_empty());
+        assert_eq!(issues, Vec::<String>::new());
     }
 
     #[test]
@@ -990,10 +1005,10 @@ mod tests {
         assert_eq!(fixed.len(), 3);
         assert_has_issues_unordered!(fixed, issues, "Merged text content");
 
-        let fixed_msg = &fixed[1];
+        let fixed_msg = &fixed.get(1).unwrap();
         assert_eq!(fixed_msg.content.len(), 1);
 
-        if let MessageContentBlock::Text(text_content) = &fixed_msg.content[0] {
+        if let MessageContentBlock::Text(text_content) = &fixed_msg.content.first().unwrap() {
             assert_eq!(text_content.text, "Hello world!");
         } else {
             panic!("Expected text content");
@@ -1023,16 +1038,16 @@ mod tests {
 
         assert_eq!(fixed.len(), 3);
         assert_has_issues_unordered!(fixed, issues, "Merged text content");
-        let fixed_msg = &fixed[1];
+        let fixed_msg = &fixed.get(1).unwrap();
 
         assert_eq!(fixed_msg.content.len(), 2);
-        if let MessageContentBlock::Text(text_content) = &fixed_msg.content[0] {
+        if let MessageContentBlock::Text(text_content) = &fixed_msg.content.first().unwrap() {
             assert_eq!(text_content.text, "Look at this image:");
         } else {
             panic!("Expected first item to be text content");
         }
 
-        if let MessageContentBlock::Image(_) = &fixed_msg.content[1] {
+        if let MessageContentBlock::Image(_) = &fixed_msg.content.get(1).unwrap() {
         } else {
             panic!("Expected second item to be an image");
         }
@@ -1121,7 +1136,7 @@ mod tests {
         let projected = conversation.user_visible_messages();
 
         assert_eq!(projected.len(), 1);
-        assert_eq!(projected[0].as_concat_text(), "public");
+        assert_eq!(projected.first().unwrap().as_concat_text(), "public");
     }
 
     #[test]
@@ -1146,7 +1161,7 @@ mod tests {
         let projected = conversation.agent_visible_messages();
 
         assert_eq!(projected.len(), 1);
-        assert_eq!(projected[0].as_concat_text(), "shared with agent");
+        assert_eq!(projected.first().unwrap().as_concat_text(), "shared with agent");
     }
 
     #[test]
@@ -1187,9 +1202,9 @@ mod tests {
             msg8_user.clone(),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages.clone()));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages.clone()));
 
-        assert!(!issues.is_empty());
+        assert_ne!(issues, [] as [String; 0]);
         assert!(issues.iter().any(|i| i.contains("Merged consecutive")));
 
         let fixed_messages = fixed.messages();
@@ -1197,21 +1212,21 @@ mod tests {
         let non_visible_texts: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(non_visible_texts.len(), 3);
-        assert_eq!(non_visible_texts[0], "Non-visible note 1");
-        assert_eq!(non_visible_texts[1], "Non-visible note 2");
-        assert_eq!(non_visible_texts[2], "Non-visible note 3");
+        assert_eq!(non_visible_texts.first().unwrap(), "Non-visible note 1");
+        assert_eq!(non_visible_texts.get(1).unwrap(), "Non-visible note 2");
+        assert_eq!(non_visible_texts.get(2).unwrap(), "Non-visible note 3");
 
         let visible_texts: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
-        assert!(!visible_texts.is_empty());
+        assert_ne!(visible_texts, [] as [String; 0]);
 
         let mut found_note1 = false;
         let mut found_note2 = false;
@@ -1259,7 +1274,7 @@ mod tests {
             msg6_non_vis.clone(),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(issues.iter().any(|i| i.contains("Merged consecutive")));
 
@@ -1268,24 +1283,24 @@ mod tests {
         let non_visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(non_visible.len(), 2);
-        assert_eq!(non_visible[0], "Non-visible A");
-        assert_eq!(non_visible[1], "Non-visible B");
+        assert_eq!(non_visible.first().unwrap(), "Non-visible A");
+        assert_eq!(non_visible.get(1).unwrap(), "Non-visible B");
 
         let visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(visible.len(), 1);
-        assert!(visible[0].contains("User 1"));
-        assert!(visible[0].contains("User 2"));
-        assert!(visible[0].contains("User 3"));
-        assert!(visible[0].contains("User 4"));
+        assert!(visible.first().unwrap().contains("User 1"));
+        assert!(visible.first().unwrap().contains("User 2"));
+        assert!(visible.first().unwrap().contains("User 3"));
+        assert!(visible.first().unwrap().contains("User 4"));
     }
 
     #[test]
@@ -1313,7 +1328,7 @@ mod tests {
             msg5_assistant,
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(issues
             .iter()
@@ -1330,20 +1345,20 @@ mod tests {
         let non_visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(non_visible.len(), 1);
-        assert_eq!(non_visible[0], "Non-visible note");
+        assert_eq!(non_visible.first().unwrap(), "Non-visible note");
 
         let visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0], "User message");
+        assert_eq!(visible.first().unwrap(), "User message");
     }
 
     #[test]
@@ -1359,7 +1374,7 @@ mod tests {
 
         let messages = vec![msg1_assistant, msg2_non_vis, msg3_non_vis];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(issues
             .iter()
@@ -1371,21 +1386,21 @@ mod tests {
         let non_visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(non_visible.len(), 2);
-        assert_eq!(non_visible[0], "Non-visible note 1");
-        assert_eq!(non_visible[1], "Non-visible note 2");
+        assert_eq!(non_visible.first().unwrap(), "Non-visible note 1");
+        assert_eq!(non_visible.get(1).unwrap(), "Non-visible note 2");
 
         let visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
-            .map(|m| m.as_concat_text())
+            .map(Message::as_concat_text)
             .collect();
 
         assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0], "Hello");
+        assert_eq!(visible.first().unwrap(), "Hello");
     }
 
     #[test]
@@ -1405,7 +1420,7 @@ mod tests {
             Message::user().with_text("Thanks!"),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(issues
             .iter()
@@ -1418,18 +1433,18 @@ mod tests {
                 m.content.iter().any(|c| {
                     matches!(
                         c,
-                        crate::conversation::message::MessageContentBlock::ToolResponse(_)
+                        MessageContentBlock::ToolResponse(_)
                     )
                 })
             })
             .expect("Should have a tool response message");
 
-        if let crate::conversation::message::MessageContentBlock::ToolResponse(resp) =
-            &tool_response_msg.content[0]
+        if let MessageContentBlock::ToolResponse(resp) =
+            &tool_response_msg.content.first().unwrap()
         {
             if let Ok(result) = &resp.tool_result {
                 assert!(!result.content.is_empty(), "Content should not be empty");
-                let text = result.content[0]
+                let text = result.content.first().unwrap()
                     .as_text()
                     .expect("Should be text content")
                     .text
@@ -1472,31 +1487,31 @@ mod tests {
             msg6_non_vis,
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
-        assert!(issues.is_empty());
+        assert_eq!(issues, Vec::<String>::new());
 
         let fixed_messages = fixed.messages();
 
         assert_eq!(fixed_messages.len(), 6);
 
-        assert_eq!(fixed_messages[0].as_concat_text(), "User 1");
-        assert!(fixed_messages[0].metadata.agent_visible);
+        assert_eq!(fixed_messages.first().unwrap().as_concat_text(), "User 1");
+        assert!(fixed_messages.first().unwrap().metadata.agent_visible);
 
-        assert_eq!(fixed_messages[1].as_concat_text(), "Non-vis A");
-        assert!(!fixed_messages[1].metadata.agent_visible);
+        assert_eq!(fixed_messages.get(1).unwrap().as_concat_text(), "Non-vis A");
+        assert!(!fixed_messages.get(1).unwrap().metadata.agent_visible);
 
-        assert_eq!(fixed_messages[2].as_concat_text(), "Assistant 1");
-        assert!(fixed_messages[2].metadata.agent_visible);
+        assert_eq!(fixed_messages.get(2).unwrap().as_concat_text(), "Assistant 1");
+        assert!(fixed_messages.get(2).unwrap().metadata.agent_visible);
 
-        assert_eq!(fixed_messages[3].as_concat_text(), "Non-vis B");
-        assert!(!fixed_messages[3].metadata.agent_visible);
+        assert_eq!(fixed_messages.get(3).unwrap().as_concat_text(), "Non-vis B");
+        assert!(!fixed_messages.get(3).unwrap().metadata.agent_visible);
 
-        assert_eq!(fixed_messages[4].as_concat_text(), "User 2");
-        assert!(fixed_messages[4].metadata.agent_visible);
+        assert_eq!(fixed_messages.get(4).unwrap().as_concat_text(), "User 2");
+        assert!(fixed_messages.get(4).unwrap().metadata.agent_visible);
 
-        assert_eq!(fixed_messages[5].as_concat_text(), "Non-vis C");
-        assert!(!fixed_messages[5].metadata.agent_visible);
+        assert_eq!(fixed_messages.get(5).unwrap().as_concat_text(), "Non-vis C");
+        assert!(!fixed_messages.get(5).unwrap().metadata.agent_visible);
     }
 
     #[test]
@@ -1522,14 +1537,13 @@ mod tests {
             Message::user().with_text("Now continue"),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(
             issues
                 .iter()
                 .any(|i| i == "Removed duplicate signed thinking block"),
-            "expected dedupe issue, got: {:?}",
-            issues
+            "expected dedupe issue, got: {issues:?}",
         );
 
         let fixed_messages = fixed.messages();
@@ -1582,18 +1596,17 @@ mod tests {
             Message::user().with_text("Now continue"),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(
             !issues
                 .iter()
                 .any(|i| i == "Removed duplicate signed thinking block"),
-            "should not dedupe distinct thinking blocks, got: {:?}",
-            issues
+            "should not dedupe distinct thinking blocks, got: {issues:?}",
         );
 
         let fixed_messages = fixed.messages();
-        let thinking_count = fixed_messages[1]
+        let thinking_count = fixed_messages.get(1).unwrap()
             .content
             .iter()
             .filter(|c| {
@@ -1618,14 +1631,13 @@ mod tests {
             Message::user().with_text("Now continue"),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(
             !issues
                 .iter()
                 .any(|i| i == "Removed duplicate signed thinking block"),
-            "unsigned thinking must not be deduped, got: {:?}",
-            issues
+            "unsigned thinking must not be deduped, got: {issues:?}",
         );
 
         let fixed_messages = fixed.messages();
@@ -1674,14 +1686,13 @@ mod tests {
             Message::user().with_text("Now continue"),
         ];
 
-        let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
+        let (fixed, issues) = fix_conversation(&Conversation::new_unvalidated(messages));
 
         assert!(
             issues
                 .iter()
                 .any(|i| i == "Removed duplicate signed thinking block"),
-            "expected cross-message dedupe issue, got: {:?}",
-            issues
+            "expected cross-message dedupe issue, got: {issues:?}",
         );
 
         let fixed_messages = fixed.messages();
@@ -1708,7 +1719,7 @@ mod tests {
         assert_eq!(total_tool_requests, 2, "both tool calls must be preserved");
 
         assert!(
-            fixed_messages[1]
+            fixed_messages.get(1).unwrap()
                 .content
                 .iter()
                 .any(|c| matches!(c, MessageContentBlock::Thinking(_))),
@@ -1730,14 +1741,14 @@ mod tests {
         }
 
         assert_eq!(conv.messages().len(), 1);
-        let content = &conv.messages()[0].content;
+        let content = &conv.messages().first().unwrap().content;
         assert_eq!(content.len(), 1);
-        match &content[0] {
+        match &content.first().unwrap() {
             MessageContentBlock::Thinking(t) => {
                 assert_eq!(t.thinking, "I should think about this.");
                 assert_eq!(t.signature, "");
             }
-            other => panic!("expected single Thinking block, got {:?}", other),
+            other => panic!("expected single Thinking block, got {other:?}"),
         }
     }
 
@@ -1759,8 +1770,8 @@ mod tests {
         conv.push(limited);
 
         assert_eq!(conv.messages().len(), 1);
-        assert!(conv.messages()[0].metadata.output_token_limit_reached);
-        assert_eq!(conv.messages()[0].metadata.inference, Some(inference));
+        assert!(conv.messages().first().unwrap().metadata.output_token_limit_reached);
+        assert_eq!(conv.messages().first().unwrap().metadata.inference, Some(inference));
     }
 
     #[test]
@@ -1772,12 +1783,12 @@ mod tests {
         conv.push(limited);
 
         assert_eq!(conv.messages().len(), 1);
-        let persisted = &conv.messages()[0];
-        assert!(persisted.content.is_empty());
+        let persisted = &conv.messages().first().unwrap();
+        assert_eq!(persisted.content, Vec::<MessageContentBlock>::new());
         assert!(persisted.metadata.user_visible);
         assert!(!persisted.metadata.agent_visible);
         assert!(persisted.metadata.output_token_limit_reached);
-        assert!(conv.agent_visible_messages().is_empty());
+        assert_eq!(conv.agent_visible_messages(), Vec::<Message>::new());
     }
 
     #[test]
@@ -1796,14 +1807,14 @@ mod tests {
                 .with_id("turn-1"),
         );
 
-        let content = &conv.messages()[0].content;
+        let content = &conv.messages().first().unwrap().content;
         assert_eq!(content.len(), 1);
-        match &content[0] {
+        match &content.first().unwrap() {
             MessageContentBlock::Thinking(t) => {
                 assert_eq!(t.thinking, "ab");
                 assert_eq!(t.signature, "sig1");
             }
-            other => panic!("expected Thinking, got {:?}", other),
+            other => panic!("expected Thinking, got {other:?}"),
         }
     }
 
@@ -1823,21 +1834,20 @@ mod tests {
                 .with_id("turn-1"),
         );
 
-        let content = &conv.messages()[0].content;
+        let content = &conv.messages().first().unwrap().content;
         assert_eq!(
             content.len(),
             2,
-            "unsigned delta must not merge into a signed block: {:?}",
-            content
+            "unsigned delta must not merge into a signed block: {content:?}",
         );
-        match (&content[0], &content[1]) {
+        match (&content.first().unwrap(), &content.get(1).unwrap()) {
             (MessageContentBlock::Thinking(a), MessageContentBlock::Thinking(b)) => {
                 assert_eq!(a.thinking, "first body");
                 assert_eq!(a.signature, "sig1");
                 assert_eq!(b.thinking, "second body start");
                 assert_eq!(b.signature, "");
             }
-            other => panic!("unexpected content shape: {:?}", other),
+            other => panic!("unexpected content shape: {other:?}"),
         }
     }
 
@@ -1857,21 +1867,20 @@ mod tests {
                 .with_id("turn-1"),
         );
 
-        let content = &conv.messages()[0].content;
+        let content = &conv.messages().first().unwrap().content;
         assert_eq!(
             content.len(),
             2,
-            "two distinct signed blocks must not coalesce: {:?}",
-            content
+            "two distinct signed blocks must not coalesce: {content:?}",
         );
-        match (&content[0], &content[1]) {
+        match (&content.first().unwrap(), &content.get(1).unwrap()) {
             (MessageContentBlock::Thinking(a), MessageContentBlock::Thinking(b)) => {
                 assert_eq!(a.thinking, "block A");
                 assert_eq!(a.signature, "sig-A");
                 assert_eq!(b.thinking, "block B");
                 assert_eq!(b.signature, "sig-B");
             }
-            other => panic!("unexpected content shape: {:?}", other),
+            other => panic!("unexpected content shape: {other:?}"),
         }
     }
 
@@ -1890,9 +1899,9 @@ mod tests {
         multi = multi.with_text("and now text").with_id("turn-1");
         conv.push(multi);
 
-        let content = &conv.messages()[0].content;
+        let content = &conv.messages().first().unwrap().content;
         assert_eq!(content.len(), 3);
-        match (&content[0], &content[1], &content[2]) {
+        match (&content.first().unwrap(), &content.get(1).unwrap(), &content.get(2).unwrap()) {
             (
                 MessageContentBlock::Thinking(a),
                 MessageContentBlock::Thinking(b),
@@ -1902,7 +1911,7 @@ mod tests {
                 assert_eq!(b.thinking, "second");
                 assert_eq!(c.text, "and now text");
             }
-            other => panic!("unexpected content shape: {:?}", other),
+            other => panic!("unexpected content shape: {other:?}"),
         }
     }
 }

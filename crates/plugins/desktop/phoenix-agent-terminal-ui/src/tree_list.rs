@@ -485,19 +485,27 @@ impl TreeList {
             .cloned()
             .unwrap_or_default();
         self.multiple_roots = visible_root_ids.len() > 1;
-        #[allow(clippy::type_complexity)]
-        let mut stack: Vec<(String, usize, bool, bool, bool, Vec<GutterInfo>, bool)> = Vec::new();
+        struct StackFrame {
+            id: String,
+            indent: usize,
+            just_branched: bool,
+            show_connector: bool,
+            is_last: bool,
+            gutters: Vec<GutterInfo>,
+            is_virtual_root_child: bool,
+        }
+        let mut stack: Vec<StackFrame> = Vec::new();
         for (index, root_id) in visible_root_ids.iter().enumerate().rev() {
             let is_last = index == visible_root_ids.len() - 1;
-            stack.push((
-                root_id.clone(),
-                usize::from(self.multiple_roots),
-                self.multiple_roots,
-                self.multiple_roots,
+            stack.push(StackFrame {
+                id: root_id.clone(),
+                indent: usize::from(self.multiple_roots),
+                just_branched: self.multiple_roots,
+                show_connector: self.multiple_roots,
                 is_last,
-                Vec::new(),
-                self.multiple_roots,
-            ));
+                gutters: Vec::new(),
+                is_virtual_root_child: self.multiple_roots,
+            });
         }
         let index_by_id: HashMap<String, usize> = self
             .flat
@@ -505,7 +513,7 @@ impl TreeList {
             .enumerate()
             .filter_map(|(index, node)| node.data.entry.id().map(|id| (id.to_string(), index)))
             .collect();
-        while let Some((
+        while let Some(StackFrame {
             id,
             indent,
             just_branched,
@@ -513,7 +521,7 @@ impl TreeList {
             is_last,
             gutters,
             is_virtual_root_child,
-        )) = stack.pop()
+        }) = stack.pop()
         {
             let Some(index) = index_by_id.get(id.as_str()).copied() else {
                 continue;
@@ -554,15 +562,15 @@ impl TreeList {
             };
             for (child_index, child) in children.iter().enumerate().rev() {
                 let child_is_last = child_index == children.len() - 1;
-                stack.push((
-                    child.clone(),
-                    child_indent,
-                    multiple_children,
-                    multiple_children,
-                    child_is_last,
-                    child_gutters.clone(),
-                    false,
-                ));
+                stack.push(StackFrame {
+                    id: child.clone(),
+                    indent: child_indent,
+                    just_branched: multiple_children,
+                    show_connector: multiple_children,
+                    is_last: child_is_last,
+                    gutters: child_gutters.clone(),
+                    is_virtual_root_child: false,
+                });
             }
         }
     }

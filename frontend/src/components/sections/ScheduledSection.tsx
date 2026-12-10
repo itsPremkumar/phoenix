@@ -7,6 +7,7 @@ import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, trigger
 import { browserTimezone } from "@/lib/time";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Plus, Pause, Play, Zap, Trash2, RefreshCw, History } from "lucide-react";
 
 interface Draft {
@@ -42,6 +43,8 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [runsByTask, setRunsByTask] = useState<Record<string, Array<Record<string, unknown>>>>({});
   const [loadingRunsFor, setLoadingRunsFor] = useState<string | null>(null);
+  /** The schedule staged for deletion; the ConfirmDialog owns the decision. */
+  const [deleteTarget, setDeleteTarget] = useState<ScheduledTask | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -193,7 +196,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
           {draft.schedule_type === "cron" && (
             <div className="flex items-center gap-2 flex-wrap">
               <Btn variant="ghost" onClick={onPreview}>Preview next runs</Btn>
-              {preview.length > 0 && <span className="text-[11px] text-muted-foreground">{preview.join("  •  ")}</span>}
+              {preview.length > 0 && <span className="text-xs text-muted-foreground">{preview.join("  •  ")}</span>}
             </div>
           )}
           <div className="flex gap-2">
@@ -215,11 +218,11 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                 <p className="text-sm font-semibold flex-1 min-w-40">{t.title}</p>
                 <Badge tone={t.status === "active" || t.status === "running" ? "green" : t.status === "paused" ? "amber" : "gray"}>{t.status}</Badge>
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">{t.prompt}</p>
-              <p className="text-[11px] font-mono text-muted-foreground mt-1">
+              <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{t.prompt}</p>
+              <p className="text-xs font-mono text-muted-foreground mt-1">
                 {describeSchedule(t)}{t.timezone ? ` • ${t.timezone}` : ""}{t.next_run ? ` • next: ${new Date(t.next_run).toLocaleString()}` : ""}
               </p>
-              {t.last_status && <p className="text-[11px] text-muted-foreground mt-1">Last run: <span className="font-medium text-foreground">{t.last_status}</span></p>}
+              {t.last_status && <p className="text-xs text-muted-foreground mt-1">Last run: <span className="font-medium text-foreground">{t.last_status}</span></p>}
               <div className="flex gap-2 mt-2.5 flex-wrap">
                 <Btn
                   variant="ghost"
@@ -251,7 +254,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                 <Btn
                   variant="danger"
                   disabled={actingOn === t.id}
-                  onClick={() => window.confirm(`Delete "${t.title}"?`) && act(t.id, () => deleteTask(t.id), "Deleted.")}
+                  onClick={() => setDeleteTarget(t)}
                 >
                   <Trash2 className="size-3.5" /> Delete
                 </Btn>
@@ -267,7 +270,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                             <time className="text-muted-foreground">{typeof run.started_at === "string" ? new Date(run.started_at).toLocaleString() : ""}</time>
                           </div>
                           {typeof run.detail === "string" && <p className="mt-1 text-xs whitespace-pre-wrap break-words">{run.detail}</p>}
-                          {typeof run.run_id === "string" && <p className="mt-1 text-[10px] font-mono text-muted-foreground">Agent run: {run.run_id}</p>}
+                          {typeof run.run_id === "string" && <p className="mt-1 text-xs font-mono text-muted-foreground">Agent run: {run.run_id}</p>}
                         </div>
                       ))}
                 </div>
@@ -276,6 +279,20 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          const target = deleteTarget;
+          if (!target) return;
+          await act(target.id, () => deleteTask(target.id), "Deleted.");
+          setDeleteTarget(null);
+        }}
+        title={deleteTarget ? `Delete "${deleteTarget.title}"?` : "Delete schedule?"}
+        confirmLabel="Delete"
+        destructive
+      />
     </Section>
   );
 }

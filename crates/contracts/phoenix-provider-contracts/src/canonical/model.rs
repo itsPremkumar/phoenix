@@ -69,6 +69,7 @@ pub struct PricingTier {
 }
 
 impl Pricing {
+    #[must_use]
     pub fn has_no_usable_rate(&self) -> bool {
         fn is_gap(price: Option<f64>) -> bool {
             matches!(price, None | Some(0.0))
@@ -76,6 +77,7 @@ impl Pricing {
         is_gap(self.input) || is_gap(self.output)
     }
 
+    #[must_use]
     pub fn estimate_cost(&self, usage: &Usage) -> Option<f64> {
         let prompt_tokens = usage.input_tokens.unwrap_or(0).max(0) as u64;
         let tier = self

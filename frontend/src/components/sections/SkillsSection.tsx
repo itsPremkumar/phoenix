@@ -69,13 +69,13 @@ export function SkillsSection() {
       {notice && <Notice message={notice} />}
 
       {proposals.length > 0 && (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">
+        <div className="rounded-2xl border border-agent-status-attention/40 bg-agent-status-attention/5 p-4 space-y-2">
           <p className="text-xs font-semibold">Review requested ({proposals.length}) — the agent proposes new skills, you approve them.</p>
           {proposals.map((p) => (
             <div key={p.id} className="flex items-center gap-2 flex-wrap rounded-xl bg-card border border-border/60 px-3 py-2">
               <div className="flex-1 min-w-40">
                 <p className="text-xs font-semibold">{p.name}</p>
-                <p className="text-[11px] text-muted-foreground">{p.description}</p>
+                <p className="text-xs text-muted-foreground">{p.description}</p>
               </div>
               <Badge tone="amber">{p.status}</Badge>
               <Btn onClick={() => approveProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Approve</Btn>
@@ -90,7 +90,7 @@ export function SkillsSection() {
           <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skills…" className={`${inputCls} pl-8`} aria-label="Search skills" />
         </div>
-        <span className="text-[11px] text-muted-foreground self-center">{enabledCount} of {skills.length} enabled</span>
+        <span className="text-xs text-muted-foreground self-center">{enabledCount} of {skills.length} enabled</span>
       </div>
 
       <div className="rounded-2xl border border-border/60 bg-card p-4">
@@ -114,7 +114,7 @@ export function SkillsSection() {
             <div key={s.name} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-3">
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold font-mono truncate">{s.name}</p>
-                {s.description && <p className="text-[11px] text-muted-foreground line-clamp-2">{s.description}</p>}
+                {s.description && <p className="text-xs text-muted-foreground line-clamp-2">{s.description}</p>}
                 <div className="flex gap-1.5 mt-1">
                   {s.source && <Badge tone="gray">{s.source}</Badge>}
                   {s.version && <Badge tone="gray">v{s.version}</Badge>}
@@ -126,7 +126,7 @@ export function SkillsSection() {
                 aria-checked={s.enabled}
                 aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}
                 onClick={() => toggle(s)}
-                className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${s.enabled ? "bg-primary" : "bg-muted"}`}
+                className={`relative w-10 h-6 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${s.enabled ? "bg-primary" : "bg-muted"}`}
               >
                 <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`} />
               </button>

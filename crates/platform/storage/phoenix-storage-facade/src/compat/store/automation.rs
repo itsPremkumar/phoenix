@@ -5,8 +5,6 @@ use super::*;
 use phoenix_core::PhoenixError;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn insert_automation(
         &self,
         job: &crate::automations::AutomationRow,
@@ -14,7 +12,6 @@ impl Store {
         self.repositories.automations.insert_automation(job).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_automation(
         &self,
         job: &crate::automations::AutomationRow,
@@ -22,7 +19,6 @@ impl Store {
         self.repositories.automations.update_automation(job).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_automation(
         &self,
         id: &str,
@@ -30,7 +26,6 @@ impl Store {
         self.repositories.automations.get_automation(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_automations(
         &self,
         owner: Option<&str>,
@@ -43,12 +38,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_automation(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.automations.delete_automation(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn claim_due_automations(
         &self,
         now: &str,
@@ -60,7 +53,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_automation_run(
         &self,
         run: &crate::automations::AutomationRunRow,
@@ -71,7 +63,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_automation_run(
         &self,
         run: &crate::automations::AutomationRunRow,
@@ -82,7 +73,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_automation_runs(
         &self,
         job_id: &str,
@@ -94,7 +84,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_automation_runs_recent(
         &self,
         limit: usize,
@@ -105,7 +94,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn take_automation_receipt(
         &self,
         job_id: &str,
@@ -117,7 +105,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn complete_automation_receipt(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .automations
@@ -125,7 +112,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_automation_receipt(
         &self,
         job_id: &str,
@@ -137,7 +123,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_enroll(
         &self,
         goal_id: &str,
@@ -152,12 +137,10 @@ impl Store {
         self.repositories.autopilot.enroll(goal_id, mode).await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_unenroll(&self, goal_id: &str) -> phoenix_core::Result<()> {
         self.repositories.autopilot.unenroll(goal_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_get(
         &self,
         goal_id: &str,
@@ -165,7 +148,6 @@ impl Store {
         self.repositories.autopilot.get(goal_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_list(
         &self,
         limit: usize,
@@ -173,7 +155,6 @@ impl Store {
         self.repositories.autopilot.list(false, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_active(
         &self,
         limit: usize,
@@ -181,7 +162,6 @@ impl Store {
         self.repositories.autopilot.list(true, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_set_stage(
         &self,
         goal_id: &str,
@@ -195,7 +175,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_set_brief(
         &self,
         goal_id: &str,
@@ -204,7 +183,6 @@ impl Store {
         self.repositories.autopilot.set_brief(goal_id, brief).await
     }
 
-    #[allow(unused_variables)]
     pub async fn autopilot_bump(
         &self,
         goal_id: &str,
@@ -217,7 +195,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_cron_job(
         &self,
         job: crate::cron::NewCronJob,
@@ -225,7 +202,6 @@ impl Store {
         self.repositories.cron.create_cron_job(job).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_cron_jobs(
         &self,
         limit: usize,
@@ -233,16 +209,14 @@ impl Store {
         self.repositories.cron.list_cron_jobs(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_cron_jobs_for_owner(
         &self,
-        owner_id: &str,
-        limit: usize,
+        _owner_id: &str,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::cron::CronJobRow>> {
         unavailable("list_cron_jobs_for_owner")
     }
 
-    #[allow(unused_variables)]
     pub async fn get_cron_job(
         &self,
         id: &str,
@@ -250,7 +224,6 @@ impl Store {
         self.repositories.cron.get_cron_job(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_cron_job(
         &self,
         id: &str,
@@ -259,12 +232,10 @@ impl Store {
         self.repositories.cron.update_cron_job(id, update).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_cron_job(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.cron.delete_cron_job(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn due_cron_jobs(
         &self,
         now: chrono::DateTime<chrono::Utc>,
@@ -273,17 +244,15 @@ impl Store {
         self.repositories.cron.due_cron_jobs(now, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn due_cron_jobs_for_owner(
         &self,
-        owner_id: &str,
-        now: chrono::DateTime<chrono::Utc>,
-        limit: usize,
+        _owner_id: &str,
+        _now: chrono::DateTime<chrono::Utc>,
+        _limit: usize,
     ) -> phoenix_core::Result<Vec<crate::cron::CronJobRow>> {
         unavailable("due_cron_jobs_for_owner")
     }
 
-    #[allow(unused_variables)]
     pub async fn record_cron_run(
         &self,
         job_id: &str,
@@ -299,7 +268,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_cron_runs(
         &self,
         job_id: &str,
@@ -308,7 +276,6 @@ impl Store {
         self.repositories.cron.list_cron_runs(job_id, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_scheduled_job(
         &self,
         job: &crate::scheduled::NewScheduledJob,
@@ -319,14 +286,12 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_scheduled_jobs(
         &self,
     ) -> phoenix_core::Result<Vec<crate::scheduled::ScheduledJob>> {
         self.repositories.scheduled_jobs.list_scheduled_jobs().await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_scheduled_job(
         &self,
         id: &str,
@@ -334,7 +299,6 @@ impl Store {
         self.repositories.scheduled_jobs.get_scheduled_job(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_scheduled_job_state(
         &self,
         id: &str,
@@ -346,7 +310,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .scheduled_jobs
@@ -354,7 +317,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_scheduled_job(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .scheduled_jobs
@@ -362,7 +324,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn claim_due_occurrence(
         &self,
         job_id: &str,
@@ -375,7 +336,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn finish_scheduled_run(
         &self,
         job_id: &str,
@@ -390,7 +350,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_scheduled_runs(
         &self,
         job_id: &str,
@@ -402,7 +361,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_workflow(
         &self,
         workflow: &crate::workflow::WorkflowRow,
@@ -410,7 +368,6 @@ impl Store {
         self.repositories.workflows.insert_workflow(workflow).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_workflow(
         &self,
         id: &str,
@@ -418,7 +375,6 @@ impl Store {
         self.repositories.workflows.get_workflow(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflows(
         &self,
         limit: usize,
@@ -426,12 +382,10 @@ impl Store {
         self.repositories.workflows.list_workflows(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_workflow(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.workflows.delete_workflow(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_workflow_plan(
         &self,
         plan: &crate::workflow::WorkflowPlanRow,
@@ -439,7 +393,6 @@ impl Store {
         self.repositories.workflows.insert_workflow_plan(plan).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflow_plans(
         &self,
         workflow_id: &str,
@@ -450,7 +403,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_workflow_plan(
         &self,
         workflow_id: &str,
@@ -462,7 +414,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_workflow_run(
         &self,
         run: &crate::workflow::WorkflowRunRow,
@@ -470,7 +421,6 @@ impl Store {
         self.repositories.workflows.insert_workflow_run(run).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_workflow_run(
         &self,
         id: &str,
@@ -478,7 +428,6 @@ impl Store {
         self.repositories.workflows.get_workflow_run(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflow_runs(
         &self,
         workflow_id: Option<&str>,
@@ -490,7 +439,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_workflow_run(
         &self,
         id: &str,
@@ -519,12 +467,13 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {
-        self.repositories.workflows.bind_run_project(id, project_id).await
+        self.repositories
+            .workflows
+            .bind_run_project(id, project_id)
+            .await
     }
 
-    #[allow(unused_variables)]
     pub async fn append_workflow_run_event(
         &self,
         event: &crate::workflow::WorkflowRunEventRow,
@@ -535,7 +484,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflow_run_events(
         &self,
         run_id: &str,
@@ -547,7 +495,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_workflow_trigger(
         &self,
         trigger: &crate::workflow::WorkflowTriggerRow,
@@ -558,7 +505,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflow_triggers(
         &self,
         workflow_id: Option<&str>,
@@ -569,7 +515,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_workflow_trigger(
         &self,
         id: &str,
@@ -577,7 +522,6 @@ impl Store {
         self.repositories.workflows.get_workflow_trigger(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_workflow_trigger_state(
         &self,
         id: &str,
@@ -589,7 +533,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_workflow_trigger_fired(
         &self,
         id: &str,
@@ -601,7 +544,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_workflow_trigger(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .workflows
@@ -609,7 +551,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_workflow_quarantine(
         &self,
         record: &crate::workflow::WorkflowQuarantineRow,
@@ -620,7 +561,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflow_quarantine(
         &self,
         limit: usize,
@@ -631,7 +571,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_workflow_quarantine(
         &self,
         id: &str,
@@ -642,7 +581,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_workflow_quarantine(
         &self,
         id: &str,
@@ -654,7 +592,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_workflow_worktree(
         &self,
         worktree: &crate::workflow::WorkflowWorktreeRow,
@@ -665,7 +602,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_workflow_worktrees(
         &self,
         run_id: &str,
@@ -676,7 +612,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn release_workflow_worktree(
         &self,
         run_id: &str,
@@ -687,7 +622,6 @@ impl Store {
             .release_workflow_worktree(run_id, node)
             .await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -1005,10 +939,16 @@ impl crate::WorkflowRepository for Store {
         &self,
         update: crate::WorkflowRunUpdate<'_>,
     ) -> phoenix_core::Result<bool> {
-        self.repositories.workflows.update_workflow_run(update).await
+        self.repositories
+            .workflows
+            .update_workflow_run(update)
+            .await
     }
     async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {
-        self.repositories.workflows.bind_run_project(id, project_id).await
+        self.repositories
+            .workflows
+            .bind_run_project(id, project_id)
+            .await
     }
     async fn append_workflow_run_event(
         &self,

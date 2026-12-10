@@ -4,7 +4,7 @@ use anyhow::Result;
 use phoenix_agent_types::daemon::{DaemonCommand, TranscriptPage};
 use serde_json::{Map, Value};
 
-use super::SessionUi;
+use super::{SessionUi, SessionUiChannels};
 use crate::chat::{ChatEntry, StatusKind};
 use crate::snapshot::BackfillSeam;
 use crate::view::AgentView;
@@ -685,22 +685,24 @@ mod tests {
         let mut session = SessionUi::open(
             client,
             &options,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            mpsc::unbounded_channel().0,
-            ActivityUpdates {
-                heartbeats: mpsc::unbounded_channel().0,
-                bash: mpsc::unbounded_channel().0,
-                factory: mpsc::unbounded_channel().0,
-                commands: mpsc::unbounded_channel().0,
+            SessionUiChannels {
+                notes: mpsc::unbounded_channel().0,
+                compaction_abort_notes: mpsc::unbounded_channel().0,
+                prompt_notes: mpsc::unbounded_channel().0,
+                share_notes: mpsc::unbounded_channel().0,
+                reload_notes: mpsc::unbounded_channel().0,
+                update_notes: mpsc::unbounded_channel().0,
+                traces_upload_notes: mpsc::unbounded_channel().0,
+                catalog_updates: mpsc::unbounded_channel().0,
+                auth_panel_notes: mpsc::unbounded_channel().0,
+                activity_updates: ActivityUpdates {
+                    heartbeats: mpsc::unbounded_channel().0,
+                    bash: mpsc::unbounded_channel().0,
+                    factory: mpsc::unbounded_channel().0,
+                    commands: mpsc::unbounded_channel().0,
+                },
+                page_notes: page_tx.clone(),
             },
-            page_tx.clone(),
         )
         .await
         .unwrap();

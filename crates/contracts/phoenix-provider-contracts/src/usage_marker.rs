@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn legacy_serde_key_is_usage_reported() {
         let value = serde_json::to_value(LegacyUsage::zero().reported()).unwrap();
-        assert_eq!(value["usageReported"], json!(true));
+        assert_eq!(value.get("usageReported").unwrap(), &json!(true));
         let without_marker: LegacyUsage = serde_json::from_value(json!({
             "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0,
             "totalTokens": 0,

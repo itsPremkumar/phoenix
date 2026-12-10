@@ -1,7 +1,7 @@
 //! Cost math primitives extracted from the A provider stack (master plan §8.3).
 //!
 //! Ports `phoenix-ai-types::models::calculate_cost_values`, the Anthropic
-//! 5m/1h cache-write blend from `cache_pricing.rs`, and the BYOK/ OpenRouter
+//! 5m/1h cache-write blend from `cache_pricing.rs`, and the BYOK/ `OpenRouter`
 //! reported-cost scaling from `openai_completions::convert.rs`.  Plain f64 plus
 //! a local `JsNumber` newtype keeps this dependency-free beyond `serde`.
 
@@ -64,6 +64,17 @@ impl TokenCounts {
     }
 }
 
+/// Converts a token count to `f64` for cost math.
+///
+/// `u32 -> f64` is exact, so the count is assembled from its two halves and
+/// rounds once at the final addition - the same value a native 64-bit
+/// integer-to-float conversion produces, without a precision-losing cast.
+fn tokens_as_f64(tokens: u64) -> f64 {
+    let high = f64::from(u32::try_from(tokens >> 32).unwrap_or(0));
+    let low = f64::from(u32::try_from(tokens & u64::from(u32::MAX)).unwrap_or(0));
+    high * 4_294_967_296.0 + low
+}
+
 /// Typed bundle handed to the canonical cost engine.
 ///
 /// Overrides are resolved by [`CostMath::breakdown`], so callers pass the
@@ -107,9 +118,7 @@ impl CostMath {
     /// One per-million rate applied to a token count.
     #[must_use]
     pub fn per_million(rate: f64, tokens: u64) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
-        let tokens = tokens as f64;
-        rate / 1_000_000.0 * tokens
+        rate / 1_000_000.0 * tokens_as_f64(tokens)
     }
 
     /// Full breakdown in the legacy component order (input, output, cache
@@ -156,12 +165,11 @@ impl CostMath {
     /// token/rate products first, then divide by one million. Cache tokens
     /// above the input count are clamped exactly as the legacy wrapper did.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
     pub fn estimate_total(input: CostInput) -> f64 {
-        let input_tokens = input.tokens.input as f64;
-        let output_tokens = input.tokens.output as f64;
-        let cache_read_tokens = input.tokens.cache_read as f64;
-        let cache_write_tokens = input.tokens.cache_write as f64;
+        let input_tokens = tokens_as_f64(input.tokens.input);
+        let output_tokens = tokens_as_f64(input.tokens.output);
+        let cache_read_tokens = tokens_as_f64(input.tokens.cache_read);
+        let cache_write_tokens = tokens_as_f64(input.tokens.cache_write);
         let uncached_input_tokens =
             (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
         (uncached_input_tokens * input.rates.input
@@ -208,6 +216,7 @@ pub fn calculate_cost_values(
 }
 
 /// Alias preserving the source module's mutating helper name.
+#[must_use]
 pub fn calculate_cost(
     rates: CostRates,
     tokens: TokenCounts,
@@ -270,10 +279,8 @@ pub fn get_anthropic_cache_write_cost(
     let Some(creation) = cache_creation else {
         return get_anthropic_cache_costs(input_cost, duration).1;
     };
-    #[allow(clippy::cast_precision_loss)]
-    let five_minute_tokens = creation.ephemeral_5m_input_tokens as f64;
-    #[allow(clippy::cast_precision_loss)]
-    let one_hour_tokens = creation.ephemeral_1h_input_tokens as f64;
+    let five_minute_tokens = tokens_as_f64(creation.ephemeral_5m_input_tokens);
+    let one_hour_tokens = tokens_as_f64(creation.ephemeral_1h_input_tokens);
     let total_tokens = five_minute_tokens + one_hour_tokens;
     if total_tokens == 0.0 {
         return get_anthropic_cache_costs(input_cost, duration).1;
@@ -359,14 +366,14 @@ pub fn scale_to_reported_cost(
         }
     } else {
         let total_tokens = tokens.total();
-        #[allow(clippy::cast_precision_loss)]
-        let total_tokens_f64 = total_tokens as f64;
+        let total_tokens_f64 = tokens_as_f64(total_tokens);
         if total_tokens > 0 {
             let apportioned = CostBreakdown {
-                input: (reported * tokens.input as f64 / total_tokens_f64).into(),
-                output: (reported * tokens.output as f64 / total_tokens_f64).into(),
-                cache_read: (reported * tokens.cache_read as f64 / total_tokens_f64).into(),
-                cache_write: (reported * tokens.cache_write as f64 / total_tokens_f64).into(),
+                input: (reported * tokens_as_f64(tokens.input) / total_tokens_f64).into(),
+                output: (reported * tokens_as_f64(tokens.output) / total_tokens_f64).into(),
+                cache_read: (reported * tokens_as_f64(tokens.cache_read) / total_tokens_f64).into(),
+                cache_write: (reported * tokens_as_f64(tokens.cache_write) / total_tokens_f64)
+                    .into(),
                 total: reported.into(),
             };
             if breakdown_is_finite(&apportioned) {
@@ -407,7 +414,7 @@ mod tests {
 
     /// Audit R-03: a scale that overflows (huge report against a tiny
     /// estimate) must keep the estimate, not write Inf/NaN components that
-    /// serde_json refuses to serialize.
+    /// `serde_json` refuses to serialize.
     #[test]
     fn scale_to_reported_cost_keeps_the_estimate_when_the_scale_is_not_finite() {
         let breakdown = calculate_cost_values(
@@ -430,6 +437,14 @@ mod tests {
 
         let kept = scale_to_reported_cost(breakdown, &TokenCounts::default(), f64::NAN);
         assert_eq!(kept, breakdown, "a NaN report keeps the estimate");
+    }
+
+    #[test]
+    fn token_conversion_rounds_like_a_native_wide_conversion() {
+        assert_eq!(tokens_as_f64(0), 0.0);
+        assert_eq!(tokens_as_f64(u64::from(u32::MAX) + 1), 4_294_967_296.0);
+        assert_eq!(tokens_as_f64((1 << 53) + 1), 9_007_199_254_740_992.0);
+        assert_eq!(tokens_as_f64(u64::MAX), 18_446_744_073_709_551_616.0);
     }
 
     #[test]
@@ -653,8 +668,7 @@ mod tests {
             },
         ];
 
-        #[allow(clippy::cast_precision_loss)]
-        let legacy_ai_rate = |rate: f64, tokens: u64| (rate / 1_000_000.0) * tokens as f64;
+        let legacy_ai_rate = |rate: f64, tokens: u64| (rate / 1_000_000.0) * tokens_as_f64(tokens);
 
         for case in &corpus {
             let input = CostInput::new(case.rates, case.tokens);
@@ -703,12 +717,10 @@ mod tests {
 
             // 2. phoenix-core::cost::price_usage legacy math: cached input is
             //    split out of the input tokens and billed at the cache rate.
-            #[allow(clippy::cast_precision_loss)]
             let fresh = case.tokens.input.saturating_sub(case.tokens.cache_read);
-            #[allow(clippy::cast_precision_loss)]
-            let legacy_core = (fresh as f64 / 1_000_000.0) * case.rates.input
-                + (case.tokens.cache_read as f64 / 1_000_000.0) * case.rates.cache_read
-                + (case.tokens.output as f64 / 1_000_000.0) * case.rates.output;
+            let legacy_core = (tokens_as_f64(fresh) / 1_000_000.0) * case.rates.input
+                + (tokens_as_f64(case.tokens.cache_read) / 1_000_000.0) * case.rates.cache_read
+                + (tokens_as_f64(case.tokens.output) / 1_000_000.0) * case.rates.output;
             assert_eq!(
                 CostMath::core_total(CostInput::new(
                     case.rates,
@@ -726,10 +738,9 @@ mod tests {
 
             // 3. phoenix-models::registry::estimate_cost legacy math (the
             //    saturating subtraction lives in the caller, not CostMath).
-            #[allow(clippy::cast_precision_loss)]
-            let legacy_registry = (fresh as f64 / 1_000_000.0) * case.rates.input
-                + (case.tokens.cache_read as f64 / 1_000_000.0) * case.rates.cache_read
-                + (case.tokens.output as f64 / 1_000_000.0) * case.rates.output;
+            let legacy_registry = (tokens_as_f64(fresh) / 1_000_000.0) * case.rates.input
+                + (tokens_as_f64(case.tokens.cache_read) / 1_000_000.0) * case.rates.cache_read
+                + (tokens_as_f64(case.tokens.output) / 1_000_000.0) * case.rates.output;
             assert_eq!(
                 CostMath::core_total(CostInput::new(
                     case.rates,
@@ -748,18 +759,20 @@ mod tests {
 
             // 4. canonical Pricing::estimate_cost: tier resolution + summed
             //    token/rate products, with cache tokens clamped to input.
-            let (input_price, output_price, cache_read_price, cache_write_price) =
-                match case.tier.filter(|(threshold, ..)| case.tokens.input > *threshold) {
-                    Some((_, input, output, cache_read, cache_write)) => {
-                        (input, output, cache_read, cache_write)
-                    }
-                    None => (
-                        case.rates.input,
-                        case.rates.output,
-                        case.rates.cache_read,
-                        case.rates.cache_write,
-                    ),
-                };
+            let (input_price, output_price, cache_read_price, cache_write_price) = match case
+                .tier
+                .filter(|(threshold, ..)| case.tokens.input > *threshold)
+            {
+                Some((_, input, output, cache_read, cache_write)) => {
+                    (input, output, cache_read, cache_write)
+                }
+                None => (
+                    case.rates.input,
+                    case.rates.output,
+                    case.rates.cache_read,
+                    case.rates.cache_write,
+                ),
+            };
             let pricing = Pricing {
                 input: Some(case.rates.input),
                 output: Some(case.rates.output),
@@ -778,7 +791,6 @@ mod tests {
                     })
                     .unwrap_or_default(),
             };
-            #[allow(clippy::cast_precision_loss)]
             let usage = Usage::new(
                 Some(case.tokens.input as i32),
                 Some(case.tokens.output as i32),
@@ -788,14 +800,10 @@ mod tests {
                 Some(case.tokens.cache_read as i32),
                 Some(case.tokens.cache_write as i32),
             );
-            #[allow(clippy::cast_precision_loss)]
-            let input_tokens = case.tokens.input as f64;
-            #[allow(clippy::cast_precision_loss)]
-            let output_tokens = case.tokens.output as f64;
-            #[allow(clippy::cast_precision_loss)]
-            let cache_read_tokens = case.tokens.cache_read as f64;
-            #[allow(clippy::cast_precision_loss)]
-            let cache_write_tokens = case.tokens.cache_write as f64;
+            let input_tokens = tokens_as_f64(case.tokens.input);
+            let output_tokens = tokens_as_f64(case.tokens.output);
+            let cache_read_tokens = tokens_as_f64(case.tokens.cache_read);
+            let cache_write_tokens = tokens_as_f64(case.tokens.cache_write);
             let uncached_input_tokens =
                 (input_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
             let legacy_canonical = (uncached_input_tokens * input_price

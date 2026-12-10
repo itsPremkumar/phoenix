@@ -21,8 +21,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/war-rooms/analytics", get(analytics))
         .route("/api/war-rooms/trigger-policy", get(trigger_policy))
         .route("/api/war-rooms/evaluate", post(evaluate_room))
-        .route("/api/war-rooms/{room_id}", get(read_room))
+        .route(
+            "/api/war-rooms/{room_id}",
+            get(read_room).delete(delete_room),
+        )
         .route("/api/war-rooms/{room_id}/contributions", post(contribute))
+        .route("/api/war-rooms/{room_id}/close", post(close_room))
         .route("/api/war-rooms/{room_id}/transcript", get(transcript))
 }
 
@@ -132,6 +136,58 @@ async fn contribute(
         }))
         .into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+    }
+}
+
+/// Close a room that is still open.
+///
+/// `close_war_room` already returns an already-closed room unchanged, so the
+/// handler reads first: a second close is answered as a 409 conflict instead
+/// of a misleading 200 that suggests it did something.
+async fn close_room(State(state): State<AppState>, Path(room_id): Path<String>) -> Response {
+    let repository = war_rooms(&state);
+    let room = match repository.get_war_room(&room_id).await {
+        Ok(Some(room)) => room,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "war room not found"),
+        Err(error) => return repository_error(error),
+    };
+    if room.state != "open" {
+        return crate::api_error(
+            StatusCode::CONFLICT,
+            format!("war room is already {}", room.state),
+        );
+    }
+    match repository.close_war_room(&room_id).await {
+        Ok(room) => Json(json!({"data": room_json(&room)})).into_response(),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn delete_room(State(state): State<AppState>, Path(room_id): Path<String>) -> Response {
+    match war_rooms(&state).delete_war_room(&room_id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => crate::api_error(StatusCode::NOT_FOUND, "war room not found"),
+        Err(error) => repository_error(error),
+    }
+}
+
+/// Map a storage error to the status its type already carries.
+///
+/// The read routes above predate this and answer every repository failure as
+/// a 500 or 400; new lifecycle writes keep the distinction so a missing room,
+/// a refused write and a broken store stay different answers.
+fn repository_error(error: phoenix_core::PhoenixError) -> Response {
+    match &error {
+        phoenix_core::PhoenixError::NotFound { .. } => {
+            crate::api_error(StatusCode::NOT_FOUND, &error.public_message())
+        }
+        phoenix_core::PhoenixError::Invalid(_) => {
+            crate::api_error(StatusCode::BAD_REQUEST, &error.public_message())
+        }
+        phoenix_core::PhoenixError::Conflict(_) => {
+            crate::api_error(StatusCode::CONFLICT, &error.public_message())
+        }
+        _ => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }
 

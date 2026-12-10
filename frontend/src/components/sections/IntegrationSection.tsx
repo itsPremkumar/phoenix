@@ -43,7 +43,7 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
         {name}
       </div>
       <div className="mt-2 flex items-baseline gap-1.5">
-        <span className={`text-lg font-bold ${complete ? "text-emerald-600" : "text-foreground"}`}>
+        <span className={`text-lg font-bold ${complete ? "text-agent-status-online" : "text-foreground"}`}>
           {cov.wired}
         </span>
         <span className="text-xs text-muted-foreground">/ {cov.total} wired</span>
@@ -52,11 +52,11 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar"
         aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
         aria-label={`${cov.wired} of ${cov.total} ${name} declared by the manifest are wired`}>
-        <div className={`h-full rounded-full ${complete ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${pct}%` }} />
+        <div className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`} style={{ width: `${pct}%` }} />
       </div>
-      {runtimeNote && <div className="mt-1.5 text-[10px] text-muted-foreground">{runtimeNote}</div>}
+      {runtimeNote && <div className="mt-1.5 text-xs text-muted-foreground">{runtimeNote}</div>}
       {(cov.intentionally_unwired > 0 || cov.excluded > 0) && (
-        <div className="mt-1.5 text-[10px] text-muted-foreground">
+        <div className="mt-1.5 text-xs text-muted-foreground">
           {cov.intentionally_unwired > 0 && <span>{cov.intentionally_unwired} intentionally unwired </span>}
           {cov.excluded > 0 && <span>{cov.excluded} excluded</span>}
         </div>
@@ -108,16 +108,16 @@ export function AutonomyLoopRow({ loop }: { loop: AutonomyLoopStatus }) {
         <Cpu className="size-3.5 text-muted-foreground" />
         <span className="text-xs font-semibold font-mono">{loop.id}</span>
         <Badge tone={tone}>{state}</Badge>
-        <span className="text-[10px] text-muted-foreground ml-auto">
+        <span className="text-xs text-muted-foreground ml-auto">
           {counter(loop.runs, "runs")} · {counter(loop.failures, "failures")} · {secondsSince(loop.last_run_at)}
         </span>
       </div>
-      {loop.description && <div className="mt-1 text-[11px] text-muted-foreground">{loop.description}</div>}
+      {loop.description && <div className="mt-1 text-xs text-muted-foreground">{loop.description}</div>}
       {loop.last_error && (
-        <div className="mt-1 text-[10px] text-destructive break-all">last error: {loop.last_error}</div>
+        <div className="mt-1 text-xs text-destructive break-all">last error: {loop.last_error}</div>
       )}
       {loop.last_summary && (
-        <div className="mt-1 text-[10px] text-muted-foreground break-all">last summary: {loop.last_summary}</div>
+        <div className="mt-1 text-xs text-muted-foreground break-all">last summary: {loop.last_summary}</div>
       )}
     </li>
   );
@@ -127,7 +127,7 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
   const { autonomy, event_bus: bus, peer_network: peers } = health;
   if (!autonomy.reported) {
     return (
-      <div className="rounded-xl border border-border/60 p-3 text-[11px] text-muted-foreground">
+      <div className="rounded-xl border border-border/60 p-3 text-xs text-muted-foreground">
         Autonomy supervisor state was not reported by <code>GET /api/ops/integration-health</code> — this is an
         unmeasured reading, not an idle supervisor. The manifest coverage above is a separate, declared fact.
       </div>
@@ -137,7 +137,7 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
   const parked = autonomy.loops.filter((l) => l.parked);
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge tone={autonomy.enabled ? "green" : "gray"}>
           supervisor {autonomy.enabled === null ? "state not reported" : autonomy.enabled ? "enabled" : "disabled"}
         </Badge>
@@ -163,7 +163,7 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 p-2.5 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 p-2.5 text-xs">
         <Bus className="size-3.5 text-muted-foreground" />
         <span className="font-semibold">Event bus</span>
         {!bus.reported ? (
@@ -232,9 +232,9 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
         <Puzzle className="size-3.5 text-muted-foreground" />
         <span className="text-xs font-semibold font-mono">{plugin.id}</span>
         <Badge tone={pluginStateTone(plugin.state)}>{plugin.state}</Badge>
-        <span className="text-[10px] text-muted-foreground">v{plugin.version}</span>
+        <span className="text-xs text-muted-foreground">v{plugin.version}</span>
         {plugin.category && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+          <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
             {plugin.category.category}/{plugin.category.subcategory}
           </span>
         )}
@@ -248,21 +248,21 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
         )}
         {!healthReported && <Badge tone="gray">health unavailable</Badge>}
       </div>
-      <div className="mt-1 text-[10px] text-muted-foreground break-words">
+      <div className="mt-1 text-xs text-muted-foreground break-words">
         Depends on: {plugin.dependencies.length ? plugin.dependencies.join(", ") : "none reported"}
       </div>
-      <div className="text-[10px] text-muted-foreground break-words">
+      <div className="text-xs text-muted-foreground break-words">
         Capabilities: {plugin.capabilities.length ? plugin.capabilities.join(", ") : "none reported"}
       </div>
-      <div className="text-[10px] text-muted-foreground break-words">
+      <div className="text-xs text-muted-foreground break-words">
         Permissions requested: {plugin.requested_permissions.length ? plugin.requested_permissions.join(", ") : "none"}
         {" · "}granted: {plugin.granted_permissions.length ? plugin.granted_permissions.join(", ") : "none"}
       </div>
       {plugin.failure_reason && (
-        <div className="mt-1 text-[10px] text-destructive break-all">Failure: {plugin.failure_reason}</div>
+        <div className="mt-1 text-xs text-destructive break-all">Failure: {plugin.failure_reason}</div>
       )}
       {health && !health.healthy && health.message && (
-        <div className="mt-1 text-[10px] text-destructive break-all">Health: {health.message}</div>
+        <div className="mt-1 text-xs text-destructive break-all">Health: {health.message}</div>
       )}
     </li>
   );
@@ -295,7 +295,7 @@ export function PluginInventoryPanel() {
           <RefreshCw className="size-3.5" /> Refresh plugins
         </Btn>
       </div>
-      <p className="mt-1 text-[11px] text-muted-foreground">
+      <p className="mt-1 text-xs text-muted-foreground">
         Backend-reported lifecycle state, category, dependencies, capabilities, permissions, and live health.
       </p>
       {loading && !inventory && <SkeletonList rows={3} />}
@@ -391,7 +391,7 @@ export function IntegrationSection() {
 
       <div className="mt-4">
         <h3 className="text-xs font-semibold">Autonomy supervisor &amp; event bus</h3>
-        <p className="mb-2 text-[11px] text-muted-foreground">
+        <p className="mb-2 text-xs text-muted-foreground">
           Measured runtime state from <code>GET /api/ops/integration-health</code>. Wiring above is what the
           manifest declares; this is what the process is actually doing.
         </p>
@@ -408,7 +408,7 @@ export function IntegrationSection() {
       </div>
 
       {totalUnwired > 0 && (
-        <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
+        <div className="mt-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2 text-xs">
           <strong className="font-semibold">Unwired:</strong> {health.unwired.slice(0, 10).join(", ")}
           {health.unwired.length > 10 && ` … +${health.unwired.length - 10} more`}
         </div>
@@ -420,7 +420,7 @@ export function IntegrationSection() {
           <button
             type="button"
             onClick={() => setKindFilter("all")}
-            className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
+            className={`px-2 py-0.5 rounded-lg text-xs font-semibold ${
               kindFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -431,7 +431,7 @@ export function IntegrationSection() {
               key={k}
               type="button"
               onClick={() => setKindFilter(k)}
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold capitalize ${
+              className={`px-2 py-0.5 rounded-lg text-xs font-semibold capitalize ${
                 kindFilter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -447,7 +447,7 @@ export function IntegrationSection() {
           <div key={c.id} className="rounded-xl border border-border bg-card p-2.5 flex items-start gap-2.5">
             <span
               className={`mt-0.5 size-2.5 rounded-full shrink-0 ${
-                !c.enabled ? "bg-muted-foreground/40" : c.loadable ? "bg-emerald-500" : "bg-destructive"
+                !c.enabled ? "bg-muted-foreground/40" : c.loadable ? "bg-agent-status-online" : "bg-destructive"
               }`}
               title={!c.enabled ? "disabled" : c.loadable ? "enabled and loadable" : "enabled but failed to load"}
             />
@@ -455,19 +455,19 @@ export function IntegrationSection() {
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-xs font-semibold">{c.id}</span>
                 <Badge tone={c.enabled ? "green" : "gray"}>{c.enabled ? "on" : "off"}</Badge>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">{c.kind}</span>
+                <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">{c.kind}</span>
               </div>
-              <div className="text-[11px] text-muted-foreground">{c.description}</div>
-              <code className="text-[10px] text-muted-foreground break-all">
+              <div className="text-xs text-muted-foreground">{c.description}</div>
+              <code className="text-xs text-muted-foreground break-all">
                 {c.module}:{c.target}
               </code>
-              {c.error && <div className="text-[10px] text-destructive break-all">{c.error}</div>}
+              {c.error && <div className="text-xs text-destructive break-all">{c.error}</div>}
             </div>
           </div>
         ))}
       </div>
 
-      <div className="mt-4 text-[11px] text-muted-foreground">
+      <div className="mt-4 text-xs text-muted-foreground">
         Enable a capability under <code>capabilities:</code> in <code>config.yaml</code>, then restart the gateway.
       </div>
     </Section>

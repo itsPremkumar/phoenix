@@ -64,7 +64,7 @@ function SourceChip({ source }: { source: string }) {
   const known = ["request", "bot.model_config", "bot.model", "custom_agent", "default", "primary_model"].includes(source);
   return (
     <span
-      className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground"
+      className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs font-mono text-muted-foreground"
       title={known ? undefined : "A source this build does not recognise; shown exactly as sent."}
     >
       {source}
@@ -95,7 +95,7 @@ function IssueList({ issues }: { issues: ModelConfigIssue[] }) {
           key={`${issue.field}-${issue.code}-${i}`}
           className={`rounded-lg border p-2 text-xs ${
             issue.severity === "warning"
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+              ? "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
               : "border-destructive/40 bg-destructive/5 text-destructive"
           }`}
         >
@@ -130,7 +130,11 @@ function OrderedList({
     const next = [...items];
     const target = index + delta;
     if (target < 0 || target >= next.length) return;
-    [next[index], next[target]] = [next[target], next[index]];
+    const moved = next[index];
+    const displaced = next[target];
+    if (moved === undefined || displaced === undefined) return;
+    next[index] = displaced;
+    next[target] = moved;
     onChange(next);
   };
 
@@ -139,11 +143,11 @@ function OrderedList({
   return (
     <div className="space-y-1.5">
       {items.length === 0 && (
-        <p className="text-[11px] text-muted-foreground">None declared.</p>
+        <p className="text-xs text-muted-foreground">None declared.</p>
       )}
       {items.map((item, index) => (
         <div key={index} className="flex items-center gap-1.5">
-          <span className="w-5 shrink-0 text-right text-[11px] text-muted-foreground">{index + 1}</span>
+          <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{index + 1}</span>
           {options ? (
             <select
               className={inputCls}
@@ -181,6 +185,7 @@ function OrderedList({
             disabled={disabled || index === 0}
             onClick={() => move(index, -1)}
             title="Move up"
+            aria-label={`Move item ${index + 1} up`}
           >
             ↑
           </button>
@@ -190,6 +195,7 @@ function OrderedList({
             disabled={disabled || index === items.length - 1}
             onClick={() => move(index, 1)}
             title="Move down"
+            aria-label={`Move item ${index + 1} down`}
           >
             ↓
           </button>
@@ -199,6 +205,7 @@ function OrderedList({
             disabled={disabled}
             onClick={() => onChange(items.filter((_, i) => i !== index))}
             title="Remove"
+            aria-label={`Remove item ${index + 1}`}
           >
             <Trash2 className="size-3" />
           </button>
@@ -350,7 +357,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Model configuration
           </h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {view.valid
               ? "The stored block passed validation."
               : "The stored block is currently rejected — the issues are listed below."}
@@ -358,9 +365,9 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
         </div>
         <div className="flex items-center gap-1.5">
           <span
-            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+            className={`rounded-full border px-2 py-0.5 text-xs ${
               dirty
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                ? "border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
                 : "border-border/60 bg-muted/30 text-muted-foreground"
             }`}
           >
@@ -385,7 +392,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
 
       {/* ---- Resolved plan (read-only, with provenance) ---- */}
       <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Resolved plan (read-only)
         </p>
         <PlanRow label="Primary" value={plan.primary ?? "— not resolved —"} source={plan.primary_source} />
@@ -429,15 +436,15 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
         />
 
         <div className="mt-3 border-t border-border/40 pt-2">
-          <p className="text-[11px] font-semibold text-muted-foreground">Precedence (strongest first)</p>
-          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+          <p className="text-xs font-semibold text-muted-foreground">Precedence (strongest first)</p>
+          <p className="mt-1 font-mono text-xs text-muted-foreground">
             {view.resolved.precedence.join(" > ")}
           </p>
         </div>
         {limits && (
           <div className="mt-2">
-            <p className="text-[11px] font-semibold text-muted-foreground">Server limits</p>
-            <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+            <p className="text-xs font-semibold text-muted-foreground">Server limits</p>
+            <p className="mt-1 font-mono text-xs text-muted-foreground">
               fallbacks ≤ {limits.max_fallbacks} · mixture refs ≤ {limits.max_mixture_references} · counsel
               members ≤ {limits.max_counsel_members} · rounds ≤ {limits.max_counsel_rounds} · workers ≤{" "}
               {limits.max_mixture_workers} · strategies {limits.mixture_strategies.join("/")}
@@ -448,15 +455,15 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
 
       {/* ---- Preview result ---- */}
       {preview && (
-        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-3">
-          <p className="flex items-center gap-1.5 text-xs font-medium text-sky-200">
+        <div className="rounded-lg border border-agent-status-busy/40 bg-agent-status-busy/10 p-3">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-agent-status-busy">
             <Eye className="size-3.5" /> Preview — nothing has been saved
           </p>
-          <p className="mt-1 font-mono text-[11px] text-sky-100/90">
+          <p className="mt-1 font-mono text-xs text-agent-status-busy/90">
             {preview.plan.primary ?? "— not resolved —"}
             {preview.plan.fallbacks.length ? ` → ${preview.plan.fallbacks.join(" → ")}` : ""}
           </p>
-          <p className="mt-1 text-[11px] text-sky-100/80">
+          <p className="mt-1 text-xs text-agent-status-busy/80">
             Primary from <code>{preview.plan.primary_source}</code>.
           </p>
         </div>
@@ -508,7 +515,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
             </select>
           )}
           {botModel && (
-            <span className="mt-1 block text-[11px] text-muted-foreground">
+            <span className="mt-1 block text-xs text-muted-foreground">
               Plain profile field in use when this is empty: <code>{botModel}</code>
             </span>
           )}
@@ -561,12 +568,13 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                   className="rounded-lg border border-border/60 px-1.5 py-1.5 text-destructive hover:bg-destructive/10"
                   onClick={() => setDraft((d) => ({ ...d, sampling: d.sampling.filter((_, k) => k !== i) }))}
                   title="Remove"
+                  aria-label={`Remove sampling override ${i + 1}`}
                 >
                   <Trash2 className="size-3" />
                 </button>
               </div>
             ))}
-            {!draft.sampling.length && <p className="text-[11px] text-muted-foreground">No overrides.</p>}
+            {!draft.sampling.length && <p className="text-xs text-muted-foreground">No overrides.</p>}
             <Btn
               variant="ghost"
               onClick={() => setDraft((d) => ({ ...d, sampling: [...d.sampling, { key: "", value: "" }] }))}
@@ -726,7 +734,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
           </Btn>
         ) : (
           <span className="flex items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               Remove this bot&apos;s block entirely? It inherits from the profile/global config.
             </span>
             <Btn variant="danger" onClick={doClear} disabled={busy !== null}>
@@ -739,7 +747,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
         )}
       </div>
 
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Models may only be named from <code>config.yaml models[]</code>; the Gateway validates every write and
         reports each problem at once.
       </p>

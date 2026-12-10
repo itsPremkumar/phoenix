@@ -38,6 +38,7 @@ import {
   approvePlan,
   candidateDecision,
   createCandidate,
+  deleteGoalTask,
   digestPlan,
   fetchCandidateEvents,
   fetchCandidateOutcomes,
@@ -113,7 +114,7 @@ function statusTone(status: string): "green" | "amber" | "gray" | "blue" | "red"
 
 function Pre({ value }: { value: unknown }) {
   return (
-    <pre className="mt-1 overflow-x-auto rounded-lg border border-border/60 bg-muted/30 p-2 text-[10px] leading-relaxed">
+    <pre className="mt-1 overflow-x-auto rounded-lg border border-border/60 bg-muted/30 p-2 text-xs leading-relaxed">
       {JSON.stringify(value, null, 2)}
     </pre>
   );
@@ -145,6 +146,8 @@ export function ProactiveSection() {
   const [planPreviews, setPlanPreviews] = useState<
     Record<string, { tasks: GoalTaskPreview[]; workflow: unknown }>
   >({});
+  /** The task whose delete is awaiting its second click (by task id). */
+  const [confirmingTask, setConfirmingTask] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -313,6 +316,35 @@ export function ProactiveSection() {
     }
   }, []);
 
+  /**
+   * Delete one task from the reviewed plan and re-read the plan's tasks.
+   *
+   * The delete route is goal-scoped and removes only the task row, so the
+   * preview is refreshed from the server instead of splicing the array
+   * locally: what remains is what the Gateway now reports, not what this
+   * component assumed.
+   */
+  const removeTask = useCallback(async (item: ProactiveCandidate, task: GoalTaskPreview) => {
+    const goalId = item.promoted_goal_id;
+    if (!goalId) return;
+    setBusy(`task:${task.id}`);
+    setError(null);
+    try {
+      await deleteGoalTask(goalId, task.id);
+      const tasks = await fetchGoalTasks(goalId);
+      setPlanPreviews((current) => {
+        const existing = current[item.id];
+        return existing ? { ...current, [item.id]: { ...existing, tasks } } : current;
+      });
+      setNotice(`Deleted task ${task.title || task.id} from the reviewed plan.`);
+    } catch (failure) {
+      setError(errMsg(failure));
+    } finally {
+      setBusy(null);
+      setConfirmingTask(null);
+    }
+  }, []);
+
   const addToAgenda = useCallback(async () => {
     let parsed: unknown;
     try {
@@ -364,7 +396,7 @@ export function ProactiveSection() {
       hint="Evidence-backed proposals ranked for review. Accepting or planning never authorizes tool use: a generated plan stays a draft until it is reviewed and activated."
       actions={
         <>
-          <span className="text-[11px] text-muted-foreground" role="status">
+          <span className="text-xs text-muted-foreground" role="status">
             {refreshedAt ? `Last refresh ${when(refreshedAt)}` : "Waiting for current data"}
           </span>
           <Btn variant="ghost" onClick={() => void load()} disabled={busy !== null}>
@@ -390,7 +422,7 @@ export function ProactiveSection() {
               <Badge tone="blue">policy v{engineConfig.policy_version}</Badge>
             )}
           </div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Plugin-backed gate, judgment, shadow evaluation, and Kanban ticket dispatch (`phoenix.proactive.core`).
           </span>
         </div>
@@ -561,7 +593,7 @@ export function ProactiveSection() {
       <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h3 className="text-sm font-semibold">Notification policy</h3>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Quiet hours defer delivery; they never change candidate state or authorize actions.
           </span>
         </div>
@@ -642,7 +674,7 @@ export function ProactiveSection() {
                 Save policy
               </Btn>
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Last updated {when(preferences.updated_at)}
             </p>
           </>
@@ -673,7 +705,7 @@ export function ProactiveSection() {
                 {receipt.channel} · candidate <code>{receipt.candidate_id}</code> · available{" "}
                 {when(receipt.available_at)}
                 {receipt.last_error && (
-                  <p className="text-[11px] text-destructive mt-1">{receipt.last_error}</p>
+                  <p className="text-xs text-destructive mt-1">{receipt.last_error}</p>
                 )}
               </li>
             ))}
@@ -721,7 +753,10 @@ export function ProactiveSection() {
           />
         ) : (
           <div className="space-y-2">
-            {items.map((item) => (
+            {items.map((item) => {
+              const planDigest = planDigests[item.id];
+              const planPreview = planPreviews[item.id];
+              return (
               <article key={item.id} className="rounded-xl border border-border/60 p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
                   <div className="min-w-0">
@@ -731,7 +766,7 @@ export function ProactiveSection() {
                   <Badge tone={statusTone(item.status)}>{item.status}</Badge>
                 </div>
 
-                <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                   <span>
                     Priority <strong>{item.priority.toFixed(1)}</strong>/100
                   </span>
@@ -745,18 +780,18 @@ export function ProactiveSection() {
                   <summary className="cursor-pointer">Evidence and ranking</summary>
                   <Pre value={item.evidence} />
                   <p className="text-muted-foreground mt-1">{item.rationale}</p>
-                  <p className="font-mono text-[10px] text-muted-foreground">
+                  <p className="font-mono text-xs text-muted-foreground">
                     Key: {item.dedup_key} · Last seen: {item.last_seen_at}
                   </p>
                 </details>
 
                 {item.goal_id && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Related goal: <code>{item.goal_id}</code>
                   </p>
                 )}
                 {item.promoted_goal_id && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Promoted draft: <code>{item.promoted_goal_id}</code>
                   </p>
                 )}
@@ -768,7 +803,7 @@ export function ProactiveSection() {
                 {item.promoted_goal_id && goalEvents[item.promoted_goal_id] && (
                   <ol className="space-y-1">
                     {goalEvents[item.promoted_goal_id]?.map((entry) => (
-                      <li key={entry.id} className="text-[11px] rounded-lg border border-border/50 px-2 py-1">
+                      <li key={entry.id} className="text-xs rounded-lg border border-border/50 px-2 py-1">
                         <strong>{entry.kind}</strong> · #{entry.sequence} ·{" "}
                         {entry.from_state ?? "—"} → {entry.to_state ?? "—"}
                         <span className="text-muted-foreground"> · {when(entry.created_at)}</span>
@@ -870,34 +905,68 @@ export function ProactiveSection() {
                           Review plan digest
                         </Btn>
                       )}
-                      {planDigests[item.id] && (
+                      {planDigest && (
                         <div className="w-full rounded-xl border border-border/60 bg-muted/30 p-2 space-y-1">
-                          <p className="text-[11px] text-muted-foreground">
-                            Current plan digest: <code>{planDigests[item.id]}</code>. Approval applies
+                          <p className="text-xs text-muted-foreground">
+                            Current plan digest: <code>{planDigest}</code>. Approval applies
                             only to this persisted plan and task graph.
                           </p>
                           {planBudgets[item.id] && (
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               Execution budget: <code>{JSON.stringify(planBudgets[item.id])}</code>
                             </p>
                           )}
-                          {planPreviews[item.id] && (
-                            <details className="text-[11px]">
+                          {planPreview && (
+                            <details className="text-xs">
                               <summary className="cursor-pointer">
-                                Reviewed task graph ({planPreviews[item.id].tasks.length} tasks)
+                                Reviewed task graph ({planPreview.tasks.length} tasks)
                               </summary>
                               <ol className="mt-1 space-y-1">
-                                {planPreviews[item.id].tasks.map((task) => (
+                                {planPreview.tasks.map((task) => (
                                   <li key={task.id} className="rounded-lg border border-border/50 px-2 py-1">
-                                    <strong>{task.title}</strong> · {task.role ?? "general"} · priority{" "}
-                                    {task.priority}
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span>
+                                        <strong>{task.title}</strong> · {task.role ?? "general"} · priority{" "}
+                                        {task.priority}
+                                      </span>
+                                      {confirmingTask === task.id ? (
+                                        <span className="flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={busy !== null}
+                                            onClick={() => void removeTask(item, task)}
+                                            className="rounded-md border border-destructive/40 px-1.5 py-0.5 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                          >
+                                            {busy === `task:${task.id}` ? "Deleting…" : "Confirm delete"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={busy !== null}
+                                            onClick={() => setConfirmingTask(null)}
+                                            className="rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
+                                          >
+                                            Keep
+                                          </button>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={busy !== null}
+                                          onClick={() => setConfirmingTask(task.id)}
+                                          className="rounded-md border border-border/60 px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted/40 hover:text-destructive disabled:opacity-50"
+                                          aria-label="Delete: removes this task from the goal's plan (children are detached, the goal stays)"
+                                        >
+                                          Delete
+                                        </button>
+                                      )}
+                                    </div>
                                     <p className="text-muted-foreground">
                                       {task.acceptance ?? "No acceptance criteria"}
                                     </p>
                                   </li>
                                 ))}
                               </ol>
-                              <Pre value={planPreviews[item.id].workflow} />
+                              <Pre value={planPreview.workflow} />
                             </details>
                           )}
                           {!approvedPlans[item.id] ? (
@@ -905,7 +974,7 @@ export function ProactiveSection() {
                               disabled={busy !== null}
                               onClick={() =>
                                 void act(item.id, "This exact plan is approved. Activation is a separate decision.", async () => {
-                                  await approvePlan(item.id, item.promoted_goal_id!, planDigests[item.id]);
+                                  await approvePlan(item.id, item.promoted_goal_id!, planDigest);
                                   setApprovedPlans((current) => ({ ...current, [item.id]: true }));
                                 })
                               }
@@ -921,7 +990,7 @@ export function ProactiveSection() {
                                   `Approved plan activated under its reviewed limits: ${JSON.stringify(
                                     planBudgets[item.id],
                                   )}. Task execution is now eligible under the existing policy gates.`,
-                                  () => activatePlan(item.id, item.promoted_goal_id!, planDigests[item.id]),
+                                  () => activatePlan(item.id, item.promoted_goal_id!, planDigest),
                                 )
                               }
                             >
@@ -979,7 +1048,7 @@ export function ProactiveSection() {
                 {outcomes[item.id] && (
                   <ul className="space-y-1">
                     {outcomes[item.id]?.map((outcome) => (
-                      <li key={outcome.id} className="text-[11px] text-muted-foreground">
+                      <li key={outcome.id} className="text-xs text-muted-foreground">
                         <strong>{outcome.kind}</strong> · {outcome.source} · {when(outcome.created_at)}
                       </li>
                     ))}
@@ -989,7 +1058,7 @@ export function ProactiveSection() {
                 {events[item.id] && (
                   <ol className="space-y-1">
                     {events[item.id]?.map((entry) => (
-                      <li key={entry.id} className="text-[11px] rounded-lg border border-border/50 px-2 py-1">
+                      <li key={entry.id} className="text-xs rounded-lg border border-border/50 px-2 py-1">
                         <strong>{entry.event_type}</strong>{" "}
                         {entry.from_status ? `${entry.from_status} → ` : ""}
                         {entry.to_status ?? ""}
@@ -1000,7 +1069,8 @@ export function ProactiveSection() {
                   </ol>
                 )}
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -1010,7 +1080,7 @@ export function ProactiveSection() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <h3 className="text-sm font-semibold">Signal processing</h3>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Durable SurrealDB inbox state. Failed signals keep a bounded diagnostic and can be
               replayed after review.
             </p>
@@ -1032,7 +1102,7 @@ export function ProactiveSection() {
                   </strong>
                   <Badge tone={statusTone(signal.status)}>{signal.status}</Badge>
                 </div>
-                <p className="font-mono text-[10px] text-muted-foreground">
+                <p className="font-mono text-xs text-muted-foreground">
                   {signal.id} · attempts: {signal.attempts} · retry cycles: {signal.retry_cycles}/3 ·
                   updated: {when(signal.updated_at)}
                 </p>
@@ -1057,7 +1127,7 @@ export function ProactiveSection() {
                 {signalEvents[signal.id] && (
                   <ol className="space-y-1">
                     {signalEvents[signal.id]?.map((event) => (
-                      <li key={event.id} className="text-[11px] rounded-lg border border-border/50 px-2 py-1">
+                      <li key={event.id} className="text-xs rounded-lg border border-border/50 px-2 py-1">
                         <strong>{event.event_type}</strong>
                         <span className="text-muted-foreground"> · {when(event.created_at)}</span>
                         <Pre value={event.details} />
@@ -1074,7 +1144,7 @@ export function ProactiveSection() {
       {/* Record a proposal */}
       <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
         <h3 className="text-sm font-semibold">Record a proposal</h3>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           This creates a review item only. Supply a stable key so repeat signals refresh the same
           candidate.
         </p>
@@ -1111,7 +1181,7 @@ export function ProactiveSection() {
           >
             Add to agenda
           </Btn>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Invalid or unavailable data stays visible as an error; it is never treated as an
             empty-success state.
           </span>

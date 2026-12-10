@@ -51,6 +51,7 @@ pub struct ProviderDeprecation {
 }
 
 impl ProviderMetadata {
+    #[must_use]
     pub fn new(
         name: &str,
         display_name: &str,
@@ -66,8 +67,8 @@ impl ProviderMetadata {
             description: description.to_string(),
             default_model: default_model.to_string(),
             known_models: model_names
-                .iter()
-                .map(|&model_name| model_info_for_provider_model(name, model_name))
+                .into_iter()
+                .map(|model_name| model_info_for_provider_model(name, model_name))
                 .collect(),
             model_doc_link: model_doc_link.to_string(),
             config_keys,
@@ -77,6 +78,7 @@ impl ProviderMetadata {
         }
     }
 
+    #[must_use]
     pub fn with_models(
         name: &str,
         display_name: &str,
@@ -100,14 +102,15 @@ impl ProviderMetadata {
         }
     }
 
+    #[must_use]
     pub fn empty() -> Self {
         Self {
-            name: "".to_string(),
-            display_name: "".to_string(),
-            description: "".to_string(),
-            default_model: "".to_string(),
+            name: String::new(),
+            display_name: String::new(),
+            description: String::new(),
+            default_model: String::new(),
             known_models: vec![],
-            model_doc_link: "".to_string(),
+            model_doc_link: String::new(),
             config_keys: vec![],
             setup_steps: vec![],
             setup: None,
@@ -117,21 +120,25 @@ impl ProviderMetadata {
 
     /// Adapter helper: store the id already resolved by operator config
     /// (`Config::default_model_id()`), without re-resolving or inventing one.
+    #[must_use]
     pub fn with_resolved_default_model(mut self, resolved_default_model: impl Into<String>) -> Self {
         self.default_model = resolved_default_model.into();
         self
     }
 
+    #[must_use]
     pub fn with_setup_steps(mut self, steps: Vec<&str>) -> Self {
-        self.setup_steps = steps.into_iter().map(|s| s.to_string()).collect();
+        self.setup_steps = steps.into_iter().map(ToString::to_string).collect();
         self
     }
 
+    #[must_use]
     pub fn with_setup(mut self, setup: ProviderSetupMetadata) -> Self {
         self.setup = Some(setup);
         self
     }
 
+    #[must_use]
     pub fn deprecated(mut self, replacement: Option<&str>) -> Self {
         self.deprecated = Some(ProviderDeprecation {
             replacement: replacement.map(str::to_string),
@@ -154,6 +161,7 @@ pub struct ConfigKey {
 }
 
 impl ConfigKey {
+    #[must_use]
     pub fn new(
         name: &str,
         required: bool,
@@ -165,13 +173,14 @@ impl ConfigKey {
             name: name.to_string(),
             required,
             secret,
-            default: default.map(|s| s.to_string()),
+            default: default.map(ToString::to_string),
             oauth_flow: false,
             device_code_flow: false,
             primary,
         }
     }
 
+    #[must_use]
     pub fn new_oauth(
         name: &str,
         required: bool,
@@ -183,13 +192,14 @@ impl ConfigKey {
             name: name.to_string(),
             required,
             secret,
-            default: default.map(|s| s.to_string()),
+            default: default.map(ToString::to_string),
             oauth_flow: true,
             device_code_flow: false,
             primary,
         }
     }
 
+    #[must_use]
     pub fn new_oauth_device_code(
         name: &str,
         required: bool,
@@ -201,7 +211,7 @@ impl ConfigKey {
             name: name.to_string(),
             required,
             secret,
-            default: default.map(|s| s.to_string()),
+            default: default.map(ToString::to_string),
             oauth_flow: true,
             device_code_flow: true,
             primary,
@@ -260,16 +270,19 @@ impl ModelInfo {
         }
     }
 
+    #[must_use]
     pub fn with_context_limit(mut self, context_limit: usize) -> Self {
         self.context_limit = Some(context_limit);
         self
     }
 
+    #[must_use]
     pub fn with_optional_context_limit(mut self, context_limit: Option<usize>) -> Self {
         self.context_limit = context_limit;
         self
     }
 
+    #[must_use]
     pub fn with_vision_support(mut self, supports_vision: bool) -> Self {
         self.supports_vision = Some(supports_vision);
         self
@@ -318,6 +331,7 @@ pub enum PermissionRouting {
     Noop,
 }
 
+#[must_use]
 pub fn model_info_for_provider_model(provider_name: &str, model_name: &str) -> ModelInfo {
     let registry = CanonicalModelRegistry::bundled().ok();
     let canonical = registry.as_ref().and_then(|registry| {
@@ -348,10 +362,12 @@ pub fn model_info_for_provider_model(provider_name: &str, model_name: &str) -> M
     }
 }
 
+#[must_use]
 pub fn find_declared_model<'a>(models: &'a [ModelInfo], model_name: &str) -> Option<&'a ModelInfo> {
     models.iter().find(|model| model.name == model_name)
 }
 
+#[must_use]
 pub fn merge_configured_model_info(
     provider_name: &str,
     model_names: &[String],
@@ -369,6 +385,7 @@ pub fn merge_configured_model_info(
         .collect()
 }
 
+#[must_use]
 pub fn known_models_from_registry(provider: &str) -> Vec<ModelInfo> {
     recommended_models_from_registry(provider)
         .into_iter()
@@ -376,6 +393,12 @@ pub fn known_models_from_registry(provider: &str) -> Vec<ModelInfo> {
         .collect()
 }
 
+/// Collects a streamed assistant turn into its final message and usage.
+///
+/// # Errors
+///
+/// Returns [`ProviderError`] when the stream yields an error item, or when it
+/// ends without producing any message.
 pub async fn collect_stream(
     mut stream: MessageStream,
 ) -> Result<(Message, ProviderUsage), ProviderError> {
@@ -416,7 +439,7 @@ pub async fn collect_stream(
                             {
                                 last_thinking.thinking.push_str(&new_thinking.thinking);
                                 if !new_thinking.signature.is_empty() {
-                                    last_thinking.signature = new_thinking.signature.clone();
+                                    last_thinking.signature.clone_from(&new_thinking.signature);
                                 }
                             }
                             _ => {
@@ -531,7 +554,7 @@ pub trait Provider: MaybeSend + MaybeSync {
         }
 
         let registry = CanonicalModelRegistry::bundled().map_err(|e| {
-            ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
+            ProviderError::ExecutionError(format!("Failed to load canonical registry: {e}"))
         })?;
 
         let provider_name = self.get_name();
@@ -602,7 +625,7 @@ pub trait Provider: MaybeSend + MaybeSync {
         provider_model: &str,
     ) -> Result<Option<String>, ProviderError> {
         let registry = CanonicalModelRegistry::bundled().map_err(|e| {
-            ProviderError::ExecutionError(format!("Failed to load canonical registry: {}", e))
+            ProviderError::ExecutionError(format!("Failed to load canonical registry: {e}"))
         })?;
 
         Ok(map_to_canonical_model(
@@ -694,12 +717,12 @@ mod tests {
             std::slice::from_ref(&declared),
         );
 
-        assert_eq!(merged[0].context_limit, Some(4096));
-        assert!(merged[0].reasoning);
+        assert_eq!(merged.first().unwrap().context_limit, Some(4096));
+        assert!(merged.first().unwrap().reasoning);
 
-        assert_eq!(merged[1].name, "gpt-4o");
+        assert_eq!(merged.get(1).unwrap().name, "gpt-4o");
         assert_eq!(
-            merged[1].context_limit,
+            merged.get(1).unwrap().context_limit,
             model_info_for_provider_model("openai", "gpt-4o").context_limit
         );
     }
@@ -710,7 +733,7 @@ mod tests {
 
     #[async_trait]
     impl Provider for ModelInventoryProvider {
-        fn get_name(&self) -> &str {
+        fn get_name(&self) -> &'static str {
             "xai"
         }
 
@@ -721,7 +744,7 @@ mod tests {
             _messages: &[Message],
             _tools: &[Tool],
         ) -> Result<MessageStream, ProviderError> {
-            unimplemented!()
+            Ok(Box::pin(futures::stream::empty()))
         }
 
         async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
@@ -731,13 +754,13 @@ mod tests {
 
     fn content_from_str(s: String) -> MessageContentBlock {
         if let Some(img_data) = s.strip_prefix("*img:") {
-            MessageContentBlock::image(format!("http://example.com/{}", img_data), "image/png")
+            MessageContentBlock::image(format!("http://example.com/{img_data}"), "image/png")
         } else if let Some(tool_name) = s.strip_prefix("*tool:") {
             let tool_call = Ok(
                 rmcp::model::CallToolRequestParams::new(tool_name.to_string())
                     .with_arguments(serde_json::Map::new()),
             );
-            MessageContentBlock::tool_request(format!("tool_{}", tool_name), tool_call)
+            MessageContentBlock::tool_request(format!("tool_{tool_name}"), tool_call)
         } else {
             MessageContentBlock::text(s)
         }
@@ -798,7 +821,7 @@ mod tests {
     )]
     #[tokio::test]
     async fn test_collect_stream_coalescing(input_items: Vec<&str>, expected: Vec<&str>) {
-        let items: Vec<String> = input_items.into_iter().map(|s| s.to_string()).collect();
+        let items: Vec<String> = input_items.into_iter().map(ToString::to_string).collect();
         let stream = create_test_stream(items);
         let (msg, _) = collect_stream(Box::pin(stream)).await.unwrap();
         assert_eq!(content_to_strings(&msg), expected);
@@ -817,7 +840,7 @@ mod tests {
         let usage = ProviderUsage::new("claude-sonnet-4".to_string(), Usage::default());
         let stream = futures::stream::once(async move { Ok((None, Some(usage))) });
         let (msg, usage) = collect_stream(Box::pin(stream)).await.unwrap();
-        assert!(msg.content.is_empty());
+        assert_eq!(msg.content, Vec::<MessageContentBlock>::new());
         assert_eq!(usage.model, "claude-sonnet-4");
     }
 
@@ -866,9 +889,9 @@ mod tests {
             "thinking deltas must coalesce into one block, got {:?}",
             message.content
         );
-        match &message.content[0] {
+        match &message.content.first().unwrap() {
             MessageContentBlock::Thinking(t) => assert_eq!(t.thinking, "Thinking Process:"),
-            other => panic!("expected Thinking, got {:?}", other),
+            other => panic!("expected Thinking, got {other:?}"),
         }
     }
 
@@ -883,14 +906,14 @@ mod tests {
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
 
         assert_eq!(message.content.len(), 2);
-        match (&message.content[0], &message.content[1]) {
+        match (&message.content.first().unwrap(), &message.content.get(1).unwrap()) {
             (MessageContentBlock::Thinking(a), MessageContentBlock::Thinking(b)) => {
                 assert_eq!(a.thinking, "first");
                 assert_eq!(a.signature, "sig-a");
                 assert_eq!(b.thinking, "second");
                 assert_eq!(b.signature, "sig-b");
             }
-            other => panic!("expected two Thinking blocks, got {:?}", other),
+            other => panic!("expected two Thinking blocks, got {other:?}"),
         }
     }
 
@@ -909,12 +932,12 @@ mod tests {
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
 
         assert_eq!(message.content.len(), 1);
-        match &message.content[0] {
+        match &message.content.first().unwrap() {
             MessageContentBlock::Thinking(t) => {
                 assert_eq!(t.thinking, "Thinking more");
                 assert_eq!(t.signature, "sig-final");
             }
-            other => panic!("expected Thinking, got {:?}", other),
+            other => panic!("expected Thinking, got {other:?}"),
         }
     }
 
@@ -929,14 +952,14 @@ mod tests {
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
 
         assert_eq!(message.content.len(), 2);
-        match (&message.content[0], &message.content[1]) {
+        match (&message.content.first().unwrap(), &message.content.get(1).unwrap()) {
             (MessageContentBlock::Thinking(a), MessageContentBlock::Thinking(b)) => {
                 assert_eq!(a.thinking, "first");
                 assert_eq!(a.signature, "sig-a");
                 assert_eq!(b.thinking, "second");
                 assert_eq!(b.signature, "");
             }
-            other => panic!("expected two Thinking blocks, got {:?}", other),
+            other => panic!("expected two Thinking blocks, got {other:?}"),
         }
     }
 
@@ -959,9 +982,9 @@ mod tests {
 
         assert_eq!(message.content.len(), 3, "got {:?}", message.content);
         match (
-            &message.content[0],
-            &message.content[1],
-            &message.content[2],
+            &message.content.first().unwrap(),
+            &message.content.get(1).unwrap(),
+            &message.content.get(2).unwrap(),
         ) {
             (
                 MessageContentBlock::Thinking(a),
@@ -977,7 +1000,7 @@ mod tests {
                 assert_eq!(b.signature, "sig");
                 assert_eq!(c.text, "after");
             }
-            other => panic!("expected Thinking, Thinking, Text, got {:?}", other),
+            other => panic!("expected Thinking, Thinking, Text, got {other:?}"),
         }
     }
 
@@ -1081,10 +1104,10 @@ mod tests {
 
     #[test]
     fn test_model_info_with_cost() {
-        let info = ModelInfo::with_cost("gpt-4o", 128000, 0.0000025, 0.00001);
+        let info = ModelInfo::with_cost("gpt-4o", 128_000, 0.000_002_5, 0.00001);
         assert_eq!(info.name, "gpt-4o");
-        assert_eq!(info.context_limit, Some(128000));
-        assert_eq!(info.input_token_cost, Some(0.0000025));
+        assert_eq!(info.context_limit, Some(128_000));
+        assert_eq!(info.input_token_cost, Some(0.000_002_5));
         assert_eq!(info.output_token_cost, Some(0.00001));
         assert_eq!(info.currency, Some("$".to_string()));
     }

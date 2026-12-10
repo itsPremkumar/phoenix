@@ -2,18 +2,13 @@ use std::path::PathBuf;
 
 use phoenix_core::ProcessSandboxMode;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxScope {
     ReadOnly,
+    #[default]
     WorkspaceWrite,
     DangerFullAccess,
-}
-
-impl Default for SandboxScope {
-    fn default() -> Self {
-        Self::WorkspaceWrite
-    }
 }
 
 impl SandboxScope {
@@ -123,13 +118,11 @@ impl SandboxPolicy {
 
     pub fn validate(&self) -> Result<(), crate::SandboxError> {
         use crate::SandboxError;
-        if self.scope != SandboxScope::WorkspaceWrite {
-            if !self.writable_roots.is_empty() {
-                return Err(SandboxError::Unenforceable(format!(
-                    "writable roots are only meaningful with workspace-write scope (scope is {:?})",
-                    self.scope
-                )));
-            }
+        if self.scope != SandboxScope::WorkspaceWrite && !self.writable_roots.is_empty() {
+            return Err(SandboxError::Unenforceable(format!(
+                "writable roots are only meaningful with workspace-write scope (scope is {:?})",
+                self.scope
+            )));
         }
         if self.scope == SandboxScope::WorkspaceWrite && self.writable_roots.is_empty() {
             return Err(SandboxError::Unenforceable(

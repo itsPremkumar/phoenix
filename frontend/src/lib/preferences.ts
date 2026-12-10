@@ -80,11 +80,37 @@ async function readRecord<T>(path: string, namespace: string, event: string): Pr
   }
 }
 
+/**
+ * The host returns the stored record (`{ owner_id, namespace, payload }`) as
+ * `data`, but every caller wants the fields inside `payload`. Recognize exactly
+ * that envelope so a plain payload (an older server, or a value that merely
+ * happens to be an object) still passes through unchanged.
+ */
+function isStoredPreference<T>(value: unknown): value is PreferenceRecord<T> {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.owner_id === "string"
+    && typeof record.namespace === "string"
+    && "payload" in record;
+}
+
+/** Unwrap the stored envelope; anything else keeps its own shape. */
+function preferenceValue<T>(value: T | null | undefined): T | null {
+  if (isStoredPreference<T>(value)) return value.payload;
+  return value ?? null;
+}
+
 /** Tri-state preference read. `value: null` means the server answered "unset". */
 export async function readServerPreference<T = Record<string, unknown>>(
   namespace: string,
 ): Promise<PreferenceRead<T>> {
-  return readRecord<T>(`/preferences/${encodeURIComponent(namespace)}`, namespace, PREFERENCE_READ_FAILED_EVENT);
+  const result = await readRecord<T>(
+    `/preferences/${encodeURIComponent(namespace)}`,
+    namespace,
+    PREFERENCE_READ_FAILED_EVENT,
+  );
+  if (!result.ok) return result;
+  return { ok: true, value: preferenceValue(result.value) };
 }
 
 /** Tri-state soul read, with the same distinction between unset and failed. */

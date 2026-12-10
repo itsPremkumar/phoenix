@@ -110,18 +110,19 @@ pub use plane::{
 };
 pub use update_flow::{
     prepared_marker_expiry, socket_update_dir, update_intent_path, update_marker_path,
-    update_prepared_dir,
-    update_restarts_dir, update_roster_path, update_status_path, update_transition_allowed,
-    PreparedMarkerExpiry, UpdateHeartbeatDeliveryMode, UpdateHeartbeatStatus, UpdateId,
-    UpdateIntent, UpdatePreparedMarker, UpdateProcessIdentity, UpdateRoster, UpdateRosterBinary,
-    UpdateRosterHeartbeat, UpdateRosterInFlight, UpdateRosterQueue, UpdateRosterSession,
-    UpdateRosterSessionKind, UpdateRosterSubagent, UpdateRosterSubagentStatus, UpdateRosterWorker,
+    update_prepared_dir, update_restarts_dir, update_roster_path, update_status_path,
+    update_transition_allowed, PreparedMarkerExpiry, UpdateHeartbeatDeliveryMode,
+    UpdateHeartbeatStatus, UpdateId, UpdateIntent, UpdatePreparedMarker, UpdateProcessIdentity,
+    UpdateRoster, UpdateRosterAgentState, UpdateRosterBinary, UpdateRosterHeartbeat,
+    UpdateRosterInFlight, UpdateRosterQueue, UpdateRosterSession, UpdateRosterSessionKind,
+    UpdateRosterStreamState, UpdateRosterSubagent, UpdateRosterSubagentStatus, UpdateRosterWorker,
     UpdateState, UpdateStatus, UpdateStatusCounts, UpdateStatusFailure, UpdateSupervisorIdentity,
     UpdateTimeoutBudget, UPDATE_ENV_PREFIX, UPDATE_ROSTER_FORMAT_VERSION,
     UPDATE_STATUS_FORMAT_VERSION,
 };
 pub use worker::{
-    DaemonPeerCommand, DaemonUpdateRestartManifest, DaemonUpdateRestartQueue,
+    DaemonPeerCommand, DaemonRestartActivityState, DaemonRestartPromptState,
+    DaemonRestartStreamState, DaemonUpdateRestartManifest, DaemonUpdateRestartQueue,
     DaemonUpdateRestartSession, DaemonWorkerCommand, DaemonWorkerDescriptor,
     DaemonWorkerFrameHeader, DaemonWorkerLifecycle, DaemonWorkerPeerGrant,
     DaemonWorkerRosterOutbound, DurableDaemonCreateCommand, PayloadEncoding,

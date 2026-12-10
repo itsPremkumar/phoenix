@@ -65,7 +65,7 @@ function FamilyCard(props: { family: ModeFamily; onOpenView: (view: string) => v
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-foreground">{family.name}</h3>
-          <p className="text-[11px] text-muted-foreground mt-0.5">{family.blurb}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{family.blurb}</p>
         </div>
         <Badge tone={meta.tone} title={family.readinessNote || undefined}>
           {meta.label}
@@ -78,13 +78,13 @@ function FamilyCard(props: { family: ModeFamily; onOpenView: (view: string) => v
         off", which is a different and much more actionable claim.
       */}
       {family.readinessNote && (
-        <p className="text-[11px] text-muted-foreground border-l-2 border-border/60 pl-2">
+        <p className="text-xs text-muted-foreground border-l-2 border-border/60 pl-2">
           {family.readinessNote}
         </p>
       )}
 
       {family.facts.length > 0 && (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
           {family.facts.map((f) => (
             <div key={f.label} className="flex justify-between gap-2 min-w-0">
               {/*
@@ -110,7 +110,7 @@ function FamilyCard(props: { family: ModeFamily; onOpenView: (view: string) => v
         variant="ghost"
         className="self-start"
         onClick={() => onOpenView(family.view)}
-        title={family.action}
+        aria-label={family.action}
       >
         {family.action}
         <ArrowUpRight className="size-3" />
@@ -158,7 +158,7 @@ export function ExecutionModesSection(props: {
           <h2 className="text-sm font-semibold text-foreground">Execution modes</h2>
           {/* A measured claim, not a marketing one: it says how many rows below
               are backed by a real read. */}
-          <p className="text-[11px] text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {loading ? "Reading the Gateway…" : summarySentence(families)}
           </p>
         </div>

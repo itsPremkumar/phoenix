@@ -427,7 +427,7 @@ fn search_scores_match_the_ts_bands() {
     });
     let github = McpServiceRow::from_value(&github).expect("row");
     assert_eq!(
-        row_search_score(&McpRow::Service(github), "linear"),
+        row_search_score(&McpRow::Service(Box::new(github)), "linear"),
         Some(SCORE_DESCRIPTION_SUBSTRING + 4.0 * 0.01)
     );
     let cockroach = json!({
@@ -435,7 +435,7 @@ fn search_scores_match_the_ts_bands() {
         "description": "the SQL database"
     });
     let cockroach = McpServiceRow::from_value(&cockroach).expect("row");
-    let cockroach = McpRow::Service(cockroach);
+    let cockroach = McpRow::Service(Box::new(cockroach));
     let score = row_search_score(&cockroach, "crdb");
     assert!(score.is_some(), "the tight abbreviation matches");
     assert_eq!(
@@ -449,7 +449,7 @@ fn search_scores_match_the_ts_bands() {
     });
     let notion = McpServiceRow::from_value(&notion).expect("row");
     assert_eq!(
-        row_search_score(&McpRow::Service(notion), "notion workflows"),
+        row_search_score(&McpRow::Service(Box::new(notion)), "notion workflows"),
         Some(SCORE_EXACT + SCORE_DESCRIPTION_WORD_START)
     );
 }

@@ -66,7 +66,7 @@ export function LoadIndicator({
         />
       </div>
       {showValue && (
-        <span className="w-14 shrink-0 text-right text-[11px] font-medium tabular-nums">
+        <span className="w-14 shrink-0 text-right text-xs font-medium tabular-nums">
           {percent === null ? "not reported" : `${percent.toFixed(1)}%`}
         </span>
       )}

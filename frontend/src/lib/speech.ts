@@ -35,7 +35,9 @@ function normalizeText(value: string): string {
 
 function isFence(line: string): { char: string; length: number } | null {
   const match = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-  return match ? { char: match[1][0], length: match[1].length } : null;
+  const fence = match?.[1];
+  if (!fence) return null;
+  return { char: fence.charAt(0), length: fence.length };
 }
 
 function looksLikeTable(line: string): boolean {

@@ -7,8 +7,6 @@ use super::*;
 type EvolutionTrace = (String, Option<String>, bool, f64, u64, String);
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn create_evolution_experiment(
         &self,
         id: &str,
@@ -31,7 +29,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_evolution_experiment(
         &self,
         id: &str,
@@ -42,7 +39,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_evolution_experiment_stage(
         &self,
         id: &str,
@@ -55,7 +51,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn finish_evolution_experiment(
         &self,
         id: &str,
@@ -71,7 +66,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_experiments(
         &self,
         target_kind: Option<&str>,
@@ -84,7 +78,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_evolution_candidate(
         &self,
         id: &str,
@@ -121,7 +114,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_candidates(
         &self,
         experiment_id: &str,
@@ -132,7 +124,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_evolution_candidate_state(
         &self,
         id: &str,
@@ -147,7 +138,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_evolution_evaluation(
         &self,
         id: &str,
@@ -176,7 +166,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_evaluations(
         &self,
         experiment_id: &str,
@@ -187,7 +176,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_evolution_examples(
         &self,
         experiment_id: &str,
@@ -200,7 +188,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_examples(
         &self,
         experiment_id: &str,
@@ -211,7 +198,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_evolution_traces(
         &self,
         experiment_id: &str,
@@ -224,7 +210,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_traces(
         &self,
         experiment_id: &str,
@@ -236,7 +221,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn push_evolution_version(
         &self,
         id: &str,
@@ -259,7 +243,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_versions(
         &self,
         target_kind: &str,
@@ -271,7 +254,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_evolution_live_version(
         &self,
         target_kind: &str,
@@ -284,7 +266,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_evolution_decision(
         &self,
         id: &str,
@@ -307,7 +288,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_evolution_decisions(
         &self,
         experiment_id: &str,
@@ -318,7 +298,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_feedback(
         &self,
         kind: crate::feedback::FeedbackKind,
@@ -345,7 +324,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_feedback(
         &self,
         kind: Option<&str>,
@@ -354,7 +332,6 @@ impl Store {
         self.repositories.learning.list_feedback(kind, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn feedback_stats(
         &self,
         since_days: u64,
@@ -362,7 +339,6 @@ impl Store {
         self.repositories.learning.feedback_stats(since_days).await
     }
 
-    #[allow(unused_variables)]
     pub async fn feedback_opportunities(
         &self,
         since_days: u64,
@@ -373,7 +349,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn store_decision(
         &self,
         decision: &crate::feedback::StoredDecision,
@@ -381,7 +356,6 @@ impl Store {
         self.repositories.learning.store_decision(decision).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_decisions(
         &self,
         limit: usize,
@@ -389,12 +363,10 @@ impl Store {
         self.repositories.learning.list_decisions(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn clear_decisions(&self) -> phoenix_core::Result<usize> {
         self.repositories.learning.clear_decisions().await
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_mod_rule(
         &self,
         id: &str,
@@ -421,7 +393,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_mod_rules(
         &self,
         enabled_only: bool,
@@ -429,12 +400,10 @@ impl Store {
         self.repositories.mods.list_rules(enabled_only).await
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_mod_rule(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.mods.remove_rule(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_mod_holds(
         &self,
         state_filter: Option<&str>,
@@ -443,7 +412,6 @@ impl Store {
         self.repositories.mods.list_holds(state_filter, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_mod_hold(
         &self,
         id: &str,
@@ -457,7 +425,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_mod_audit(
         &self,
         command: &str,
@@ -472,7 +439,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_mod_audit(
         &self,
         limit: usize,
@@ -480,7 +446,6 @@ impl Store {
         self.repositories.mods.list_audit(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_benchmark_result(
         &self,
         row: &crate::operations::BenchmarkResultRow,
@@ -491,7 +456,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_benchmark_results(
         &self,
         suite: Option<&str>,
@@ -503,7 +467,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_credential_request(
         &self,
         row: &crate::operations::CredentialRequestRow,
@@ -514,7 +477,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_credential_requests(
         &self,
     ) -> phoenix_core::Result<Vec<crate::operations::CredentialRequestRow>> {
@@ -524,7 +486,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_credential_request(
         &self,
         id: &str,
@@ -536,7 +497,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_routing_decision(
         &self,
         decision: crate::routing::RoutingDecision,
@@ -547,7 +507,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_routing_decisions(
         &self,
         limit: usize,
@@ -558,12 +517,17 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skills(&self) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
         self.repositories.skills.list_skills().await
     }
 
-    #[allow(unused_variables)]
+    pub async fn get_skill(
+        &self,
+        name: &str,
+    ) -> phoenix_core::Result<Option<crate::skills::SkillRow>> {
+        self.repositories.skills.get_skill(name).await
+    }
+
     pub async fn register_skill(
         &self,
         name: &str,
@@ -576,7 +540,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_skill_description(
         &self,
         name: &str,
@@ -588,12 +551,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn remove_skill(&self, name: &str) -> phoenix_core::Result<bool> {
         self.repositories.skills.remove_skill(name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_skill_tier(
         &self,
         skill_name: &str,
@@ -601,7 +562,6 @@ impl Store {
         self.repositories.skills.get_skill_tier(skill_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_skill_tier(
         &self,
         skill_name: &str,
@@ -614,12 +574,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skill_tiers(&self) -> phoenix_core::Result<Vec<crate::skills::SkillTierRow>> {
         self.repositories.skills.list_skill_tiers().await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_skill_proposal(
         &self,
         proposal: &crate::skills::SkillProposalRow,
@@ -630,7 +588,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skill_proposals(
         &self,
         skill_name: Option<&str>,
@@ -642,7 +599,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_skill_proposal(
         &self,
         id: &str,
@@ -650,7 +606,6 @@ impl Store {
         self.repositories.skills.get_skill_proposal(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn review_skill_proposal(
         &self,
         id: &str,
@@ -664,34 +619,28 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_skill_use(&self, skill_name: &str) -> phoenix_core::Result<()> {
         self.repositories.skills.record_skill_use(skill_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skill_usage(
         &self,
     ) -> phoenix_core::Result<Vec<crate::skills::SkillUsageRow>> {
         self.repositories.skills.list_skill_usage().await
     }
 
-    #[allow(unused_variables)]
     pub async fn pin_skill(&self, skill_name: &str) -> phoenix_core::Result<()> {
         self.repositories.skills.pin_skill(skill_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn unpin_skill(&self, skill_name: &str) -> phoenix_core::Result<bool> {
         self.repositories.skills.unpin_skill(skill_name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_pinned_skills(&self) -> phoenix_core::Result<Vec<String>> {
         self.repositories.skills.list_pinned_skills().await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_skill_revision(
         &self,
         revision: &crate::skills::SkillRevisionRow,
@@ -702,7 +651,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skill_revisions(
         &self,
         skill_name: &str,
@@ -713,7 +661,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn next_skill_version(&self, skill_name: &str) -> phoenix_core::Result<i64> {
         self.repositories
             .skills
@@ -721,7 +668,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_skill_graph_edge(
         &self,
         from_skill: &str,
@@ -734,14 +680,12 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skill_graph(
         &self,
     ) -> phoenix_core::Result<Vec<crate::skills::SkillGraphRow>> {
         self.repositories.skills.list_skill_graph().await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_skill_curator_log(
         &self,
         row: &crate::skills::SkillCuratorRow,
@@ -749,14 +693,12 @@ impl Store {
         self.repositories.skills.insert_skill_curator_log(row).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_skill_curator_log(
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::skills::SkillCuratorRow>> {
         self.repositories.skills.list_skill_curator_log(limit).await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -832,7 +774,10 @@ impl crate::EvolutionRepository for Store {
         &self,
         spec: crate::EvolutionCandidateSpec<'_>,
     ) -> phoenix_core::Result<crate::evolution::EvolutionCandidateRow> {
-        self.repositories.evolution.insert_evolution_candidate(spec).await
+        self.repositories
+            .evolution
+            .insert_evolution_candidate(spec)
+            .await
     }
     async fn list_evolution_candidates(
         &self,
@@ -860,7 +805,10 @@ impl crate::EvolutionRepository for Store {
         &self,
         spec: crate::EvolutionEvaluationSpec<'_>,
     ) -> phoenix_core::Result<crate::evolution::EvolutionEvaluationRow> {
-        self.repositories.evolution.insert_evolution_evaluation(spec).await
+        self.repositories
+            .evolution
+            .insert_evolution_evaluation(spec)
+            .await
     }
     async fn list_evolution_evaluations(
         &self,
@@ -1125,6 +1073,9 @@ impl crate::ModRepository for Store {
 impl crate::SkillRepository for Store {
     async fn list_skills(&self) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
         self.repositories.skills.list_skills().await
+    }
+    async fn get_skill(&self, name: &str) -> phoenix_core::Result<Option<crate::skills::SkillRow>> {
+        self.repositories.skills.get_skill(name).await
     }
     async fn register_skill(
         &self,

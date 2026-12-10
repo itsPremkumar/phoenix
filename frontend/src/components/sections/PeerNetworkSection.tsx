@@ -44,6 +44,7 @@ import {
   type PeerNetworkStatus,
 } from "@/lib/peer-network";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { PeerConnectPanel } from "@/components/sections/PeerConnectPanel";
 
 const MODES: Array<{ value: PeerConversationMode; label: string; hint: string }> = [
@@ -95,6 +96,9 @@ export function PeerNetworkSection() {
     participants: [] as string[],
   });
   const [messageText, setMessageText] = useState("");
+  /** Destructive/gated actions staged for the ConfirmDialog. */
+  const [confirmPublish, setConfirmPublish] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
 
   const refresh = useCallback(async (quiet = false) => {
     if (!quiet) setRefreshing(true);
@@ -180,7 +184,6 @@ export function PeerNetworkSection() {
   };
 
   const runPublishGitHub = async () => {
-    if (!window.confirm("Publish this public Agent Card to the configured GitHub rendezvous repository? Do not use a repository for pairing codes or messages.")) return;
     setBusy(true);
     try {
       await publishPeerCardToGitHub();
@@ -226,7 +229,6 @@ export function PeerNetworkSection() {
   };
 
   const runRotateCode = async () => {
-    if (!window.confirm("Rotate the pairing code? Existing peers must be paired again with the new code.")) return;
     setBusy(true);
     try {
       await rotatePairingCode();
@@ -329,7 +331,7 @@ export function PeerNetworkSection() {
             <RadioIcon /> Discover LAN peers
           </Btn>
           {status && fieldValue(status.discovery, "github") && (fieldValue(status.discovery.github as Record<string, unknown>, "writable") === true) && (
-            <Btn variant="ghost" onClick={() => void runPublishGitHub()} disabled={busy}>
+            <Btn variant="ghost" onClick={() => setConfirmPublish(true)} disabled={busy}>
               <Link2 className="size-3.5" /> Publish card
             </Btn>
           )}
@@ -341,7 +343,7 @@ export function PeerNetworkSection() {
 
       {status && (
         <div className="grid gap-2 md:grid-cols-4">
-          <div className="rounded-xl border border-border/60 bg-card p-3 text-[11px] md:col-span-2">
+          <div className="rounded-xl border border-border/60 bg-card p-3 text-xs md:col-span-2">
             <div className="flex flex-wrap items-center gap-2">
               <Network className="size-4 text-primary" />
               <span className="font-semibold">{String(status.identity.name || "Phoenix")}</span>
@@ -350,7 +352,7 @@ export function PeerNetworkSection() {
             </div>
             <p className="mt-1 text-muted-foreground">Local persistence: {String(fieldValue(status.persistence, "backend") || "unknown")} · no broker required.</p>
           </div>
-          <div className="rounded-xl border border-border/60 bg-card p-3 text-[11px]">
+          <div className="rounded-xl border border-border/60 bg-card p-3 text-xs">
             <div className="font-semibold">Discovery providers</div>
             <div className="mt-1 flex flex-wrap gap-1">
               {Object.entries(status.discovery).map(([name, value]) => (
@@ -360,7 +362,7 @@ export function PeerNetworkSection() {
               ))}
             </div>
           </div>
-          <div className="rounded-xl border border-border/60 bg-card p-3 text-[11px]">
+          <div className="rounded-xl border border-border/60 bg-card p-3 text-xs">
             <div className="flex items-center gap-1 font-semibold"><KeyRound className="size-3.5" /> Pairing code</div>
             {showPairingCode && status.pairing_code ? (
               <div className="mt-1 flex items-center gap-1">
@@ -370,7 +372,7 @@ export function PeerNetworkSection() {
             ) : (
               <button type="button" className="mt-1 text-primary hover:underline" onClick={() => setShowPairingCode(true)}>Reveal pairing code</button>
             )}
-            <button type="button" className="mt-1 block text-muted-foreground hover:text-foreground hover:underline" onClick={() => void runRotateCode()} disabled={busy}>Rotate code</button>
+            <button type="button" className="mt-1 block text-muted-foreground hover:text-foreground hover:underline" onClick={() => setConfirmRotate(true)} disabled={busy}>Rotate code</button>
           </div>
         </div>
       )}
@@ -383,7 +385,7 @@ export function PeerNetworkSection() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold">Discovered peers</h3>
-                <p className="text-[11px] text-muted-foreground">Untrusted cards are visible; pair before sending.</p>
+                <p className="text-xs text-muted-foreground">Untrusted cards are visible; pair before sending.</p>
               </div>
               <Badge tone="blue">{peers.length} total</Badge>
             </div>
@@ -396,7 +398,7 @@ export function PeerNetworkSection() {
             ) : (
               <div className="space-y-2">
                 {filteredPeers.map((peer) => (
-                  <div key={peer.agent_id} className="rounded-xl border border-border/60 p-2.5 text-[11px]">
+                  <div key={peer.agent_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
                       <CircleDot className="size-3.5 text-primary" />
                       <span className="font-semibold">{peerLabel(peer)}</span>
@@ -417,7 +419,7 @@ export function PeerNetworkSection() {
 
           <div className="rounded-2xl border border-border/60 bg-card/40 p-3 space-y-3">
             <div className="flex items-center gap-2"><Link2 className="size-4 text-primary" /><h3 className="text-sm font-semibold">Pair a known endpoint</h3></div>
-            <p className="text-[11px] text-muted-foreground">Use a direct Gateway URL, share the remote Phoenix pairing code out of band, then pair. The code is never placed in discovery or the Agent Card.</p>
+            <p className="text-xs text-muted-foreground">Use a direct Gateway URL, share the remote Phoenix pairing code out of band, then pair. The code is never placed in discovery or the Agent Card.</p>
             <Field label="Gateway endpoint" hint="For example http://192.168.1.20:8001">
               <input className={inputCls} value={pairForm.endpoint} onChange={(event) => setPairForm({ ...pairForm, endpoint: event.target.value })} placeholder="http://host:8001" />
             </Field>
@@ -443,16 +445,16 @@ export function PeerNetworkSection() {
               </Field>
             </div>
             <div>
-              <div className="mb-1 text-[11px] font-semibold">Participants</div>
-              {peers.length === 0 ? <p className="text-[11px] text-muted-foreground">Discover or pair peers first.</p> : (
+              <div className="mb-1 text-xs font-semibold">Participants</div>
+              {peers.length === 0 ? <p className="text-xs text-muted-foreground">Discover or pair peers first.</p> : (
                 <div className="flex flex-wrap gap-1.5">
                   {peers.map((peer) => {
                     const selected = conversationForm.participants.includes(peer.agent_id);
-                    return <button key={peer.agent_id} type="button" onClick={() => toggleParticipant(peer.agent_id)} className={`rounded-lg border px-2 py-1 text-[11px] ${selected ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-muted"}`}>{peerLabel(peer)}</button>;
+                    return <button key={peer.agent_id} type="button" onClick={() => toggleParticipant(peer.agent_id)} className={`rounded-lg border px-2 py-1 text-xs ${selected ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-muted"}`}>{peerLabel(peer)}</button>;
                   })}
                 </div>
               )}
-              <p className="mt-2 text-[10px] text-muted-foreground">This Phoenix installation is included automatically as the local participant.</p>
+              <p className="mt-2 text-xs text-muted-foreground">This Phoenix installation is included automatically as the local participant.</p>
             </div>
             <Btn disabled={busy || conversationForm.participants.length === 0} onClick={() => void runCreateConversation()}><Plus className="size-3.5" /> Create conversation</Btn>
           </div>
@@ -461,7 +463,7 @@ export function PeerNetworkSection() {
             <div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2"><MessageSquare className="size-4 text-primary" /><h3 className="text-sm font-semibold">Peer sessions</h3></div><Badge tone="blue">{conversations.length}</Badge></div>
             {conversations.length === 0 ? <EmptyState title="No peer conversations" hint="Create a direct, one-to-many, many-to-one, many-to-many, or broadcast session above." /> : (
               <div className="mt-3 grid gap-2 md:grid-cols-2">
-                {conversations.map((conversation) => <button key={conversation.conversation_id} type="button" onClick={() => setSelectedConversationId(conversation.conversation_id)} className={`rounded-xl border p-2.5 text-left text-[11px] ${selectedConversationId === conversation.conversation_id ? "border-primary bg-primary/5" : "border-border/60 hover:bg-muted"}`}><div className="flex items-center gap-2"><span className="font-semibold">{conversation.title}</span><Badge tone="blue">{conversation.mode}</Badge></div><p className="mt-1 text-muted-foreground">{conversation.participants.length} participants · {conversation.status}</p></button>)}
+                {conversations.map((conversation) => <button key={conversation.conversation_id} type="button" onClick={() => setSelectedConversationId(conversation.conversation_id)} className={`rounded-xl border p-2.5 text-left text-xs ${selectedConversationId === conversation.conversation_id ? "border-primary bg-primary/5" : "border-border/60 hover:bg-muted"}`}><div className="flex items-center gap-2"><span className="font-semibold">{conversation.title}</span><Badge tone="blue">{conversation.mode}</Badge></div><p className="mt-1 text-muted-foreground">{conversation.participants.length} participants · {conversation.status}</p></button>)}
               </div>
             )}
           </div>
@@ -469,15 +471,40 @@ export function PeerNetworkSection() {
           {selectedConversation && (
             <div className="rounded-2xl border border-border/60 bg-card/40 p-3">
               <div className="flex items-center gap-2"><MessageSquare className="size-4 text-primary" /><h3 className="text-sm font-semibold">{selectedConversation.title}</h3><Badge tone="blue">{selectedConversation.mode}</Badge></div>
-              <p className="mt-1 text-[11px] text-muted-foreground">Participants: {selectedConversation.participants.join(", ")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Participants: {selectedConversation.participants.join(", ")}</p>
               <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
-                {messages.length === 0 ? <EmptyState title="No messages yet" hint="Send a message to create the first server-confirmed delivery record." /> : messages.map((message) => <button key={message.message_id} type="button" onClick={() => void runRead(message)} className="w-full rounded-xl border border-border/60 p-2 text-left text-[11px] hover:bg-muted"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{message.sender_id}</span><Badge tone={message.direction === "inbound" ? "cyan" : "blue"}>{message.direction}</Badge><span className="text-muted-foreground">{message.status}</span></div><p className="mt-1 whitespace-pre-wrap break-words">{message.text || "(structured payload)"}</p>{message.deliveries.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{message.deliveries.map((delivery) => <Badge key={delivery.recipient_id} tone={delivery.status === "delivered" || delivery.status === "read" ? "green" : delivery.status === "failed" ? "red" : "amber"}>{delivery.recipient_id}: {delivery.status}</Badge>)}</div>}</button>)}
+                {messages.length === 0 ? <EmptyState title="No messages yet" hint="Send a message to create the first server-confirmed delivery record." /> : messages.map((message) => <button key={message.message_id} type="button" onClick={() => void runRead(message)} className="w-full rounded-xl border border-border/60 p-2 text-left text-xs hover:bg-muted"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{message.sender_id}</span><Badge tone={message.direction === "inbound" ? "cyan" : "blue"}>{message.direction}</Badge><span className="text-muted-foreground">{message.status}</span></div><p className="mt-1 whitespace-pre-wrap break-words">{message.text || "(structured payload)"}</p>{message.deliveries.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{message.deliveries.map((delivery) => <Badge key={delivery.recipient_id} tone={delivery.status === "delivered" || delivery.status === "read" ? "green" : delivery.status === "failed" ? "red" : "amber"}>{delivery.recipient_id}: {delivery.status}</Badge>)}</div>}</button>)}
               </div>
               <div className="mt-3 flex gap-2"><input className={inputCls} value={messageText} onChange={(event) => setMessageText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void runSend(); } }} placeholder="Message this peer session…" /><Btn disabled={busy || !messageText.trim()} onClick={() => void runSend()}><Send className="size-3.5" /> Send</Btn></div>
             </div>
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmPublish}
+        onCancel={() => setConfirmPublish(false)}
+        onConfirm={async () => {
+          await runPublishGitHub();
+          setConfirmPublish(false);
+        }}
+        title="Publish this Agent Card?"
+        description="It goes to the configured GitHub rendezvous repository. Do not use a repository for pairing codes or messages."
+        confirmLabel="Publish card"
+      />
+
+      <ConfirmDialog
+        open={confirmRotate}
+        onCancel={() => setConfirmRotate(false)}
+        onConfirm={async () => {
+          await runRotateCode();
+          setConfirmRotate(false);
+        }}
+        title="Rotate the pairing code?"
+        description="Existing peers must be paired again with the new code."
+        confirmLabel="Rotate code"
+        destructive
+      />
     </Section>
   );
 }

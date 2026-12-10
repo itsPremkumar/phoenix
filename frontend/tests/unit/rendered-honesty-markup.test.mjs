@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { confirmDialogStubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const resolve = (s) => pathToFileURL(require.resolve(s)).href;
@@ -25,6 +26,9 @@ const transpile = (src, extra = {}) =>
   ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra } }).outputText;
 const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 const lucide = pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href;
+// BotOpsSection mounts ConfirmDialog but these markup checks never open it;
+// the shared stub keeps its props contract without react-dom or the a11y hooks.
+const confirmDialog = confirmDialogStubUrl(resolve("react"));
 
 const { createElement } = await import(resolve("react"));
 const { renderToStaticMarkup } = await import(resolve("react-dom/server"));
@@ -134,6 +138,7 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "@/lib/projects"': `from "${projectsStubUrl}"`,
     'from "@/types/bots"': `from "${typesBotsStubUrl}"`,
     'from "@/types/chat"': `from "${typesChatStubUrl}"`,
+    'from "@/components/primitives/overlays/ConfirmDialog"': `from "${confirmDialog}"`,
     'from "./api-client"': `from "${apiClientStubUrl}"`,
     ...extraRewrites,
   };

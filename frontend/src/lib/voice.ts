@@ -413,8 +413,7 @@ export const TARGET_SAMPLE_RATE = 16000;
 /** Float32 [-1,1] → Int16 PCM. Non-finite samples become silence; values clamp. */
 export function floatToPcm16(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length);
-  for (let i = 0; i < samples.length; i += 1) {
-    const value = samples[i];
+  for (const [i, value] of samples.entries()) {
     const clamped = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
     out[i] = Math.round(clamped < 0 ? clamped * 32768 : clamped * 32767);
   }
@@ -442,7 +441,9 @@ export function downsampleToRate(samples: Float32Array, sourceRate: number, targ
       const left = Math.floor(position);
       const right = Math.min(left + 1, samples.length - 1);
       const fraction = position - left;
-      out[i] = samples[left] * (1 - fraction) + samples[right] * fraction;
+      const leftSample = samples[left] ?? 0;
+      const rightSample = samples[right] ?? leftSample;
+      out[i] = leftSample * (1 - fraction) + rightSample * fraction;
     }
     return out;
   }
@@ -455,7 +456,7 @@ export function downsampleToRate(samples: Float32Array, sourceRate: number, targ
     let sum = 0;
     let count = 0;
     for (let j = start; j < end; j += 1) {
-      sum += samples[j];
+      sum += samples[j] ?? 0;
       count += 1;
     }
     out[i] = count > 0 ? sum / count : 0;
@@ -478,8 +479,8 @@ export function pcm16ToBase64(pcm: Int16Array): string {
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
     const chunk = bytes.subarray(i, i + chunkSize);
-    for (let j = 0; j < chunk.length; j += 1) {
-      binary += String.fromCharCode(chunk[j]);
+    for (const byte of chunk) {
+      binary += String.fromCharCode(byte);
     }
   }
   if (typeof btoa !== "function") throw new Error("base64 encoder unavailable in this environment");
@@ -532,9 +533,10 @@ async function voiceWsUrl(signal: AbortSignal): Promise<string> {
   let url: URL;
   try { url = new URL(body.websocket_url); } catch { throw new Error("Voice session returned an invalid WebSocket address"); }
   const tickets = url.searchParams.getAll("ticket");
+  const ticket = tickets[0] ?? "";
   if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password || url.hash
       || url.pathname !== "/api/multimodal/voice" || tickets.length !== 1
-      || !/^[a-f0-9]{64}$/.test(tickets[0])
+      || !/^[a-f0-9]{64}$/.test(ticket)
       || (window.location.protocol === "https:" && url.protocol !== "wss:")) {
     throw new Error("Voice session returned an invalid WebSocket address");
   }

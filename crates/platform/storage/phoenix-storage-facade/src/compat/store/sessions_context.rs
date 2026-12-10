@@ -4,8 +4,6 @@
 use super::*;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn create_assistant(
         &self,
         model: Option<&str>,
@@ -18,7 +16,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_assistants(
         &self,
         limit: usize,
@@ -26,7 +23,6 @@ impl Store {
         self.repositories.assistants.list_assistants(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_assistant(
         &self,
         compat_id: &str,
@@ -34,7 +30,6 @@ impl Store {
         self.repositories.assistants.get_assistant(compat_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_assistant(&self, compat_id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .assistants
@@ -42,7 +37,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn open_compat_thread(
         &self,
         assistant_id: Option<&str>,
@@ -53,7 +47,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_compat_thread(
         &self,
         compat_id: &str,
@@ -64,7 +57,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_compat_threads(
         &self,
         limit: usize,
@@ -75,7 +67,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn add_compat_message(
         &self,
         thread_id: &str,
@@ -88,7 +79,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_compat_messages(
         &self,
         thread_id: &str,
@@ -100,7 +90,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn open_compat_run(
         &self,
         thread_id: &str,
@@ -113,7 +102,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn compat_run_state(
         &self,
         compat_id: &str,
@@ -124,7 +112,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_compat_runs(
         &self,
         thread_id: &str,
@@ -136,18 +123,16 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn enqueue_delivery(
         &self,
-        channel: &str,
-        chat_id: &str,
-        payload: &str,
-        idempotency_key: Option<&str>,
+        _channel: &str,
+        _chat_id: &str,
+        _payload: &str,
+        _idempotency_key: Option<&str>,
     ) -> phoenix_core::Result<crate::channels::OutboxEntry> {
         unavailable("enqueue_delivery")
     }
 
-    #[allow(unused_variables)]
     pub async fn next_context_window_seq(&self, thread_id: &str) -> phoenix_core::Result<i64> {
         self.repositories
             .context_windows
@@ -155,7 +140,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_context_window(
         &self,
         window: &crate::context_windows::ContextWindowRow,
@@ -167,7 +151,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_context_windows(
         &self,
         thread_id: &str,
@@ -179,7 +162,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_context_window(
         &self,
         id: &str,
@@ -190,7 +172,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_context_window_at(
         &self,
         thread_id: &str,
@@ -202,7 +183,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_context_window_messages(
         &self,
         window_id: &str,
@@ -215,7 +195,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_context_window_messages(
         &self,
         window_id: &str,
@@ -226,7 +205,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn search_context_window_messages(
         &self,
         thread_id: Option<&str>,
@@ -239,7 +217,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn register_session_peer(
         &self,
         peer: &crate::cross_session::SessionPeerRow,
@@ -250,7 +227,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_session_peers(
         &self,
         only_bound: bool,
@@ -261,7 +237,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_session_peer(
         &self,
         name: &str,
@@ -272,7 +247,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn touch_session_peer(&self, name: &str, status: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .cross_session
@@ -280,7 +254,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn unregister_session_peer(&self, name: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .cross_session
@@ -288,7 +261,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn reap_stale_session_peers(&self, older_than: &str) -> phoenix_core::Result<usize> {
         self.repositories
             .cross_session
@@ -296,7 +268,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_session_message(
         &self,
         message: &crate::cross_session::SessionMessageRow,
@@ -307,7 +278,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_session_messages(
         &self,
         to_session_id: &str,
@@ -319,7 +289,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_unread_session_messages(
         &self,
         to_session_id: &str,
@@ -330,7 +299,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_session_message_status(
         &self,
         id: &str,
@@ -343,7 +311,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_session_message_read(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .cross_session
@@ -351,7 +318,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn expire_held_session_messages(&self, now: &str) -> phoenix_core::Result<usize> {
         self.repositories
             .cross_session
@@ -359,7 +325,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn count_held_session_messages(
         &self,
         to_session_id: &str,
@@ -370,7 +335,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn begin_side_effect(
         &self,
         run_id: Option<phoenix_core::RunId>,
@@ -386,12 +350,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn account_side_effect(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.effects.account(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn mark_run_effects_unknown(
         &self,
         run_id: phoenix_core::RunId,
@@ -399,7 +361,6 @@ impl Store {
         self.repositories.effects.mark_run_unknown(run_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn reconcile_side_effect(
         &self,
         id: &str,
@@ -409,7 +370,6 @@ impl Store {
         self.repositories.effects.reconcile(id, verdict, note).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_side_effect(
         &self,
         id: &str,
@@ -417,7 +377,6 @@ impl Store {
         self.repositories.effects.get(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_run_side_effects(
         &self,
         run_id: phoenix_core::RunId,
@@ -426,7 +385,6 @@ impl Store {
         self.repositories.effects.list_run(run_id, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_unaccounted_side_effects(
         &self,
         limit: usize,
@@ -434,12 +392,10 @@ impl Store {
         self.repositories.effects.unaccounted(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn side_effect_summary(&self) -> phoenix_core::Result<crate::effects::EffectSummary> {
         self.repositories.effects.summary().await
     }
 
-    #[allow(unused_variables)]
     pub async fn enqueue_mod_hold(
         &self,
         command: &str,
@@ -453,7 +409,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn queue_message(
         &self,
         thread_id: phoenix_core::ThreadId,
@@ -465,7 +420,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_queued_messages(
         &self,
         thread_id: phoenix_core::ThreadId,
@@ -477,7 +431,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn take_queued_messages(
         &self,
         thread_id: phoenix_core::ThreadId,
@@ -488,7 +441,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn search_sessions(
         &self,
         request: &crate::search::SearchQuery,
@@ -499,20 +451,17 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn search_sessions_for_owner(
         &self,
-        request: &crate::search::SearchQuery,
-        owner_id: &str,
+        _request: &crate::search::SearchQuery,
+        _owner_id: &str,
     ) -> phoenix_core::Result<crate::search::SearchResults> {
         unavailable("search_sessions_for_owner")
     }
 
-    #[allow(unused_variables)]
     pub async fn rebuild_session_index(&self) -> phoenix_core::Result<usize> {
         unavailable("rebuild_session_index")
     }
-
 }
 
 #[async_trait::async_trait]
@@ -750,10 +699,7 @@ impl crate::ConversationRepository for Store {
             .set_thread_bot(id, bot_id)
             .await
     }
-    async fn thread_bot(
-        &self,
-        id: phoenix_core::ThreadId,
-    ) -> phoenix_core::Result<Option<String>> {
+    async fn thread_bot(&self, id: phoenix_core::ThreadId) -> phoenix_core::Result<Option<String>> {
         self.repositories.conversations.thread_bot(id).await
     }
     async fn list_threads(&self, limit: usize) -> phoenix_core::Result<Vec<crate::ThreadRow>> {

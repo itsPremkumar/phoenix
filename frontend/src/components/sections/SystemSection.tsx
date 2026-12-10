@@ -10,6 +10,7 @@ import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList,
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
 import { errMsg } from "@/lib/http";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { RefreshCw, Terminal, PlugZap, Trash2, Wand2, Globe, Pause, Play } from "lucide-react";
 
 export function SystemSection(props: { threadId: string | null; browserActive: boolean | null }) {
@@ -33,6 +34,13 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
   const [planBusy, setPlanBusy] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserOut, setBrowserOut] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<{
+    title: string;
+    description?: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    run: () => Promise<void>;
+  } | null>(null);
 
   const refreshProbes = async () => {
     setProbing(true);
@@ -145,13 +153,25 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
 
   const online = probes.filter((p) => p.ok === true).length;
 
+  // Why the Open button cannot act, in the operator's words. The accessible
+  // name must start with the visible word "Open" so it never contradicts the
+  // label; a disabled button with no reason is the defect this prevents.
+  const openBlockedReason: string | null =
+    props.browserActive !== true
+      ? "browser control is unavailable in the active Gateway configuration"
+      : !props.threadId
+        ? "a chat must be open first - the browser belongs to a conversation"
+        : !browserUrl.trim()
+          ? "a URL must be entered first"
+          : null;
+
   return (
     <Section
       title="System control center"
       hint="Everything the server can do, checked live. Green means ready — the rest of the app lights up automatically from the same checks."
       actions={
         <>
-          <Btn variant={auto ? "primary" : "ghost"} onClick={() => setAuto((v) => !v)} title="Re-check every 15 seconds">
+          <Btn variant={auto ? "primary" : "ghost"} onClick={() => setAuto((v) => !v)} ariaLabel={`Live ${auto ? "on" : "off"}: re-check every 15 seconds`}>
             {auto ? <Pause className="size-3.5" /> : <Play className="size-3.5" />} Live {auto ? "on" : "off"}
           </Btn>
           <Btn variant="ghost" onClick={() => { refreshProbes(); refreshSlow(); }}>
@@ -175,7 +195,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
       <div className="rounded-2xl border border-border/60 bg-card p-4">
         <div className="flex items-center gap-2 mb-3">
           <p className="text-xs font-semibold flex-1">Live capabilities ({online}/{probes.length} ready)</p>
-          {probing && <span className="text-[11px] text-muted-foreground animate-pulse">checking…</span>}
+          {probing && <span className="text-xs text-muted-foreground animate-pulse">checking…</span>}
         </div>
         {probing && probes.length === 0 ? (
           <SkeletonList rows={3} />
@@ -183,11 +203,11 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {probes.map((p) => (
               <div key={p.key} className="flex items-start gap-2.5 rounded-xl bg-muted/40 px-3 py-2.5" title={`${p.ms}ms`}>
-                <span className={`mt-1 size-2.5 rounded-full shrink-0 ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-emerald-500" : "bg-destructive"}`} />
+                <span className={`mt-1 size-2.5 rounded-full shrink-0 ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-agent-status-online" : "bg-destructive"}`} />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold">{p.label}</p>
-                  <p className="text-[11px] text-muted-foreground">{p.blurb}</p>
-                  <p className={`text-[11px] font-mono mt-0.5 break-words ${p.ok ? "text-emerald-600" : "text-muted-foreground"}`}>{p.detail}</p>
+                  <p className="text-xs text-muted-foreground">{p.blurb}</p>
+                  <p className={`text-xs font-mono mt-0.5 break-words ${p.ok ? "text-agent-status-online" : "text-muted-foreground"}`}>{p.detail}</p>
                 </div>
               </div>
             ))}
@@ -201,7 +221,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
           <Terminal className="size-4 text-primary" />
           <p className="text-xs font-semibold flex-1">Shortcut commands ({commands.length})</p>
         </div>
-        <p className="text-[11px] text-muted-foreground">Type <code className="font-mono">/help</code> in chat, or run one here. Shortcuts do multi-step chores in one tap.</p>
+        <p className="text-xs text-muted-foreground">Type <code className="font-mono">/help</code> in chat, or run one here. Shortcuts do multi-step chores in one tap.</p>
         <input value={cmdSearch} onChange={(e) => onSearchCmds(e.target.value)} placeholder="Search shortcuts… e.g. goal, swarm, plan" className={inputCls} aria-label="Search shortcut commands" />
         {categories.length > 0 && (
           <div className="flex gap-1.5 flex-wrap">
@@ -212,17 +232,17 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto">
           {commands.slice(0, 40).map((c) => (
-            <button key={c.name} type="button" onClick={() => onRunCmd(c.name)} className="text-left rounded-xl bg-muted/40 hover:bg-muted px-3 py-2 transition-colors" title={c.usage || c.description}>
-              <span className="text-[11px] font-mono font-semibold text-primary">/{c.name}</span>
-              <span className="text-[11px] text-muted-foreground"> — {c.description || "No description"}</span>
+            <button key={c.name} type="button" onClick={() => onRunCmd(c.name)} className="text-left rounded-xl bg-muted/40 hover:bg-muted px-3 py-2 transition-colors" aria-label={`${c.name}: ${c.usage || c.description}`}>
+              <span className="text-xs font-mono font-semibold text-primary">/{c.name}</span>
+              <span className="text-xs text-muted-foreground"> — {c.description || "No description"}</span>
             </button>
           ))}
         </div>
         {commands.length === 0 && <EmptyState title="No shortcuts found" hint="The server did not return any commands." />}
         {cmdResult && (
           <div>
-            <p className="text-[11px] font-semibold mb-1">Result</p>
-            <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-64 overflow-y-auto rounded-xl bg-muted/40 p-3">{cmdResult}</pre>
+            <p className="text-xs font-semibold mb-1">Result</p>
+            <pre className="text-xs font-mono whitespace-pre-wrap max-h-64 overflow-y-auto rounded-xl bg-muted/40 p-3">{cmdResult}</pre>
           </div>
         )}
       </div>
@@ -234,7 +254,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
           <p className="text-xs font-semibold flex-1">App connections ({servers.length})</p>
           <Btn variant="ghost" onClick={() => resetMcpCache().then((m) => flash(m)).catch((e) => setError(errMsg(e)))}>Reload tools</Btn>
         </div>
-        <p className="text-[11px] text-muted-foreground">Connect external apps (search, docs, dev tools…) so the agent can use them. Needs admin rights.</p>
+        <p className="text-xs text-muted-foreground">Connect external apps (search, docs, dev tools…) so the agent can use them. Needs admin rights.</p>
         {servers.length === 0 ? (
           <EmptyState title="No apps connected" hint="Add one below — e.g. name “search”, program “npx”, arguments “-y my-search-server”." />
         ) : (
@@ -243,7 +263,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
               <div key={s.name} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2">
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-mono font-semibold truncate">{s.name}</p>
-                  {s.command && <p className="text-[10px] font-mono text-muted-foreground truncate">{s.command}</p>}
+                  {s.command && <p className="text-xs font-mono text-muted-foreground truncate">{s.command}</p>}
                 </div>
                 <Badge tone={s.enabled ? "green" : "gray"}>{s.enabled ? "on" : "off"}</Badge>
                 <button
@@ -252,11 +272,23 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
                   aria-checked={s.enabled}
                   aria-label={`Turn ${s.name} ${s.enabled ? "off" : "on"}`}
                   onClick={() => setMcpServerEnabled(s.name, !s.enabled).then(() => fetchMcpConfig().then(setServers)).catch((e) => setError(errMsg(e)))}
-                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${s.enabled ? "bg-primary" : "bg-muted"}`}
+                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${s.enabled ? "bg-primary" : "bg-muted"}`}
                 >
                   <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`} />
                 </button>
-                <button type="button" onClick={() => window.confirm(`Remove connection "${s.name}"?`) && deleteMcpServer(s.name).then(() => fetchMcpConfig().then(setServers)).catch((e) => setError(errMsg(e)))} className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive" title={`Remove ${s.name}`}>
+                <button type="button" onClick={() => setConfirming({
+                  title: `Remove connection "${s.name}"?`,
+                  confirmLabel: "Remove",
+                  destructive: true,
+                  run: async () => {
+                    try {
+                      await deleteMcpServer(s.name);
+                      setServers(await fetchMcpConfig());
+                    } catch (e) {
+                      setError(errMsg(e));
+                    }
+                  },
+                })} className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive" aria-label={`Remove ${s.name}`}>
                   <Trash2 className="size-3.5" />
                 </button>
               </div>
@@ -283,16 +315,16 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
           <Wand2 className="size-4 text-primary" />
           <p className="text-xs font-semibold">Strategic planner</p>
         </div>
-        <p className="text-[11px] text-muted-foreground">Describe a big goal — the server reviews it across 8 dimensions (team, risks, models…) and optionally launches the work itself (admin).</p>
+        <p className="text-xs text-muted-foreground">Describe a big goal — the server reviews it across 8 dimensions (team, risks, models…) and optionally launches the work itself (admin).</p>
         <Field label="Big goal">
           <div className="flex gap-2">
             <input value={planPrompt} onChange={(e) => setPlanPrompt(e.target.value)} placeholder="Launch a customer feedback system…" className={inputCls} />
             <Btn variant="ghost" onClick={() => onPlan(false)} disabled={planBusy || planPrompt.trim().length < 2}>Review</Btn>
-            <Btn onClick={() => window.confirm("Launch this plan for real across the execution systems?") && onPlan(true)} disabled={planBusy || planPrompt.trim().length < 2}>Review + launch</Btn>
+            <Btn onClick={() => setConfirming({ title: "Launch this plan for real across the execution systems?", confirmLabel: "Launch", run: () => onPlan(true) })} disabled={planBusy || planPrompt.trim().length < 2}>Review + launch</Btn>
           </div>
         </Field>
-        {planBusy && <p className="text-[11px] text-muted-foreground animate-pulse">Thinking across 8 dimensions…</p>}
-        {planResult && <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-80 overflow-y-auto rounded-xl bg-muted/40 p-3">{planResult}</pre>}
+        {planBusy && <p className="text-xs text-muted-foreground animate-pulse">Thinking across 8 dimensions…</p>}
+        {planResult && <pre className="text-xs font-mono whitespace-pre-wrap max-h-80 overflow-y-auto rounded-xl bg-muted/40 p-3">{planResult}</pre>}
       </div>
 
       {/* Live browser */}
@@ -311,9 +343,9 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
             !props.browserActive && <Badge tone="amber">needs browser capability</Badge>
           )}
         </div>
-        <p className="text-[11px] text-muted-foreground">Point the agent's browser tab at a page. Full remote control streams over websocket (see server docs).</p>
+        <p className="text-xs text-muted-foreground">Point the agent's browser tab at a page. Full remote control streams over websocket (see server docs).</p>
         {props.browserActive === false && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Enable <code className="font-mono">tools.browser = true</code> and include the browser toolset in the Gateway configuration, then restart the Gateway.
           </p>
         )}
@@ -323,14 +355,28 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
             <Btn
               onClick={onNavigate}
               disabled={!browserUrl.trim() || !props.threadId || props.browserActive !== true}
-              title={props.browserActive === true ? undefined : "Browser control is unavailable in the active Gateway configuration."}
+              ariaLabel={openBlockedReason === null ? undefined : `Open: ${openBlockedReason}.`}
             >
               Open
             </Btn>
           </div>
         </Field>
-        {browserOut && <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-48 overflow-y-auto rounded-xl bg-muted/40 p-3">{browserOut}</pre>}
+        {browserOut && <pre className="text-xs font-mono whitespace-pre-wrap max-h-48 overflow-y-auto rounded-xl bg-muted/40 p-3">{browserOut}</pre>}
       </div>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming?.title ?? "Confirm action"}
+        {...(confirming?.description ? { description: confirming.description } : {})}
+        confirmLabel={confirming?.confirmLabel ?? "Confirm"}
+        destructive={confirming?.destructive ?? false}
+        onCancel={() => setConfirming(null)}
+        onConfirm={async () => {
+          if (!confirming) return;
+          await confirming.run();
+          setConfirming(null);
+        }}
+      />
     </Section>
   );
 }

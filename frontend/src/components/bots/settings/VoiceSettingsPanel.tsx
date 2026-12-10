@@ -29,7 +29,7 @@ export function VoiceSettingsPanel({ name }: { name: string }) {
       onRetry={reload}
     >
       <div
-        className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200"
+        className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2.5 text-xs text-agent-status-attention"
         role="note"
       >
         <span className="font-semibold">Voice runtime is not yet available in this build.</span>{" "}

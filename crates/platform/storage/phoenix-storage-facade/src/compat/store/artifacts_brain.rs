@@ -4,8 +4,6 @@
 use super::*;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn record_artifact_lineage(
         &self,
         thread_id: Option<phoenix_core::ThreadId>,
@@ -21,7 +19,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn latest_artifact_digest(&self, path: &str) -> phoenix_core::Result<Option<String>> {
         self.repositories
             .artifacts
@@ -29,7 +26,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_artifact_lineage(
         &self,
         path: &str,
@@ -41,7 +37,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_run_artifacts(
         &self,
         run_id: phoenix_core::RunId,
@@ -53,7 +48,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn upsert_brain_file(
         &self,
         name: &str,
@@ -69,17 +63,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_brain_files(&self) -> phoenix_core::Result<Vec<crate::brain::BrainFileRow>> {
         self.repositories.artifacts.list_brain_files().await
     }
 
-    #[allow(unused_variables)]
     pub async fn delete_brain_file(&self, name: &str) -> phoenix_core::Result<bool> {
         self.repositories.artifacts.delete_brain_file(name).await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_brain_proposal(
         &self,
         proposal: crate::brain::NewBrainProposal,
@@ -90,7 +81,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_brain_proposals(
         &self,
         status: Option<&str>,
@@ -102,7 +92,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn decide_brain_proposal(
         &self,
         id: &str,
@@ -114,7 +103,6 @@ impl Store {
             .decide_brain_proposal(id, decision, decided_by)
             .await
     }
-
 }
 
 #[async_trait::async_trait]

@@ -3,7 +3,6 @@ use std::sync::RwLock;
 use serde::{Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum LogLevel {
     Debug,
     Info,
@@ -42,7 +41,6 @@ pub type LogSink = std::sync::Arc<dyn Fn(&LogEntry) + Send + Sync>;
 
 static SINK: RwLock<Option<LogSink>> = RwLock::new(None);
 
-#[allow(dead_code)]
 pub fn set_log_sink(next: Option<LogSink>) {
     *SINK.write().unwrap() = next;
 }
@@ -97,7 +95,6 @@ pub struct Logger {
     component: String,
 }
 
-#[allow(dead_code)]
 impl Logger {
     pub fn debug(&self, msg: &str, fields: serde_json::Value) {
         emit(LogLevel::Debug, &self.component, msg, fields);

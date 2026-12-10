@@ -191,7 +191,7 @@ function ScopeRow(props: {
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium font-mono">
+          <span className="text-xs font-medium font-mono">
             {scope.scope_id || "id not reported"}
           </span>
           <Badge
@@ -222,12 +222,12 @@ function ScopeRow(props: {
           Inspect
         </Btn>
       </div>
-      <p className="text-[11px] text-muted-foreground line-clamp-2">
+      <p className="text-xs text-muted-foreground line-clamp-2">
         {scope.request_snapshot === null
           ? "the original request was not reported"
           : scope.request_snapshot}
       </p>
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         requirements{" "}
         {ratioText(scope.requirements_met, scope.requirements_total)} · tasks{" "}
         {ratioText(scope.tasks_verified, scope.tasks_total)} · gates{" "}
@@ -256,7 +256,7 @@ function GateRow(props: {
     <div className="px-3 py-2 space-y-1.5" data-completion-gate={gate.gate_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium font-mono">
+          <span className="text-xs font-medium font-mono">
             {gate.gate_id}
           </span>
           <Badge
@@ -286,7 +286,7 @@ function GateRow(props: {
           {gate.kind === "manual_review" && props.onReview && (
             <Btn
               onClick={props.onReview}
-              title="Record a human verdict, attributed to a named reviewer"
+              ariaLabel="Review: record a human verdict, attributed to a named reviewer"
             >
               Review
             </Btn>
@@ -294,7 +294,7 @@ function GateRow(props: {
           {gate.kind !== "manual_review" && props.onRun && (
             <Btn
               onClick={props.onRun}
-              title="Execute this gate and record its evidence"
+              ariaLabel="Run: execute this gate and record its evidence"
             >
               Run
             </Btn>
@@ -302,18 +302,18 @@ function GateRow(props: {
           {props.onApprove && (
             <Btn
               onClick={props.onApprove}
-              title="Approve this gate's current definition — bound to its digest"
+              ariaLabel="Approve: approve this gate's current definition - bound to its digest"
             >
               Approve
             </Btn>
           )}
         </span>
       </div>
-      <p className="text-[11px]">
+      <p className="text-xs">
         {gate.title === null ? "title not reported" : gate.title}
       </p>
       <p
-        className={`text-[10px] ${ev !== null && ev.freshness === "current" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-300"}`}
+        className={`text-xs ${ev !== null && ev.freshness === "current" ? "text-muted-foreground" : "text-agent-status-attention"}`}
       >
         {freshnessText(gate)}
         {ev !== null && ev.outcome !== "" && <> · last outcome: {ev.outcome}</>}
@@ -322,13 +322,13 @@ function GateRow(props: {
         )}
       </p>
       {gate.waiver_reason !== null && gate.waiver_reason !== "" && (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Waived by an owner decision: {gate.waiver_reason} — a waived gate is a
           visible decision and finalization still treats it as a blocker.
         </p>
       )}
       {gate.last_failure !== null && gate.last_failure !== "" && (
-        <p className="text-[10px] text-red-700 dark:text-red-300">
+        <p className="text-xs text-agent-status-error">
           last failure: {gate.last_failure}
         </p>
       )}
@@ -348,7 +348,7 @@ function TaskRow(props: {
     <div className="px-3 py-2 space-y-1.5" data-completion-task={task.task_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium font-mono">
+          <span className="text-xs font-medium font-mono">
             {task.task_id}
           </span>
           <Badge
@@ -378,7 +378,7 @@ function TaskRow(props: {
           {props.onDispatch && (
             <Btn
               onClick={props.onDispatch}
-              title="Request a launch — the task stays READY until a host confirms"
+              ariaLabel="Dispatch: request a launch - the task stays READY until a host confirms"
             >
               Dispatch
             </Btn>
@@ -386,7 +386,7 @@ function TaskRow(props: {
           {props.onVerify && (
             <Btn
               onClick={props.onVerify}
-              title="Run this task's gates and record the evidence"
+              ariaLabel="Verify: run this task's gates and record the evidence"
             >
               Verify
             </Btn>
@@ -394,28 +394,28 @@ function TaskRow(props: {
           {props.onBlock && (
             <Btn
               onClick={props.onBlock}
-              title="Mark blocked — dependents are parked rather than bypassed"
+              ariaLabel="Block: mark blocked - dependents are parked rather than bypassed"
             >
               Block
             </Btn>
           )}
         </span>
       </div>
-      <p className="text-[11px]">
+      <p className="text-xs">
         {task.title === null ? "title not reported" : task.title}
       </p>
       {task.blocked_reason !== null && task.blocked_reason !== "" && (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           blocked: {task.blocked_reason}
         </p>
       )}
       {task.readiness_reason !== null && task.readiness_reason !== "" && (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {task.readiness_reason}
         </p>
       )}
       {task.owns !== null && task.owns.length > 0 && (
-        <p className="text-[10px] text-muted-foreground font-mono break-all">
+        <p className="text-xs text-muted-foreground font-mono break-all">
           owns: {task.owns.join(", ")} — claimed before launch so two workers
           cannot share a path.
         </p>
@@ -458,9 +458,9 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
         </span>
       </div>
       {report.summary !== null && report.summary !== "" && (
-        <p className="text-[11px]">{report.summary}</p>
+        <p className="text-xs">{report.summary}</p>
       )}
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         checks ran {countText(report.checks_ran)} · passed{" "}
         {countText(report.checks_passed)} · failed{" "}
         {countText(report.checks_failed)} · stale{" "}
@@ -470,17 +470,17 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
         attempt {countText(report.attempt)}
       </p>
       {report.not_rerun !== null && report.not_rerun.length > 0 && (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           Not re-executed at this boundary: {report.not_rerun.join(", ")} — a
           required gate that was not re-run cannot prove the world is unchanged.
         </p>
       )}
       {report.blockers === null ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           blockers not reported — the Gateway sent no blocker list.
         </p>
       ) : blockers.length === 0 ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           no blockers recorded.
         </p>
       ) : (
@@ -488,7 +488,7 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
           {blockers.map((blocker, index) => (
             <li
               key={`${blocker.code}-${blocker.subject_id}-${index}`}
-              className="text-[10px] text-amber-700 dark:text-amber-300"
+              className="text-xs text-agent-status-attention"
             >
               <span className="font-mono">{blocker.code}</span>
               {blocker.kind !== null && blocker.kind !== "" && (
@@ -527,27 +527,27 @@ function ReconciliationPanel(props: { report: ReconciliationView }) {
           <Badge tone="gray">clean not reported</Badge>
         )}
       </div>
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         basis: {report.basis ?? "not reported"} — this matching is a heuristic,
         and it says so. clauses seen {countText(report.clauses_seen)}.
       </p>
       {unrepresented.length > 0 && (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           clauses with no requirement: {unrepresented.join("; ")}
         </p>
       )}
       {unmet.length > 0 && (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           mandatory requirements without current evidence: {unmet.join("; ")}
         </p>
       )}
       {unverifiable.length > 0 && (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           bound to no observable at all: {unverifiable.join("; ")}
         </p>
       )}
       {report.notes !== null && report.notes !== "" && (
-        <p className="text-[10px] text-muted-foreground">{report.notes}</p>
+        <p className="text-xs text-muted-foreground">{report.notes}</p>
       )}
     </div>
   );
@@ -738,7 +738,7 @@ export function CompletionSection() {
         <Btn
           onClick={() => void load()}
           disabled={loading}
-          title="Re-read the posture, the catalog and the scope list"
+          ariaLabel="Refresh: re-read the posture, the catalog and the scope list"
         >
           <RefreshCw className="size-3.5" />
           {loading ? "Refreshing…" : "Refresh"}
@@ -781,7 +781,7 @@ export function CompletionSection() {
 
         <div className="flex items-end gap-2 flex-wrap">
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Status</span>
+            <span className="text-xs font-semibold">Status</span>
             <select
               className={`${inputCls} w-44`}
               value={statusFilter}
@@ -796,7 +796,7 @@ export function CompletionSection() {
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Page size</span>
+            <span className="text-xs font-semibold">Page size</span>
             <select
               className={`${inputCls} w-28`}
               value={String(limit)}
@@ -839,7 +839,7 @@ export function CompletionSection() {
         <div className="rounded-xl border border-border/60">
           <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-semibold">Scopes</span>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {list === null
                 ? loading
                   ? "reading…"
@@ -889,14 +889,14 @@ export function CompletionSection() {
             list !== null &&
             list.count !== null &&
             list.count > scopes.length && (
-              <p className="px-3 py-2 text-[10px] text-muted-foreground border-t border-border/40">
+              <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/40">
                 Showing {scopes.length} of {list.count} — the page is bounded by
                 the limit above, not by the ledger's total.
               </p>
             )}
         </div>
 
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           routes GET /completion/health, /checks, /scopes,
           /scopes/&#123;id&#125; (+ /contract, /events, /reconciliation,
           /finalization/preview) · the lifecycle verbs are POST and every one is
@@ -963,7 +963,7 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
         </span>
       </div>
       {readable ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           ledger readable at{" "}
           <span className="font-mono break-all">
             {typeof h.path === "string" ? h.path : "path not reported"}
@@ -974,7 +974,7 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
           {typeof h.policy_id === "string" ? h.policy_id : "not reported"}
         </p>
       ) : (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           The ledger could not be read:{" "}
           {typeof h.error === "string" ? h.error : "no reason reported"} — every
           count reads *not reported* rather than 0, because "nothing recorded"
@@ -982,17 +982,17 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
         </p>
       )}
       {checkList === null ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           check catalog not reported — the Gateway sent no allowlist, so no gate
           name can be verified here.
         </p>
       ) : checkList.length === 0 ? (
-        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="text-xs text-agent-status-attention">
           the Gateway reported an empty check allowlist — no gate could be
           satisfied at all.
         </p>
       ) : (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {checkList.length} registered checks — every gate names one of these
           rather than free-form shell text from a model:{" "}
           <span className="font-mono">{checkList.join(", ")}</span>
@@ -1066,7 +1066,7 @@ function DetailPane(props: {
       </div>
 
       {summary !== null && (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           owner {summary.owner_id ?? "not reported"} · thread{" "}
           {summary.thread_id ?? "not reported"} · requirements{" "}
           {ratioText(summary.requirements_met, summary.requirements_total)} ·
@@ -1097,7 +1097,7 @@ function DetailPane(props: {
           onClick={() =>
             p.onAct("Started the scope.", () => startScope(p.scopeId))
           }
-          title="Start the work, or resume a parked scope with its reason recorded"
+          ariaLabel="Start: start the work, or resume a parked scope with its reason recorded"
         >
           {p.acting ? "Working…" : "Start"}
         </Btn>
@@ -1106,7 +1106,7 @@ function DetailPane(props: {
           onClick={() =>
             p.onAct("Recomputed readiness.", () => scheduleScope(p.scopeId))
           }
-          title="Recompute readiness and report what may start under the ceiling"
+          ariaLabel="Schedule: recompute readiness and report what may start under the ceiling"
         >
           Schedule
         </Btn>
@@ -1117,12 +1117,12 @@ function DetailPane(props: {
               recoverScope(p.scopeId, {}),
             )
           }
-          title="Reconnect reconciliation — folds what a host reports back in, rather than assuming a wave completed"
+          ariaLabel="Recover: reconnect reconciliation - folds what a host reports back in, rather than assuming a wave completed"
         >
           Recover
         </Btn>
         <label className="block space-y-1">
-          <span className="text-[11px] font-semibold">
+          <span className="text-xs font-semibold">
             Reason (cancel/block)
           </span>
           <input
@@ -1140,7 +1140,7 @@ function DetailPane(props: {
               cancelScope(p.scopeId, reason),
             )
           }
-          title="Cancel with a recorded reason — live tasks are abandoned, not verified"
+          ariaLabel="Cancel: cancel with a recorded reason - live tasks are abandoned, not verified"
         >
           Cancel
         </Btn>
@@ -1149,7 +1149,7 @@ function DetailPane(props: {
       {/* ── Contract ────────────────────────────────────────────────── */}
       {p.contract === null ? (
         p.detailError !== null ? null : (
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             contract not reported — the projection carried no contract block.
           </p>
         )
@@ -1176,7 +1176,7 @@ function DetailPane(props: {
               )}
             </span>
           </div>
-          <p className="text-[10px] text-muted-foreground font-mono break-all">
+          <p className="text-xs text-muted-foreground font-mono break-all">
             digest {p.contract.digest ?? "not reported"}
           </p>
           {p.contract.findings !== null && p.contract.findings.length > 0 && (
@@ -1184,7 +1184,7 @@ function DetailPane(props: {
               {p.contract.findings.map((finding, index) => (
                 <li
                   key={`${finding.code}-${index}`}
-                  className={`text-[10px] ${finding.severity === "error" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}
+                  className={`text-xs ${finding.severity === "error" ? "text-agent-status-attention" : "text-muted-foreground"}`}
                 >
                   <span className="font-mono">{finding.code}</span> (
                   {finding.severity})
@@ -1198,7 +1198,7 @@ function DetailPane(props: {
             p.contract.requirements.length > 0 && (
               <ul className="space-y-1">
                 {p.contract.requirements.map((req) => (
-                  <li key={req.requirement_id} className="text-[10px]">
+                  <li key={req.requirement_id} className="text-xs">
                     <Badge
                       tone={
                         req.status === "met"
@@ -1226,7 +1226,7 @@ function DetailPane(props: {
       <div className="rounded-xl border border-border/60">
         <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold">Task DAG</span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {p.tasks === null ? "not reported" : `${p.tasks.length} tasks`}
           </span>
         </div>
@@ -1279,7 +1279,7 @@ function DetailPane(props: {
       <div className="rounded-xl border border-border/60">
         <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold">Gates</span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {gates === null
               ? "not reported"
               : `${gates.length} gates · only a \`passed\` gate with \`current\` evidence satisfies a requirement`}
@@ -1348,20 +1348,20 @@ function DetailPane(props: {
       {gates !== null && gates.some((g) => g.kind === "manual_review") && (
         <div className="flex items-end gap-2 flex-wrap border-t border-border/50 pt-3">
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Reviewer name</span>
+            <span className="text-xs font-semibold">Reviewer name</span>
             <input
               className={`${inputCls} w-44`}
               value={reviewer}
               onChange={(e) => setReviewer(e.target.value)}
               placeholder="who is reviewing"
             />
-            <span className="block text-[10px] text-muted-foreground">
+            <span className="block text-xs text-muted-foreground">
               A review lands as evidence attributed to this name — never as an
               automated pass.
             </span>
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold">Verdict</span>
+            <span className="text-xs font-semibold">Verdict</span>
             <select
               className={`${inputCls} w-28`}
               value={verdict}
@@ -1385,7 +1385,7 @@ function DetailPane(props: {
       ) : p.reconciliation !== null ? (
         <ReconciliationPanel report={p.reconciliation} />
       ) : p.detailLoading ? null : (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           request audit not reported.
         </p>
       )}
@@ -1406,7 +1406,7 @@ function DetailPane(props: {
             report={p.preview}
             label="What finalize would decide right now"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             This preview is a read. It never moves a scope, and its report is
             labelled <span className="font-mono">enforced: false</span> — the
             decision is computed from the evidence recorded now, not applied.
@@ -1415,7 +1415,7 @@ function DetailPane(props: {
       ) : null}
 
       <div className="space-y-2 border-t border-border/50 pt-3">
-        <label className="flex items-start gap-2 text-[11px]">
+        <label className="flex items-start gap-2 text-xs">
           <input
             type="checkbox"
             className="mt-0.5"
@@ -1439,11 +1439,11 @@ function DetailPane(props: {
                 finalizeScope(p.scopeId, true),
               )
             }
-            title="The completion guard — the only route to complete"
+            ariaLabel="Finalize: the completion guard - the only route to complete"
           >
             Finalize
           </Btn>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {p.acknowledged
               ? "The guard will evaluate the contract, every required gate's freshness, the task DAG and the original request."
               : "Tick the box to enable Finalize."}

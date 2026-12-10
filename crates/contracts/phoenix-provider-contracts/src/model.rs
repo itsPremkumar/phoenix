@@ -13,6 +13,7 @@ pub const DEFAULT_CONTEXT_LIMIT: usize = 128_000;
 const PHOENIX_CONTEXT_LIMIT_ENV: &str = "PHOENIX_CONTEXT_LIMIT";
 
 /// Reads the configured context limit override from `PHOENIX_CONTEXT_LIMIT`.
+#[must_use]
 pub fn context_limit_from_env() -> Option<usize> {
     std::env::var(PHOENIX_CONTEXT_LIMIT_ENV)
         .ok()
@@ -28,6 +29,7 @@ const INHERITED_SESSION_PARAM_KEYS: &[&str] = &[
     "preserve_unsigned_thinking",
 ];
 
+#[must_use]
 pub fn is_internal_request_param(key: &str) -> bool {
     matches!(
         key,
@@ -120,14 +122,15 @@ impl ModelConfig {
     fn canonical_model(&self, provider_name: &str) -> Option<crate::canonical::CanonicalModel> {
         crate::canonical::maybe_get_canonical_model(provider_name, &self.model_name).or_else(|| {
             let (base, _effort) = extract_reasoning_effort(&self.model_name);
-            if base != self.model_name {
-                crate::canonical::maybe_get_canonical_model(provider_name, &base)
-            } else {
+            if base == self.model_name {
                 None
+            } else {
+                crate::canonical::maybe_get_canonical_model(provider_name, &base)
             }
         })
     }
 
+    #[must_use]
     pub fn with_canonical_vision_support(mut self, provider_name: &str) -> Self {
         if self.supports_vision.is_none() {
             if let Some(canonical) = self.canonical_model(provider_name) {
@@ -142,6 +145,7 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_canonical_limits(mut self, provider_name: &str) -> Self {
         let canonical = self.canonical_model(provider_name);
 
@@ -162,13 +166,14 @@ impl ModelConfig {
                         .modalities
                         .input
                         .contains(&crate::canonical::Modality::Image),
-                )
+                );
             }
         }
 
         self
     }
 
+    #[must_use]
     pub fn with_context_limit(mut self, limit: Option<usize>) -> Self {
         if limit.is_some() {
             self.context_limit = limit;
@@ -176,16 +181,19 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_temperature(mut self, temp: Option<f32>) -> Self {
         self.temperature = temp;
         self
     }
 
+    #[must_use]
     pub fn with_max_tokens(mut self, tokens: Option<i32>) -> Self {
         self.max_tokens = tokens;
         self
     }
 
+    #[must_use]
     pub fn with_default_context_limit(mut self, limit: Option<usize>) -> Self {
         if self.context_limit.is_none() {
             self.context_limit = limit;
@@ -193,6 +201,7 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_default_max_tokens(mut self, tokens: Option<i32>) -> Self {
         if self.max_tokens.is_none() {
             self.max_tokens = tokens;
@@ -200,21 +209,25 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_toolshim(mut self, toolshim: bool) -> Self {
         self.toolshim = toolshim;
         self
     }
 
+    #[must_use]
     pub fn with_toolshim_model(mut self, model: Option<String>) -> Self {
         self.toolshim_model = model;
         self
     }
 
+    #[must_use]
     pub fn with_request_headers(mut self, headers: Option<HashMap<String, String>>) -> Self {
         self.request_headers = headers;
         self
     }
 
+    #[must_use]
     pub fn with_merged_request_params(mut self, params: HashMap<String, Value>) -> Self {
         match self.request_params.as_mut() {
             Some(existing) => {
@@ -229,6 +242,7 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_thinking_effort(mut self, effort: ThinkingEffort) -> Self {
         let params = self.request_params.get_or_insert_with(HashMap::new);
         params.insert(
@@ -238,6 +252,7 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_default_thinking_effort(mut self, effort: Option<ThinkingEffort>) -> Self {
         if self.request_param::<String>("thinking_effort").is_none() {
             if let Some(effort) = effort {
@@ -247,11 +262,13 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_vision_support(mut self, supports_vision: bool) -> Self {
         self.supports_vision = Some(supports_vision);
         self
     }
 
+    #[must_use]
     pub fn with_inherited_session_settings_from(
         mut self,
         previous: Option<&ModelConfig>,
@@ -275,14 +292,17 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn context_limit(&self) -> usize {
         self.context_limit.unwrap_or(DEFAULT_CONTEXT_LIMIT)
     }
 
+    #[must_use]
     pub fn is_openai_reasoning_model(&self) -> bool {
         self.openai_reasoning_for_model(&self.model_name)
     }
 
+    #[must_use]
     pub fn openai_reasoning_for_model(&self, model_name: &str) -> bool {
         let canonical = crate::canonical::maybe_get_canonical_model("openai", model_name);
         if canonical
@@ -296,6 +316,7 @@ impl ModelConfig {
             .unwrap_or_else(|| is_openai_responses_model(model_name))
     }
 
+    #[must_use]
     pub fn is_reasoning_model(&self) -> bool {
         if let Some(reasoning) = self.reasoning {
             return reasoning;
@@ -309,6 +330,7 @@ impl ModelConfig {
             || is_xai_reasoning_model(&self.model_name)
     }
 
+    #[must_use]
     pub fn is_glm_5_3_reasoning_model(&self) -> bool {
         let name = self
             .model_name
@@ -325,6 +347,7 @@ impl ModelConfig {
             .any(|segments| segments == ["glm", "5", "3"])
     }
 
+    #[must_use]
     pub fn is_kimi_k3_reasoning_model(&self) -> bool {
         let name = self
             .model_name
@@ -346,6 +369,7 @@ impl ModelConfig {
         lower.starts_with("gemini-3") || lower.contains("/gemini-3") || lower.contains("-gemini-3")
     }
 
+    #[must_use]
     pub fn max_output_tokens(&self) -> i32 {
         if let Some(tokens) = self.max_tokens {
             return tokens;
@@ -361,11 +385,10 @@ impl ModelConfig {
             return;
         }
         let parts: Vec<&str> = self.model_name.split('-').collect();
-        let last = match parts.last() {
-            Some(l) => *l,
-            None => return,
+        let Some((last, head)) = parts.split_last() else {
+            return;
         };
-        let effort = match last {
+        let effort = match *last {
             "none" => ThinkingEffort::Off,
             "low" => ThinkingEffort::Low,
             "medium" => ThinkingEffort::Medium,
@@ -373,7 +396,7 @@ impl ModelConfig {
             "xhigh" => ThinkingEffort::Max,
             _ => return,
         };
-        self.model_name = parts[..parts.len() - 1].join("-");
+        self.model_name = head.join("-");
         let has_explicit_effort = self
             .request_params
             .as_ref()
@@ -388,11 +411,13 @@ impl ModelConfig {
         }
     }
 
+    #[must_use]
     pub fn thinking_effort(&self) -> Option<ThinkingEffort> {
         self.request_param::<String>("thinking_effort")
             .and_then(|s| s.parse::<ThinkingEffort>().ok())
     }
 
+    #[must_use]
     pub fn with_prompt_cache_disabled(self) -> Self {
         self.with_merged_request_params(HashMap::from([(
             "disable_prompt_cache".to_string(),
@@ -400,11 +425,13 @@ impl ModelConfig {
         )]))
     }
 
+    #[must_use]
     pub fn prompt_cache_disabled(&self) -> bool {
         self.request_param::<bool>("disable_prompt_cache")
             .unwrap_or(false)
     }
 
+    #[must_use]
     pub fn with_cache_ttl(self, ttl: &str) -> Self {
         self.with_merged_request_params(HashMap::from([(
             "cache_ttl".to_string(),
@@ -412,6 +439,7 @@ impl ModelConfig {
         )]))
     }
 
+    #[must_use]
     pub fn without_cache_ttl(mut self) -> Self {
         if let Some(params) = self.request_params.as_mut() {
             params.remove("cache_ttl");
@@ -422,6 +450,7 @@ impl ModelConfig {
         self
     }
 
+    #[must_use]
     pub fn with_cache_ttl_clamped(self) -> Self {
         if self.cache_ttl().is_some_and(|ttl| ttl != "5m") {
             self.with_cache_ttl("5m")
@@ -430,11 +459,13 @@ impl ModelConfig {
         }
     }
 
+    #[must_use]
     pub fn cache_ttl(&self) -> Option<String> {
         self.request_param::<String>("cache_ttl")
     }
 
-    pub fn request_param<T: for<'de> serde::Deserialize<'de>>(
+    #[must_use]
+    pub fn request_param<T: for<'de> Deserialize<'de>>(
         &self,
         request_key: &str,
     ) -> Option<T> {
@@ -816,7 +847,7 @@ mod tests {
             let serialized = serde_json::to_value(&config).unwrap();
             assert_eq!(
                 serialized.get("supports_vision"),
-                Some(&serde_json::Value::Bool(true))
+                Some(&Value::Bool(true))
             );
 
             let config = ModelConfig::new("deepseek-v4");

@@ -1,4 +1,4 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -45,15 +45,16 @@ fn provider_metadata_path() -> Option<std::path::PathBuf> {
 }
 
 fn load_provider_metadata(text: &str) -> Vec<ProviderMetadataEntry> {
-    if text.trim_start().starts_with('[') {
-        // Tolerate a JSON array (the old generated shape) as an input format;
-        // this is runtime data, never an embedded copy.
-        return serde_json::from_str(text).unwrap_or_default();
-    }
     #[derive(serde::Deserialize)]
     struct Document {
         #[serde(default)]
         providers: Vec<toml::Value>,
+    }
+
+    if text.trim_start().starts_with('[') {
+        // Tolerate a JSON array (the old generated shape) as an input format;
+        // this is runtime data, never an embedded copy.
+        return serde_json::from_str(text).unwrap_or_default();
     }
     let Ok(document) = toml::from_str::<Document>(text) else {
         return Vec::new();
@@ -87,7 +88,7 @@ fn load_provider_metadata(text: &str) -> Vec<ProviderMetadataEntry> {
         .collect()
 }
 
-static PROVIDER_METADATA: Lazy<HashMap<String, ProviderMetadataEntry>> = Lazy::new(|| {
+static PROVIDER_METADATA: LazyLock<HashMap<String, ProviderMetadataEntry>> = LazyLock::new(|| {
     let entries = provider_metadata_path()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map(|text| load_provider_metadata(&text))
@@ -95,7 +96,7 @@ static PROVIDER_METADATA: Lazy<HashMap<String, ProviderMetadataEntry>> = Lazy::n
     entries.into_iter().map(|p| (p.id.clone(), p)).collect()
 });
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderFormat {
     OpenAI,
     Anthropic,
@@ -103,6 +104,7 @@ pub enum ProviderFormat {
 }
 
 impl ProviderFormat {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             ProviderFormat::OpenAI => "openai",
@@ -120,7 +122,7 @@ impl std::str::FromStr for ProviderFormat {
             "openai" | "openai_compatible" => Ok(ProviderFormat::OpenAI),
             "anthropic" | "anthropic_compatible" => Ok(ProviderFormat::Anthropic),
             "ollama" | "ollama_compatible" => Ok(ProviderFormat::Ollama),
-            _ => Err(format!("unknown provider format: {}", s)),
+            _ => Err(format!("unknown provider format: {s}")),
         }
     }
 }
@@ -276,6 +278,7 @@ pub struct ProviderSetupFieldOverride {
 }
 
 impl ProviderSetupMetadata {
+    #[must_use]
     pub fn new(
         category: ProviderSetupCategory,
         setup_method: ProviderSetupMethod,
@@ -300,6 +303,7 @@ impl ProviderSetupMetadata {
         }
     }
 
+    #[must_use]
     pub fn cli_agent(binary_name: &str, aliases: &[&str]) -> Self {
         let mut setup = Self::new(
             ProviderSetupCategory::Agent,
@@ -307,10 +311,11 @@ impl ProviderSetupMetadata {
             ProviderSetupGroup::Default,
         );
         setup.binary_name = Some(binary_name.to_string());
-        setup.aliases = aliases.iter().map(|alias| alias.to_string()).collect();
+        setup.aliases = aliases.iter().map(ToString::to_string).collect();
         setup
     }
 
+    #[must_use]
     pub fn api_key(group: ProviderSetupGroup) -> Self {
         Self::new(
             ProviderSetupCategory::Model,
@@ -319,21 +324,25 @@ impl ProviderSetupMetadata {
         )
     }
 
+    #[must_use]
     pub fn with_docs_url(mut self, docs_url: &str) -> Self {
         self.docs_url = Some(docs_url.to_string());
         self
     }
 
+    #[must_use]
     pub fn with_aliases(mut self, aliases: &[&str]) -> Self {
-        self.aliases = aliases.iter().map(|alias| alias.to_string()).collect();
+        self.aliases = aliases.iter().map(ToString::to_string).collect();
         self
     }
 
+    #[must_use]
     pub fn with_native_connect_query(mut self, query: &str) -> Self {
         self.native_connect_query = Some(query.to_string());
         self
     }
 
+    #[must_use]
     pub fn with_capabilities(mut self, install: bool, auth: bool, auth_status: bool) -> Self {
         self.setup_capabilities = ProviderSetupCapabilities {
             install,
@@ -343,16 +352,19 @@ impl ProviderSetupMetadata {
         self
     }
 
+    #[must_use]
     pub fn with_acp(mut self) -> Self {
         self.acp = true;
         self
     }
 
+    #[must_use]
     pub fn show_only_when_installed(mut self) -> Self {
         self.show_only_when_installed = true;
         self
     }
 
+    #[must_use]
     pub fn with_field(
         mut self,
         key: &str,
@@ -403,15 +415,13 @@ fn setup_field(config_key: &ConfigKey, setup: &ProviderSetupMetadata) -> Provide
         .find(|field| field.key == config_key.name);
     ProviderSetupField {
         key: config_key.name.clone(),
-        label: field_override
-            .map(|field| field.label.clone())
-            .unwrap_or_else(|| {
+        label: field_override.map_or_else(|| {
                 if config_key.secret && setup.setup_method == ProviderSetupMethod::SingleApiKey {
                     "API Key".to_string()
                 } else {
                     field_label(&config_key.name)
                 }
-            }),
+            }, |field| field.label.clone()),
         secret: config_key.secret,
         required: config_key.required,
         placeholder: field_override
@@ -563,7 +573,7 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
                 .map(|model| {
                     let model_id = model
                         .id
-                        .strip_prefix(&format!("{}/", provider_id))
+                        .strip_prefix(&format!("{provider_id}/"))
                         .unwrap_or(&model.id)
                         .to_string();
 
@@ -663,9 +673,9 @@ mod tests {
         .with_setup(ProviderSetupMetadata::api_key(ProviderSetupGroup::Default));
 
         let entry = setup_entry_from_metadata(metadata).unwrap();
-        assert_eq!(entry.fields[0].label, "API Key");
+        assert_eq!(entry.fields.first().unwrap().label, "API Key");
         assert_eq!(
-            entry.fields[0].placeholder.as_deref(),
+            entry.fields.first().unwrap().placeholder.as_deref(),
             Some("Paste your API key")
         );
     }
@@ -688,7 +698,7 @@ mod tests {
         ));
 
         let entry = setup_entry_from_metadata(metadata).unwrap();
-        assert_eq!(entry.fields[0].label, "Example Token");
-        assert_eq!(entry.fields[0].placeholder, None);
+        assert_eq!(entry.fields.first().unwrap().label, "Example Token");
+        assert_eq!(entry.fields.first().unwrap().placeholder, None);
     }
 }

@@ -274,7 +274,7 @@ export interface FamilyExpansionState {
 export function getParentPath(command: string): string | null {
   const parts = command.split(" ");
   if (parts.length <= 1) return null;
-  return parts[0];
+  return parts[0] ?? null;
 }
 
 /**
@@ -283,7 +283,7 @@ export function getParentPath(command: string): string | null {
  * e.g., "/goal", "/goal create", "/goal start" all have familyId "/goal"
  */
 export function getFamilyId(command: string): string {
-  return command.split(" ")[0];
+  return command.split(" ")[0] ?? "";
 }
 
 /**
@@ -361,9 +361,10 @@ export function filterCommandsWithFamilies(
       const prefixTokens = prefix.slice(1).split(" ").filter(Boolean);
       
       // Match against command tokens
-      return cmdTokens.some((token, idx) => 
-        idx < prefixTokens.length && token.startsWith(prefixTokens[idx])
-      );
+      return cmdTokens.some((token, idx) => {
+        const prefixToken = prefixTokens[idx];
+        return prefixToken !== undefined && token.startsWith(prefixToken);
+      });
     })
     .sort((a, b) => {
       // Exact match first, then prefix matches, then alphabetical

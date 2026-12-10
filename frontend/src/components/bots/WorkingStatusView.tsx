@@ -24,8 +24,8 @@ import type { WorkingStatus, WorkingTone } from "@/lib/bot-working-status";
  */
 
 const TONE: Record<WorkingTone, string> = {
-  good: "bg-emerald-500/10 text-emerald-600",
-  warn: "bg-amber-500/10 text-amber-600",
+  good: "bg-agent-status-online/10 text-agent-status-online",
+  warn: "bg-agent-status-attention/10 text-agent-status-attention",
   bad: "bg-destructive/10 text-destructive",
   muted: "bg-muted text-muted-foreground",
 };
@@ -60,7 +60,7 @@ export function WorkingStatusBadge({
   const Icon = iconFor(status);
   return (
     <span
-      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}
+      className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}
       title={status.detail}
       data-working-key={status.key}
     >
@@ -86,7 +86,7 @@ export function WorkingStatusDetail({
   const Icon = iconFor(status);
   return (
     <div
-      className="flex items-start gap-1.5 text-[11px] text-muted-foreground min-w-0"
+      className="flex items-start gap-1.5 text-xs text-muted-foreground min-w-0"
       title={status.detail}
     >
       <Icon className="size-3 mt-0.5 shrink-0 opacity-60" aria-hidden="true" />

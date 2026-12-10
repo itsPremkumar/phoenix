@@ -1128,7 +1128,7 @@ mod tests {
         let root = dir.path().to_path_buf();
         let program = root.join("tool.exe");
         std::fs::write(&program, b"MZ").unwrap();
-        assert!(ensure_trusted_executable(&program, &[root.clone()]).is_err());
+        assert!(ensure_trusted_executable(&program, std::slice::from_ref(&root)).is_err());
         assert!(ensure_trusted_executable(&program, &[]).is_ok());
     }
 

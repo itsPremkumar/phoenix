@@ -47,6 +47,20 @@ export default defineConfig(({ command, mode }) => {
     host: endpoints.host,
     port: endpoints.dev_ui,
     strictPort: false,
+    watch: {
+      // Playwright writes browser profiles, screenshots and reports into the
+      // frontend tree, and tooling drops typecheck logs there too. Watching a
+      // locked generated file crashes Vite with EBUSY, so those are excluded.
+      ignored: [
+        "**/.pw-tmp/**",
+        "**/test-results/**",
+        "**/playwright-report/**",
+        "**/*.log",
+        // Tooling redirects typecheck/test output into .txt captures in this
+        // directory; watching one while it is locked crashes Vite.
+        "**/*.txt",
+      ],
+    },
     proxy: {
       "/api": {
         target,

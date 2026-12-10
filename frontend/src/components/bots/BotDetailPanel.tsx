@@ -76,7 +76,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
           <div className="flex-1 min-w-0">
             <h2 className="text-base font-semibold">{botDisplayName(bot)}</h2>
             <p className="text-xs text-muted-foreground">{bot.role}</p>
-            <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
+            <p className="text-xs text-muted-foreground font-mono mt-0.5">
               @{bot.name} • v{bot.version} • {bot.department}
               {bot.reports_to ? ` • reports to ${bot.reports_to}` : ""}
             </p>
@@ -86,6 +86,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
             title="Close"
+            aria-label="Close"
           >
             <X className="size-4" />
           </button>
@@ -94,25 +95,25 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-              <div className="flex items-center justify-center gap-1 text-amber-500">
+              <div className="flex items-center justify-center gap-1 text-agent-status-attention">
                 <Star className="size-3.5" />
                 <span className="text-sm font-bold text-foreground">
                   {bot.reputation_score != null ? bot.reputation_score.toFixed(2) : "unverified"}
                 </span>
               </div>
-              <div className="text-[10px] text-muted-foreground mt-0.5">Reputation</div>
+              <div className="text-xs text-muted-foreground mt-0.5">Reputation</div>
             </div>
             <div className="rounded-xl bg-muted/40 p-2.5 text-center">
               <div className="text-sm font-bold">{total ?? "—"}</div>
-              <div className="text-[10px] text-muted-foreground mt-0.5">
+              <div className="text-xs text-muted-foreground mt-0.5">
                 {total !== null ? "Total tasks" : "Total tasks — not measured"}
               </div>
             </div>
             <div className="rounded-xl bg-muted/40 p-2.5 text-center">
-              <div className="text-sm font-bold text-emerald-600">
+              <div className="text-sm font-bold text-agent-status-online">
                 {succeeded ?? "—"}/{total ?? "—"}
               </div>
-              <div className="text-[10px] text-muted-foreground mt-0.5">
+              <div className="text-xs text-muted-foreground mt-0.5">
                 {succeeded !== null ? "Succeeded" : "Succeeded — not measured"}
                 {failed ? ` • ${failed} failed` : ""}
               </div>
@@ -125,14 +126,14 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                 <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
                   <Building2 className="size-3.5 text-primary" /> Create a project with {botDisplayName(bot)}
                 </h3>
-                <p className="text-[10px] text-muted-foreground mt-0.5">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   This bot is attached as the project lead. Add more bots from the Projects page.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setProjectOpen((open) => !open)}
-                className="text-[11px] font-medium text-primary hover:underline"
+                className="text-xs font-medium text-primary hover:underline"
               >
                 {projectOpen ? "Close" : "Create"}
               </button>
@@ -140,7 +141,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
             {projectOpen && (
               <div className="space-y-2 pt-1">
                 <label className="block space-y-1">
-                  <span className="text-[10px] font-semibold">Project name</span>
+                  <span className="text-xs font-semibold">Project name</span>
                   <input
                     value={projectName}
                     onChange={(event) => setProjectName(event.target.value)}
@@ -150,7 +151,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[10px] font-semibold">Project instructions</span>
+                  <span className="text-xs font-semibold">Project instructions</span>
                   <textarea
                     value={projectInstructions}
                     onChange={(event) => setProjectInstructions(event.target.value)}
@@ -159,12 +160,12 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                     className="w-full rounded-lg border border-border/70 bg-card px-2.5 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/40"
                   />
                 </label>
-                {projectError && <p className="text-[11px] text-destructive">{projectError}</p>}
+                {projectError && <p className="text-xs text-destructive">{projectError}</p>}
                 <button
                   type="button"
                   onClick={() => void submitProject()}
                   disabled={!projectName.trim() || projectBusy}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[11px] font-semibold text-primary-foreground disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-40"
                 >
                   <Building2 className="size-3.5" /> {projectBusy ? "Creating…" : "Create project"}
                 </button>
@@ -204,7 +205,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
               </h3>
               <div className="flex flex-wrap gap-1.5">
                 {bot.capabilities.map((c) => (
-                  <span key={c} className="text-[11px] px-2 py-1 rounded-lg bg-secondary font-mono">{c}</span>
+                  <span key={c} className="text-xs px-2 py-1 rounded-lg bg-secondary font-mono">{c}</span>
                 ))}
               </div>
             </section>
@@ -218,7 +219,7 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {bot.skills.map((s) => (
-                    <span key={s} className="text-[11px] px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium">{s}</span>
+                    <span key={s} className="text-xs px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium">{s}</span>
                   ))}
                 </div>
               </section>
@@ -230,14 +231,14 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {bot.toolsets.map((t) => (
-                    <span key={t} className="text-[11px] px-2 py-0.5 rounded-md bg-muted font-mono">{t}</span>
+                    <span key={t} className="text-xs px-2 py-0.5 rounded-md bg-muted font-mono">{t}</span>
                   ))}
                 </div>
               </section>
             )}
           </div>
 
-          <section className="rounded-xl border border-border/50 p-3 space-y-1.5 text-[11px] text-muted-foreground">
+          <section className="rounded-xl border border-border/50 p-3 space-y-1.5 text-xs text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <Cpu className="size-3.5" />
               <span>Model: <span className="text-foreground font-medium font-mono">{bot.model || "default"}</span></span>

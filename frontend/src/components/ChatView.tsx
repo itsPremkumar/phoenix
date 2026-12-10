@@ -25,6 +25,8 @@ import { DelegationGraph } from "@/components/agent-ui/DelegationGraph";
 import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
 import { SwarmRunBoard } from "@/components/SwarmRunBoard";
+import { SwarmPreflight } from "@/components/chat/swarm/SwarmPreflight";
+import { SwarmRunCard } from "@/components/chat/swarm/SwarmRunCard";
 import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
@@ -39,8 +41,10 @@ import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
 import { NavTabs } from "@/components/NavTabs";
+import { AppRail, CommandPaletteHost } from "@/components/shell";
 import {
   VIEW_REGISTRY,
+  botDetailUrl,
   workspaceViewFromSearch,
   workspaceViewUrlFor,
   type WorkspaceView,
@@ -78,7 +82,7 @@ import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { initialSelectedModel } from "@/lib/model-menu";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
-import { LionPet, useLionPetActivity } from "@/components/lion-pet";
+import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
 import { WorkspaceVitals } from "@/components/WorkspaceVitals";
 import { fetchBots, fetchBotsResult, touchBot } from "@/lib/bots";
 import type { MentionAgent } from "@/lib/agent-mentions";
@@ -146,12 +150,18 @@ import { FreeCatalogMenu } from "@/components/FreeCatalogMenu";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ActiveBotPicker } from "@/components/bots/ActiveBotPicker";
 import {
-  ChatShell,
   ChatShellEmptyState,
-  ProjectContextHeader,
   ProjectDetailPanel,
   WorkspaceTopBar,
 } from "@/components/chat-shell/ChatShell";
+import { ChatHeader } from "@/components/chat/ChatHeader";
+import {
+  ChatInspector,
+  inspectorSurfaceVisible,
+  matchesWideInspectorLayout,
+  useWideInspectorLayout,
+  type ChatInspectorTab,
+} from "@/components/chat/ChatInspector";
 import { ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
@@ -172,6 +182,13 @@ import {
 // chunk now instead of riding in the chat shell's first paint.
 const BotGallery = dynamic(
   () => import("@/components/bots/BotGallery").then((m) => ({ default: m.BotGallery })),
+  { loading: () => null },
+);
+const AgentsWorkspace = dynamic(
+  () =>
+    import("@/components/agents/shell/AgentsWorkspace").then((m) => ({
+      default: m.AgentsWorkspace,
+    })),
   { loading: () => null },
 );
 const BotDetailPanel = dynamic(
@@ -665,6 +682,45 @@ export default function ChatView({
     );
   }, [initialView, applyView]);
   /**
+   * `ui.shell_v2` - the opt-in grouped shell.
+   *
+   * Default off, and read after mount rather than during render: the server
+   * cannot see the stored preference, so a render-time read would make the
+   * first client paint disagree with the server tree and discard it (the same
+   * hydration failure the view seed above documents). A failed read keeps the
+   * classic shell; only a server-confirmed `enabled: true` turns it on.
+   */
+  const [shellV2, setShellV2] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readServerPreference<{ enabled?: boolean }>("ui.shell_v2").then((result) => {
+      if (cancelled || !result.ok) return;
+      if (result.value?.enabled === true) setShellV2(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  /**
+   * `agents.workspace_v2` - the opt-in Agents workspace inside Bots.
+   *
+   * Default off: this first release keeps the classic `BotGallery`, and only a
+   * server-confirmed `enabled: true` turns the workspace on. Read after mount
+   * for the same hydration reason as `ui.shell_v2`, and a failed read keeps the
+   * classic gallery rather than presenting a default as the server's choice.
+   */
+  const [agentsWorkspaceV2, setAgentsWorkspaceV2] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readServerPreference<{ enabled?: boolean }>("agents.workspace_v2").then((result) => {
+      if (cancelled || !result.ok) return;
+      if (result.value?.enabled === true) setAgentsWorkspaceV2(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  /**
    * Who is operating this workspace.
    *
    * Resolved from storage rather than hardcoded, because the previous build
@@ -916,28 +972,74 @@ export default function ChatView({
   // deliberately closed it (which disables auto-open for this thread).
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceDismissed, setWorkspaceDismissed] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // True when the content effect, not the reader, selected the workspace tab.
+  // Below xl the inspector is the modal Sheet, so that selection must not open
+  // it by itself - the toggle carries the count until the reader asks.
+  const [workspaceAutoOpened, setWorkspaceAutoOpened] = useState(false);
+  const wideInspectorLayout = useWideInspectorLayout();
+  // The inspector starts open where it is a column (xl and up) and closed where
+  // it is the sheet: a modal covering the chat on first paint is not an
+  // "open by default" any reader asked for.
+  const [inspectorOpen, setInspectorOpen] = useState(matchesWideInspectorLayout);
+  const inspectorVisible = inspectorSurfaceVisible({
+    inspectorOpen,
+    workspaceRequested: workspaceOpen,
+    workspaceAutoOpened,
+    isWideLayout: wideInspectorLayout,
+  });
   const openWorkspace = () => {
     setWorkspaceDismissed(false);
     setInspectorOpen(false);
     setWorkspaceOpen(true);
+    setActiveContextTab("agent");
+    setWorkspaceAutoOpened(false);
   };
-  const openInspector = () => {
+  const openInspector = (tab: ChatInspectorTab = "conversation") => {
     setWorkspaceDismissed(true);
     setWorkspaceOpen(false);
     setInspectorOpen(true);
+    setActiveContextTab(tab);
+    setWorkspaceAutoOpened(false);
   };
   const toggleInspector = () => {
     if (inspectorOpen) {
       setInspectorOpen(false);
+      setWorkspaceOpen(false);
+      setWorkspaceAutoOpened(false);
+      return;
+    }
+    if (workspaceOpen && workspaceAutoOpened) {
+      // The content effect selected the workspace but could not reveal it at
+      // this width; the reader's toggle is the reveal.
+      setWorkspaceAutoOpened(false);
+      setInspectorOpen(true);
       return;
     }
     openInspector();
+  };
+  // One tab row, one selection: choosing a non-agent tab leaves the workspace
+  // (and disarms its auto-reveal); choosing Agent reopens it.
+  const selectInspectorTab = (tab: ChatInspectorTab) => {
+    if (tab === "agent") {
+      openWorkspace();
+      return;
+    }
+    openInspector(tab);
+  };
+  const closeInspector = () => {
+    setInspectorOpen(false);
+    setWorkspaceOpen(false);
+    setWorkspaceDismissed(true);
+    setWorkspaceAutoOpened(false);
   };
   const workspaceContent = useMemo(
     () => collectWorkspaceContent(messages),
     [messages],
   );
+  // The count the content effect left waiting behind the toggle when it could
+  // not open the sheet. Null means nothing is waiting.
+  const inspectorBadge =
+    workspaceOpen && !inspectorVisible ? workspaceContent.total : null;
   // A first turn that produces files/commands/pages/artifacts opens
   // the sheet on its own — the product of the session deserves to be
   // seen. An explicit close wins permanently for the thread, and a
@@ -945,17 +1047,24 @@ export default function ChatView({
   useEffect(() => {
     setWorkspaceDismissed(false);
     setWorkspaceOpen(false);
-    setInspectorOpen(true);
+    setWorkspaceAutoOpened(false);
+    setInspectorOpen(matchesWideInspectorLayout());
   }, [activeThreadId]);
   useEffect(() => {
     if (workspaceContent.total > 0 && !workspaceDismissed && !workspaceOpen) {
       setInspectorOpen(false);
       setWorkspaceOpen(true);
+      setActiveContextTab("agent");
+      setWorkspaceAutoOpened(true);
     }
   }, [workspaceContent.total, workspaceDismissed, workspaceOpen]);
   const closeWorkspace = () => {
     setWorkspaceOpen(false);
     setWorkspaceDismissed(true);
+    setWorkspaceAutoOpened(false);
+    // The workspace sheet's own close used to close its aside outright; the
+    // one inspector surface must go with it.
+    setInspectorOpen(false);
   };
   /**
    * Whether a message may delegate work to background subagents.
@@ -982,6 +1091,11 @@ export default function ChatView({
   // visible until the swarm reaches a terminal state. Null when no swarm was
   // dispatched from here.
   const [pinnedSwarmId, setPinnedSwarmId] = useState<string | null>(null);
+  // Which swarm's full board the run card has open, keyed by swarm id rather
+  // than a boolean: a stale open flag can never mount the next swarm's board.
+  const [openSwarmBoardFor, setOpenSwarmBoardFor] = useState<string | null>(null);
+  const swarmBoardOpen =
+    openSwarmBoardFor !== null && openSwarmBoardFor === pinnedSwarmId;
   // Safe per-run defaults. The Gateway applies the same middleware ceilings and
   // clamps these against process capacity; these settings only narrow them.
   const [subagentConcurrency, setSubagentConcurrency] = useState(1);
@@ -993,9 +1107,8 @@ export default function ChatView({
   const [projects, setProjects] = useState<Project[]>([]);
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [omnisearchOpen, setOmnisearchOpen] = useState(false);
-  const [activeContextTab, setActiveContextTab] = useState<
-    "conversation" | "files" | "tasks" | "knowledge" | "agent"
-  >("conversation");
+  const [activeContextTab, setActiveContextTab] =
+    useState<ChatInspectorTab>("conversation");
 
   const localThreadMetaRef = useRef<Record<string, ThreadMeta>>({});
   const historyLoadGenerationRef = useRef(0);
@@ -1069,6 +1182,21 @@ export default function ChatView({
       setNotice(null);
       noticeTimerRef.current = null;
     }, 4500);
+  };
+  /**
+   * Swap the Bots view between the Agents workspace and the classic gallery,
+   * persisting the choice in `agents.workspace_v2`. The view changes first so
+   * the toggle feels immediate; a failed write is reported rather than
+   * silently leaving the next load in the other mode.
+   */
+  const setAgentsWorkspaceMode = (enabled: boolean) => {
+    setAgentsWorkspaceV2(enabled);
+    // The mode belongs to the profiles surface; show it instead of flipping a
+    // toggle whose result would stay hidden behind the Team ops tab.
+    setBotsTab("profiles");
+    void writeServerPreference("agents.workspace_v2", { enabled }).catch((error: unknown) => {
+      flash(`The Agents workspace preference could not be saved: ${errMsg(error)}`);
+    });
   };
   // Clear a pending notice timer on unmount so it cannot setState afterwards.
   useEffect(() => () => {
@@ -1406,8 +1534,11 @@ export default function ChatView({
             (b.updated_at || "").localeCompare(a.updated_at || ""),
           );
           publishThreads(sorted);
-          setActiveThreadId((current) => runGenerationRef.current === selectionGeneration
-            ? current || sorted[0].thread_id : current);
+          setActiveThreadId((current) => {
+            if (runGenerationRef.current !== selectionGeneration) return current;
+            const firstThread = sorted[0];
+            return current || (firstThread ? firstThread.thread_id : current);
+          });
         }
       } catch (error) {
         // Undefined here makes the empty-draft check read the archive itself,
@@ -1501,8 +1632,11 @@ export default function ChatView({
       setSelectedModel(initialModel);
       setReasoningEffort(initialEffort);
       setActiveThreadId(
-        (prev) => runGenerationRef.current === selectionGeneration
-          ? prev || (merged.length > 0 ? merged[0].thread_id : null) : prev,
+        (prev) => {
+          if (runGenerationRef.current !== selectionGeneration) return prev;
+          const firstThread = merged[0];
+          return prev || (firstThread ? firstThread.thread_id : null);
+        },
       );
       // A failed roster read is disclosed, never turned into an empty fleet. The `@`
       // tag palette reads this: "no agents available" after a failed read is a
@@ -1690,7 +1824,8 @@ export default function ChatView({
           `Chat list is incomplete — ${result.incomplete}. Showing what loaded.`,
         );
       } else if (notes.length > 0) {
-        flash(notes[0]);
+        const firstNote = notes[0];
+        if (firstNote !== undefined) flash(firstNote);
       }
       const merged = await mergeThreads(visible);
       setThreads(merged);
@@ -1699,7 +1834,8 @@ export default function ChatView({
         activeThreadId &&
         !merged.some((thread) => thread.thread_id === activeThreadId)
       ) {
-        setActiveThreadId(merged.length > 0 ? merged[0].thread_id : null);
+        const firstThread = merged[0];
+        setActiveThreadId(firstThread ? firstThread.thread_id : null);
       }
       if (!archiveInFlightRef.current)
         startHistoryArchive(visible, archiveInFlightRef, flash);
@@ -1995,6 +2131,7 @@ export default function ChatView({
       (searchIndex + direction + searchMatches.length) % searchMatches.length;
     setSearchIndex(next);
     const target = searchMatches[next];
+    if (!target) return;
     // The message card carries its own anchor; a missing anchor
     // fails silently rather than throwing the transcript.
     document
@@ -2079,6 +2216,18 @@ export default function ChatView({
     setSuggestions([]);
     setRequestError(null);
     setView("chat");
+  };
+
+  /**
+   * A starter is a draft, not a send.
+   *
+   * It fills the composer and stops there: the operator can edit the prompt,
+   * add context or abandon it, and nothing runs until they press Enter. That is
+   * the whole difference between a suggestion and a canned message, so this
+   * handler deliberately touches only the draft state.
+   */
+  const handlePickStarter = (prompt: string) => {
+    setInput(prompt);
   };
 
   /** Owner of a thread: server metadata first, local meta fallback. */
@@ -3016,17 +3165,23 @@ export default function ChatView({
       flash("There is no answer to regenerate yet.");
       return;
     }
+    const assistantMessage = messages[assistantIndex];
+    const userMessage = messages[userIndex];
+    if (!assistantMessage || !userMessage) {
+      flash("There is no answer to regenerate yet.");
+      return;
+    }
     const supersedeIds = messages.slice(assistantIndex).map((m) => m.id);
     try {
       const prepared = await prepareRegenerate(
         activeThreadId,
-        messages[assistantIndex].id,
+        assistantMessage.id,
       );
       if (!prepared) {
         flash("This Gateway has no regenerate endpoint, so nothing was sent.");
         return;
       }
-      await sendMessage(messages[userIndex].content, {
+      await sendMessage(userMessage.content, {
         replay: { prepared, supersedeIds, appendUserMessage: false },
       });
     } catch (error) {
@@ -3386,7 +3541,10 @@ export default function ChatView({
       flash(
         `Chat list is incomplete — ${threadResult.incomplete}. Showing what loaded.`,
       );
-    else if (notes.length > 0) flash(notes[0]);
+    else if (notes.length > 0) {
+      const firstNote = notes[0];
+      if (firstNote !== undefined) flash(firstNote);
+    }
     const merged = await mergeThreads(visible);
     setThreads(merged);
     return `Imported ${tCount} chats and ${mCount} messages.`;
@@ -3408,8 +3566,91 @@ export default function ChatView({
       ? bots.reduce((total, bot) => total + (bot.unread_count ?? 0), 0)
       : null;
 
+  // One inspector, five tabs. Every panel is the exact surface the old header
+  // switcher or one of the two right asides rendered - moved, not rebuilt.
+  const chatInspector = (
+    <ChatInspector
+      open={inspectorVisible}
+      activeTab={activeContextTab}
+      onTabChange={selectInspectorTab}
+      onClose={closeInspector}
+      panels={{
+        conversation: (
+          <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
+            <ProjectDetailPanel
+              project={activeProject}
+              activeBot={activeBot}
+              projects={projects}
+              onOpenView={(target) => setView(target)}
+              onOpenThread={(id) => openThread(id)}
+              onNewConversationInProject={() => {
+                handleNewChat(activeProjectId);
+              }}
+              onClose={closeInspector}
+              onPickProject={(id) => void handlePickProject(id)}
+              onNewProject={() => setView("projects")}
+              onOpenProjectDetails={openProjectDetails}
+            />
+          </aside>
+        ),
+        files: (
+          <Suspense fallback={<SectionFallback />}>
+            <RegistrySection id="files" threadId={activeThreadId} />
+          </Suspense>
+        ),
+        tasks: (
+          <Suspense fallback={<SectionFallback />}>
+            <RegistrySection
+              id="kanban"
+              bots={bots.map((b) => ({
+                name: b.name,
+                display_name: b.display_name || b.name,
+                avatar: b.avatar,
+              }))}
+              onOpenProjectDetails={openProjectDetails}
+            />
+          </Suspense>
+        ),
+        knowledge: (
+          <Suspense fallback={<SectionFallback />}>
+            <RegistrySection id="memory" />
+          </Suspense>
+        ),
+        agent: (
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-agent-line-subtle px-3 py-2">
+              <span className="text-xs font-semibold text-agent-ink-primary">
+                Agent workspace
+              </span>
+              <button
+                type="button"
+                onClick={() => setView("agents")}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary motion-safe:transition-colors motion-reduce:transition-none"
+              >
+                Open Agents view
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <WorkspaceSheet
+                content={workspaceContent}
+                live={isLoading}
+                onClose={closeWorkspace}
+              />
+            </div>
+          </div>
+        ),
+      }}
+    />
+  );
+
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background">
+      {/* The first tab stop: jump over the top bar and the navigation layers
+          straight into the content. Uses the shared `.skip-link` treatment in
+          globals.css, which until now had no rendered user. */}
+      <a href="#chat-main-content" className="skip-link">
+        Skip to main content
+      </a>
       {/* ── Global Top Bar (Phoenix AI Agent Workspace, Ctrl+K Search, Notifications, Settings, User) ── */}
       <WorkspaceTopBar
         onOpenSearch={() => setOmnisearchOpen(true)}
@@ -3440,15 +3681,23 @@ export default function ChatView({
         onOpenSettings={() => setView("settings")}
       />
 
-      <div className="flex flex-1 overflow-hidden min-h-0">
+      {/* ui.shell_v2: the command palette host; off leaves the classic shell. */}
+      {shellV2 && <CommandPaletteHost onOpenView={handleViewChange} />}
+
+      <div className="relative flex flex-1 overflow-hidden min-h-0">
+        {shellV2 && (
+          <AppRail activeView={view} onOpen={handleViewChange} />
+        )}
         {view === "chat" && (
           <ThreadSidebar
+            roster
             threads={
               activeBot
                 ? threads.filter((t) => threadOwner(t) === activeBot.name)
                 : threads
             }
             threadsLoading={threadsLoading}
+            threadsError={serverHistoryError}
             activeThreadId={activeThreadId}
             scopeLabel={
               activeBot ? activeBot.display_name || activeBot.name : null
@@ -3459,10 +3708,21 @@ export default function ChatView({
               if (!o) return null;
               return bots.find((b) => b.name === o)?.display_name || o;
             }}
+            bots={bots}
+            activeBot={activeBot}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectBot={rememberBot}
             onSelectThread={(id) => {
               openThread(id);
             }}
             onNewChat={() => handleNewChat()}
+            onNewConversation={(projectId) => handleNewChat(projectId)}
+            onPickProject={(projectId) => {
+              void handlePickProject(projectId);
+            }}
+            onOpenView={(target) => setView(target)}
+            onOpenProjectBoard={openProjectBoard}
             onThreadsChanged={() => {
               void reloadThreads().catch((error) =>
                 flash(`Could not refresh chat history. ${errMsg(error)}`),
@@ -3482,43 +3742,14 @@ export default function ChatView({
             onProjectsChanged={async () => {
               setProjects(await listProjects());
             }}
-            // Bot -> Project -> Conversation. Rendered inside the sidebar, above
-            // the conversation list. Nothing that was already in this sidebar was
-            // removed to make room for it: the New Chat button, the scope
-            // summary, the search box, the grouped conversation list, the local
-            // message search and the storage footer are all untouched.
-            rail={
-              <ChatShell
-                bots={bots}
-                activeBot={activeBot}
-                threads={
-                  activeBot
-                    ? threads.filter((t) => threadOwner(t) === activeBot.name)
-                    : threads
-                }
-                projects={projects}
-                activeThreadId={activeThreadId}
-                activeProjectId={activeProjectId}
-                onSelectBot={rememberBot}
-                onSelectThread={(id) => {
-                  openThread(id);
-                }}
-                onNewConversation={(projectId) => handleNewChat(projectId)}
-                onPickProject={(projectId) => {
-                  void handlePickProject(projectId);
-                }}
-                onOpenView={(target) => setView(target)}
-                onOpenProjectDetails={openProjectDetails}
-                onOpenProjectBoard={openProjectBoard}
-                onProjectsChanged={async () => {
-                  setProjects(await listProjects());
-                }}
-              />
-            }
           />
         )}
 
-        <main className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
+        <main
+          id="chat-main-content"
+          tabIndex={-1}
+          className="flex-1 flex flex-col h-full overflow-hidden min-w-0"
+        >
           {/* Workspace navigation for non-chat views */}
           {view !== "chat" && (
             <header data-lion-pet-keepout="" className="border-b border-border/60 px-3 pt-2 pb-1.5 bg-card/20 shrink-0 space-y-1.5">
@@ -3564,7 +3795,7 @@ export default function ChatView({
                   <button
                     type="button"
                     onClick={() => setView("settings")}
-                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 transition-colors"
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 motion-safe:transition-colors motion-reduce:transition-none"
                     title="Open Settings"
                     aria-label="Open Settings — model selection, theme and API diagnostics"
                   >
@@ -3592,9 +3823,10 @@ export default function ChatView({
             </header>
           )}
 
-          {/* Project Context Header for Chat View (matches reference design) */}
+          {/* Chat header: identity, project, status and actions. The context
+              tab row lives in the inspector now. */}
           {view === "chat" && (
-            <ProjectContextHeader
+            <ChatHeader
               bot={activeBot}
               bots={bots}
               project={activeProject}
@@ -3613,10 +3845,10 @@ export default function ChatView({
               onNewProject={() => setView("projects")}
               onOpenView={(target) => setView(target)}
               onOpenProjectDetails={openProjectDetails}
-              activeTab={activeContextTab}
-              onTabChange={(tab) => setActiveContextTab(tab)}
+              onTabChange={selectInspectorTab}
               onToggleInspector={toggleInspector}
-              inspectorOpen={inspectorOpen}
+              inspectorOpen={inspectorVisible}
+              inspectorBadge={inspectorBadge}
             />
           )}
 
@@ -3645,7 +3877,7 @@ export default function ChatView({
                 className="max-w-4xl mx-auto flex items-center gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs"
               >
                 <span
-                  className="size-2 rounded-full bg-destructive animate-pulse shrink-0"
+                  className="size-2 rounded-full bg-destructive motion-safe:animate-pulse motion-reduce:animate-none shrink-0"
                   aria-hidden="true"
                 />
                 <span className="flex-1 min-w-0">
@@ -3757,19 +3989,28 @@ export default function ChatView({
               </Suspense>
             ) : view === "bots" ? (
               <div className="shrink-0 px-4 sm:px-6 pt-3">
-                <div className="max-w-6xl mx-auto flex gap-1 rounded-xl bg-muted/60 p-1 w-fit">
-                  {(["profiles", "ops"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setBotsTab(t)}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${botsTab === t ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-                    >
-                      {t === "profiles"
-                        ? `Profiles (${bots.length})`
-                        : "Team ops"}
-                    </button>
-                  ))}
+                <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit">
+                    {(["profiles", "ops"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setBotsTab(t)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${botsTab === t ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+                      >
+                        {t === "profiles"
+                          ? `Profiles (${bots.length})`
+                          : "Team ops"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAgentsWorkspaceMode(!agentsWorkspaceV2)}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-border hover:bg-muted"
+                  >
+                    {agentsWorkspaceV2 ? "Classic Bot Mode" : "Agents workspace"}
+                  </button>
                 </div>
               </div>
             ) : null}
@@ -3779,15 +4020,25 @@ export default function ChatView({
                 <RegistrySection id="bots" bots={bots} onRefreshBots={refreshBots} />
               </Suspense>
             ) : view === "bots" ? (
-              <BotGallery
-                bots={bots}
-                activeBotName={activeBot?.name || null}
-                isLoading={botsLoading}
-                loadError={botsError}
-                onSelect={setInspectedBot}
-                onChat={handleChatWithBot}
-                onRefresh={refreshBots}
-              />
+              agentsWorkspaceV2 ? (
+                <AgentsWorkspace
+                  onSelectAgent={(agent) => openEmployeeBot(agent.name)}
+                  onOpenAgentPage={(agent) => {
+                    window.location.assign(botDetailUrl(agent.name));
+                  }}
+                  onUseClassic={() => setAgentsWorkspaceMode(false)}
+                />
+              ) : (
+                <BotGallery
+                  bots={bots}
+                  activeBotName={activeBot?.name || null}
+                  isLoading={botsLoading}
+                  loadError={botsError}
+                  onSelect={setInspectedBot}
+                  onChat={handleChatWithBot}
+                  onRefresh={refreshBots}
+                />
+              )
             ) : view === "messages" ? (
               <Suspense fallback={<SectionFallback />}>
                 <RegistrySection id="messages"
@@ -3992,7 +4243,12 @@ export default function ChatView({
                * restated here rather than derived, because the children are a
                * ternary chain and React cannot ask it what it returned; adding a
                * fifth branch means adding it here too, and the empty-panel
-               * regression is loud (a blank block returns) rather than silent. */
+               * regression is loud (a blank block returns) rather than silent.
+               *
+               * The three context panels are skipped inside the chat view: the
+               * inspector owns them there, beside the transcript, and swapping
+               * the chat column out for one of them was the old tab row's
+               * behaviour. Outside chat they keep their old role. */
               <div
                 className={
                   activeContextTab === "files" ||
@@ -4003,11 +4259,11 @@ export default function ChatView({
                     : "hidden"
                 }
               >
-                {activeContextTab === "files" ? (
+                {view !== "chat" && activeContextTab === "files" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="files" threadId={activeThreadId} />
                   </Suspense>
-                ) : activeContextTab === "tasks" ? (
+                ) : view !== "chat" && activeContextTab === "tasks" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="kanban"
                       bots={bots.map((b) => ({
@@ -4018,7 +4274,7 @@ export default function ChatView({
                       onOpenProjectDetails={openProjectDetails}
                     />
                   </Suspense>
-                ) : activeContextTab === "knowledge" ? (
+                ) : view !== "chat" && activeContextTab === "knowledge" ? (
                   <Suspense fallback={<SectionFallback />}>
                     <RegistrySection id="memory" />
                   </Suspense>
@@ -4160,7 +4416,7 @@ export default function ChatView({
                                 }
                                 userName={operator.name}
                                 returning={threads.length > 0}
-                                onPickStarter={(prompt) => setInput(prompt)}
+                                onPickStarter={handlePickStarter}
                                 onReviewProject={openInspector}
                               />
                             </div>
@@ -4321,17 +4577,13 @@ export default function ChatView({
                         )}
                         {/* Coordinator swarms run in the Gateway's swarm runtime,
                     not as in-turn delegation, so no stream event describes
-                    them — this board reads the owner-scoped swarm list the
-                    same way Team Ops does and stays a read-only monitor. A
-                    swarm dispatched from this thread pins the board to that
-                    swarm, which then follows the swarm's own event stream. */}
+                    them. The pinned board is a read-only monitor docked above
+                    the composer now (see the footer), opened on demand from the
+                    run card so an idle conversation never renders it. */}
                         <ThreadBatchRunBoard
                           threadId={networkWaitThreadId}
                           onOpenTeamOps={() => handleViewChange("team")}
                         />
-                        <div className="max-w-4xl mx-auto">
-                          <SwarmRunBoard swarmId={pinnedSwarmId ?? undefined} onOpenTeamOps={() => handleViewChange("team")} />
-                        </div>
                         {/* The "Latest" pill: sticky to the scroller's bottom edge,
                     visible only while auto-follow is disarmed. One click
                     re-arms following and jumps to the live tail. */}
@@ -4340,13 +4592,13 @@ export default function ChatView({
                             <button
                               type="button"
                               onClick={jumpToLatest}
-                              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 py-1.5 text-[11px] font-medium text-primary shadow-lg elev-2 hover:bg-primary/10 transition-colors"
+                              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 py-1.5 text-[11px] font-medium text-primary shadow-lg elev-2 hover:bg-primary/10 motion-safe:transition-colors motion-reduce:transition-none"
                               title="Jump to the latest message and resume auto-follow"
                             >
                               ↓ Latest
                               {isLoading && (
                                 <span
-                                  className="size-1.5 animate-pulse rounded-full bg-primary"
+                                  className="size-1.5 motion-safe:animate-pulse motion-reduce:animate-none rounded-full bg-primary"
                                   aria-hidden="true"
                                 />
                               )}
@@ -4381,7 +4633,7 @@ export default function ChatView({
                               key={i}
                               type="button"
                               onClick={() => sendMessage(s)}
-                              className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors text-left"
+                              className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 motion-safe:transition-colors motion-reduce:transition-none text-left"
                             >
                               {s}
                             </button>
@@ -4510,17 +4762,19 @@ export default function ChatView({
                           <button
                             type="button"
                             onClick={() =>
-                              workspaceOpen
+                              inspectorVisible && activeContextTab === "agent"
                                 ? closeWorkspace()
                                 : openWorkspace()
                             }
-                            aria-pressed={workspaceOpen}
+                            aria-pressed={
+                              inspectorVisible && activeContextTab === "agent"
+                            }
                             title={
                               workspaceContent.total > 0
                                 ? `Agent workspace (${workspaceContent.total} items)`
                                 : "Agent workspace — files, commands, pages, artifacts"
                             }
-                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground ${workspaceOpen ? "text-primary font-semibold" : ""}`}
+                            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-muted hover:text-foreground ${inspectorVisible && activeContextTab === "agent" ? "text-primary font-semibold" : ""}`}
                           >
                             <PanelRight className="size-3.5" /> Workspace
                             {workspaceContent.total > 0 && (
@@ -4537,8 +4791,39 @@ export default function ChatView({
                     {/* On an iPhone the home indicator sits over the bottom ~34px, and a
             fixed `pb-3` put the composer's send button underneath it. The
             inset is read from the viewport so the bar clears the indicator
-            without padding it on devices that have none. */}
-                    <footer className="shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            without padding it on devices that have none. Below `md` the
+            collapsed roster is the bottom navigation, so the composer also
+            clears its 56px bar + inset. */}
+                    <footer className="shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]">
+                      {/* Swarm feedback, docked above the composer. The run card
+                          follows the swarm this chat dispatched and keeps the
+                          full monitor behind a disclosure; the preflight
+                          describes the next send while Swarm is selected. Both
+                          are display only - the dispatch stays in
+                          `buildSwarmSendRequest`. */}
+                      <div className="max-w-4xl mx-auto px-3">
+                        <SwarmRunCard
+                          swarmId={pinnedSwarmId}
+                          boardOpen={swarmBoardOpen}
+                          onToggleBoard={() =>
+                            setOpenSwarmBoardFor((current) =>
+                              current === pinnedSwarmId ? null : pinnedSwarmId,
+                            )
+                          }
+                          onOpenTeamOps={() => handleViewChange("team")}
+                        >
+                          {swarmBoardOpen && (
+                            <SwarmRunBoard swarmId={pinnedSwarmId ?? undefined} onOpenTeamOps={() => handleViewChange("team")} />
+                          )}
+                        </SwarmRunCard>
+                        {swarmModeEnabled && (
+                          <SwarmPreflight
+                            prompt={input}
+                            mode={swarmMode}
+                            concurrency={swarmConcurrency}
+                          />
+                        )}
+                      </div>
                       {/*
                         The project this conversation belongs to, with a way out
                         to the whole of it. It sits at the *bottom*, where the
@@ -4671,63 +4956,36 @@ export default function ChatView({
                   </div>
                 ) : null}
 
-                {/* Right-Hand Project Inspector Drawer.
+                {/* One inspector, chat-only.
 
-            Chat-only, and it has to be said explicitly rather than left to fall
-            out of the layout. It shares a flex row with the chat column, and it
-            only ever appeared as a *right-hand* sidebar because that column
-            filled the space in front of it. With the chat column correctly
-            gated off, the drawer became the row's only child and rendered as a
-            320px block against the left edge, underneath a section it had
-            nothing to do with — measured on Overview, where the atlas was
-            clipped at the same 540px line so the drawer could start there.
+            It shares a flex row with the chat column, so it has to be gated
+            explicitly: ungated it became the row's only child in every other
+            view and rendered as a 320px block against the left edge,
+            underneath a section it had nothing to do with - measured on
+            Overview, where the atlas was clipped at the same 540px line so the
+            drawer could start there. A section that opens a conversation does
+            so by switching to chat (`onOpenThread`), which is where the
+            inspector still lives.
 
-            It was never legitimately part of a non-chat view: it showed up in
-            30 tabs only as a side effect of the chat column leaking into them.
-            A section that opens a conversation does so by switching to chat
-            (`onOpenThread`), which is where the drawer still lives. */}
-                {/* Agent Workspace sheet: the split-pane beside the chat —
-            files changed, terminal, browser, artifacts. Docks left of
-            the project inspector so the session's product sits closer
-            to the transcript than the project metadata. */}
-                {view === "chat" && workspaceOpen && (
-                  <aside className="w-[400px] shrink-0 h-full hidden xl:block overflow-hidden pl-2">
-                    <WorkspaceSheet
-                      content={workspaceContent}
-                      live={isLoading}
-                      onClose={closeWorkspace}
-                    />
-                  </aside>
-                )}
-                {view === "chat" && inspectorOpen && (
-                  <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
-                    <ProjectDetailPanel
-                      project={activeProject}
-                      activeBot={activeBot}
-                      projects={projects}
-                      onOpenView={(target) => setView(target)}
-                      onOpenThread={(id) => openThread(id)}
-                      onNewConversationInProject={() => {
-                        handleNewChat(activeProjectId);
-                      }}
-                      onClose={() => setInspectorOpen(false)}
-                      onPickProject={(id) => void handlePickProject(id)}
-                      onNewProject={() => setView("projects")}
-                      onOpenProjectDetails={openProjectDetails}
-                    />
-                  </aside>
-                )}
+            The old pair of asides (agent workspace at xl, project inspector at
+            lg) is now the one inspector's Agent and Conversation tabs, so the
+            session's product and the project metadata share one column instead
+            of competing for the row. `inspectorOpen` and `workspaceOpen` stay
+            mutually exclusive - each opener clears the other - so exactly one
+            of the gates below renders it. */}
+                {view === "chat" && inspectorOpen && (chatInspector)}
+                {view === "chat" && !inspectorOpen && inspectorVisible && (chatInspector)}
               </div>
             )}
           </ErrorBoundary>
         </main>
       </div>
 
-      <LionPet
+      {LION_PET_ENABLED && <LionPet
         state={lionState}
         {...(lionMessage ? { message: lionMessage } : {})}
         onOpenChat={() => setView("chat")}
-      />
+      />}
 
       <BotDetailPanel
         bot={inspectedBot}

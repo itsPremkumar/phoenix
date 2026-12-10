@@ -536,7 +536,7 @@ mod tests {
             .expect("compiled template")
             .clone();
         effort_model.compat = Some(crate::types::ModelCompat::from_kind(
-            crate::types::CompatKind::OpenAiCompletions(Box::new(
+            &crate::types::CompatKind::OpenAiCompletions(Box::new(
                 crate::types::OpenAiCompletionsCompat {
                     supports_reasoning_effort: Some(true),
                     ..Default::default()
@@ -556,7 +556,7 @@ mod tests {
 
         let mut toggle_model = effort_model;
         toggle_model.compat = Some(crate::types::ModelCompat::from_kind(
-            crate::types::CompatKind::OpenAiCompletions(Box::new(
+            &crate::types::CompatKind::OpenAiCompletions(Box::new(
                 crate::types::OpenAiCompletionsCompat {
                     supports_reasoning_effort: Some(false),
                     thinking_format: Some(crate::types::ThinkingFormat::Openrouter),

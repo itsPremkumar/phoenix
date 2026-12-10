@@ -1,5 +1,12 @@
 use crate::domain::*;
 use async_trait::async_trait;
+use phoenix_storage_surrealdb::{BotRosterRow, BotSectionRow, BotSettingsRow};
+
+/// Prefix a settings-store conflict carries across the `String`-error trait
+/// boundary. The real repository rejects a stale optimistic-concurrency token
+/// with `PhoenixError::Conflict`, whose message already starts with
+/// `conflict: `; the service maps the prefix back to its typed conflict.
+pub const SETTINGS_CONFLICT_PREFIX: &str = "conflict: ";
 
 #[async_trait]
 pub trait BotProfileRepository: Send + Sync {
@@ -79,4 +86,38 @@ pub trait BotProfileRepository: Send + Sync {
     async fn set_model_config(&self, config: BotModelConfig) -> Result<BotModelConfig, String>;
     async fn clear_model_config(&self, bot_name: &str) -> Result<bool, String>;
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String>;
+
+    /// Every stored settings section for one bot, ordered by section name.
+    async fn list_bot_settings(&self, bot_name: &str) -> Result<Vec<BotSettingsRow>, String>;
+    /// One stored settings section, or `None` when the bot never wrote it.
+    async fn get_bot_setting(
+        &self,
+        bot_name: &str,
+        section: &str,
+    ) -> Result<Option<BotSettingsRow>, String>;
+    /// Store one section. A stale `expected_version` is a conflict, never a
+    /// silent overwrite.
+    async fn put_bot_setting(
+        &self,
+        bot_name: &str,
+        bot_id: &str,
+        section: &str,
+        value: &serde_json::Value,
+        expected_version: Option<i64>,
+    ) -> Result<BotSettingsRow, String>;
+
+    /// Every roster row for the calling owner.
+    async fn list_roster(&self) -> Result<Vec<BotRosterRow>, String>;
+    /// One bot's roster row, or `None` when it was never customized.
+    async fn get_roster(&self, bot_name: &str) -> Result<Option<BotRosterRow>, String>;
+    /// Store one roster row, upserted by bot name.
+    async fn upsert_roster(&self, row: &BotRosterRow) -> Result<(), String>;
+    /// Make one bot the only default in the calling owner's roster.
+    async fn set_default_roster(&self, bot_name: &str) -> Result<(), String>;
+    /// Every section for the calling owner, ordered by sort order.
+    async fn list_sections(&self) -> Result<Vec<BotSectionRow>, String>;
+    /// Store one section, keyed by its name.
+    async fn upsert_section(&self, row: &BotSectionRow) -> Result<(), String>;
+    /// Delete one section by id; `true` when a row was removed.
+    async fn delete_section(&self, id: &str) -> Result<bool, String>;
 }

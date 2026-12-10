@@ -13,21 +13,32 @@ pub struct CallbackCode {
     pub state: String,
 }
 
-#[allow(clippy::option_option)]
+/// Three-state callback slot: still waiting, or settled with an optional code.
+#[derive(Debug, Default)]
+enum CallbackOutcome {
+    #[default]
+    Pending,
+    Settled(Option<CallbackCode>),
+}
+
 #[derive(Default, Debug)]
 struct CallbackShared {
-    result: tokio::sync::Mutex<Option<Option<CallbackCode>>>,
+    result: tokio::sync::Mutex<CallbackOutcome>,
     notify: tokio::sync::Notify,
 }
 
 impl CallbackShared {
     async fn settle(&self, result: Option<CallbackCode>) {
         let mut slot = self.result.lock().await;
-        if slot.is_none() {
-            *slot = Some(result);
+        if let CallbackOutcome::Pending = &*slot {
+            *slot = CallbackOutcome::Settled(result);
             drop(slot);
             self.notify.notify_one();
         }
+    }
+
+    async fn take_outcome(&self) -> CallbackOutcome {
+        std::mem::take(&mut *self.result.lock().await)
     }
 }
 
@@ -112,7 +123,7 @@ impl AnthropicCallbackServer {
 
     pub async fn wait_for_code(&self) -> Option<CallbackCode> {
         loop {
-            if let Some(result) = self.shared.result.lock().await.take() {
+            if let CallbackOutcome::Settled(result) = self.shared.take_outcome().await {
                 return result;
             }
             self.shared.notify.notified().await;

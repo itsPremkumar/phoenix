@@ -45,7 +45,7 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
   const departments = uniqueDepartments(filtered);
 
   const statusDot = (s: string | null) =>
-    s === "active" ? "bg-emerald-500" : s === "paused" ? "bg-amber-500" : "bg-muted-foreground/40";
+    s === "active" ? "bg-agent-status-online" : s === "paused" ? "bg-agent-status-paused" : "bg-muted-foreground/40";
 
   return (
     <div ref={rootRef} className="relative">
@@ -59,13 +59,13 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
       >
         <span className="size-6 rounded-md bg-primary/10 text-primary flex items-center justify-center text-xs font-bold overflow-hidden shrink-0">
           {activeBot ? (
-            activeBot.avatar ? <span>{activeBot.avatar}</span> : <span className="text-[10px]">{botInitials(activeBot)}</span>
+            activeBot.avatar ? <span>{activeBot.avatar}</span> : <span className="text-xs">{botInitials(activeBot)}</span>
           ) : (
             <img src={DEFAULT_AGENT_AVATAR} alt="" className="size-6 rounded-md object-cover ring-1 ring-white/15" />
           )}
         </span>
         <span className="truncate">{activeBot ? botDisplayName(activeBot) : DEFAULT_AGENT_NAME}</span>
-        <span className="text-[10px] text-muted-foreground hidden sm:inline">{bots.length} bots</span>
+        <span className="text-xs text-muted-foreground hidden sm:inline">{bots.length} bots</span>
         <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -79,8 +79,9 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && filtered.length > 0) {
-                    onPick(filtered[0]);
+                  const first = filtered[0];
+                  if (e.key === "Enter" && first) {
+                    onPick(first);
                     setOpen(false);
                   }
                   if (e.key === "Escape") setOpen(false);
@@ -109,14 +110,14 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
               </span>
               <span className="flex-1 min-w-0">
                 <span className="block text-xs font-semibold">{DEFAULT_AGENT_NAME}</span>
-                <span className="block text-[11px] text-muted-foreground truncate">Auto-routes • sees all conversations</span>
+                <span className="block text-xs text-muted-foreground truncate">Auto-routes • sees all conversations</span>
               </span>
               {!activeBot && <Check className="size-4 text-primary shrink-0" />}
             </button>
 
             {departments.map((dept) => (
               <div key={dept}>
-                <p className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                <p className="px-2.5 pt-2 pb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   {dept} ({filtered.filter((b) => (b.department || "general") === dept).length})
                 </p>
                 {filtered
@@ -141,14 +142,14 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
                         title={`${b.role} • reputation ${b.reputation_score != null ? b.reputation_score.toFixed(2) : "unverified"} • ${totalLabel}`}
                       >
                         <span className="relative size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center text-sm font-bold shrink-0 overflow-hidden">
-                          {b.avatar ? <span>{b.avatar}</span> : <span className="text-[10px]">{botInitials(b)}</span>}
+                          {b.avatar ? <span>{b.avatar}</span> : <span className="text-xs">{botInitials(b)}</span>}
                           <span className={`absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-card ${statusDot(b.status)}`} />
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-xs font-semibold truncate">{botDisplayName(b)}</span>
-                          <span className="block text-[11px] text-muted-foreground truncate">{b.role}</span>
+                          <span className="block text-xs text-muted-foreground truncate">{b.role}</span>
                         </span>
-                        {total !== null && total > 0 && <span className="text-[10px] font-mono text-muted-foreground shrink-0">{total}</span>}
+                        {total !== null && total > 0 && <span className="text-xs font-mono text-muted-foreground shrink-0">{total}</span>}
                         {selected && <Check className="size-4 text-primary shrink-0" />}
                       </button>
                     );
@@ -157,11 +158,11 @@ export function ActiveBotPicker({ bots, activeBot, onPick }: ActiveBotPickerProp
             ))}
 
             {filtered.length === 0 && (
-              <p className="text-center text-[11px] text-muted-foreground py-6">No bots match “{search}”.</p>
+              <p className="text-center text-xs text-muted-foreground py-6">No bots match “{search}”.</p>
             )}
           </div>
 
-          <p className="px-3 py-2 text-[10px] text-muted-foreground border-t border-border/60">
+          <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/60">
             Each bot keeps separate history & projects. Shared projects show every bot's part.
           </p>
         </div>

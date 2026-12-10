@@ -67,9 +67,7 @@ pub enum SessionSelection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionPanel {
-    Shells {
-        shell_id: Option<String>,
-    },
+    Shells { shell_id: Option<String> },
     FactoryRuns,
 }
 
@@ -210,7 +208,6 @@ pub struct InteractiveOptions {
     pub client_settings: Option<std::sync::Arc<dyn crate::client_settings::ClientSettings>>,
 }
 
-#[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for InteractiveOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InteractiveOptions")
@@ -301,23 +298,12 @@ enum UiInput {
     Paste(String),
     Mouse(crate::mouse::MouseEvent),
     Submit(String),
-    SubmitAndSettle {
-        text: String,
-        timeout_ms: u64,
-    },
+    SubmitAndSettle { text: String, timeout_ms: u64 },
     SettleIdle,
     InputChunkEnd,
-    WaitIdle {
-        timeout_ms: u64,
-    },
-    WaitRender {
-        needle: String,
-        timeout_ms: u64,
-    },
-    WaitGone {
-        needle: String,
-        timeout_ms: u64,
-    },
+    WaitIdle { timeout_ms: u64 },
+    WaitRender { needle: String, timeout_ms: u64 },
+    WaitGone { needle: String, timeout_ms: u64 },
     ScrollTop,
     Timestamp(std::sync::mpsc::Sender<(Instant, usize)>),
     Resize,

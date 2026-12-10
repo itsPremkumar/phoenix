@@ -176,9 +176,12 @@ function Stop-TestStoreProcess {
 
 # Starts the test store, or reuses an instance already healthy on the port.
 # Returns an object with Started = $true only when this call owns the process.
+# DataDirectory defaults to the per-port test-store path; a caller that owns a
+# disposable directory (e.g. a restore drill pointing at a copied data dir)
+# can pass its own.
 function Start-TestStore {
     [CmdletBinding()]
-    param([int]$Port = 0, [int]$TimeoutSeconds = 60)
+    param([int]$Port = 0, [int]$TimeoutSeconds = 60, [string]$DataDirectory = '')
 
     if ($Port -le 0) { $Port = Get-TestStorePort }
     if ($Port -lt 1 -or $Port -gt 65535) {
@@ -190,7 +193,9 @@ function Start-TestStore {
 
     $authority = Get-TestStoreAuthority -Port $Port
     $endpoint = Get-TestStoreEndpoint -Port $Port
-    $dataDirectory = Get-TestStoreDataDirectory -Port $Port
+    if ([string]::IsNullOrWhiteSpace($DataDirectory)) {
+        $dataDirectory = Get-TestStoreDataDirectory -Port $Port
+    }
     $credentials = Get-TestStoreCredentials
     $stdoutLog = Join-Path $dataDirectory 'surreal.stdout.log'
     $stderrLog = Join-Path $dataDirectory 'surreal.stderr.log'

@@ -330,7 +330,7 @@ impl StreamEvent {
     }
 }
 
-pub fn parse_items(path: &Path) -> Vec<StreamEvent> {
+fn parse_items(path: &Path) -> Vec<StreamEvent> {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return vec![StreamEvent {
             kind: "_read_error".to_string(),

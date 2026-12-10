@@ -523,13 +523,15 @@ impl SessionUi {
                 run_id,
             } => {
                 self.apply_bash_end(
-                    exit_code,
-                    cancelled,
-                    truncated,
-                    full_output_path,
-                    error_message,
-                    transient,
-                    run_id.as_deref(),
+                    super::bash::BashEnded {
+                        exit_code,
+                        cancelled,
+                        truncated,
+                        full_output_path,
+                        error_message,
+                        transient,
+                        run_id,
+                    },
                     view,
                 );
             }

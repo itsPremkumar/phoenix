@@ -45,19 +45,24 @@ test("the client calls only real war-room routes", () => {
   }
 });
 
-test("only evaluate is a POST, and it goes through send not get", () => {
+test("every war-room write is a POST through send, and the UI still never calls /open", () => {
   assert.match(
     clientSource,
     /send<\{ ok: boolean; decision: TriggerDecision \}>\("\/api\/war-rooms\/evaluate", "POST"/,
   );
-  // The room is opened by the model-facing tool, never by the UI.
+  // The lifecycle writes a person performs deliberately: open, contribute, close.
+  assert.match(clientSource, /send<\{ data\?: BackendWarRoomRecord \}>\("\/api\/war-rooms", "POST"/);
+  assert.match(clientSource, /\/contributions`,\s*"POST"/);
+  assert.match(clientSource, /\/close`,\s*"POST"/);
+  // The model-facing open path is still not a UI route, even though the UI can
+  // now create a room explicitly through the plain collection route.
   assert.doesNotMatch(
     clientSource,
     /method:\s*"POST"[\s\S]{0,80}war-rooms\/open/,
   );
   assert.ok(
     !clientSource.includes("/api/war-rooms/open"),
-    "the UI must not be able to open a room",
+    "the UI must not call the model-facing /open route",
   );
 });
 

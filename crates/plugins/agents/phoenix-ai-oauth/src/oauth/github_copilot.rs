@@ -46,19 +46,18 @@ pub fn normalize_domain(input: &str) -> Option<String> {
         .map(|url| url.host_str().unwrap_or_default().to_string())
 }
 
-fn urls_for(domain: &str) -> DeviceUrls {
-    DeviceUrls {
-        device_code_url: format!("https://{domain}/login/device/code"),
-        access_token_url: format!("https://{domain}/login/oauth/access_token"),
-        copilot_token_url: format!("https://api.{domain}/copilot_internal/v2/token"),
+fn urls_for(domain: &str) -> DeviceEndpoints {
+    DeviceEndpoints {
+        device_code: format!("https://{domain}/login/device/code"),
+        access_token: format!("https://{domain}/login/oauth/access_token"),
+        copilot_token: format!("https://api.{domain}/copilot_internal/v2/token"),
     }
 }
 
-#[allow(clippy::struct_field_names)]
-struct DeviceUrls {
-    device_code_url: String,
-    access_token_url: String,
-    copilot_token_url: String,
+struct DeviceEndpoints {
+    device_code: String,
+    access_token: String,
+    copilot_token: String,
 }
 
 pub fn get_base_url_from_token(token: &str) -> Option<String> {
@@ -146,7 +145,7 @@ pub async fn refresh_github_copilot_token(
         .request(
             ProviderHttpRequest {
                 method: ProviderHttpMethod::Get,
-                url: urls.copilot_token_url,
+                url: urls.copilot_token,
                 headers,
                 body: None,
                 follow_redirects: false,
@@ -170,8 +169,9 @@ pub async fn refresh_github_copilot_token(
         .and_then(serde_json::Value::as_f64)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
         .ok_or_else(|| "Invalid Copilot token response fields".to_string())?;
-    #[allow(clippy::cast_possible_truncation)]
-    let expires_ms = (expires_at * 1000.0) as i64;
+    let expires_ms = std::time::Duration::try_from_secs_f64(expires_at).map_or(0, |lifetime| {
+        i64::try_from(lifetime.as_millis()).unwrap_or(i64::MAX)
+    });
     Ok(CopilotCredentials {
         access: token,
         refresh: github_access_token.to_string(),
@@ -210,8 +210,7 @@ async fn enable_all_github_copilot_models(
     }
 }
 
-#[allow(clippy::struct_field_names)]
-struct DeviceCode {
+struct DeviceAuthorization {
     device_code: String,
     user_code: String,
     verification_uri: String,
@@ -219,7 +218,10 @@ struct DeviceCode {
     expires_in: u64,
 }
 
-async fn start_device_flow(http: &dyn ProviderHttp, domain: &str) -> Result<DeviceCode, String> {
+async fn start_device_flow(
+    http: &dyn ProviderHttp,
+    domain: &str,
+) -> Result<DeviceAuthorization, String> {
     let urls = urls_for(domain);
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs([("client_id", COPILOT_CLIENT_ID), ("scope", DEVICE_SCOPE)])
@@ -228,7 +230,7 @@ async fn start_device_flow(http: &dyn ProviderHttp, domain: &str) -> Result<Devi
         .request(
             ProviderHttpRequest {
                 method: ProviderHttpMethod::Post,
-                url: urls.device_code_url,
+                url: urls.device_code,
                 headers: vec![
                     ("Accept".to_string(), "application/json".to_string()),
                     (
@@ -279,11 +281,11 @@ async fn start_device_flow(http: &dyn ProviderHttp, domain: &str) -> Result<Devi
         .as_f64()
         .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
         .ok_or_else(|| "Invalid device code response fields".to_string())?;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let interval_seconds = interval as u64;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let expires_in_seconds = expires_in as u64;
-    Ok(DeviceCode {
+    let interval_seconds =
+        std::time::Duration::try_from_secs_f64(interval).map_or(0, |d| d.as_secs());
+    let expires_in_seconds =
+        std::time::Duration::try_from_secs_f64(expires_in).map_or(0, |d| d.as_secs());
+    Ok(DeviceAuthorization {
         device_code,
         user_code,
         verification_uri,
@@ -292,11 +294,10 @@ async fn start_device_flow(http: &dyn ProviderHttp, domain: &str) -> Result<Devi
     })
 }
 
-#[allow(clippy::too_many_lines)]
 async fn poll_for_github_access_token(
     http: &dyn ProviderHttp,
     domain: &str,
-    device: &DeviceCode,
+    device: &DeviceAuthorization,
     ui: &dyn OAuthLoginUi,
 ) -> Result<String, String> {
     let urls = urls_for(domain);
@@ -309,14 +310,11 @@ async fn poll_for_github_access_token(
             return Err(LOGIN_CANCELLED.to_string());
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        let wait_ms = ((interval_ms as f64 * interval_multiplier).ceil() as u64)
-            .min(remaining.as_millis() as u64);
-        cancel_aware_sleep(ui, Duration::from_millis(wait_ms)).await?;
+        let scaled = Duration::from_millis(interval_ms).as_secs_f64() * interval_multiplier;
+        let wait = Duration::try_from_secs_f64(scaled)
+            .unwrap_or(Duration::ZERO)
+            .min(remaining);
+        cancel_aware_sleep(ui, wait).await?;
 
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
@@ -329,7 +327,7 @@ async fn poll_for_github_access_token(
             .request(
                 ProviderHttpRequest {
                     method: ProviderHttpMethod::Post,
-                    url: urls.access_token_url.clone(),
+                    url: urls.access_token.clone(),
                     headers: vec![
                         ("Accept".to_string(), "application/json".to_string()),
                         (
@@ -372,9 +370,10 @@ async fn poll_for_github_access_token(
                     .get("interval")
                     .and_then(serde_json::Value::as_f64)
                     .filter(|seconds| *seconds > 0.0);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let advertised_ms = advertised.map_or((interval_ms + 5000).max(1000), |seconds| {
-                    (seconds * 1000.0) as u64
+                    Duration::try_from_secs_f64(seconds).map_or(u64::MAX, |duration| {
+                        u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+                    })
                 });
                 interval_ms = advertised_ms;
                 interval_multiplier = SLOW_DOWN_POLL_INTERVAL_MULTIPLIER;

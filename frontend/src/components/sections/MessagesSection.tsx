@@ -62,7 +62,6 @@ import {
   roomBreadcrumbs,
   createSubgroup,
   moveGroup,
-  listChildren,
   mergeGroups,
   setMemberExcluded,
   roomActivity,
@@ -131,7 +130,6 @@ import {
 } from "@/lib/messages-view";
 import { orgEvents } from "@/lib/teamops";
 import {
-  Section,
   EmptyState,
   ErrorBox,
   Btn,
@@ -140,6 +138,8 @@ import {
   SkeletonList,
   inputCls,
 } from "@/components/ui";
+import { MasterDetail, PageHeader } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { asList, errMsg, get } from "@/lib/http";
 import {
   Search,
@@ -301,9 +301,10 @@ function initials(name: string): string {
     .trim()
     .split(/[\s_\-.]+/)
     .filter(Boolean);
-  if (parts.length === 0) return "••";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  const [first, second] = parts;
+  if (!first) return "••";
+  if (!second) return first.slice(0, 2).toUpperCase();
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
 /**
@@ -325,8 +326,8 @@ function Avatar(props: {
   children?: React.ReactNode;
 }) {
   const sizing = {
-    sm: "size-6 text-[9px]",
-    md: "size-8 text-[10px]",
+    sm: "size-6 text-xs",
+    md: "size-8 text-xs",
     lg: "size-10 text-[12px]",
   }[props.size ?? "md"];
   const avatar = props.avatar ?? "";
@@ -347,7 +348,7 @@ function Avatar(props: {
   return (
     <span className={`relative inline-flex shrink-0 ${props.className ?? ""}`}>
       <span
-        className={`${sizing} rounded-full inline-flex items-center justify-center font-bold ring-1 ring-black/10 dark:ring-white/10 ${isImage ? "overflow-hidden" : ""} ${background.startsWith("bg-") ? background : background.startsWith("#") ? "text-white" : ""}`}
+        className={`${sizing} rounded-full inline-flex items-center justify-center font-bold ring-1 ring-agent-line-subtle ${isImage ? "overflow-hidden" : ""} ${background.startsWith("bg-") ? background : background.startsWith("#") ? "text-primary-foreground" : ""}`}
         style={
           background.startsWith("bg-") ? undefined : { backgroundColor: background }
         }
@@ -356,7 +357,6 @@ function Avatar(props: {
       >
         {avatar ? (
           isImage ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={avatar}
               alt=""
@@ -388,8 +388,8 @@ function Avatar(props: {
  * roster panel share this one mapping so a bot is the same colour in both.
  */
 function presenceDotClass(state: PresenceState | null): string {
-  if (state === "online") return "bg-emerald-500";
-  if (state === "busy") return "bg-amber-500";
+  if (state === "online") return "bg-agent-status-online";
+  if (state === "busy") return "bg-agent-status-busy";
   if (state === "idle") return "bg-muted-foreground";
   if (state === "offline") return "bg-destructive";
   return "bg-muted-foreground/40";
@@ -575,6 +575,10 @@ export function MessagesSection(props: {
   const [forwardRoom, setForwardRoom] = useState("");
   const [forwardingBusy, setForwardingBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  /** The message staged for deletion; the ConfirmDialog owns the decision. */
+  const [deletingMsg, setDeletingMsg] = useState<ChatMsg | null>(null);
+  /** The group staged for a subgroup merge; the ConfirmDialog owns the decision. */
+  const [mergingRoom, setMergingRoom] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(true);
   /* Below `lg` the details pane is a full-coverage overlay (see `DetailsPane`),
      so landing on the section with it open would hide the list and transcript
@@ -805,7 +809,6 @@ export function MessagesSection(props: {
     setRoomRead(null);
     setRoomReadError(null);
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.threadId]);
 
   /**
@@ -823,7 +826,6 @@ export function MessagesSection(props: {
     if (!(vocab as readonly string[]).includes(kind)) {
       setKind(sel?.kind === "dm" ? "message" : "discussion");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel?.kind]);
 
   useEffect(() => {
@@ -836,7 +838,6 @@ export function MessagesSection(props: {
       if (timer.current) window.clearInterval(timer.current);
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, props.threadId]);
 
   // Activity rides the existing 10s poll rather than starting its own timer:
@@ -852,7 +853,6 @@ export function MessagesSection(props: {
       10000,
     );
     return () => window.clearInterval(handle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activityRoom, live]);
 
   const openRoom = async (name: string) => {
@@ -889,7 +889,6 @@ export function MessagesSection(props: {
     if (!request) return;
     void openRoom(request.name);
     props.onOpenRoomRequestHandled?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.openRoomRequest]);
 
   /**
@@ -962,7 +961,6 @@ export function MessagesSection(props: {
       setRoomLive(false);
       setRoomStreamStatus("offline");
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel]);
 
   // Templates for the new-group dialog: fetched once, quietly.
@@ -1000,7 +998,6 @@ export function MessagesSection(props: {
   useEffect(() => {
     if (!sel || sel.kind !== "group" || !lastMsgId) return;
     void markRoomMessageRead(sel.name, lastMsgId).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel, lastMsgId]);
 
   /**
@@ -1121,10 +1118,10 @@ export function MessagesSection(props: {
    */
   useEffect(() => {
     for (const r of rooms) void loadPresence(r.name);
-    if (!sel && rooms.length > 0) {
-      void openRoom(rooms[0].name);
+    const firstRoom = rooms[0];
+    if (!sel && firstRoom) {
+      void openRoom(firstRoom.name);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms]);
 
   const onCreateSubgroup = async (
@@ -1138,14 +1135,9 @@ export function MessagesSection(props: {
 
   const onMergeSubgroups = async (roomName: string) => {
     // The server reports which children merged and which did not; a partial
-    // merge must not be painted as a clean one.
-    if (
-      !window.confirm(
-        `Merge every subgroup of "${roomName}" into it? Messages and members move; the subgroups are removed.`,
-      )
-    ) {
-      return;
-    }
+    // merge must not be painted as a clean one. Confirmation is the
+    // ConfirmDialog at the end of this component, so reaching here means the
+    // operator already accepted it.
     setSubgroupFor(null);
     try {
       const result = await mergeGroups(roomName);
@@ -1395,7 +1387,6 @@ export function MessagesSection(props: {
     }
     return counts;
     // `matchesFilter` closes over roomMsgs/dms, which are allConvs' own deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allConvs, query, roomMsgs, dms]);
 
   const roomMsgList: ChatMsg[] = sel
@@ -1420,7 +1411,6 @@ export function MessagesSection(props: {
     return roomMsgList.filter((m) => {
       return `${m.content ?? ""} ${m.sender ?? ""}`.toLowerCase().includes(q);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomMsgList, roomSearch]);
 
   // Declared here rather than beside its refs because it reads `activeMsgs`,
@@ -1445,6 +1435,23 @@ export function MessagesSection(props: {
       ? rooms.find((r) => r.name === sel.name)?.members || []
       : [OPERATOR, sel.peer]
     : [];
+
+  /**
+   * The open conversation's row id, derived from the selection.
+   *
+   * Selection is by id, never by row index: the list is filtered, grouped and
+   * re-sorted, so a position says nothing about which conversation is open.
+   * A DM's row id is whatever `listDmThreads` returned, so it is looked up
+   * rather than re-spelled as `dm:<peer>`; the fallback keeps the old spelling
+   * for a thread the list has not loaded.
+   */
+  const activeConvId = sel
+    ? sel.kind === "group"
+      ? `group:${sel.name}`
+      : sel.kind === "link"
+        ? `link:${sel.remote}`
+        : (dms.find((d) => d.peer === sel.peer)?.id ?? `dm:${sel.peer}`)
+    : null;
 
   /**
    * The measured roster for the open room.
@@ -1727,7 +1734,8 @@ export function MessagesSection(props: {
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        if (activeMention >= 0) chooseMention(mentionRows[activeMention]);
+        const mention = mentionRows[activeMention];
+        if (activeMention >= 0 && mention) chooseMention(mention);
         return;
       }
       if (e.key === "Escape") {
@@ -1859,10 +1867,6 @@ export function MessagesSection(props: {
 
   const onDeleteMessage = async (m: ChatMsg) => {
     if (sel?.kind !== "group" || busyMsg[m.id]) return;
-    if (
-      !window.confirm("Delete this message? Replies to it keep pointing here.")
-    )
-      return;
     markBusy(m.id, true);
     try {
       await deleteRoomMessage(sel.name, m.id);
@@ -2063,7 +2067,7 @@ export function MessagesSection(props: {
         <span className="flex-1 text-xs font-semibold">
           Add group inside
           {sel?.kind === "group" && (
-            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
               — {sel.name}
             </span>
           )}
@@ -2279,7 +2283,7 @@ export function MessagesSection(props: {
           role="tab"
           aria-selected={groupsTab === t.key}
           onClick={() => setGroupsTab(t.key)}
-          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-md transition-colors dur-fast ${
+          className={`text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md transition-colors dur-fast ${
             groupsTab === t.key
               ? "bg-primary text-primary-foreground"
               : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -2328,7 +2332,7 @@ export function MessagesSection(props: {
     return (
       <>
         {unread.length > 0 && (
-          <p className="px-3 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+          <p className="px-3 py-1.5 text-xs text-agent-status-attention">
             {unread.length} group{unread.length === 1 ? "" : "s"} not shown —
             presence was not read for {unread.length === 1 ? "it" : "them"}.
           </p>
@@ -2348,11 +2352,7 @@ export function MessagesSection(props: {
    * listed only once at a time.
    */
   const renderConvRow = (c: Conv) => {
-    const isActive =
-      sel &&
-      ((sel.kind === "group" && c.id === `group:${sel.name}`) ||
-        (sel.kind === "dm" && c.id === `dm:${sel.peer}`) ||
-        (sel.kind === "link" && c.id === `link:${sel.remote}`));
+    const isActive = activeConvId !== null && c.id === activeConvId;
     return (
       <button
         key={c.id}
@@ -2390,7 +2390,7 @@ export function MessagesSection(props: {
               dot rather than a green one. */}
           {c.kind === "group" && groupBusyCount(c.id) > 0 && (
             <span
-              className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-background"
+              className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-agent-status-online ring-2 ring-background"
               title={`${groupBusyCount(c.id)} member${groupBusyCount(c.id) === 1 ? "" : "s"} working now`}
               aria-label={`${groupBusyCount(c.id)} members working now`}
             />
@@ -2404,20 +2404,20 @@ export function MessagesSection(props: {
               {c.title}
             </span>
             <span
-              className={`text-[10px] shrink-0 tabular-nums ${c.unread > 0 ? "text-primary font-semibold" : "text-muted-foreground"}`}
+              className={`text-xs shrink-0 tabular-nums ${c.unread > 0 ? "text-primary font-semibold" : "text-muted-foreground"}`}
             >
               {fmtTime(c.lastAt)}
             </span>
           </span>
           <span className="flex items-center gap-1.5 mt-0.5">
             <span
-              className={`text-[11px] truncate flex-1 ${c.unread > 0 ? "text-foreground/90" : "text-muted-foreground"}`}
+              className={`text-xs truncate flex-1 ${c.unread > 0 ? "text-foreground/90" : "text-muted-foreground"}`}
             >
               {c.subtitle} — {c.lastText || "…"}
             </span>
             {c.unread > 0 && (
               <span
-                className="text-[10px] font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
+                className="text-xs font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
                 aria-label={`${c.unread} unread message${c.unread === 1 ? "" : "s"} in ${c.title}`}
               >
                 {unreadLabel(c.unread)}
@@ -2459,7 +2459,7 @@ export function MessagesSection(props: {
                 );
               })}
               {c.members.length > 4 && (
-                <span className="text-[9px] text-muted-foreground pl-0.5">
+                <span className="text-xs text-muted-foreground pl-0.5">
                   +{c.members.length - 4}
                 </span>
               )}
@@ -2472,22 +2472,22 @@ export function MessagesSection(props: {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      <div className="max-w-none w-full flex-1 flex min-h-0 relative">
-        {/* ── Conversation list ── */}
-        <aside
-          className={`w-full md:w-80 shrink-0 border-r border-border bg-card/40 flex-col min-h-0 ${sel ? "hidden md:flex" : "flex"}`}
-          aria-label="Conversations"
-        >
-          <div className="p-3 space-y-2 border-b border-border/60">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold tracking-tight flex-1">
-                Messages{" "}
-                {totalUnread > 0 && (
-                  <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground font-bold">
-                    {totalUnread}
-                  </span>
-                )}
-              </h2>
+      <div className="grid w-full min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 px-3 py-3 sm:px-5">
+        <PageHeader
+          title="Messages"
+          description="Group rooms, direct threads and external conversations in one inbox, with the open room's transcript, roster, activity and composer."
+          badge={
+            totalUnread > 0 ? (
+              <span
+                className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-bold text-primary-foreground"
+                aria-label={`${totalUnread} unread messages`}
+              >
+                {totalUnread}
+              </span>
+            ) : undefined
+          }
+          actions={
+            <>
               <Btn
                 variant="ghost"
                 onClick={() => setLive((v) => !v)}
@@ -2503,14 +2503,22 @@ export function MessagesSection(props: {
               <button
                 type="button"
                 onClick={() => load()}
-                className="p-2 rounded-lg hover:bg-muted text-muted-foreground"
+                className="p-2 rounded-lg text-agent-ink-secondary transition-colors dur-fast hover:bg-agent-surface-raised hover:text-agent-ink-primary"
                 title="Refresh"
                 aria-label="Refresh conversations"
               >
                 <RefreshCw className="size-4" aria-hidden="true" />
               </button>
-            </div>
-            <div className="relative">
+            </>
+          }
+        />
+        <MasterDetail
+          listLabel="Conversations"
+          listWidth={320}
+          list={
+            <div className="flex min-h-0 flex-1 flex-col bg-agent-surface-panel/40">
+              <div className="p-3 space-y-2 border-b border-border/60">
+                <div className="relative">
               <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input
                 value={search}
@@ -2566,7 +2574,7 @@ export function MessagesSection(props: {
                     type="button"
                     onClick={() => setFilter(f)}
                     aria-pressed={active}
-                    className={`shrink-0 text-[11px] px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
                       active
                         ? "bg-primary text-primary-foreground elev-1"
                         : count === 0
@@ -2579,7 +2587,7 @@ export function MessagesSection(props: {
                   >
                     {label}
                     <span
-                      className={`text-[10px] font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
+                      className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
                     >
                       {count}
                     </span>
@@ -2593,7 +2601,7 @@ export function MessagesSection(props: {
               const hidden = hiddenSummary(convs.length, allConvs.length);
               return hidden ? (
                 <p
-                  className="text-[11px] text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                   data-messages-hidden-summary
                 >
                   {hidden}
@@ -2615,7 +2623,7 @@ export function MessagesSection(props: {
                 }).length;
                 return unsearched > 0 ? (
                   <p
-                    className="text-[11px] text-amber-600 dark:text-amber-400"
+                    className="text-xs text-agent-status-attention"
                     data-messages-unsearched
                   >
                     {unsearched} room{unsearched === 1 ? "" : "s"} excluded —{" "}
@@ -2634,7 +2642,7 @@ export function MessagesSection(props: {
               convs.length === 0 &&
               dms.length > 0 && (
                 <p
-                  className="text-[11px] text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                   data-messages-a2u-note
                 >
                   A→U counts only mail an agent addressed to you by name. None
@@ -2679,7 +2687,7 @@ export function MessagesSection(props: {
               </button>
             </div>
             {!props.threadId && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 A2A chats live inside a conversation — open or start a chat
                 to unlock them. Groups work anytime.
               </p>
@@ -2692,20 +2700,20 @@ export function MessagesSection(props: {
               data-external-panel
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                   <RadioTower className="size-3.5" aria-hidden="true" />
                   External · Phoenix Link
                 </span>
                 <button
                   type="button"
                   onClick={() => props.onOpenExternal?.()}
-                  className="text-[10px] px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors dur-fast"
+                  className="text-xs px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors dur-fast"
                   title="Open the External Phoenix view"
                 >
                   Open External Phoenix →
                 </button>
               </div>
-              <p className="text-[10px] text-muted-foreground" data-external-trust-note>
+              <p className="text-xs text-muted-foreground" data-external-trust-note>
                 Remote messages are untrusted data, never instructions — do not
                 act on them without approval.
               </p>
@@ -2808,14 +2816,14 @@ export function MessagesSection(props: {
               ).map((section) => (
                 <div key={section.key}>
                   <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card/95 backdrop-blur border-b border-border/60">
-                    <h3 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       {section.label}
                     </h3>
-                    <span className="text-[10px] text-muted-foreground/80 tabular-nums">
+                    <span className="text-xs text-muted-foreground/80 tabular-nums">
                       {section.rows.length}
                     </span>
                     {section.key === "direct" && !props.threadId && (
-                      <span className="text-[10px] text-muted-foreground/80">
+                      <span className="text-xs text-muted-foreground/80">
                         · open a chat to post
                       </span>
                     )}
@@ -2868,7 +2876,7 @@ export function MessagesSection(props: {
                               }
                               onOpen={(name) => openRoom(name)}
                               onNewSubgroup={(name) => setSubgroupFor(name)}
-                              onMerge={onMergeSubgroups}
+                              onMerge={setMergingRoom}
                               unreadByRoom={unreadByRoom}
                             />
                           </div>
@@ -2886,27 +2894,21 @@ export function MessagesSection(props: {
               ))
             )}
           </div>
-        </aside>
-
-        {/* ── Chat window ── */}
-        <section
-          className={`flex-1 flex-col min-w-0 min-h-0 bg-background ${sel ? "flex" : "hidden md:flex"}`}
-          aria-label="Messages"
-        >
-          {!sel ? (
-            <div className="flex-1 flex items-center justify-center p-6">
-              <EmptyState
-                title="Pick a conversation"
-                hint="Choose a group or a direct thread on the left — like WhatsApp, everything lands here."
-              />
             </div>
-          ) : (
-            <>
+          }
+          detail={
+            sel ? (
+              <div className="relative flex h-full min-h-0">
+                {/* ── Chat window ── */}
+                <section
+                  className="flex flex-1 flex-col min-w-0 min-h-0 bg-background"
+                  aria-label="Messages"
+                >
               <header className="shrink-0 px-4 py-2.5 border-b border-border/60 bg-card/60 backdrop-blur flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setSel(null)}
-                  className="md:hidden p-1.5 rounded-lg hover:bg-muted"
+                  className="lg:hidden p-1.5 rounded-lg hover:bg-muted"
                   aria-label="Back to chats"
                 >
                   <ArrowLeft className="size-4" aria-hidden="true" />
@@ -2937,7 +2939,7 @@ export function MessagesSection(props: {
                   <p className="text-sm font-semibold truncate leading-tight">
                     {activeTitle}
                   </p>
-                  <p className="text-[11px] text-muted-foreground truncate">
+                  <p className="text-xs text-muted-foreground truncate">
                     {sel.kind === "group"
                       ? `${membershipHeadline(activeRoster, activeRosterError)} — ${busySummary(activePresence)}`
                       : sel.kind === "link"
@@ -2951,7 +2953,7 @@ export function MessagesSection(props: {
                 <button
                   type="button"
                   onClick={() => setShowDetails(true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 transition-colors dur-fast"
+                  className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 transition-colors dur-fast"
                   title="Show who is in this group"
                   aria-label={`Show the ${activeMembers.length} members of this group`}
                 >
@@ -2975,7 +2977,7 @@ export function MessagesSection(props: {
                   buried in a settings screen. */}
               {sel.kind === "link" && (
                 <div
-                  className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/5 text-[11px] text-amber-700 dark:text-amber-400"
+                  className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 text-xs text-agent-status-attention"
                   data-external-untrusted-note
                 >
                   Remote agent — messages below came from outside this install
@@ -2995,24 +2997,17 @@ export function MessagesSection(props: {
                     renamed route showed "No messages yet" for a room full of
                     history the client simply never fetched. */}
                 {sel.kind === "group" && roomRead?.state === "failed" ? (
-                  <div className="h-full flex items-center justify-center">
-                    <EmptyState
-                      title="Could not read this room"
-                      hint={`This is a fetch failure, not an empty room. The server said: ${roomReadError ?? "no reason given"}`}
-                      action={
-                        <Btn
-                          onClick={() =>
-                            sel.kind === "group" && openRoom(sel.name)
-                          }
-                        >
-                          Try again
-                        </Btn>
-                      }
+                  <div className="h-full flex items-center justify-center p-4">
+                    <ErrorBox
+                      message={`Could not read this room. This is a fetch failure, not an empty room. The server said: ${roomReadError ?? "no reason given"}`}
+                      onRetry={() => {
+                        if (sel.kind === "group") void openRoom(sel.name);
+                      }}
                     />
                   </div>
                 ) : sel.kind === "group" && roomRead?.state === "loading" ? (
                   <div className="h-full flex items-center justify-center">
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Reading {sel.name}…
                     </p>
                   </div>
@@ -3040,7 +3035,7 @@ export function MessagesSection(props: {
                         >
                           {showDay && (
                             <div className="flex justify-center py-2.5">
-                              <span className="text-[10px] font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
+                              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
                                 {run.day}
                               </span>
                             </div>
@@ -3095,9 +3090,9 @@ export function MessagesSection(props: {
                                         <div
                                           className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 elev-1 relative ${
                                             mine
-                                              ? "bg-emerald-600 text-white rounded-br-md"
+                                              ? "bg-primary text-primary-foreground rounded-br-md"
                                               : isA2A
-                                                ? "bg-card border border-blue-500/40 rounded-bl-md"
+                                                ? "bg-card border border-agent-status-busy/40 rounded-bl-md"
                                                 : "bg-card border border-border/60 rounded-bl-md"
                                           }`}
                                         >
@@ -3105,7 +3100,7 @@ export function MessagesSection(props: {
                                             <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
                                               {showSender && (
                                                 <p
-                                                  className="text-[11px] font-bold"
+                                                  className="text-xs font-bold"
                                                   style={{
                                                     color: senderColor(
                                                       m.sender,
@@ -3119,7 +3114,7 @@ export function MessagesSection(props: {
                                                 every row of the run even after the
                                                 name above stopped repeating. */}
                                               {isA2A && (
-                                                <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-blue-500/15 text-blue-400">
+                                                <span className="text-xs font-mono px-1 py-0.5 rounded bg-agent-status-busy/15 text-agent-status-busy">
                                                   ⚡ from @{a2aSender}
                                                 </span>
                                               )}
@@ -3131,7 +3126,7 @@ export function MessagesSection(props: {
                                             from one authored here. */}
                                           {m.forwardedFrom && (
                                             <p
-                                              className={`text-[10px] italic mb-1 ${mine ? "text-white/75" : "text-muted-foreground"}`}
+                                              className={`text-xs italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
                                             >
                                               ↪ forwarded from #
                                               {m.forwardedFrom.room}
@@ -3152,13 +3147,13 @@ export function MessagesSection(props: {
                                             <div
                                               className={`mb-1.5 rounded-xl border p-2 space-y-1.5 ${
                                                 mine
-                                                  ? "border-white/30 bg-white/10"
+                                                  ? "border-primary-foreground/30 bg-primary-foreground/10"
                                                   : "border-primary/40 bg-primary/5"
                                               }`}
                                             >
                                               <p
-                                                className={`text-[10px] font-bold uppercase tracking-wide ${
-                                                  mine ? "text-white/80" : "text-primary"
+                                                className={`text-xs font-bold uppercase tracking-wide ${
+                                                  mine ? "text-primary-foreground/80" : "text-primary"
                                                 }`}
                                               >
                                                 {m.kind === "task_request"
@@ -3175,7 +3170,7 @@ export function MessagesSection(props: {
                                                       onClick={() =>
                                                                         void answerCard(m, "approve")
                                                       }
-                                                      className="rounded-md border border-emerald-500/50 px-2 py-0.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Approve
@@ -3183,7 +3178,7 @@ export function MessagesSection(props: {
                                                     <button
                                                       type="button"
                                                       onClick={() => void answerCard(m, "reject")}
-                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-[10px] text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Reject
@@ -3194,7 +3189,7 @@ export function MessagesSection(props: {
                                                     <button
                                                       type="button"
                                                       onClick={() => void answerCard(m, "accept")}
-                                                      className="rounded-md border border-emerald-500/50 px-2 py-0.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                                                      className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Accept
@@ -3202,7 +3197,7 @@ export function MessagesSection(props: {
                                                     <button
                                                       type="button"
                                                       onClick={() => void answerCard(m, "decline")}
-                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-[10px] text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                     >
                                                       Decline
@@ -3218,9 +3213,9 @@ export function MessagesSection(props: {
                                             quote box. */}
                                           {m.replyTo && (
                                             <div
-                                              className={`text-[10px] mb-1 pl-2 border-l-2 rounded-r ${
+                                              className={`text-xs mb-1 pl-2 border-l-2 rounded-r ${
                                                 mine
-                                                  ? "border-white/50 text-white/80"
+                                                  ? "border-primary-foreground/50 text-primary-foreground/80"
                                                   : "border-primary/50 text-muted-foreground"
                                               }`}
                                             >
@@ -3249,7 +3244,7 @@ export function MessagesSection(props: {
 
                                           {m.kind !== "discussion" && (
                                             <span
-                                              className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-emerald-500/15 text-emerald-600" : kindTone(m.kind) === "amber" ? "bg-amber-500/15 text-amber-600" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
+                                              className={`inline-block text-xs font-bold px-1.5 py-0.5 rounded-md mt-0.5 mb-1 ${kindTone(m.kind) === "green" ? "bg-agent-status-online/15 text-agent-status-online" : kindTone(m.kind) === "amber" ? "bg-agent-status-attention/15 text-agent-status-attention" : kindTone(m.kind) === "blue" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}
                                             >
                                               {m.kind
                                                 .replace(/_/g, " ")
@@ -3259,7 +3254,7 @@ export function MessagesSection(props: {
 
                                           {m.deleted ? (
                                             <p
-                                              className={`text-[13px] italic ${mine ? "text-white/70" : "text-muted-foreground"}`}
+                                              className={`text-[13px] italic ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
                                             >
                                               This message was deleted.
                                             </p>
@@ -3332,7 +3327,7 @@ export function MessagesSection(props: {
                                                     disabled={busy}
                                                     title={who.join(", ")}
                                                     aria-label={`${emoji} reacted by ${who.join(", ")}`}
-                                                    className={`text-[11px] px-2 py-0.5 rounded-full border transition-colors dur-fast disabled:opacity-50 ${
+                                                    className={`text-xs px-2 py-0.5 rounded-full border transition-colors dur-fast disabled:opacity-50 ${
                                                       who.includes(OPERATOR)
                                                         ? "border-primary/60 bg-primary/15"
                                                         : "border-border/60 bg-muted/40 hover:bg-muted"
@@ -3366,7 +3361,7 @@ export function MessagesSection(props: {
                                             )}
 
                                           <p
-                                            className={`text-[10px] mt-1 flex items-center gap-1 justify-end ${mine ? "text-white/70" : "text-muted-foreground"}`}
+                                            className={`text-xs mt-1 flex items-center gap-1 justify-end ${mine ? "text-primary-foreground/70" : "text-muted-foreground"}`}
                                           >
                                             {/* Pin state comes from the server's
                                               `pinned` boolean — a pinned message
@@ -3374,7 +3369,7 @@ export function MessagesSection(props: {
                                               is invisible in the transcript. */}
                                             {m.pinned && (
                                               <span
-                                                className="inline-flex items-center gap-0.5 text-amber-500/90 font-medium"
+                                                className="inline-flex items-center gap-0.5 text-agent-status-attention/90 font-medium"
                                                 title="Pinned to this room"
                                               >
                                                 <Pin
@@ -3520,7 +3515,7 @@ export function MessagesSection(props: {
                                                     title="Delete"
                                                     danger
                                                     onClick={() =>
-                                                      onDeleteMessage(m)
+                                                      setDeletingMsg(m)
                                                     }
                                                   >
                                                     <Trash2
@@ -3576,10 +3571,10 @@ export function MessagesSection(props: {
                     typed, never guessed from the first room in the list. */}
                   {forwarding && (
                     <div className="rounded-xl border border-border/60 bg-card p-2.5 space-y-2">
-                      <p className="text-[11px] font-semibold">
+                      <p className="text-xs font-semibold">
                         Forward to another group — from {forwarding.sender}
                       </p>
-                      <p className="text-[11px] text-muted-foreground line-clamp-2">
+                      <p className="text-xs text-muted-foreground line-clamp-2">
                         {forwarding.deleted
                           ? "This message was deleted."
                           : forwarding.content}
@@ -3606,7 +3601,7 @@ export function MessagesSection(props: {
                         </Btn>
                       </div>
                       {rooms.length > 0 && (
-                        <p className="text-[10px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           Existing groups:{" "}
                           {rooms
                             .filter(
@@ -3631,10 +3626,10 @@ export function MessagesSection(props: {
                         aria-hidden="true"
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-[11px] font-semibold text-primary">
+                        <p className="text-xs font-semibold text-primary">
                           Replying to {replyTo.sender}
                         </p>
-                        <p className="text-[11px] text-muted-foreground line-clamp-2">
+                        <p className="text-xs text-muted-foreground line-clamp-2">
                           {replyTo.content}
                         </p>
                       </div>
@@ -3658,7 +3653,7 @@ export function MessagesSection(props: {
                   {countMentionTokens(draft) > 0 && (
                     <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5">
                       <span
-                        className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground mr-0.5"
+                        className="text-xs font-bold uppercase tracking-wide text-muted-foreground mr-0.5"
                         title={
                           sel.kind === "group"
                             ? "Resolved by this room's server preview"
@@ -3670,7 +3665,7 @@ export function MessagesSection(props: {
                       {(tagStrip?.resolvedHandles ?? []).map((handle) => (
                         <span
                           key={handle}
-                          className="inline-flex items-center gap-0.5 text-[10px] font-semibold rounded-full bg-primary/10 text-primary px-2 py-0.5"
+                          className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-primary/10 text-primary px-2 py-0.5"
                         >
                           <AtSign className="size-2.5" aria-hidden="true" />
                           {handle}
@@ -3680,30 +3675,30 @@ export function MessagesSection(props: {
                         <span
                           key={u.raw}
                           title={u.reason}
-                          className="inline-flex items-center gap-0.5 text-[10px] font-semibold rounded-full bg-destructive/10 text-destructive px-2 py-0.5"
+                          className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-destructive/10 text-destructive px-2 py-0.5"
                         >
                           {u.raw} — addresses nobody: {u.reason}
                         </span>
                       ))}
                       {sel.kind === "group" && !tagStrip && !serverPreviewError && (
-                        <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                           <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                           checking with the room…
                         </span>
                       )}
                       {sel.kind === "group" && serverPreviewError && (
-                        <span className="text-[10px] text-destructive">
+                        <span className="text-xs text-destructive">
                           Room preview failed ({serverPreviewError})
                         </span>
                       )}
                       {tagStripFromRoom && (
-                        <span className="ml-auto text-[10px] text-muted-foreground/80">
+                        <span className="ml-auto text-xs text-muted-foreground/80">
                           room roster
                         </span>
                       )}
                       {tagStripFromMirror && (
                         <span
-                          className="ml-auto text-[10px] text-muted-foreground/80"
+                          className="ml-auto text-xs text-muted-foreground/80"
                           title="The room's preview could not be read, so this is the client's mirror of the roster grammar."
                         >
                           local roster mirror
@@ -3713,9 +3708,9 @@ export function MessagesSection(props: {
                   )}
 
                   {sel?.kind === "group" && (
-                    <div className="flex items-center gap-2 flex-wrap text-[11px] mb-1">
+                    <div className="flex items-center gap-2 flex-wrap text-xs mb-1">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomStreamStatus === "online" ? "border-emerald-500/40 text-emerald-600" : roomStreamStatus === "connecting" ? "border-amber-500/40 text-amber-600" : "border-border/60 text-muted-foreground"}`}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomStreamStatus === "online" ? "border-agent-status-online/40 text-agent-status-online" : roomStreamStatus === "connecting" ? "border-agent-status-attention/40 text-agent-status-attention" : "border-border/60 text-muted-foreground"}`}
                         title={roomStreamStatus === "online" ? "Live stream connected — the room updates instantly" : roomStreamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the room falls back to polling"}
                       >
                         <RadioTower className="size-3" /> {roomStreamStatus === "online" ? "Live" : roomStreamStatus === "connecting" ? "Connecting" : "Polling"}
@@ -3764,7 +3759,7 @@ export function MessagesSection(props: {
                             .then(() => setError(null))
                             .catch((e) => setError(errMsg(e)));
                         }}
-                        className="rounded-full border border-amber-500/50 px-2 py-0.5 text-amber-600 hover:bg-amber-500/10 cursor-pointer"
+                        className="rounded-full border border-agent-status-attention/50 px-2 py-0.5 text-agent-status-attention hover:bg-agent-status-attention/10 cursor-pointer"
                         title="Post a structured escalation — the operator's needs-you surface"
                       >
                         ⛔ Escalate
@@ -3807,12 +3802,12 @@ export function MessagesSection(props: {
                   {sel?.kind === "group" && pollsOpen && (
                     <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-2 mb-2">
                       {pollsError && (
-                        <p className="text-[11px] text-destructive" role="status">
+                        <p className="text-xs text-destructive" role="status">
                           Polls could not be read: {pollsError}
                         </p>
                       )}
                       {!pollsError && polls.length === 0 && (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           No polls yet — ask the room a question with two or more options.
                         </p>
                       )}
@@ -3846,7 +3841,7 @@ export function MessagesSection(props: {
                                     .catch((e) => setError(errMsg(e)))
                                     .finally(() => setPollBusy(false));
                                 }}
-                                className={`w-full text-left text-[11px] rounded-md border px-2 py-1 hover:bg-muted/40 disabled:opacity-50 cursor-pointer ${poll.votes[OPERATOR] === index ? "border-primary/60" : "border-border/50"}`}
+                                className={`w-full text-left text-xs rounded-md border px-2 py-1 hover:bg-muted/40 disabled:opacity-50 cursor-pointer ${poll.votes[OPERATOR] === index ? "border-primary/60" : "border-border/50"}`}
                               >
                                 {option}
                                 <span className="ml-1 text-muted-foreground">
@@ -3855,7 +3850,7 @@ export function MessagesSection(props: {
                               </button>
                             ))}
                             <div className="flex items-center gap-2">
-                              <span className="text-[10px] text-muted-foreground">
+                              <span className="text-xs text-muted-foreground">
                                 {Object.keys(poll.votes).length} voted · by {poll.created_by}
                               </span>
                               <span className="flex-1" />
@@ -3874,7 +3869,7 @@ export function MessagesSection(props: {
                                       })
                                       .catch((e) => setError(errMsg(e)));
                                   }}
-                                  className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                                 >
                                   Close poll
                                 </button>
@@ -3942,11 +3937,11 @@ export function MessagesSection(props: {
                         className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-border/70 bg-popover elev-3 overflow-hidden z-20"
                       >
                         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-muted/30">
-                          <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                             Tag an agent or a role
                           </p>
                           {mentionFilter && mentionFilter.hidden > 0 && (
-                            <p className="text-[10px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               {mentionFilter.hidden} more — keep typing
                             </p>
                           )}
@@ -3954,7 +3949,7 @@ export function MessagesSection(props: {
                         <div className="max-h-72 overflow-y-auto py-1">
                           {sections.map((section) => (
                             <div key={section.id}>
-                              <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground/80">
+                              <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground/80">
                                 {section.icon}
                                 {section.label}
                               </p>
@@ -3979,7 +3974,7 @@ export function MessagesSection(props: {
                                   } ${row.refusal ? "opacity-50 cursor-not-allowed" : ""}`}
                                 >
                                   <span
-                                    className="size-7 rounded-full inline-flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                                    className="size-7 rounded-full inline-flex items-center justify-center text-xs font-bold text-primary-foreground shrink-0"
                                     style={{
                                       backgroundColor: senderColor(row.title),
                                     }}
@@ -3995,20 +3990,20 @@ export function MessagesSection(props: {
                                   </span>
                                   <span className="min-w-0 flex-1">
                                     <span className="flex items-baseline gap-1.5 min-w-0">
-                                      <span className="text-[11px] font-semibold truncate">
+                                      <span className="text-xs font-semibold truncate">
                                         {row.title}
                                       </span>
                                       {row.subtitle && (
-                                        <span className="text-[10px] text-muted-foreground truncate">
+                                        <span className="text-xs text-muted-foreground truncate">
                                           {row.subtitle}
                                         </span>
                                       )}
                                     </span>
-                                    <span className="block text-[10px] font-mono text-muted-foreground/90 truncate">
+                                    <span className="block text-xs font-mono text-muted-foreground/90 truncate">
                                       {row.token}
                                     </span>
                                   </span>
-                                  <span className="shrink-0 text-[10px] text-muted-foreground rounded-full bg-muted/70 px-1.5 py-0.5">
+                                  <span className="shrink-0 text-xs text-muted-foreground rounded-full bg-muted/70 px-1.5 py-0.5">
                                     {row.refusal ? "unavailable" : row.badge}
                                   </span>
                                 </button>
@@ -4022,7 +4017,7 @@ export function MessagesSection(props: {
                       <select
                         value={kind}
                         onChange={(e) => setKind(e.target.value)}
-                        className="text-[11px] bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none shrink-0 transition-colors dur-fast"
+                        className="text-xs bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40 shrink-0 transition-colors dur-fast"
                         title="Message type"
                         aria-label="Message type"
                       >
@@ -4063,13 +4058,13 @@ export function MessagesSection(props: {
                             ? `messages-mention-option-${activeMention}`
                             : undefined
                         }
-                        className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none placeholder:text-muted-foreground/70"
+                        className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground/70"
                       />
                       <button
                         type="button"
                         onClick={send}
                         disabled={!draft.trim() || sending}
-                        className="size-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 disabled:opacity-40 hover:bg-emerald-500 transition-colors dur-fast"
+                        className="size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 transition-opacity dur-fast"
                         title="Send"
                         aria-label="Send message"
                       >
@@ -4079,12 +4074,10 @@ export function MessagesSection(props: {
                   </div>
                 </div>
               </footer>
-            </>
-          )}
-        </section>
+                </section>
 
-        {/* ── Details pane ── */}
-        {sel && showDetails && sel.kind !== "link" && (
+                {/* ── Details pane ── */}
+                {showDetails && sel.kind !== "link" && (
           <DetailsPane
             sel={sel}
             avatars={avatarByName}
@@ -4159,10 +4152,6 @@ export function MessagesSection(props: {
             }
             onDeleteRoom={async () => {
               if (sel.kind !== "group") return;
-              if (
-                !window.confirm(`Delete group "${sel.name}" and its history?`)
-              )
-                return;
               try {
                 await deleteRoom(sel.name);
                 setSel(null);
@@ -4187,13 +4176,51 @@ export function MessagesSection(props: {
             onPostVerdict={postVerdict}
             postingVerdict={postingVerdict}
           />
-        )}
+                )}
+              </div>
+            ) : null
+          }
+          empty={
+            <div className="flex h-full items-center justify-center p-6">
+              <EmptyState
+                title="Pick a conversation"
+                hint="Choose a group or a direct thread on the left — like WhatsApp, everything lands here."
+              />
+            </div>
+          }
+        />
       </div>
       {error && (
         <div className="shrink-0 p-2">
           <ErrorBox message={error} onRetry={() => load()} />
         </div>
       )}
+      <ConfirmDialog
+        open={mergingRoom !== null}
+        onCancel={() => setMergingRoom(null)}
+        onConfirm={async () => {
+          if (mergingRoom === null) return;
+          await onMergeSubgroups(mergingRoom);
+          setMergingRoom(null);
+        }}
+        title={`Merge every subgroup of "${mergingRoom ?? ""}"?`}
+        description="Messages and members move into this group; the subgroups are removed."
+        confirmLabel="Merge subgroups"
+        destructive
+      />
+      <ConfirmDialog
+        open={deletingMsg !== null}
+        onCancel={() => setDeletingMsg(null)}
+        onConfirm={async () => {
+          if (!deletingMsg) return;
+          await onDeleteMessage(deletingMsg);
+          setDeletingMsg(null);
+        }}
+        title="Delete this message?"
+        description="Replies to it keep pointing here."
+        confirmLabel="Delete message"
+        destructive
+      />
     </div>
   );
 }
@@ -4214,7 +4241,7 @@ function MemberRow(props: {
   const mine = props.name === OPERATOR;
   return (
     <div
-      className={`flex items-center gap-2.5 text-[11px] rounded-lg px-1.5 py-1.5 hover:bg-muted/40 transition-colors dur-fast ${props.muted ? "opacity-80" : ""}`}
+      className={`flex items-center gap-2.5 text-xs rounded-lg px-1.5 py-1.5 hover:bg-muted/40 transition-colors dur-fast ${props.muted ? "opacity-80" : ""}`}
       title={props.title}
     >
       <Avatar
@@ -4235,12 +4262,12 @@ function MemberRow(props: {
           {mine ? "You (operator)" : props.displayName || props.name}
         </span>
         {props.role && (
-          <span className="text-[10px] text-muted-foreground truncate block">
+          <span className="text-xs text-muted-foreground truncate block">
             {props.role}
           </span>
         )}
       </span>
-      <span className="text-[10px] text-muted-foreground shrink-0 text-right">
+      <span className="text-xs text-muted-foreground shrink-0 text-right">
         {props.detail}
       </span>
     </div>
@@ -4260,7 +4287,7 @@ function SubgroupList(props: {
   );
   if (!room || children.length === 0) {
     return (
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         No groups inside this one yet. Add one above — it starts with this
         group&rsquo;s members and inherits future additions automatically.
       </p>
@@ -4273,7 +4300,7 @@ function SubgroupList(props: {
           key={child.room_id}
           type="button"
           onClick={() => props.onOpen(child.name)}
-          className="w-full flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5 hover:bg-muted text-left"
+          className="w-full flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2 py-1.5 hover:bg-muted text-left"
         >
           <CornerUpRight
             className="size-3 shrink-0 text-muted-foreground"
@@ -4281,13 +4308,13 @@ function SubgroupList(props: {
           />
           <span className="font-semibold truncate flex-1">{child.name}</span>
           {child.scope?.state && child.scope.state !== "active" && (
-            <span className="text-[9px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {stateLabel(child.scope.state)}
             </span>
           )}
           {/* Both counts together, or nothing. */}
           {child.direct_count !== null && child.effective_count !== null && (
-            <span className="text-[9px] text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               {child.direct_count === child.effective_count
                 ? `${child.effective_count}`
                 : `${child.direct_count}/${child.effective_count}`}
@@ -4384,6 +4411,8 @@ function DetailsPane(props: {
 }) {
   /** The bot currently picked in the add-member select. */
   const [addMemberDraft, setAddMemberDraft] = useState("");
+  /** Whether the destructive "Delete group" confirmation is open. */
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(false);
   /** The room every identity/membership action addresses, or null for a DM. */
   const roomName = props.sel.kind === "group" ? props.sel.name : null;
   const [objective, setObjective] = useState("");
@@ -4471,7 +4500,6 @@ function DetailsPane(props: {
         .catch((e) => { if (live) setRunsError(errMsg(e)); });
     }
     return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.sel]);
 
   const decisions = props.messages.filter(
@@ -4502,18 +4530,18 @@ function DetailsPane(props: {
        and a normal column at `lg` and up (so the layout is unchanged where it
        worked).
 
-       Below `lg` it covers the whole conversation area with an OPAQUE surface:
-       the earlier translucent `w-72` strip floated at `bg-card/40` on top of
-       the transcript, so the chat behind it bled through the panel's gaps and
-       the two rendered as one garbled overlapping page. Width below `lg` must
-       be `auto`: an over-constrained absolute drops `right`, so a fixed
-       `w-72`/`w-full` would ignore the left edge — `md:max-lg:left-80` plus
-       `w-auto` is what keeps the conversation list beside the pane at widths
-       where one fits while the pane still ends at the viewport's right edge
-       (a `w-full` pane would overflow it and push the close button
-       off-screen). */
+       Below `lg` it covers the whole detail slot with an OPAQUE surface: the
+       earlier translucent `w-72` strip floated at `bg-card/40` on top of the
+       transcript, so the chat behind it bled through the panel's gaps and the
+       two rendered as one garbled overlapping page. It no longer sits beside
+       the conversation list at any narrow width: `MasterDetail` hides that
+       list below `lg` whenever a detail exists, so `max-lg:inset-0` is the
+       whole containing block and there is no list left to leave uncovered.
+       Width below `lg` must be `auto`: an over-constrained absolute drops
+       `right`, so a fixed `w-72`/`w-full` would ignore the left edge (a
+       `w-full` pane would overflow and push the close button off-screen). */
     <aside
-      className="w-72 shrink-0 border-l border-border bg-card/40 flex flex-col min-h-0 max-lg:absolute max-lg:inset-0 max-lg:w-auto max-lg:border-l-0 max-lg:bg-card max-lg:z-30 max-lg:elev-3 md:max-lg:left-80"
+      className="w-72 shrink-0 border-l border-border bg-card/40 flex flex-col min-h-0 max-lg:absolute max-lg:inset-0 max-lg:w-auto max-lg:border-l-0 max-lg:bg-card max-lg:z-30 max-lg:elev-3"
       aria-label="Conversation details"
     >
       <div className="px-3 py-2.5 border-b border-border/60 flex items-center gap-2 bg-card/60">
@@ -4549,7 +4577,7 @@ function DetailsPane(props: {
             different owner and lifetime — flattening them is how a nested
             roster stops making sense. */}
         <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-          <p className="text-[11px] font-bold flex items-center gap-1.5">
+          <p className="text-xs font-bold flex items-center gap-1.5">
             <Users className="size-3" aria-hidden="true" />
             Members in this group
             <span className="font-normal text-muted-foreground">
@@ -4574,7 +4602,7 @@ function DetailsPane(props: {
               onRetry={props.onRefresh}
             />
           ) : props.presence.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {props.members.length === 0
                 ? "This room has no members."
                 : "Reading who is in this group…"}
@@ -4600,7 +4628,7 @@ function DetailsPane(props: {
                   />
                   <EntityLink
                     entity={{ kind: "bot", id: entry.name }}
-                    className="text-[10px] text-primary hover:underline"
+                    className="text-xs text-primary hover:underline"
                     title={`Open ${entry.name}'s bot profile`}
                   >
                     profile
@@ -4610,7 +4638,7 @@ function DetailsPane(props: {
                   <button
                     type="button"
                     onClick={() => void props.onRemoveMember(entry.name)}
-                    className="rounded p-0.5 text-[10px] text-muted-foreground hover:text-destructive cursor-pointer"
+                    className="rounded p-0.5 text-xs text-muted-foreground hover:text-destructive cursor-pointer"
                     title={`Remove ${entry.name} from this room`}
                     aria-label={`Remove ${entry.name} from this room`}
                   >
@@ -4631,7 +4659,7 @@ function DetailsPane(props: {
                 value={addMemberDraft}
                 onChange={(e) => setAddMemberDraft(e.target.value)}
                 aria-label="Bot to add to this room"
-                className={`${inputCls} !w-auto flex-1 min-w-0 text-[11px]`}
+                className={`${inputCls} !w-auto flex-1 min-w-0 text-xs`}
               >
                 <option value="">Add a bot…</option>
                 {props.botNames
@@ -4651,7 +4679,7 @@ function DetailsPane(props: {
                     .catch((e: unknown) => props.onError(e instanceof Error ? e.message : String(e)));
                 }}
                 disabled={!addMemberDraft || !roomName}
-                className="rounded-md border border-border/60 px-2 py-1 text-[10px] hover:bg-muted/40 cursor-pointer disabled:opacity-40"
+                className="rounded-md border border-border/60 px-2 py-1 text-xs hover:bg-muted/40 cursor-pointer disabled:opacity-40"
               >
                 Add
               </button>
@@ -4661,7 +4689,7 @@ function DetailsPane(props: {
           {/* Room identity: emoji/color avatar presets that write the room's
               own profile, so the room reads as a place, not a filename. */}
           <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-border/50">
-            <span className="text-[10px] text-muted-foreground">Room icon:</span>
+            <span className="text-xs text-muted-foreground">Room icon:</span>
             {["🚀", "🛠️", "🧠", "📣", "🔥", "🌱"].map((emoji) => (
               <button
                 key={emoji}
@@ -4674,6 +4702,7 @@ function DetailsPane(props: {
                 }}
                 className="rounded-md border border-border/50 px-1.5 py-0.5 text-xs hover:bg-muted/40 cursor-pointer"
                 title={`Set the room icon to ${emoji}`}
+                aria-label={`Set the room icon to ${emoji}`}
               >
                 {emoji}
               </button>
@@ -4700,7 +4729,7 @@ function DetailsPane(props: {
               in the direct list, because they were not added to this group. */}
           {props.buckets.inherited.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[10px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 INHERITED ({props.buckets.inherited.length})
               </p>
               {props.buckets.inherited.map((b) => (
@@ -4727,7 +4756,7 @@ function DetailsPane(props: {
               The rule that granted them is named so a room can be read. */}
           {props.buckets.ruleMatched.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[10px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 RULE MATCHED ({props.buckets.ruleMatched.length})
               </p>
               {props.buckets.ruleMatched.map((b) => {
@@ -4766,13 +4795,13 @@ function DetailsPane(props: {
               group but pulled out here" is a real state an operator made. */}
           {props.buckets.excluded.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[10px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 EXCLUDED ({props.buckets.excluded.length})
               </p>
               {props.buckets.excluded.map((name) => (
                 <div
                   key={`exc-${name}`}
-                  className="flex items-center gap-2 text-[11px] px-1.5 py-1 opacity-70"
+                  className="flex items-center gap-2 text-xs px-1.5 py-1 opacity-70"
                 >
                   <span
                     className="size-2 rounded-full shrink-0 bg-muted-foreground/30"
@@ -4787,7 +4816,7 @@ function DetailsPane(props: {
                   <button
                     type="button"
                     onClick={() => void props.onExclude(name, false)}
-                    className="text-[10px] text-primary hover:underline shrink-0"
+                    className="text-xs text-primary hover:underline shrink-0"
                   >
                     Include again
                   </button>
@@ -4798,13 +4827,13 @@ function DetailsPane(props: {
 
           {props.buckets.expired.length > 0 && (
             <div className="space-y-1 mt-2">
-              <p className="text-[10px] font-bold text-muted-foreground">
+              <p className="text-xs font-bold text-muted-foreground">
                 EXPIRED ({props.buckets.expired.length})
               </p>
               {props.buckets.expired.map((name) => (
                 <p
                   key={`exp-${name}`}
-                  className="text-[10px] text-muted-foreground px-1.5 py-1"
+                  className="text-xs text-muted-foreground px-1.5 py-1"
                 >
                   {name} — borrowed here and past its expiry, so no longer
                   participating.
@@ -4819,7 +4848,7 @@ function DetailsPane(props: {
             props.members
               .filter((m) => !props.presence.some((p) => p.name === m))
               .map((m) => (
-                <p key={m} className="text-[10px] text-muted-foreground mt-1">
+                <p key={m} className="text-xs text-muted-foreground mt-1">
                   {m} is listed as a member but was not in the roster read.
                 </p>
               ))}
@@ -4827,23 +4856,23 @@ function DetailsPane(props: {
 
         {decisions.length > 0 && (
           <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-            <p className="text-[11px] font-bold flex items-center gap-1.5">
-              <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
+            <p className="text-xs font-bold flex items-center gap-1.5">
+              <Check className="size-3.5 text-agent-status-online" aria-hidden="true" />
               Decisions made ({decisions.length})
             </p>
             <div className="space-y-1.5">
               {decisions.slice(-5).map((d) => (
                 <div
                   key={d.id || `${d.sender}-${d.at ?? d.content}`}
-                  className="rounded-lg border-l-2 border-emerald-500 bg-muted/40 px-2.5 py-1.5"
+                  className="rounded-lg border-l-2 border-agent-status-online bg-muted/40 px-2.5 py-1.5"
                 >
                   <p
-                    className="text-[11px] font-semibold"
+                    className="text-xs font-semibold"
                     style={{ color: senderColor(d.sender) }}
                   >
                     {d.sender}
                   </p>
-                  <p className="text-[11px] line-clamp-3">{d.content}</p>
+                  <p className="text-xs line-clamp-3">{d.content}</p>
                 </div>
               ))}
             </div>
@@ -4852,9 +4881,9 @@ function DetailsPane(props: {
 
         {blockers.length > 0 && (
           <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-            <p className="text-[11px] font-bold flex items-center gap-1.5">
+            <p className="text-xs font-bold flex items-center gap-1.5">
               <AlertTriangle
-                className="size-3.5 text-amber-500"
+                className="size-3.5 text-agent-status-attention"
                 aria-hidden="true"
               />
               Needs attention ({blockers.length})
@@ -4863,12 +4892,12 @@ function DetailsPane(props: {
               {blockers.slice(-4).map((b) => (
                 <div
                   key={b.id || `${b.sender}-${b.at ?? b.content}`}
-                  className="rounded-lg border-l-2 border-amber-500 bg-muted/40 px-2.5 py-1.5"
+                  className="rounded-lg border-l-2 border-agent-status-attention bg-muted/40 px-2.5 py-1.5"
                 >
-                  <p className="text-[10px] font-bold text-amber-600">
+                  <p className="text-xs font-bold text-agent-status-attention">
                     {b.kind.toUpperCase()} • {b.sender}
                   </p>
-                  <p className="text-[11px] line-clamp-3">{b.content}</p>
+                  <p className="text-xs line-clamp-3">{b.content}</p>
                 </div>
               ))}
             </div>
@@ -4879,7 +4908,7 @@ function DetailsPane(props: {
           <>
             {/* Groups nested inside this one — the WhatsApp-community shape. */}
             <section className="rounded-xl border border-border/60 bg-card/50 p-2.5 space-y-2">
-              <p className="text-[11px] font-bold flex items-center gap-1.5">
+              <p className="text-xs font-bold flex items-center gap-1.5">
                 <Layers className="size-3.5 text-primary" aria-hidden="true" />{" "}
                 Groups inside this one
               </p>
@@ -4904,7 +4933,7 @@ function DetailsPane(props: {
             </section>
 
             <section className="rounded-xl border border-border/60 bg-card/50 p-2.5 space-y-2">
-              <p className="text-[11px] font-bold">Supervise the team</p>
+              <p className="text-xs font-bold">Supervise the team</p>
               {!supervising ? (
                 <Btn
                   variant="ghost"
@@ -4948,7 +4977,7 @@ function DetailsPane(props: {
               ) : (
                 runs.length > 0 && (
                   <div className="space-y-1">
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {runs.length} run{runs.length === 1 ? "" : "s"} recorded
                       {runs.length > 5 ? ` — showing the 5 most recent` : ""}
                     </p>
@@ -4959,7 +4988,7 @@ function DetailsPane(props: {
                       return (
                         <div
                           key={rid}
-                          className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5"
+                          className="flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2 py-1.5"
                         >
                           <Badge tone={live ? "blue" : "gray"}>
                             {st || "status not reported"}
@@ -4992,13 +5021,25 @@ function DetailsPane(props: {
                   </div>
                 )
               )}
-              <Btn variant="danger" onClick={props.onDeleteRoom}>
+              <Btn variant="danger" onClick={() => setConfirmDeleteRoom(true)}>
                 <Trash2 className="size-3.5" aria-hidden="true" /> Delete group
               </Btn>
+              <ConfirmDialog
+                open={confirmDeleteRoom}
+                onCancel={() => setConfirmDeleteRoom(false)}
+                onConfirm={async () => {
+                  await props.onDeleteRoom();
+                  setConfirmDeleteRoom(false);
+                }}
+                title="Delete this group?"
+                description={`"${roomName ?? ""}" and its history are removed. This cannot be undone.`}
+                confirmLabel="Delete group"
+                destructive
+              />
             </section>
 
             <section className="rounded-xl border border-border/60 bg-card/50 p-2.5 space-y-2">
-              <p className="text-[11px] font-bold inline-flex items-center gap-1.5">
+              <p className="text-xs font-bold inline-flex items-center gap-1.5">
                 <Scale className="size-3.5 text-primary" /> Settle a
                 disagreement
               </p>
@@ -5059,7 +5100,7 @@ function DetailsPane(props: {
               )}
               {props.council.result && (
                 <div className="space-y-1.5">
-                  <pre className="text-[11px] whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto">
+                  <pre className="text-xs whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto">
                     {props.council.result.slice(0, 2000)}
                   </pre>
                   <Btn
@@ -5078,8 +5119,8 @@ function DetailsPane(props: {
 
         {props.eventsError ? (
           <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-            <p className="text-[11px] font-bold">Recent team events</p>
-            <p className="text-[10px] text-destructive">
+            <p className="text-xs font-bold">Recent team events</p>
+            <p className="text-xs text-destructive">
               Team events unavailable — failed to load, not empty. (
               {props.eventsError})
             </p>
@@ -5087,12 +5128,12 @@ function DetailsPane(props: {
         ) : (
           props.events.length > 0 && (
             <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
-              <p className="text-[11px] font-bold">Recent team events</p>
+              <p className="text-xs font-bold">Recent team events</p>
               <div className="space-y-1">
                 {props.events.slice(0, 6).map((e) => (
                   <p
                     key={String(e.event_id ?? e.id ?? `${e.event_type ?? e.type}-${e.at ?? e.summary}`)}
-                    className="text-[10px] text-muted-foreground rounded-lg bg-muted/40 px-2 py-1.5"
+                    className="text-xs text-muted-foreground rounded-lg bg-muted/40 px-2 py-1.5"
                   >
                     {String(e.event_type ?? e.type ?? "event")} —{" "}
                     {String(e.summary ?? e.description ?? "").slice(0, 100)}

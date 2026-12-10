@@ -203,7 +203,8 @@ export function MentionComposer({
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    if (palette && palette.visible.length > 0) choose(palette.visible[0]);
+    const first = palette?.visible[0];
+    if (first) choose(first);
     else void send();
   };
 

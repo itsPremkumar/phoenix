@@ -99,7 +99,7 @@ export function findMentionAtCaret(text: string, caret: number): MentionTrigger 
   const at = head.lastIndexOf("@");
   if (at < 0) return null;
 
-  const before = at === 0 ? "" : head[at - 1];
+  const before = at === 0 ? "" : head.charAt(at - 1);
   if (before !== "" && !/[\s([{<,;:'"]/.test(before)) return null;
 
   const typed = head.slice(at + 1);
@@ -110,7 +110,7 @@ export function findMentionAtCaret(text: string, caret: number): MentionTrigger 
   const qualified = /^(bot|role|everyone):([A-Za-z0-9_.\-]*)$/.exec(typed);
   if (qualified) {
     const kind: MentionKind = qualified[1] === "everyone" ? "all" : (qualified[1] as MentionKind);
-    return { start: at, end: limit, kind, query: qualified[2] };
+    return { start: at, end: limit, kind, query: qualified[2] ?? "" };
   }
 
   // A bare `all` / `everyone` is the fan-out selector, never a handle.
@@ -278,7 +278,7 @@ export function buildMentionRows(input: {
   }
   for (const role of Object.keys(roleIndex).sort()) {
     const members = roleIndex[role];
-    if (members.length === 0) continue;
+    if (!members || members.length === 0) continue;
     rows.push({
       id: `role:${role}`,
       mode: "role",
@@ -537,9 +537,10 @@ export function parseMentions(
       });
       continue;
     }
-    if (!seen.has(matches[0])) {
-      seen.add(matches[0]);
-      resolved.push(matches[0]);
+    const resolvedHandle = matches[0];
+    if (resolvedHandle !== undefined && !seen.has(resolvedHandle)) {
+      seen.add(resolvedHandle);
+      resolved.push(resolvedHandle);
     }
   }
 

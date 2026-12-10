@@ -133,6 +133,64 @@ test("the schema version this build renders is the backend's own", () => {
   assert.equal(intel.toControlPlane(fullPayload()).schema_version, intel.CONTROL_PLANE_SCHEMA);
 });
 
+// ------------------------------------------- the capability-plane summary
+
+/**
+ * The payload the Rust handler really serves at this route
+ * (`crates/hosts/phoenix-api-parity-rest/src/surfaces.rs::intelligence_control_plane`).
+ * It is a real capability-ledger summary, not the composed
+ * `alpha.control-plane.v1` payload the seven source cards were written for.
+ */
+function capabilitySummary() {
+  return {
+    plane: "capability",
+    backend: "surrealdb",
+    collections: { completion_scope: 3, harness_bundle: 1, mission: 0 },
+    state_only: true,
+    detail: "counts describe durable capability state; the control plane does not dispatch model work",
+  };
+}
+
+test("the capability-plane summary the Rust handler serves is read, not dropped", () => {
+  const { intel } = load(() => capabilitySummary());
+  const summary = intel.toCapabilitySummary(capabilitySummary());
+  assert.equal(summary.plane, "capability");
+  assert.equal(summary.backend, "surrealdb");
+  assert.deepEqual(summary.collections, { completion_scope: 3, harness_bundle: 1, mission: 0 });
+  assert.equal(summary.state_only, true);
+  assert.match(summary.detail, /durable capability state/);
+});
+
+test("a malformed collections table is not a capability summary", () => {
+  const { intel } = load(() => ({}));
+  assert.equal(intel.toCapabilitySummary({ plane: "capability", collections: { a: "many" } }), null);
+  assert.equal(
+    intel.toCapabilitySummary({ schema_version: "alpha.control-plane.v1", collections: { a: 1 } }),
+    null,
+    "the composed payload is identified by its schema_version, never read as a summary",
+  );
+  assert.equal(intel.toCapabilitySummary(null), null);
+});
+
+test("the capability summary reaches the plane without pretending the seven sources were composed", () => {
+  const { intel } = load(() => capabilitySummary());
+  const plane = intel.toControlPlane(capabilitySummary());
+  assert.equal(plane.schema_version, null);
+  assert.equal(plane.capability_summary.plane, "capability");
+  for (const id of intel.SOURCE_SECTIONS) {
+    assert.equal(plane[id].available, false, `section ${id} must not claim to be read`);
+    assert.match(plane[id].reason, /capability-plane summary/, `section ${id} must say why it is unavailable`);
+  }
+  assert.equal(plane.metrics, null, "no metric list was sent");
+});
+
+test("a composed payload keeps its sections and carries no capability summary", () => {
+  const { intel } = load(() => fullPayload());
+  const plane = intel.toControlPlane(fullPayload());
+  assert.equal(plane.capability_summary, null);
+  assert.equal(plane.mode.available, true);
+});
+
 // ------------------------------------------------------------- the envelopes
 
 test("every section of a complete payload maps with its data intact", async () => {

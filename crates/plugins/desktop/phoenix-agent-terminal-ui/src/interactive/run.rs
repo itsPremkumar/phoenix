@@ -234,22 +234,24 @@ async fn run_interactive_surface(
                         let session = SessionUi::open(
                             client,
                             &options,
-                            notes_tx,
-                            compaction_abort_tx,
-                            prompt_tx,
-                            share_tx,
-                            reload_tx,
-                            update_tx,
-                            traces_upload_tx,
-                            catalog_tx,
-                            auth_panel_tx,
-                            crate::session_ui::ActivityUpdates {
-                                heartbeats: heartbeats_tx,
-                                bash: bash_tx,
-                                factory: factory_tx,
-                                commands: commands_tx,
+                            crate::session_ui::SessionUiChannels {
+                                notes: notes_tx,
+                                compaction_abort_notes: compaction_abort_tx,
+                                prompt_notes: prompt_tx,
+                                share_notes: share_tx,
+                                reload_notes: reload_tx,
+                                update_notes: update_tx,
+                                traces_upload_notes: traces_upload_tx,
+                                catalog_updates: catalog_tx,
+                                auth_panel_notes: auth_panel_tx,
+                                activity_updates: crate::session_ui::ActivityUpdates {
+                                    heartbeats: heartbeats_tx,
+                                    bash: bash_tx,
+                                    factory: factory_tx,
+                                    commands: commands_tx,
+                                },
+                                page_notes: page_tx,
                             },
-                            page_tx,
                         )
                         .await?;
                         Ok((events, session))

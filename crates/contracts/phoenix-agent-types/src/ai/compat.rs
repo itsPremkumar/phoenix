@@ -103,10 +103,9 @@ pub enum CompatKind {
 }
 
 impl ModelCompat {
-    #[allow(clippy::needless_pass_by_value)]
     #[must_use]
-    pub fn from_kind(kind: CompatKind) -> Self {
-        let value = match &kind {
+    pub fn from_kind(kind: &CompatKind) -> Self {
+        let value = match kind {
             CompatKind::AnthropicMessages(c) => serde_json::to_value(c),
             CompatKind::OpenAiResponses(c) => serde_json::to_value(c),
             CompatKind::OpenAiCompletions(c) => serde_json::to_value(c.as_ref()),

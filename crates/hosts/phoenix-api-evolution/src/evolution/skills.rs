@@ -261,11 +261,16 @@ async fn list_skills(State(state): State<AppState>) -> Response {
 
 async fn get_skill(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     let discovered = discover(&state);
-    let Some(skill) = discovered
+    let found = discovered
         .into_iter()
-        .find(|skill| skill.name == skill_name)
-    else {
-        return api_error(StatusCode::NOT_FOUND, "skill not found");
+        .find(|skill| skill.name == skill_name);
+    let installed = if found.is_some() {
+        None
+    } else {
+        match state.skills().get_skill(&skill_name).await {
+            Ok(row) => row,
+            Err(error) => return skills_error_response(error),
+        }
     };
     let tier = state
         .skills()
@@ -280,15 +285,34 @@ async fn get_skill(State(state): State<AppState>, Path(skill_name): Path<String>
         .unwrap_or_default()
         .into_iter()
         .find(|entry| entry.skill_name == skill_name);
-    Json(json!({
-        "name": skill.name,
-        "description": skill.description,
-        "path": skill.path,
-        "body": skill.body,
-        "tier": tier.map(|entry| entry.tier).unwrap_or_else(|| "observed".into()),
-        "usage": usage.map(|entry| entry.count).unwrap_or(0),
-    }))
-    .into_response()
+    let tier = tier
+        .map(|entry| entry.tier)
+        .unwrap_or_else(|| "observed".into());
+    let usage = usage.map(|entry| entry.count).unwrap_or(0);
+    match (found, installed) {
+        (Some(skill), _) => Json(json!({
+            "name": skill.name,
+            "description": skill.description,
+            "path": skill.path,
+            "body": skill.body,
+            "tier": tier,
+            "usage": usage,
+        }))
+        .into_response(),
+        (None, Some(row)) => Json(json!({
+            "name": row.name,
+            "description": row.description,
+            "path": row.path,
+            "body": Value::Null,
+            "tier": tier,
+            "usage": usage,
+            "enabled": row.enabled,
+            "installed": true,
+            "missing": true,
+        }))
+        .into_response(),
+        (None, None) => api_error(StatusCode::NOT_FOUND, "skill not found"),
+    }
 }
 
 async fn update_skill(

@@ -8,9 +8,12 @@
  * describes it, so the existing SwarmBoard / SubagentList (which read the run
  * stream) stay silent about it. This board closes that gap honestly:
  *
- * - It reads the owner-scoped Gateway swarm list — the same source Team Ops
- *   reads, remapped through `swarmRunRows` — never model prose, so no board
- *   row can appear without a real server row behind it.
+ * - The chat surface is pinned-only. The owner-wide Gateway swarm list (the
+ *   same source Team Ops reads, remapped through `swarmRunRows`) is opt-in via
+ *   `showList`; with neither a pinned `swarmId` nor that flag the board renders
+ *   nothing and starts no read, sweep or stream. Rows always come from server
+ *   data, never model prose, so no board row can appear without a real server
+ *   row behind it.
  * - It shows only swarms that have not reached a final verdict. A finished
  *   swarm disappears from chat; history and lifecycle controls stay in Team
  *   Ops, because this surface is deliberately read-only (no pause/resume/
@@ -47,8 +50,13 @@ import {
 interface SwarmRunBoardProps {
   /** Hand the operator to Team Ops, which owns every lifecycle control. */
   onOpenTeamOps?: () => void;
-  /** Pin the board to one swarm (composer dispatch). Omit for the full list. */
+  /** Pin the board to one swarm (composer dispatch). */
   swarmId?: string | undefined;
+  /**
+   * Render the owner-wide swarm list. Off by default: the chat surface is
+   * pinned-only, and only a Team Ops surface opts in.
+   */
+  showList?: boolean;
 }
 
 interface ExpandedState {
@@ -59,7 +67,7 @@ interface ExpandedState {
   mode: ReturnType<typeof swarmModeBadge> | null;
 }
 
-export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
+export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: SwarmRunBoardProps) {
   const [rows, setRows] = useState<SwarmRunRow[]>([]);
   const [readError, setReadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -71,9 +79,14 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
   const loadingRef = useRef(false);
   const refreshTimer = useRef<number | null>(null);
 
+  // Chat is pinned-only: with no pinned swarm and no explicit showList there is
+  // nothing for this board to read, sweep or stream.
+  const active = Boolean(swarmId) || showList;
+
   // When pinned to a single swarm (composer dispatch), read that swarm's
   // detail directly instead of the full list.
   const loadList = useCallback(async () => {
+    if (!active) return;
     if (loadingRef.current) return;
     loadingRef.current = true;
     try {
@@ -113,11 +126,12 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
       loadingRef.current = false;
       setLoaded(true);
     }
-  }, [swarmId]);
+  }, [active, swarmId]);
 
   useEffect(() => {
+    if (!active) return;
     void loadList();
-  }, [loadList]);
+  }, [active, loadList]);
 
   // Bursts collapse into one re-read: one event batch can carry a dozen
   // frames, and each one would otherwise trigger its own detail read.
@@ -160,7 +174,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
   }, [swarmId, streaming, streamEndedTick, loadList, scheduleRefresh]);
 
   useEffect(() => {
-    if (!refreshable) return;
+    if (!active || !refreshable) return;
     // While the pinned swarm's event stream is healthy it IS the refresh
     // clock. The sweep runs only as a disclosed fallback once the stream has
     // failed (or in list mode, where there is no single swarm to stream).
@@ -169,7 +183,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
       void loadList();
     }, 3_000);
     return () => window.clearInterval(timer);
-  }, [refreshable, loadList, swarmId, streaming, streamFallback]);
+  }, [active, refreshable, loadList, swarmId, streaming, streamFallback]);
 
   const openId = expandedId;
   useEffect(() => {
@@ -212,6 +226,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
     };
   }, [openId, rows]);
 
+  if (!active) return null;
   if (!loaded) return null;
   if (rows.length === 0) {
     if (!readError) return null; // A successful read with nothing running hides the board.

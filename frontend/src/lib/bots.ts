@@ -437,6 +437,46 @@ export async function deleteBot(name: string): Promise<boolean> {
   return body.deleted === true;
 }
 
+/** The archive route's answer: the archived profile, unwrapped from its envelope. */
+export interface BotArchiveResult {
+  /** Always true: an unconfirmed archive rejects instead of returning. */
+  archived: true;
+  /** The profile the server archived, or null when the answer carried none. */
+  bot: BotProfile | null;
+}
+
+/**
+ * Archive one bot (`POST /api/bots/{name}/archive`).
+ *
+ * Archive is additive beside the hard delete: the profile, its history and its
+ * routines stay readable, and the bot's state becomes `archived`. The route
+ * answers `{archived: true, data: {...profile}}`; a 200 without that exact
+ * confirmation is NOT an archive, so this rejects rather than painting one.
+ * A non-2xx (404 unknown bot, 403 without the permission) propagates with the
+ * server's own detail through `apiFetch`.
+ */
+export async function archiveBot(name: string, reason?: string): Promise<BotArchiveResult> {
+  const trimmed = reason?.trim();
+  const res = await apiFetch(`/bots/${encodeURIComponent(name)}/archive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(trimmed ? { reason: trimmed } : {}),
+  });
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || body.archived !== true) {
+    throw new Error("The server did not confirm the bot archive.");
+  }
+  // Tolerate the profile under `data` (the live shape), `bot`, or bare. The
+  // normalizer already unwraps one further `data` level, so older envelopes
+  // map without a second shape branch here.
+  const candidate = body.bot ?? body.data ?? body;
+  const bot =
+    candidate && typeof candidate === "object" && !Array.isArray(candidate)
+      ? normalizeBot(candidate as Record<string, unknown>)
+      : null;
+  return { archived: true, bot };
+}
+
 /**
  * The smoke route's answer (`POST /api/bots/{name}/smoke`).
  *

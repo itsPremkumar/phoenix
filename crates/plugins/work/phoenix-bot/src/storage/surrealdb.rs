@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
 
-use super::repository::BotProfileRepository;
+use super::repository::{BotProfileRepository, SETTINGS_CONFLICT_PREFIX};
 use crate::domain::*;
 use crate::domain::HEARTBEAT_STALE_SECONDS;
 use crate::presets::{get_role_preset, RolePreset};
@@ -11,6 +11,7 @@ pub struct SurrealBotStore {
     core_repo: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
     config_repo: Option<Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
     messages: Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
+    roster: Option<Arc<dyn phoenix_storage_surrealdb::BotRosterRepository>>,
 }
 
 impl SurrealBotStore {
@@ -19,6 +20,7 @@ impl SurrealBotStore {
             core_repo,
             config_repo: None,
             messages: None,
+            roster: None,
         }
     }
 
@@ -35,6 +37,16 @@ impl SurrealBotStore {
         messages: Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>,
     ) -> Self {
         self.messages = Some(messages);
+        self
+    }
+
+    /// Mount the owner-scoped roster repository. Without it the roster API
+    /// answers with an error instead of pretending the roster is empty.
+    pub fn with_roster(
+        mut self,
+        roster: Arc<dyn phoenix_storage_surrealdb::BotRosterRepository>,
+    ) -> Self {
+        self.roster = Some(roster);
         self
     }
 
@@ -628,5 +640,135 @@ impl BotProfileRepository for SurrealBotStore {
                 total_runs: row.runs.max(0) as u64,
             })
             .collect())
+    }
+
+    async fn list_bot_settings(
+        &self,
+        bot_name: &str,
+    ) -> Result<Vec<phoenix_storage_surrealdb::BotSettingsRow>, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err(SETTINGS_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.list_bot_settings(bot_name)
+            .await
+            .map_err(settings_store_error)
+    }
+
+    async fn get_bot_setting(
+        &self,
+        bot_name: &str,
+        section: &str,
+    ) -> Result<Option<phoenix_storage_surrealdb::BotSettingsRow>, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err(SETTINGS_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.get_bot_setting(bot_name, section)
+            .await
+            .map_err(settings_store_error)
+    }
+
+    async fn put_bot_setting(
+        &self,
+        bot_name: &str,
+        bot_id: &str,
+        section: &str,
+        value: &serde_json::Value,
+        expected_version: Option<i64>,
+    ) -> Result<phoenix_storage_surrealdb::BotSettingsRow, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err(SETTINGS_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.put_bot_setting(bot_name, bot_id, section, value, expected_version)
+            .await
+            .map_err(settings_store_error)
+    }
+
+    async fn list_roster(&self) -> Result<Vec<phoenix_storage_surrealdb::BotRosterRow>, String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.list_roster().await.map_err(|error| error.to_string())
+    }
+
+    async fn get_roster(
+        &self,
+        bot_name: &str,
+    ) -> Result<Option<phoenix_storage_surrealdb::BotRosterRow>, String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.get_roster(bot_name)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn upsert_roster(
+        &self,
+        row: &phoenix_storage_surrealdb::BotRosterRow,
+    ) -> Result<(), String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.upsert_roster(row)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn set_default_roster(&self, bot_name: &str) -> Result<(), String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.set_default(bot_name)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn list_sections(&self) -> Result<Vec<phoenix_storage_surrealdb::BotSectionRow>, String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.list_sections()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn upsert_section(
+        &self,
+        row: &phoenix_storage_surrealdb::BotSectionRow,
+    ) -> Result<(), String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.upsert_section(row)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn delete_section(&self, id: &str) -> Result<bool, String> {
+        let Some(repo) = &self.roster else {
+            return Err(ROSTER_REPOSITORY_UNMOUNTED.to_string());
+        };
+        repo.delete_section(id)
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The roster API is only honest when its repository is really mounted: a
+/// missing one is an error, never an empty roster.
+const ROSTER_REPOSITORY_UNMOUNTED: &str = "the bot roster repository is not mounted";
+
+/// The settings API is only honest when the repository is really mounted: a
+/// missing one is an error, never an empty settings index.
+const SETTINGS_REPOSITORY_UNMOUNTED: &str = "the bot settings repository is not mounted";
+
+/// Keep a repository conflict recognizable across the `String`-error trait
+/// boundary; the service maps the prefix back to its typed conflict.
+fn settings_store_error(error: phoenix_core::PhoenixError) -> String {
+    match error {
+        phoenix_core::PhoenixError::Conflict(detail) => {
+            format!("{SETTINGS_CONFLICT_PREFIX}{detail}")
+        }
+        other => other.to_string(),
     }
 }

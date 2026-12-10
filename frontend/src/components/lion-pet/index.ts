@@ -1,4 +1,5 @@
 export { LionPet } from "./LionPet";
+export { LION_PET_ENABLED } from "./lion-pet-config";
 export { useLionPetActivity } from "./useLionPetActivity";
 export type {
   LionPetAction,

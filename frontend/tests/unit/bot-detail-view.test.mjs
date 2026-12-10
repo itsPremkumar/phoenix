@@ -28,6 +28,13 @@ const primitives = readFileSync(
   "utf8",
 );
 const client = readFileSync(new URL("../../src/lib/bot-detail.ts", import.meta.url), "utf8");
+// The Agent Hub redesign moved the section titles into the hub's information
+// architecture. This file still owns the retention contract, but the titles now
+// live in one place rather than inline in the view.
+const hubSections = readFileSync(
+  new URL("../../src/components/bots/hub/agent-hub-sections.ts", import.meta.url),
+  "utf8",
+);
 
 test("the detail fan-out settles each section independently", () => {
   assert.match(client, /Promise\.allSettled\(/, "sections must settle independently");
@@ -64,6 +71,10 @@ test("the client reads every route the page's sections render", () => {
 });
 
 test("the page renders the sections the client reads", () => {
+  // The redesign extracted the titles to `hub/agent-hub-sections.ts`, so the
+  // assertion reads the view plus that metadata. It is the same list and the
+  // same intent as before: a section the client reads must still be rendered.
+  const rendered = `${view}\n${hubSections}`;
   for (const title of [
     "Identity",
     "Soul",
@@ -83,7 +94,7 @@ test("the page renders the sections the client reads", () => {
     "Fleet context",
     "Organization events",
   ]) {
-    assert.ok(view.includes(`"${title}"`), `expected a "${title}" section`);
+    assert.ok(rendered.includes(`"${title}"`), `expected a "${title}" section`);
   }
 });
 
@@ -137,4 +148,23 @@ test("both counts travel together on every group row", () => {
   // page renders the direct and effective numbers as a pair.
   assert.match(view, /room\.direct_count/);
   assert.match(view, /room\.effective_count/);
+});
+
+test("archive is wired next to delete without replacing it", () => {
+  // Archive keeps the profile for history; delete removes it. Both controls
+  // must exist, each with its own confirmation and its own refusal line.
+  assert.match(view, /archiveBot/);
+  assert.match(view, /const runArchive/);
+  assert.match(view, /confirmingArchive/);
+  assert.match(view, /archiveError/);
+  assert.match(view, /confirmingDelete/);
+  assert.match(view, /deleteBot\(name\)/);
+  const header = readFileSync(
+    new URL("../../src/components/bots/hub/AgentHubHeader.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(header, /onConfirmArchive/);
+  assert.match(header, /onConfirmDelete/);
+  assert.match(header, /Archive/);
+  assert.match(header, /Delete/);
 });

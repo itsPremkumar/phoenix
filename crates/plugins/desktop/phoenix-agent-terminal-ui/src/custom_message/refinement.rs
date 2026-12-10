@@ -397,7 +397,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[allow(clippy::unicode_not_nfc)]
     fn geometry_matches_refinement_rows() {
         let theme = theme();
         let mut row = RefinementOutcomeRow {

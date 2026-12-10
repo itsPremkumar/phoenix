@@ -329,6 +329,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 102, name: "0102_bot_settings", content: include_str!("../migrations/0102_bot_settings.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 105, name: "0105_agent_workspace", content: include_str!("../migrations/0105_agent_workspace.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 109, name: "0109_permissions_hardening", content: include_str!("../migrations/0109_permissions_hardening.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
 ];
@@ -973,12 +974,13 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 227 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 229 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
-    /// additions, the four 0109 permission-hardening groups and the 0111
-    /// search_text redefinition plus backfill) plus one
+    /// additions, the 0105 agent workspace tables, the four 0109
+    /// permission-hardening groups and the 0111 search_text redefinition plus
+    /// backfill) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -988,7 +990,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 227);
+        assert_eq!(migration_statements().len(), 229);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1059,7 +1061,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 109, 111])
+                .chain([99, 100, 101, 102, 103, 104, 105, 109, 111])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -2027,9 +2029,38 @@ mod tests {
         let effective_before = effective_table_definitions(&before);
 
         let definitions = table_definitions(&hardening.statements.join("\n"));
-        // migration_attestation only exists when the staged 0026 runs, and
-        // 0026 already defines it with PERMISSIONS NONE.
-        assert_eq!(definitions.len(), effective_before.len() - 1);
+        // 0109 restates every table that existed when it was authored. Two
+        // kinds of table are legitimately absent from it: migration_attestation
+        // only exists when the staged 0026 runs (and 0026 defines it with
+        // PERMISSIONS NONE), and 0105's agent workspace tables are version 105
+        // but were authored after 0109. Name the reviewed exceptions so the
+        // exact-count guarantee stays, and require an explicit NONE posture
+        // for each: nothing may keep SurrealDB's implicit FULL default.
+        const NOT_RESTATED_BY_0109: [&str; 3] =
+            ["bot_roster", "bot_section", "migration_attestation"];
+        assert_eq!(
+            definitions.len(),
+            effective_before.len() - NOT_RESTATED_BY_0109.len(),
+            "0109 must restate every table except {NOT_RESTATED_BY_0109:?}"
+        );
+        for name in NOT_RESTATED_BY_0109 {
+            assert!(
+                effective_before.contains_key(name),
+                "{name} is listed as a reviewed exception but is not part of the schema"
+            );
+            assert!(
+                !definitions.iter().any(|definition| split_table_definition(definition)
+                    .is_some_and(|(defined, _)| defined == name)),
+                "{name} is a reviewed exception and must not be restated by 0109"
+            );
+            assert_eq!(
+                effective_before
+                    .get(name)
+                    .and_then(|definition| permission_clause(definition)),
+                Some("PERMISSIONS NONE"),
+                "{name} is not restated by 0109 and must carry an explicit NONE posture"
+            );
+        }
 
         for definition in &definitions {
             let Some((name, options)) = split_table_definition(definition) else {

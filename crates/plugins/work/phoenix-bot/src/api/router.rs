@@ -1,5 +1,5 @@
 use axum::{
-    routing::{get, post},
+    routing::{get, patch, post},
     Router,
 };
 use std::sync::Arc;
@@ -30,6 +30,22 @@ pub fn create_bot_router(service: Arc<BotService>) -> Router {
         .route("/{id}/routines", get(get_routines))
         .route("/{id}/model-config", get(get_model_config))
         .route("/{id}/state", get(get_state))
+        .route("/{id}/settings", get(get_bot_settings))
+        .route(
+            "/{id}/settings/{section}",
+            get(get_bot_setting).put(put_bot_setting),
+        )
+        .route("/roster", get(get_bot_roster))
+        .route("/{id}/roster", patch(patch_bot_roster))
+        .route(
+            "/bot-sections",
+            get(list_bot_sections).post(create_bot_section),
+        )
+        .route(
+            "/bot-sections/{id}",
+            patch(update_bot_section).delete(delete_bot_section),
+        )
+        .route("/{id}/logs", get(get_bot_logs))
         .route("/{id}/capabilities", get(get_capabilities))
         .route("/{id}/performance", get(get_performance))
         .route("/{id}/inbox", get(get_inbox))

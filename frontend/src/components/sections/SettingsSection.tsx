@@ -49,6 +49,7 @@ import { clearLocalStore } from "@/lib/history-store";
 import { FALLBACK_LABELS, modelEffortLadder } from "@/lib/reasoning-effort";
 import { ModelCapabilityBadges } from "@/components/ModelCapabilityBadges";
 import { ContextWindowsPanel } from "@/components/sections/ContextWindowsPanel";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { modelCapabilities } from "@/lib/model-capabilities";
 import { suggestionsEnabled } from "@/lib/assist";
 import { currentOperatorIdentity, writeOperatorName } from "@/lib/operator";
@@ -92,10 +93,10 @@ import { checkForEvolutionUpdate, getEvolutionUpdateState, requestEvolutionUpdat
 
 /** Observed probe-status badge styling for the Voice & Speakers engine matrix. */
 function probeBadge(status: string): string {
-  if (status === "available") return "bg-emerald-500/10 text-emerald-400 border-emerald-500/30";
-  if (status === "not_configured") return "bg-amber-500/10 text-amber-400 border-amber-500/30";
-  if (status === "not_installed") return "bg-red-500/10 text-red-400 border-red-500/30";
-  if (status === "probe_failed") return "bg-red-500/10 text-red-400 border-red-500/30";
+  if (status === "available") return "bg-agent-status-online/10 text-agent-status-online border-agent-status-online/30";
+  if (status === "not_configured") return "bg-agent-status-attention/10 text-agent-status-attention border-agent-status-attention/30";
+  if (status === "not_installed") return "bg-agent-status-error/10 text-agent-status-error border-agent-status-error/30";
+  if (status === "probe_failed") return "bg-agent-status-error/10 text-agent-status-error border-agent-status-error/30";
   return "bg-muted text-muted-foreground border-border";
 }
 
@@ -179,6 +180,7 @@ export function SettingsSection({
   const [identity, setIdentity] = useState<EvolutionIdentity | null>(null);
   const [updateDetails, setUpdateDetails] = useState<EvolutionUpdateState | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [confirmingUpdate, setConfirmingUpdate] = useState(false);
   const [features, setFeatures] = useState<FeatureFlags | null>(null);
   const [integrationHealth, setIntegrationHealth] = useState<IntegrationHealth | null>(null);
 
@@ -403,11 +405,7 @@ export function SettingsSection({
     }
   };
 
-  const handleUpdateApply = async () => {
-    const target = updateDetails?.availableVersion ?? updateDetails?.latestTag ?? "the verified update";
-    if (typeof globalThis.confirm === "function" && !globalThis.confirm(`Apply ${target}? Phoenix will restart and verify the checkout.`)) {
-      return;
-    }
+  const applyUpdate = async () => {
     setUpdateBusy(true);
     setError(null);
     try {
@@ -423,6 +421,10 @@ export function SettingsSection({
     }
   };
 
+  const handleUpdateApply = () => {
+    setConfirmingUpdate(true);
+  };
+
   useEffect(() => {
     loadData();
   }, []);
@@ -433,6 +435,7 @@ export function SettingsSection({
   const updateState = updateDetails?.state ?? identity?.updateState ?? "unknown";
   const updateCanApply = updateDetails?.canApply === true;
   const updateReason = typeof updateDetails?.reason === "string" ? updateDetails.reason : "";
+  const updateTarget = updateDetails?.availableVersion ?? updateDetails?.latestTag ?? "the verified update";
   const updateBadgeTone =
     updateState === "UPDATE_AVAILABLE"
       ? "amber"
@@ -534,7 +537,7 @@ export function SettingsSection({
                 Save name
               </Btn>
               {operatorDraft.trim() && (
-                <Btn variant="ghost" onClick={clearOperatorName} title="Remove your name and return to the anonymous identity">
+                <Btn variant="ghost" onClick={clearOperatorName} ariaLabel="Clear: remove your name and return to the anonymous identity">
                   Clear
                 </Btn>
               )}
@@ -549,18 +552,18 @@ export function SettingsSection({
               <div className="flex items-center gap-2 flex-wrap justify-end">
                 <Badge tone="blue">v{opsVersion}</Badge>
                 <Badge tone={updateBadgeTone}>{updateState}</Badge>
-                <Btn variant="ghost" onClick={handleUpdateCheck} disabled={updateBusy} title="Check the configured GitHub release/branch">
+                <Btn variant="ghost" onClick={handleUpdateCheck} disabled={updateBusy} ariaLabel="Check update: check the configured GitHub release/branch">
                   <RefreshCw className={`size-3.5 ${updateBusy ? "animate-spin" : ""}`} />
                   Check update
                 </Btn>
                 {updateState === "UPDATE_AVAILABLE" && updateCanApply && (
-                  <Btn onClick={handleUpdateApply} disabled={updateBusy} title="Queue the verified source update">
+                  <Btn onClick={handleUpdateApply} disabled={updateBusy} ariaLabel="Apply update: queue the verified source update">
                     <RefreshCw className="size-3.5" />
                     Apply update
                   </Btn>
                 )}
                 {updateState === "UPDATE_AVAILABLE" && !updateCanApply && (
-                  <span className="max-w-[22rem] text-[11px] text-amber-600 dark:text-amber-300">
+                  <span className="max-w-[22rem] text-xs text-agent-status-attention">
                     {updateReason || "The update is not applicable until the server safety checks pass."}
                   </span>
                 )}
@@ -568,24 +571,24 @@ export function SettingsSection({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
-                <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Platform Name</span>
+                <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Platform Name</span>
                 <span className="text-sm font-bold text-foreground mt-0.5 block">{branding.name}</span>
                 <span className="text-xs text-muted-foreground mt-1 block">{branding.description}</span>
               </div>
               <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
-                <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Runtime Architecture</span>
+                <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Runtime Architecture</span>
                 <span className="text-sm font-bold text-foreground mt-0.5 block">LangGraph + FastAPI Super-Agent</span>
                 <span className="text-xs text-muted-foreground mt-1 block">Full-stack multi-bot sandboxed orchestration</span>
               </div>
               <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
-                <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Canonical Repository</span>
+                <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Canonical Repository</span>
                 <span className="text-sm font-bold text-foreground mt-0.5 block break-all">{identity?.repositoryUrl ?? "unknown"}</span>
                 <span className="text-xs text-muted-foreground mt-1 block">
                   {`Branch ${identity?.repositoryBranch ?? "unknown"} (source of truth) · Channel ${identity?.releaseChannel ?? "unknown"}`}
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
-                <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Instance & Update</span>
+                <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Instance & Update</span>
                 <span className="text-sm font-bold text-foreground mt-0.5 block">{identity?.agentId ?? "unknown"}</span>
                 <span className="text-xs text-muted-foreground mt-1 block">
                   {`v${identity?.alphaVersion ?? "unknown"} · commit ${identity?.gitCommit ?? "unknown"} · update ${updateState}`}
@@ -604,7 +607,7 @@ export function SettingsSection({
                     <Sparkles className="size-4 text-primary" />
                     <div>
                       <span className="text-xs font-semibold block">Custom Agents API</span>
-                      <span className="text-[10px] text-muted-foreground block">Dynamic persona generation</span>
+                      <span className="text-xs text-muted-foreground block">Dynamic persona generation</span>
                     </div>
                   </div>
                   <CapabilityBadge state={features.agentsApi} />
@@ -612,10 +615,10 @@ export function SettingsSection({
 
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/30 border border-border/40">
                   <div className="flex items-center gap-2">
-                    <Zap className="size-4 text-amber-500" />
+                    <Zap className="size-4 text-agent-status-attention" />
                     <div>
                       <span className="text-xs font-semibold block">Browser Live Control</span>
-                      <span className="text-[10px] text-muted-foreground block">Automated web exploration</span>
+                      <span className="text-xs text-muted-foreground block">Automated web exploration</span>
                     </div>
                   </div>
                   <CapabilityBadge state={features.browserControl} />
@@ -623,10 +626,10 @@ export function SettingsSection({
 
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/30 border border-border/40">
                   <div className="flex items-center gap-2">
-                    <Terminal className="size-4 text-emerald-500" />
+                    <Terminal className="size-4 text-agent-status-online" />
                     <div>
                       <span className="text-xs font-semibold block">Durable MCP Tasks</span>
-                      <span className="text-[10px] text-muted-foreground block">Model Context Protocol jobs</span>
+                      <span className="text-xs text-muted-foreground block">Model Context Protocol jobs</span>
                     </div>
                   </div>
                   <CapabilityBadge state={features.mcpTasks} />
@@ -634,10 +637,10 @@ export function SettingsSection({
 
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/30 border border-border/40">
                   <div className="flex items-center gap-2">
-                    <Layers className="size-4 text-indigo-500" />
+                    <Layers className="size-4 text-agent-accent-2" />
                     <div>
                       <span className="text-xs font-semibold block">Subagent Batches</span>
-                      <span className="text-[10px] text-muted-foreground block">Parallel background execution</span>
+                      <span className="text-xs text-muted-foreground block">Parallel background execution</span>
                     </div>
                   </div>
                   <CapabilityBadge state={features.subagentBatches} />
@@ -663,7 +666,7 @@ export function SettingsSection({
                       type="button"
                       onClick={() => onOpenView("chat")}
                       className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted mr-1"
-                      title="Back to Chat"
+                      aria-label="Back to Chat"
                     >
                       <ArrowLeft className="size-4" />
                     </button>
@@ -695,9 +698,9 @@ export function SettingsSection({
                     }
                   }}
                   disabled={probingFree}
-                  className="text-amber-500 border-amber-500/30 hover:bg-amber-500/10"
+                  className="text-agent-status-attention border-agent-status-attention/30 hover:bg-agent-status-attention/10"
                 >
-                  <Zap className={`size-3.5 ${probingFree ? "animate-spin text-amber-400" : ""}`} />
+                  <Zap className={`size-3.5 ${probingFree ? "animate-spin text-agent-status-attention" : ""}`} />
                   {probingFree ? "Probing Free Models…" : "⚡ Probe Today's Free Models"}
                 </Btn>
                 <Btn variant="ghost" onClick={loadData}>
@@ -712,7 +715,7 @@ export function SettingsSection({
             </div>
 
             {probeSummary && (
-              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-medium text-amber-700 dark:text-amber-300 flex items-center justify-between">
+              <div className="p-2.5 rounded-xl bg-agent-status-attention/10 border border-agent-status-attention/30 text-xs font-medium text-agent-status-attention flex items-center justify-between">
                 <span>{probeSummary}</span>
                 <button
                   type="button"
@@ -737,12 +740,12 @@ export function SettingsSection({
                     </span>
                     <Badge tone="blue">Selected</Badge>
                   </div>
-                  <span className="text-[11px] font-mono text-muted-foreground block truncate">
+                  <span className="text-xs font-mono text-muted-foreground block truncate">
                     {selectedModel}
                   </span>
                 </div>
               </div>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 All agent tasks, tools, and slash commands execute with this engine.
               </span>
             </div>
@@ -774,7 +777,7 @@ export function SettingsSection({
                     key={cat.id}
                     type="button"
                     onClick={() => setProviderFilter(cat.id as any)}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                       providerFilter === cat.id
                         ? "bg-primary text-primary-foreground font-semibold"
                         : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -816,7 +819,7 @@ export function SettingsSection({
                       key={prov.id}
                       className={`p-3.5 rounded-xl border transition-all space-y-2.5 ${
                         isConfigured
-                          ? "border-emerald-500/30 bg-emerald-500/[0.02]"
+                          ? "border-agent-status-online/30 bg-agent-status-online/[0.02]"
                           : "border-border/60 bg-muted/20"
                       }`}
                     >
@@ -848,7 +851,7 @@ export function SettingsSection({
                                       : "🚀 Commercial"}
                             </Badge>
                           </div>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">{prov.free_tier_note}</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">{prov.free_tier_note}</p>
                         </div>
                         <Badge tone={isConfigured ? "green" : "gray"}>
                           {isKeyless ? "Active" : isConfigured ? `Key Set (${prov.masked_key || "****"})` : "No Key"}
@@ -858,7 +861,7 @@ export function SettingsSection({
                       {/* Default Models Tags */}
                       {prov.default_models && prov.default_models.length > 0 && (
                         <div className="space-y-1">
-                          <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                          <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">
                             Included Models (Click to switch)
                           </span>
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -869,12 +872,11 @@ export function SettingsSection({
                                   key={dm.id}
                                   type="button"
                                   onClick={() => void selectModel(dm.id, dm.name)}
-                                  className={`text-[10px] px-2 py-0.5 rounded-md font-mono transition-colors border ${
+                                  className={`text-xs px-2 py-0.5 rounded-md font-mono transition-colors border ${
                                     isThisModelSelected
                                       ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs"
                                       : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted border-border/40"
                                   }`}
-                                  title={`Click to activate ${dm.name}`}
                                 >
                                   {dm.id.replace(/^free:[^:]+:/, "").slice(0, 24)}
                                   {isThisModelSelected && " ✓"}
@@ -951,7 +953,6 @@ export function SettingsSection({
                                   }
                                 }}
                                 className="p-1.5 rounded-lg border border-destructive/30 text-destructive hover:bg-destructive/10 shrink-0"
-                                title="Remove configured key"
                                 aria-label="Remove key"
                               >
                                 <Trash2 className="size-3.5" />
@@ -959,7 +960,7 @@ export function SettingsSection({
                             )}
                           </div>
                           {prov.portal_url && (
-                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
                               <span>Env: <code>${prov.key_env}</code></span>
                               <a
                                 href={prov.portal_url}
@@ -990,7 +991,7 @@ export function SettingsSection({
             </p>
 
             <div className="flex items-center gap-2 flex-wrap text-xs pt-1">
-              <span className="text-[11px] font-semibold text-muted-foreground">Quick Presets:</span>
+              <span className="text-xs font-semibold text-muted-foreground">Quick Presets:</span>
               <button
                 type="button"
                 onClick={() => {
@@ -999,7 +1000,7 @@ export function SettingsSection({
                   setCustomDisplayName("Ollama LLaMA 3.2");
                   setCustomApiKey("ollama");
                 }}
-                className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-[11px]"
+                className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-xs"
               >
                 🦙 Ollama ({endpoints.ollama})
               </button>
@@ -1011,7 +1012,7 @@ export function SettingsSection({
                   setCustomDisplayName("LM Studio Local");
                   setCustomApiKey("lm-studio");
                 }}
-                className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-[11px]"
+                className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-xs"
               >
                 🧪 LM Studio ({endpoints.lm_studio})
               </button>
@@ -1022,7 +1023,7 @@ export function SettingsSection({
                   setCustomModelId("deepseek-r1");
                   setCustomDisplayName("vLLM DeepSeek R1");
                 }}
-                className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-[11px]"
+                className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-xs"
               >
                 ⚡ vLLM Server (8000)
               </button>
@@ -1030,7 +1031,7 @@ export function SettingsSection({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
               <div>
-                <label className="text-[10px] font-semibold uppercase text-muted-foreground block mb-1">
+                <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                   Model ID (Identifier) *
                 </label>
                 <input
@@ -1042,7 +1043,7 @@ export function SettingsSection({
                 />
               </div>
               <div>
-                <label className="text-[10px] font-semibold uppercase text-muted-foreground block mb-1">
+                <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                   Display Name
                 </label>
                 <input
@@ -1054,7 +1055,7 @@ export function SettingsSection({
                 />
               </div>
               <div>
-                <label className="text-[10px] font-semibold uppercase text-muted-foreground block mb-1">
+                <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                   Base URL *
                 </label>
                 <input
@@ -1066,7 +1067,7 @@ export function SettingsSection({
                 />
               </div>
               <div>
-                <label className="text-[10px] font-semibold uppercase text-muted-foreground block mb-1">
+                <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
                   API Key (Optional for local)
                 </label>
                 <input
@@ -1170,7 +1171,7 @@ export function SettingsSection({
                       key={f.id}
                       type="button"
                       onClick={() => setModelFilter(f.id as any)}
-                      className={`px-2 py-1 text-[11px] rounded-lg transition-colors ${
+                      className={`px-2 py-1 text-xs rounded-lg transition-colors ${
                         modelFilter === f.id
                           ? "bg-primary text-primary-foreground font-semibold"
                           : "bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1186,7 +1187,7 @@ export function SettingsSection({
             {modelsLoading ? (
               <SkeletonList rows={3} />
             ) : models.length === 0 ? (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300">
+              <div className="p-4 rounded-xl bg-agent-status-attention/10 border border-agent-status-attention/30 text-xs text-agent-status-attention">
                 <p className="font-semibold">No models currently listed.</p>
                 <p className="mt-1 text-muted-foreground">
                   The system will fall back to the default router. Click "⚡ Probe Today's Free Models" above to load keyless models.
@@ -1251,13 +1252,13 @@ export function SettingsSection({
                               {isKeyless ? "✨ Free No Key" : m.is_free ? "🎁 Free Quota" : m.provider || "Standard"}
                             </Badge>
                           </div>
-                          <p className="text-[10px] text-muted-foreground mt-1 font-mono truncate">{m.id}</p>
+                          <p className="text-xs text-muted-foreground mt-1 font-mono truncate">{m.id}</p>
                           {m.description && (
                             <p className="text-xs text-muted-foreground mt-2 line-clamp-2">{m.description}</p>
                           )}
                         </div>
 
-                        <div className="mt-3 pt-2 border-t border-border/40 flex flex-col gap-1.5 text-[10px]">
+                        <div className="mt-3 pt-2 border-t border-border/40 flex flex-col gap-1.5 text-xs">
                           {/* Capability chips: image input, tools, thinking,
                               effort, generation modalities, context window and
                               price. Each is tri-state — supported, explicitly
@@ -1271,7 +1272,7 @@ export function SettingsSection({
                           <div className="flex items-center gap-1 text-muted-foreground">
                             {effortLadderOf(m).length > 0 ? (
                               <span
-                                className="text-amber-600/80"
+                                className="text-agent-status-attention/80"
                                 title={`Reasoning effort levels: ${effortLadderOf(m).join(", ")}${
                                   m.default_reasoning_effort ? ` (defaults to ${m.default_reasoning_effort})` : ""
                                 }`}
@@ -1329,8 +1330,8 @@ export function SettingsSection({
                       {p.ok ? "Healthy" : p.ok === null ? "Not reported" : "Offline"}
                     </Badge>
                   </div>
-                  <p className="text-[11px] text-muted-foreground line-clamp-2">{p.blurb}</p>
-                  <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono pt-1 border-t border-border/40">
+                  <p className="text-xs text-muted-foreground line-clamp-2">{p.blurb}</p>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground font-mono pt-1 border-t border-border/40">
                     <span className="truncate max-w-[140px]">{p.detail}</span>
                     <span>{p.ms ? `${p.ms}ms` : "—"}</span>
                   </div>
@@ -1345,27 +1346,27 @@ export function SettingsSection({
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs font-mono pt-2">
               <div className="p-2 rounded-lg bg-muted/40 border border-border/40">
                 <span className="text-primary font-semibold">/api/threads</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">Runs, messages & history</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">Runs, messages & history</span>
               </div>
               <div className="p-2 rounded-lg bg-muted/40 border border-border/40">
                 <span className="text-primary font-semibold">/api/models</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">Model catalog & quota</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">Model catalog & quota</span>
               </div>
               <div className="p-2 rounded-lg bg-muted/40 border border-border/40">
                 <span className="text-primary font-semibold">/api/commands</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">Master slash engine</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">Master slash engine</span>
               </div>
               <div className="p-2 rounded-lg bg-muted/40 border border-border/40">
                 <span className="text-primary font-semibold">/api/mcp</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">External MCP tools & servers</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">External MCP tools & servers</span>
               </div>
               <div className="p-2 rounded-lg bg-muted/40 border border-border/40">
                 <span className="text-primary font-semibold">/api/system</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">Live host RAM, CPU, GPU</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">Live host RAM, CPU, GPU</span>
               </div>
               <div className="p-2 rounded-lg bg-muted/40 border border-border/40">
                 <span className="text-primary font-semibold">/api/ops</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">Ops health & manifest</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">Ops health & manifest</span>
               </div>
             </div>
           </div>
@@ -1396,7 +1397,7 @@ export function SettingsSection({
                   <span className="text-xs font-bold text-foreground">Dark Theme</span>
                   {themeMode === "dark" && <CheckCircle2 className="size-4 text-primary" />}
                 </div>
-                <p className="text-[11px] text-muted-foreground mt-1">High-contrast dark mode tailored for developer productivity</p>
+                <p className="text-xs text-muted-foreground mt-1">High-contrast dark mode tailored for developer productivity</p>
               </SelectableCard>
 
               <SelectableCard
@@ -1408,7 +1409,7 @@ export function SettingsSection({
                   <span className="text-xs font-bold text-foreground">Light Theme</span>
                   {themeMode === "light" && <CheckCircle2 className="size-4 text-primary" />}
                 </div>
-                <p className="text-[11px] text-muted-foreground mt-1">Crisp light mode with clear typography and soft borders</p>
+                <p className="text-xs text-muted-foreground mt-1">Crisp light mode with clear typography and soft borders</p>
               </SelectableCard>
 
               <SelectableCard
@@ -1420,7 +1421,7 @@ export function SettingsSection({
                   <span className="text-xs font-bold text-foreground">System (Default)</span>
                   {themeMode === "system" && <CheckCircle2 className="size-4 text-primary" />}
                 </div>
-                <p className="text-[11px] text-muted-foreground mt-1">Follows your OS light/dark preference - what applies when nothing is chosen</p>
+                <p className="text-xs text-muted-foreground mt-1">Follows your OS light/dark preference - what applies when nothing is chosen</p>
               </SelectableCard>
             </SelectableGroup>
 
@@ -1429,7 +1430,7 @@ export function SettingsSection({
               <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/40">
                 <div>
                   <span className="text-xs font-semibold block">Compact Density</span>
-                  <span className="text-[11px] text-muted-foreground block">Tighter line heights and padding across views</span>
+                  <span className="text-xs text-muted-foreground block">Tighter line heights and padding across views</span>
                 </div>
                 <input
                   type="checkbox"
@@ -1442,7 +1443,7 @@ export function SettingsSection({
               <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/40">
                 <div>
                   <span className="text-xs font-semibold block">AI Follow-up Suggestions</span>
-                  <span className="text-[11px] text-muted-foreground block">
+                  <span className="text-xs text-muted-foreground block">
                     Server-controlled by <code className="font-mono">suggestions.enabled</code> in{" "}
                     <code className="font-mono">config.yaml</code>. Phoenix reads the Gateway's real
                     value and does not override it.
@@ -1487,12 +1488,12 @@ export function SettingsSection({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
                 {Object.entries(integrationHealth.coverage).map(([k, v]) => (
                   <div key={k} className="p-3 rounded-xl bg-muted/30 border border-border/40">
-                    <span className="text-[10px] uppercase font-semibold text-muted-foreground block">{k}</span>
+                    <span className="text-xs uppercase font-semibold text-muted-foreground block">{k}</span>
                     <div className="mt-1 flex items-baseline gap-1">
                       <span className="text-base font-bold text-foreground">{v.wired}</span>
                       <span className="text-xs text-muted-foreground">/ {v.total}</span>
                     </div>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block mt-0.5">
+                    <span className="text-xs text-agent-status-online block mt-0.5">
                       {v.total > 0 ? `${Math.round((v.wired / v.total) * 100)}% wired` : "No entries"}
                     </span>
                   </div>
@@ -1553,7 +1554,7 @@ export function SettingsSection({
                   />
                   <span>
                     Autoplay replies
-                    <span className="block text-[11px] text-muted-foreground">
+                    <span className="block text-xs text-muted-foreground">
                       Saved in this browser; automatic playback of new replies is not wired in this build — use the speaker button on any answer.
                     </span>
                   </span>
@@ -1570,7 +1571,7 @@ export function SettingsSection({
                   <p className="text-xs text-muted-foreground italic">voice disabled (voice.enabled=false)</p>
                 )}
                 <div className="space-y-1.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Engine availability (observed)
                   </span>
                   {(["wake_word", "tts", "stt", "ocr", "vision", "image_gen"] as const).map((capability) => {
@@ -1578,13 +1579,13 @@ export function SettingsSection({
                     if (rows.length === 0) return null;
                     return (
                       <div key={capability} className="space-y-1">
-                        <span className="text-[11px] text-foreground">{capability.replace("_", " ")}</span>
+                        <span className="text-xs text-foreground">{capability.replace("_", " ")}</span>
                         <div className="flex flex-wrap gap-1">
                           {rows.map((row) => (
                             <span
                               key={`${row.tier}-${row.engine}`}
                               title={row.detail}
-                              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${probeBadge(row.status)}`}
+                              className={`text-xs font-mono px-1.5 py-0.5 rounded border ${probeBadge(row.status)}`}
                             >
                               {row.tier} · {row.engine}: {row.status}
                             </span>
@@ -1594,12 +1595,24 @@ export function SettingsSection({
                     );
                   })}
                 </div>
-                <p className="text-[10px] text-muted-foreground">{voiceReport.note}</p>
+                <p className="text-xs text-muted-foreground">{voiceReport.note}</p>
               </div>
             )}
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingUpdate}
+        title={`Apply ${updateTarget}?`}
+        description="Phoenix will restart and verify the checkout."
+        confirmLabel="Apply update"
+        onCancel={() => setConfirmingUpdate(false)}
+        onConfirm={async () => {
+          await applyUpdate();
+          setConfirmingUpdate(false);
+        }}
+      />
     </Section>
   );
 }

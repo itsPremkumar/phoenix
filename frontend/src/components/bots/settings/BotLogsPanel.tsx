@@ -45,9 +45,9 @@ const LEVEL_TONE: Record<BotLogLevel, "gray" | "blue" | "amber" | "red"> = {
 /** Row edge per level, so severity reads at a glance beside the badge too. */
 const LEVEL_EDGE: Record<BotLogLevel, string> = {
   debug: "border-l-border",
-  info: "border-l-sky-500/60",
-  warn: "border-l-amber-500/70",
-  error: "border-l-red-500/80",
+  info: "border-l-agent-status-busy/60",
+  warn: "border-l-agent-status-attention/70",
+  error: "border-l-agent-status-error/80",
   unknown: "border-l-border",
 };
 
@@ -84,7 +84,7 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Logs</h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             Per-bot log lines as the Gateway reports them. A field the Gateway did not send is shown as
             not reported, never filled in.
           </p>
@@ -180,7 +180,7 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
 
       {notice !== null && (
         <p
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+          className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention"
           role="status"
         >
           {notice} The viewer is disabled until the endpoint answers.
@@ -195,7 +195,7 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
           </p>
         ) : (
           <ul
-            className="max-h-[28rem] space-y-1 overflow-auto font-mono text-[11px]"
+            className="max-h-[28rem] space-y-1 overflow-auto font-mono text-xs"
             aria-label="Per-bot log lines"
           >
             {visible.map((line, index) => (

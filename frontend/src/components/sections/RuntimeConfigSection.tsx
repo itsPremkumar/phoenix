@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { KeyRound, Loader2, Plus, RefreshCw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 
 import { Badge, Btn, Field, Notice, Section, UnavailableNotice, inputCls } from "@/components/ui";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { readServerPreference } from "@/lib/preferences";
 import {
@@ -206,7 +207,7 @@ function SectionEditor({
           <h3 className="text-xs font-semibold">{label}</h3>
           <Badge tone="amber">not reported</Badge>
         </header>
-        <p className="mt-1 text-[11px] text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           The Gateway did not report this section, so there is nothing to edit here.
         </p>
       </section>
@@ -223,12 +224,12 @@ function SectionEditor({
         <Badge tone={entry.version === null ? "amber" : "gray"}>
           version {entry.version ?? "not reported"}
         </Badge>
-        <span className="text-[10px] text-muted-foreground">source: {entry.source ?? "not reported"}</span>
-        <span className="text-[10px] text-muted-foreground">updated: {entry.updatedAt ?? "not reported"}</span>
+        <span className="text-xs text-muted-foreground">source: {entry.source ?? "not reported"}</span>
+        <span className="text-xs text-muted-foreground">updated: {entry.updatedAt ?? "not reported"}</span>
       </header>
 
       {!entry.hasValue ? (
-        <p className="mt-2 text-[11px] italic text-muted-foreground">
+        <p className="mt-2 text-xs italic text-muted-foreground">
           The Gateway reported this section without a value. Nothing is shown rather than an empty
           document that would overwrite what is stored.
         </p>
@@ -253,12 +254,12 @@ function SectionEditor({
           </Field>
 
           {!parsed.ok ? (
-            <p className="mt-1 text-[11px] text-destructive" role="alert">
+            <p className="mt-1 text-xs text-destructive" role="alert">
               Invalid JSON: {parsed.error}
             </p>
           ) : null}
           {stripped ? (
-            <p className="mt-1 text-[11px] text-amber-500">
+            <p className="mt-1 text-xs text-agent-status-attention">
               Credential-shaped fields are stripped before this value is saved.
             </p>
           ) : null}
@@ -268,7 +269,7 @@ function SectionEditor({
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
               {saving ? "Saving" : "Save section"}
             </Btn>
-            <span className={`text-[10px] ${dirty ? "text-amber-500" : "text-muted-foreground"}`}>
+            <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
               {dirty ? "Unsaved changes" : "In sync with the Gateway"}
             </span>
           </div>
@@ -406,7 +407,7 @@ function UiDefaultsCard({
             : `workspace version ${entry.version ?? "not reported"}`}
         </Badge>
       </header>
-      <p className="mt-0.5 text-[10px] text-muted-foreground">
+      <p className="mt-0.5 text-xs text-muted-foreground">
         `[ui]` defaults apply to new sessions; a per-user override wins over them. Page size is
         bounded {UI_PAGE_SIZE_MIN}..{UI_PAGE_SIZE_MAX} and every refresh cadence is at least{" "}
         {UI_REFRESH_MIN_MS} ms.
@@ -496,7 +497,7 @@ function UiDefaultsCard({
         </Field>
       </div>
 
-      <p className="mt-2 text-[11px] text-muted-foreground">
+      <p className="mt-2 text-xs text-muted-foreground">
         Effective for this user: theme{" "}
         <span className="font-medium text-foreground">{effective.themeId.value}</span> (
         {effective.themeId.source}), locale{" "}
@@ -509,7 +510,7 @@ function UiDefaultsCard({
       {problems.length > 0 ? (
         <ul className="mt-2 space-y-0.5" role="alert">
           {problems.map((problem) => (
-            <li key={`${problem.field}:${problem.message}`} className="text-[11px] text-destructive">
+            <li key={`${problem.field}:${problem.message}`} className="text-xs text-destructive">
               {problem.field}: {problem.message}
             </li>
           ))}
@@ -521,7 +522,7 @@ function UiDefaultsCard({
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
           {saving ? "Saving" : "Save UI defaults"}
         </Btn>
-        <span className={`text-[10px] ${dirty ? "text-amber-500" : "text-muted-foreground"}`}>
+        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
           {entry === null
             ? "Nothing to save: the Gateway did not report workspace_settings"
             : dirty
@@ -555,6 +556,7 @@ function ProviderKeysCard() {
   const [keyInput, setKeyInput] = useState("");
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -609,14 +611,16 @@ function ProviderKeysCard() {
     }
   };
 
-  const removeKey = async (ref: string) => {
+  const removeKey = (ref: string) => {
     const id = providerId.trim();
     if (!id || removing !== null) return;
-    const confirmed =
-      typeof window === "undefined"
-        ? true
-        : window.confirm(`Remove provider key ${ref}? This cannot be undone.`);
-    if (!confirmed) return;
+    setPendingRemove(ref);
+  };
+
+  const onConfirmRemoveKey = async () => {
+    const ref = pendingRemove;
+    const id = providerId.trim();
+    if (!ref || !id) return;
     setRemoving(ref);
     setActionError(null);
     setNotice(null);
@@ -636,6 +640,7 @@ function ProviderKeysCard() {
       setActionError(errMsg(err));
     } finally {
       setRemoving(null);
+      setPendingRemove(null);
     }
   };
 
@@ -645,7 +650,7 @@ function ProviderKeysCard() {
         <KeyRound className="size-3.5" />
         <h3 className="text-xs font-semibold">Provider keys</h3>
       </header>
-      <p className="mt-0.5 text-[10px] text-muted-foreground">
+      <p className="mt-0.5 text-xs text-muted-foreground">
         The server returns references and status only. A new key is write-only: it is sent once and
         never shown again.
       </p>
@@ -680,14 +685,14 @@ function ProviderKeysCard() {
       ) : null}
 
       {!error && keys === null && !loading ? (
-        <p className="mt-2 text-[11px] italic text-muted-foreground">
+        <p className="mt-2 text-xs italic text-muted-foreground">
           Load a provider to see its key references.
         </p>
       ) : null}
 
       {!error && keys !== null ? (
         keys.length === 0 ? (
-          <p className="mt-2 text-[11px] italic text-muted-foreground">
+          <p className="mt-2 text-xs italic text-muted-foreground">
             The Gateway reported no keys for {loadedFor}.
           </p>
         ) : (
@@ -701,12 +706,12 @@ function ProviderKeysCard() {
                 <Badge tone={providerKeyStatusTone(row.status)}>
                   {providerKeyStatusLabel(row.status)}
                 </Badge>
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   added: {row.addedAt ?? "not reported"}
                 </span>
                 <Btn
                   variant="danger"
-                  className="!px-2 !py-1 text-[11px]"
+                  className="!px-2 !py-1 text-xs"
                   onClick={() => void removeKey(row.ref)}
                   disabled={removing !== null}
                 >
@@ -742,7 +747,7 @@ function ProviderKeysCard() {
           Add key
         </Btn>
       </div>
-      <p className="mt-1 text-[10px] text-muted-foreground">
+      <p className="mt-1 text-xs text-muted-foreground">
         The input clears as soon as you submit. The value is never stored in this page and is never
         shown again.
       </p>
@@ -757,6 +762,16 @@ function ProviderKeysCard() {
           <Notice message={notice} />
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title={`Remove provider key ${pendingRemove ?? ""}?`}
+        description="This cannot be undone."
+        confirmLabel="Remove"
+        destructive
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={onConfirmRemoveKey}
+      />
     </section>
   );
 }

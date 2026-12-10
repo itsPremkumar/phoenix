@@ -13,9 +13,11 @@
 // - ChatView mounts it, and the mount hands lifecycle control to Team Ops.
 
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
+import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl, stubUrl as makeStubUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -178,4 +180,235 @@ test("the board renders the banner through the lib projection and stays read-onl
   assert.ok(component.includes("swarmRecoveryBanner("), "the banner is the lib projection, not inline logic");
   assert.ok(component.includes("data-swarm-recovery-banner"), "the banner is addressable");
   assert.ok(component.includes("resume or abandon them in Team Ops"), "the banner hands lifecycle to Team Ops");
+});
+
+// ---------------------------------------------------------------------------
+// Rendered behavior: which swarm reads a board mount is allowed to start.
+//
+// The defect these guard: a brand-new conversation showed seeded swarm cards
+// because list mode read the owner-wide list by default. The chat surface is
+// pinned-only; the full list is opt-in for Team Ops.
+//
+// There is no jsdom in this suite, so effects are driven by a small hooks
+// harness: it evaluates the REAL component with working useState/useEffect/
+// useRef/useCallback, and the resulting element tree is rendered with the real
+// react-dom/server. Data still travels the real teamops client into the
+// controllable HTTP stub, so "listSwarms was never called" is asserted as
+// "no GET /swarms reached the transport" rather than by reading the source.
+// ---------------------------------------------------------------------------
+
+const require = createRequire(import.meta.url);
+const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;
+const lucideUrl = new URL("../../node_modules/lucide-react/dist/esm/lucide-react.js", import.meta.url).href;
+
+const reactStubUrl = makeStubUrl(`
+import { createElement } from "${resolveUrl("react")}";
+
+let slots = [];
+let cursor = 0;
+let queued = [];
+let dirty = false;
+
+const changed = (previous, next) => {
+  if (previous === undefined || next === undefined) return true;
+  return previous.length !== next.length || previous.some((value, index) => !Object.is(value, next[index]));
+};
+
+export function useState(initial) {
+  const index = cursor++;
+  if (!(index in slots)) slots[index] = { value: typeof initial === "function" ? initial() : initial };
+  const slot = slots[index];
+  const set = (next) => {
+    const value = typeof next === "function" ? next(slot.value) : next;
+    if (Object.is(value, slot.value)) return;
+    slot.value = value;
+    dirty = true;
+  };
+  return [slot.value, set];
+}
+
+export function useRef(initial) {
+  const index = cursor++;
+  if (!(index in slots)) slots[index] = { current: initial };
+  return slots[index];
+}
+
+export function useCallback(fn, deps) {
+  const index = cursor++;
+  const previous = slots[index];
+  if (!previous || changed(previous.deps, deps)) slots[index] = { fn, deps };
+  return slots[index].fn;
+}
+
+export function useEffect(effect, deps) {
+  const index = cursor++;
+  queued.push({ index, effect, deps });
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+export async function act(render, props = {}) {
+  slots = [];
+  cursor = 0;
+  queued = [];
+  dirty = false;
+  let tree;
+  const pass = async () => {
+    cursor = 0;
+    queued = [];
+    tree = render(props);
+    const effects = queued;
+    queued = [];
+    for (const { index, effect, deps } of effects) {
+      const previous = slots[index];
+      if (previous && !changed(previous.deps, deps)) continue;
+      if (previous && typeof previous.cleanup === "function") previous.cleanup();
+      const cleanup = effect();
+      slots[index] = { deps, cleanup };
+    }
+    await settle();
+    await settle();
+  };
+  await pass();
+  for (let round = 0; round < 12 && dirty; round++) {
+    dirty = false;
+    await pass();
+  }
+  return tree;
+}
+
+export default { createElement };
+`);
+
+const swarmEventsStubUrl = makeStubUrl(`
+export const subscriptions = [];
+export function subscribeSwarmEvents(swarmId, handlers) {
+  subscriptions.push({ swarmId, handlers });
+  return { close() {} };
+}
+`);
+
+const structureViewStubUrl = makeStubUrl(`
+export function swarmStructureView() { return { tasks: [], taskReadNote: null }; }
+export function swarmTelemetryView() { return null; }
+export function swarmModeBadge() { return null; }
+`);
+
+const swarmOpsStripStubUrl = makeStubUrl(`
+export function SwarmOpsStrip() { return null; }
+`);
+
+const httpPickStubUrl = makeStubUrl(`
+export function pick(obj, keys, fallback) {
+  if (obj && typeof obj === "object") {
+    for (const key of keys) { if (obj[key] !== undefined && obj[key] !== null) return obj[key]; }
+  }
+  return fallback;
+}
+`);
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Transpile the real component, rewiring only its imports. */
+const componentUrl = (stubs) => {
+  let source = read("../../src/components/SwarmRunBoard.tsx");
+  for (const [specifier, url] of Object.entries(stubs)) {
+    const pattern = new RegExp(`from\\s*["']${escapeRegExp(specifier)}["']`, "g");
+    let matched = false;
+    source = source.replace(pattern, () => {
+      matched = true;
+      return `from "${url}"`;
+    });
+    if (!matched) throw new Error(`SwarmRunBoard no longer imports ${specifier}`);
+  }
+  const code = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React },
+  }).outputText;
+  return `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+};
+
+const boardUrl = componentUrl({
+  react: reactStubUrl,
+  "lucide-react": lucideUrl,
+  "@/lib/teamops": teamopsUrl,
+  "@/lib/swarm-events": swarmEventsStubUrl,
+  "@/lib/swarm-run-board": moduleUrl("swarm-run-board", { stubs: { "@/lib/teamops": teamopsUrl } }),
+  "@/lib/http": httpPickStubUrl,
+  "@/components/swarm-ops/SwarmOpsStrip": swarmOpsStripStubUrl,
+  "@/lib/swarm-structure-view": structureViewStubUrl,
+});
+
+const { SwarmRunBoard } = await import(boardUrl);
+const { act } = await import(reactStubUrl);
+const { subscriptions } = await import(swarmEventsStubUrl);
+const { setHttpHandler } = await import(stubUrl);
+const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
+
+let requests = [];
+const installSwarmGateway = () => {
+  requests = [];
+  subscriptions.length = 0;
+  setHttpHandler((path, method) => {
+    requests.push(`${method} ${path}`);
+    if (path === "/swarms") {
+      return {
+        swarms: [
+          {
+            id: "swm-list",
+            objective: "Survey the plan",
+            status: "paused",
+            mode: "read_fanout",
+            max_concurrency: 2,
+            progress: { total: 2, completed: 1 },
+          },
+        ],
+      };
+    }
+    if (path === "/swarms/swm-pinned") {
+      return {
+        id: "swm-pinned",
+        objective: "Pinned objective",
+        status: "running",
+        mode: "read_fanout",
+        max_concurrency: 4,
+        progress: { total: 3, completed: 1 },
+      };
+    }
+    if (path === "/swarms/swm-pinned/metrics") return {};
+    throw new Error(`unexpected request ${method} ${path}`);
+  });
+};
+
+const renderBoard = async (props) => {
+  const tree = await act(SwarmRunBoard, props);
+  return tree === null ? "" : renderToStaticMarkup(tree);
+};
+
+test("a chat with no pinned swarm and no showList renders nothing and reads no swarm", async () => {
+  installSwarmGateway();
+  const markup = await renderBoard({ onOpenTeamOps() {} });
+  assert.equal(markup, "", "an idle chat shows no swarm board");
+  assert.deepEqual(requests, [], "no list read, no detail read");
+  assert.equal(subscriptions.length, 0, "no event stream is opened");
+});
+
+test("showList opts the owner-wide list in: it reads and renders rows", async () => {
+  installSwarmGateway();
+  const markup = await renderBoard({ showList: true, onOpenTeamOps() {} });
+  assert.deepEqual(requests, ["GET /swarms"]);
+  assert.match(markup, /data-swarm-run-board/);
+  assert.match(markup, /Survey the plan/);
+  assert.match(markup, /swm-list/);
+  assert.equal(subscriptions.length, 0, "list mode still keeps the sweep, not a per-swarm stream");
+});
+
+test("a pinned board reads that swarm's detail and renders exactly one row", async () => {
+  installSwarmGateway();
+  const markup = await renderBoard({ swarmId: "swm-pinned", onOpenTeamOps() {} });
+  assert.deepEqual(requests, ["GET /swarms/swm-pinned"]);
+  assert.match(markup, /Pinned objective/);
+  assert.match(markup, /swm-pinned/);
+  assert.equal((markup.match(/aria-expanded=/g) ?? []).length, 1, "exactly one row is rendered");
+  assert.equal(subscriptions.length, 1);
+  assert.equal(subscriptions[0].swarmId, "swm-pinned");
 });

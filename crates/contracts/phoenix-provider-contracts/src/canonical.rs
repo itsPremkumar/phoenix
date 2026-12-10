@@ -30,10 +30,10 @@ impl ModelMapping {
     }
 }
 
+#[must_use]
 pub fn recommended_models_from_registry(provider: &str) -> Vec<String> {
-    let registry = match CanonicalModelRegistry::bundled() {
-        Ok(r) => r,
-        Err(_) => return vec![],
+    let Ok(registry) = CanonicalModelRegistry::bundled() else {
+        return vec![];
     };
 
     let registry_provider = map_provider_name(provider);
@@ -58,11 +58,17 @@ pub fn recommended_models_from_registry(provider: &str) -> Vec<String> {
 
     if matches!(provider, "google" | "xai") {
         models_with_dates.extend(
-            mapping_report()["all_mappings"][provider]
-                .as_array()
+            mapping_report()
+                .get("all_mappings")
+                .and_then(|mappings| mappings.get(provider))
+                .and_then(serde_json::Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(|mapping| mapping["provider_model"].as_str())
+                .filter_map(|mapping| {
+                    mapping
+                        .get("provider_model")
+                        .and_then(serde_json::Value::as_str)
+                })
                 .filter(|name| provider != "google" || google_generate_content_model(name))
                 .map(|name| (name.to_string(), None)),
         );
@@ -155,12 +161,13 @@ fn mapping_report_from_generated_catalog() -> serde_json::Value {
             "provider_model": wire,
             "canonical_model": id,
         });
-        all_mappings
+        if let Some(mappings) = all_mappings
             .entry(provider.to_string())
             .or_insert_with(|| serde_json::Value::Array(Vec::new()))
             .as_array_mut()
-            .expect("mapping array")
-            .push(entry);
+        {
+            mappings.push(entry);
+        }
     }
     serde_json::json!({
         "all_mappings": all_mappings,
@@ -169,7 +176,7 @@ fn mapping_report_from_generated_catalog() -> serde_json::Value {
 }
 
 fn mapping_report() -> &'static serde_json::Value {
-    static REPORT: once_cell::sync::Lazy<serde_json::Value> = once_cell::sync::Lazy::new(|| {
+    static REPORT: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
         mapping_report_path()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -178,25 +185,40 @@ fn mapping_report() -> &'static serde_json::Value {
     &REPORT
 }
 
+#[must_use]
 pub fn provider_wire_name(provider: &str, canonical_id: &str, canonical_name: &str) -> String {
     if map_provider_name(provider) == "anthropic" {
         return dotted_version_to_dash(canonical_name);
     }
 
-    let mapped = mapping_report()["all_mappings"][provider]
-        .as_array()
+    let mapped = mapping_report()
+        .get("all_mappings")
+        .and_then(|mappings| mappings.get(provider))
+        .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|mapping| mapping["canonical_model"].as_str() == Some(canonical_id))
-        .filter_map(|mapping| mapping["provider_model"].as_str())
+        .filter(|mapping| {
+            mapping
+                .get("canonical_model")
+                .and_then(serde_json::Value::as_str)
+                == Some(canonical_id)
+        })
+        .filter_map(|mapping| {
+            mapping
+                .get("provider_model")
+                .and_then(serde_json::Value::as_str)
+        })
         .min_by_key(|name| (!name.ends_with("-latest"), name.len(), *name));
     mapped
         .or_else(|| {
-            mapping_report()["unmapped_models"]
+            mapping_report()
+                .get("unmapped_models")?
                 .as_array()?
                 .iter()
-                .filter(|model| model["provider"].as_str() == Some(provider))
-                .filter_map(|model| model["model"].as_str())
+                .filter(|model| {
+                    model.get("provider").and_then(serde_json::Value::as_str) == Some(provider)
+                })
+                .filter_map(|model| model.get("model").and_then(serde_json::Value::as_str))
                 .find(|name| name.strip_suffix("-latest") == Some(canonical_name))
         })
         .unwrap_or(canonical_name)
@@ -207,15 +229,17 @@ fn dotted_version_to_dash(name: &str) -> String {
     let bytes = name.as_bytes();
     let mut out = String::with_capacity(name.len());
     for (i, &b) in bytes.iter().enumerate() {
-        if b == b'.'
-            && i > 0
-            && i + 1 < bytes.len()
-            && bytes[i - 1].is_ascii_digit()
-            && bytes[i + 1].is_ascii_digit()
-        {
+        let surrounded_by_digits = i
+            .checked_sub(1)
+            .and_then(|previous| bytes.get(previous))
+            .zip(bytes.get(i + 1))
+            .is_some_and(|(previous, next)| {
+                previous.is_ascii_digit() && next.is_ascii_digit()
+            });
+        if b == b'.' && surrounded_by_digits {
             out.push('-');
         } else {
-            out.push(b as char);
+            out.push(char::from(b));
         }
     }
     out
@@ -225,10 +249,12 @@ fn should_clear_catalog_pricing(provider: &str) -> bool {
     matches!(provider, "ollama" | "local")
 }
 
+#[must_use]
 pub fn maybe_get_canonical_model(provider: &str, model: &str) -> Option<CanonicalModel> {
     maybe_get_canonical_model_with_variant_fallback(provider, model).map(|(canonical, _)| canonical)
 }
 
+#[must_use]
 pub fn maybe_get_canonical_model_with_variant_fallback(
     provider: &str,
     model: &str,
@@ -268,6 +294,8 @@ pub fn maybe_get_canonical_model_with_variant_fallback(
         canonical.cost = Pricing::default();
     } else if name_builder::is_meta_provider(provider) && canonical.cost.has_no_usable_rate() {
         canonical.cost = host_catalog_pricing(provider, model, &registry).unwrap_or_default();
+    } else {
+        // First-party pricing is kept as catalogued.
     }
 
     Some((canonical, is_variant_fallback))
@@ -278,8 +306,8 @@ fn host_catalog_pricing(
     model: &str,
     registry: &CanonicalModelRegistry,
 ) -> Option<Pricing> {
-    let host = name_builder::map_provider_name(provider);
-    let stripped = name_builder::strip_version_suffix(model);
+    let host = map_provider_name(provider);
+    let stripped = strip_version_suffix(model);
     let cost = registry
         .get(host, &stripped)
         .or_else(|| registry.get(host, model))

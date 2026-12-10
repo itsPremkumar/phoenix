@@ -28,7 +28,7 @@ export function SettingsCard<T>(props: {
     <section className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-4">
       <div>
         <h3 className="text-sm font-semibold">{props.title}</h3>
-        {props.hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{props.hint}</p>}
+        {props.hint && <p className="mt-0.5 text-xs text-muted-foreground">{props.hint}</p>}
       </div>
 
       {props.read.state === "loading" && (
@@ -142,10 +142,13 @@ export function NumberField(props: {
   const [text, setText] = useState(props.value === undefined ? "" : String(props.value));
 
   useEffect(() => {
-    const parsed = text.trim() === "" ? undefined : Number(text);
-    if (parsed !== props.value) setText(props.value === undefined ? "" : String(props.value));
-    // `text` is deliberately not a dependency: typing is what changes it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Functional update so the effect can depend on `props.value` alone: the
+    // current text is the updater's argument, not a captured dependency.
+    setText((current) => {
+      const parsed = current.trim() === "" ? undefined : Number(current);
+      if (parsed === props.value) return current;
+      return props.value === undefined ? "" : String(props.value);
+    });
   }, [props.value]);
 
   return (
@@ -192,7 +195,7 @@ export function SaveBar(props: {
             </>
           )}
         </Btn>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {props.dirty
             ? "Only the fields you changed are sent."
             : props.saved

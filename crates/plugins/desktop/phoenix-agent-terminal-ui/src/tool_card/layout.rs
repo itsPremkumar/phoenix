@@ -107,7 +107,6 @@ mod tests {
     use crate::theme::ColorMode;
 
     #[test]
-    #[allow(clippy::unicode_not_nfc)]
     fn count_sink_skips_paint_and_matches_panel_geometry() {
         let theme = Theme::builtin("phoenix", ColorMode::TrueColor);
         let card = ToolCallCard::default();

@@ -152,12 +152,12 @@ export function groupMessageRuns<
   const runs: MessageRun<T>[] = [];
   for (const message of messages) {
     const day = dayOf(message);
-    const previous = runs.length > 0 ? runs[runs.length - 1] : null;
+    const previous = runs.at(-1) ?? null;
     const continues =
       previous !== null &&
       previous.sender === message.sender &&
       previous.day === day &&
-      Boolean(previous.items[previous.items.length - 1].deleted) ===
+      Boolean(previous.items.at(-1)?.deleted) ===
         Boolean(message.deleted);
     if (continues && previous) {
       previous.items.push(message);

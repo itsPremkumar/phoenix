@@ -13,17 +13,20 @@ import {
   AtSign,
   Loader2,
   AlertTriangle,
+  Layers,
+  SlidersHorizontal,
 } from "lucide-react";
 import { AIModel, SlashCommandInfo } from "@/types/chat";
 import {
   fetchCommands,
-  BUILTIN_FREE_MODELS,
   configureProviderCredentials,
 } from "@/lib/api";
 import { errMsg } from "@/lib/http";
 import { ReasoningEffortPicker } from "@/components/ReasoningEffortPicker";
 import { ApexModePicker } from "@/components/ApexModePicker";
-import { VoiceControls } from "@/components/VoiceControls";
+import { ComposerModes } from "@/components/chat/composer/ComposerModes";
+import { ComposerModelChip } from "@/components/chat/composer/ComposerModelChip";
+import { ComposerVoice } from "@/components/chat/composer/ComposerVoice";
 import { SlashCommand } from "@/lib/commands";
 import { branding } from "@/lib/branding";
 import {
@@ -34,8 +37,6 @@ import {
 } from "@/lib/reasoning-effort";
 import { InsertMenu } from "@/components/InsertMenu";
 import { DelegationPlanPreview } from "@/components/DelegationPlanPreview";
-import { SwarmModeControl } from "@/components/SwarmModeControl";
-import { ModelMenu } from "@/components/ModelMenu";
 import { QUICK_KEY_PROVIDERS } from "@/lib/model-menu";
 import { listSubagentCatalog, type SubagentDef } from "@/lib/subagents";
 import {
@@ -54,6 +55,7 @@ import {
   optionText,
   selectedDetail,
 } from "@/lib/delegation-mode-view";
+import { chatModesByGroup } from "@/lib/chat-modes";
 import {
   concurrencyForTotal,
   concurrencyOptionsForTotal,
@@ -477,13 +479,18 @@ export function Composer({
    * had read it, so the preference would be destroyed by the act of restoring it.
    */
   const delegationModeReady = useRef(false);
+  // The mount-only restore below must call the LATEST callback without
+  // re-running when its identity changes: a dep on the prop would re-read the
+  // stored mode on every parent render. A ref is the honest dependency here -
+  // refs are stable - so the effect needs no lint suppression.
+  const onDelegationModeChangeRef = useRef(onDelegationModeChange);
+  onDelegationModeChangeRef.current = onDelegationModeChange;
   useEffect(() => {
     const storage = defaultStorage();
     const stored = readStoredDelegationMode(storage);
-    if (stored) onDelegationModeChange?.(stored);
+    if (stored) onDelegationModeChangeRef.current?.(stored);
     delegationModeReady.current = true;
     // Mount only: this is a restore, not a subscription to the value.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Drop a stored mode the current catalog no longer offers. */
@@ -834,13 +841,9 @@ export function Composer({
     return `No agent matches ${mentionTrigger?.kind ? `@${mentionTrigger.kind}:` : ""}${mentionTrigger?.query || "—"} exactly. A tag must name a real handle; use @role: for a whole department.`;
   })();
 
-  // The fallback is applied here so `ModelMenu` receives one effective list.
-  // Grouping itself moved into `lib/model-menu.ts` (`groupModels`), where it is
-  // testable — it was inlined in the render and therefore only ever exercised by
-  // looking at a browser. The capability marks and tooltips moved with it, for
-  // the same reason: a native `<option>` could not render a chip, so those
-  // signals had to ride in the label text, which is now real markup.
-  const effectiveModels = useMemo(() => (models.length > 0 ? models : BUILTIN_FREE_MODELS), [models]);
+  // Model grouping and the effective-list fallback live with the chip
+  // (`components/chat/composer/ComposerModelChip.tsx`) and `lib/model-menu.ts`,
+  // so this component only wires the data through.
 
   useEffect(() => {
     // Reopen on a token we did not just fill in ourselves. A bare `/` clears
@@ -1016,6 +1019,16 @@ export function Composer({
     }
   };
 
+  /**
+   * Whether the overflow tray is expanded.
+   *
+   * The composer's advanced controls (APEX, reasoning effort, worker capacity,
+   * the advisory plan) live here so the core row stays message, attach, voice
+   * and send. A disclosure rather than a floating menu because the controls it
+   * hosts are popovers themselves.
+   */
+  const [overflowOpen, setOverflowOpen] = useState(false);
+
   return (
     <div className="w-full max-w-4xl mx-auto p-3 relative">
       {/* `@` Agent Tag Palette.
@@ -1027,7 +1040,7 @@ export function Composer({
           picker that quietly shows nothing is indistinguishable from a fleet
           with no agents. */}
       {mentionTrigger && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 animate-in fade-in slide-in-from-bottom-2 dur-fast">
+        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <AtSign className="size-3.5 text-primary" />
@@ -1065,7 +1078,7 @@ export function Composer({
                       onClick={() => selectMention(row)}
                       title={row.refusal || `Insert ${row.token}`}
                       aria-selected={index === mentionIndex}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
                         disabled
                           ? "opacity-55 cursor-not-allowed"
                           : index === mentionIndex
@@ -1115,7 +1128,7 @@ export function Composer({
 
       {/* Slash Command Suggestions Palette */}
       {visibleSuggestions.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 animate-in fade-in slide-in-from-bottom-2 dur-fast">
+        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <Terminal className="size-3.5 text-primary" />
@@ -1159,7 +1172,7 @@ export function Composer({
                 data-palette-index={idx}
                 type="button"
                 onClick={() => selectCommand(cmd)}
-                className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between transition-colors ${
+                className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
                   idx === selectedIndex
                     ? "bg-accent text-accent-foreground"
                     : "hover:bg-muted/60"
@@ -1210,8 +1223,121 @@ export function Composer({
       <div
         data-lion-pet-keepout=""
         data-dense-controls=""
-        className="rounded-2xl border border-border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 transition-all p-2.5"
+        className="rounded-2xl border border-border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 motion-safe:transition-all motion-reduce:transition-none p-2.5"
       >
+        {/* The chips are the composer's only mode authority. The mode chip
+            opens the sheet that hosts the complete selector, the swarm
+            settings and the runtime worker rows; the model chip is the rich
+            menu that used to sit in the toolbar as a bare select. */}
+        <div className="flex items-center gap-1.5 flex-wrap px-1 pb-2">
+          <ComposerModes
+            value={delegationMode}
+            onValueChange={(next) => {
+              // An `engine:` row opens its own surface instead of changing
+              // this run's delegation mode; everything else is a real mode.
+              if (next.startsWith("engine:")) openEngine(next);
+              else onDelegationModeChange?.(next);
+            }}
+            swarm={swarmModeEnabled}
+            onSwarmChange={(next) => onSwarmModeEnabledChange?.(next)}
+            swarmMode={swarmMode}
+            onSwarmModeChange={onSwarmModeChange}
+            swarmConcurrency={swarmConcurrency}
+            onSwarmConcurrencyChange={onSwarmConcurrencyChange}
+            swarmAvailable={onSwarmModeEnabledChange !== undefined}
+            disabled={isLoading}
+            title={delegationTitle}
+          >
+            {onDelegationModeChange && (
+              <details className="rounded-lg border border-border/60 bg-muted/20 px-2 py-1">
+                <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
+                  Complete selector · runtime workers and failure states
+                </summary>
+                <div className="space-y-1 pt-1.5">
+                  <label className="sr-only" htmlFor="composer-subagent-mode">Subagent mode</label>
+                  <select
+                    id="composer-subagent-mode"
+                    value={delegationMode}
+                    disabled={isLoading}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      // An `engine:` row opens its own surface instead of changing
+                      // this run's delegation mode; everything else is a real mode.
+                      if (next.startsWith("engine:")) openEngine(next);
+                      else onDelegationModeChange(next);
+                    }}
+                    aria-label="Subagent mode"
+                    title={delegationTitle}
+                    className={`w-full rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 ${delegationMode !== "off" ? "border-primary/40 text-primary" : "text-muted-foreground"}`}
+                  >
+                    {/*
+                      Grouped, not flat. The three kinds of choice were previously
+                      interleaved in one run: how much to delegate (`off`/`auto`),
+                      which INTENT to delegate with (`category:*`), and WHICH NAMED
+                      WORKER to run (`type:*`). `<optgroup>` separates them without
+                      giving up the keyboard and screen-reader behaviour a
+                      div-built menu would have to re-earn.
+
+                      `value=""` rows are the two failure answers the Gateway can
+                      return for the catalog. They are unreachable by keyboard, so
+                      the select's own `value` can never be stranded on one.
+                    */}
+                    {delegationGroups.map((group) => (
+                      <optgroup key={group.id} label={group.label}>
+                        {group.options.map((option) => (
+                          <option key={`${group.id}:${option.value}`} value={option.value} disabled={option.value === ""}>
+                            {optionText(option)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    {/*
+                      The other engines. Deliberately a separate `<optgroup>` and
+                      deliberately NOT delegation modes: the run request carries only
+                      `preferred_subagent_type` and `preferred_subagent_category`, so
+                      a row claiming to be one would change nothing. These navigate.
+                    */}
+                    {onDelegationEngineChange &&
+                      engineGroups.map((group) => (
+                        <optgroup key={group.id} label={group.label}>
+                          {chatModesByGroup("multi-agent").map((mode) => {
+                            // The catalog owns what the engine is; the live read
+                            // still owns whether it can run, so a disabled engine
+                            // keeps saying why instead of reading as usable.
+                            const row = group.rows.find((engine) => engineValue(engine) === mode.value);
+                            const hint = row?.unavailable || mode.hint;
+                            return (
+                              <option key={mode.id} value={mode.value} title={hint || mode.description}>
+                                {optionText({ label: mode.label, hint, value: mode.value, detail: mode.description })}
+                              </option>
+                            );
+                          })}
+                        </optgroup>
+                      ))}
+                  </select>
+                </div>
+              </details>
+            )}
+          </ComposerModes>
+
+          <ComposerModelChip
+            models={models}
+            selectedModel={selectedModel}
+            onSelectModel={onSelectModel}
+            providers={freeProviders ?? []}
+            refreshing={refreshingFree === true}
+            onRefresh={onRefreshFree}
+            note={freeNote ?? null}
+            readFailed={freeReadError != null}
+            onOpenSettings={onOpenModelSettings}
+            keyProviders={QUICK_KEY_PROVIDERS}
+            onSaveKey={(provider, apiKey) =>
+              configureProviderCredentials({ provider, api_key: apiKey })
+            }
+            onModelsUpdated={onModelsUpdated}
+          />
+        </div>
+
         <textarea
           ref={textareaRef}
           value={input}
@@ -1251,7 +1377,7 @@ export function Composer({
             {/* Server preview loading indicator */}
             {roomName && serverPreviewLoading && (
               <span className="inline-flex items-center gap-1 text-muted-foreground/70">
-                <Loader2 className="size-3 animate-spin" />
+                <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" />
                 Checking with server…
               </span>
             )}
@@ -1302,32 +1428,6 @@ export function Composer({
 
         <div className="flex items-center justify-between pt-2 border-t border-border/40 px-2 mt-1 gap-2">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-            {/* Model Selector — a rich menu, not a `<select>`.
-
-                The probe, the API-key form and the settings link are rows
-                *inside* it now. They used to live in two places at once: two
-                pseudo-options in the `<select>` that were not models, plus
-                three icon buttons beside it — one of them (the amber probe)
-                with no label at all. A native `<option>` cannot host a chip, a
-                field or a link, which is exactly why they had to sit outside;
-                this panel can, so they do. */}
-            <ModelMenu
-              models={effectiveModels}
-              selectedModel={selectedModel}
-              onSelectModel={onSelectModel}
-              providers={freeProviders ?? []}
-              refreshing={refreshingFree === true}
-              onRefresh={onRefreshFree}
-              note={freeNote ?? null}
-              readFailed={freeReadError != null}
-              onOpenSettings={onOpenModelSettings}
-              keyProviders={QUICK_KEY_PROVIDERS}
-              onSaveKey={(provider, apiKey) =>
-                configureProviderCredentials({ provider, api_key: apiKey })
-              }
-              onModelsUpdated={onModelsUpdated}
-            />
-
             {/* Insert menu — one control for every way to get something into
                 the draft. Replaces a paperclip, an image glyph and a code
                 glyph in a row: the first two were the *same* button on the
@@ -1352,124 +1452,17 @@ export function Composer({
                 type="button"
                 onClick={onPolish}
                 disabled={!input.trim() || polishing || isLoading}
-                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-40"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 disabled:opacity-40"
                 title={polishing ? "Polishing…" : "Improve my draft with AI"}
                 aria-label="Improve draft with AI"
               >
                 <Wand2
-                  className={`size-4 ${polishing ? "animate-pulse text-primary" : ""}`}
+                  className={`size-4 ${polishing ? "motion-safe:animate-pulse motion-reduce:animate-none text-primary" : ""}`}
                 />
               </button>
             )}
 
-            {onDelegationModeChange && (
-              <label className="sr-only" htmlFor="composer-subagent-mode">Subagent mode</label>
-            )}
-            {onDelegationModeChange && (
-              <select
-                id="composer-subagent-mode"
-                value={delegationMode}
-                disabled={isLoading}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  // An `engine:` row opens its own surface instead of changing
-                  // this run's delegation mode; everything else is a real mode.
-                  if (next.startsWith("engine:")) openEngine(next);
-                  else onDelegationModeChange(next);
-                }}
-                aria-label="Subagent mode"
-                title={delegationTitle}
-                className={`max-w-56 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 ${delegationMode !== "off" ? "border-primary/40 text-primary" : "text-muted-foreground"}`}
-              >
-                {/*
-                  Grouped, not flat. The three kinds of choice were previously
-                  interleaved in one run: how much to delegate (`off`/`auto`),
-                  which INTENT to delegate with (`category:*`), and WHICH NAMED
-                  WORKER to run (`type:*`). `<optgroup>` separates them without
-                  giving up the keyboard and screen-reader behaviour a
-                  div-built menu would have to re-earn.
-
-                  `value=""` rows are the two failure answers the Gateway can
-                  return for the catalog. They are unreachable by keyboard, so
-                  the select's own `value` can never be stranded on one.
-                */}
-                {delegationGroups.map((group) => (
-                  <optgroup key={group.id} label={group.label}>
-                    {group.options.map((option) => (
-                      <option key={`${group.id}:${option.value}`} value={option.value} disabled={option.value === ""}>
-                        {optionText(option)}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-                {/*
-                  The other engines. Deliberately a separate `<optgroup>` and
-                  deliberately NOT delegation modes: the run request carries only
-                  `preferred_subagent_type` and `preferred_subagent_category`, so
-                  a row claiming to be one would change nothing. These navigate.
-                */}
-                {onDelegationEngineChange &&
-                  engineGroups.map((group) => (
-                    <optgroup key={group.id} label={group.label}>
-                      {group.rows.map((row) => (
-                        <option
-                          key={row.id}
-                          value={engineValue(row)}
-                          title={row.unavailable || row.hint}
-                        >
-                          {optionText({ label: row.label, hint: row.unavailable || row.hint, value: engineValue(row), detail: "" })}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-              </select>
-            )}
-            {delegationMode !== "off" && onSubagentConcurrencyChange && onSubagentTotalChange && (
-              <div className="flex items-center gap-1" aria-label="Subagent capacity controls">
-                <label className="sr-only" htmlFor="composer-subagent-concurrency">Concurrent subagents</label>
-                <select id="composer-subagent-concurrency" aria-label="Concurrent subagents" title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit" value={subagentConcurrency} disabled={isLoading} onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
-                  {concurrencyOptionsForTotal(subagentTotal).map((count) => <option key={count} value={count}>{count} at once</option>)}
-                </select>
-                <label className="sr-only" htmlFor="composer-subagent-total">Total subagents</label>
-                <select id="composer-subagent-total" aria-label="Total subagents" title="Maximum task delegations for this run; lowering this also lowers concurrency when needed, and the Gateway may apply a lower process limit" value={subagentTotal} disabled={isLoading} onChange={(event) => {
-                  const total = Number(event.target.value);
-                  onSubagentConcurrencyChange(concurrencyForTotal(subagentConcurrency, total));
-                  onSubagentTotalChange(total);
-                }} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
-                  {[3, 6, 10, 15, 20, 30, 50].map((count) => <option key={count} value={count}>{count} total</option>)}
-                </select>
-              </div>
-            )}
-            {/*
-              The advisory plan preview. Placed with the delegation controls
-              because it only says something when delegation is on - and it is
-              labelled a preview in its own markup, because
-              `alpha.subagents.plan` has no dispatch path and a strip that
-              implied the plan had been applied would be the lie the shadow
-              flag exists to prevent.
-            */}
-            {onDelegationModeChange && (
-              <DelegationPlanPreview
-                draft={input}
-                delegationEnabled={delegationMode !== "off"}
-                /* Already tri-state: `null` after a failed read, which the plan
-                   reports as unknown rather than absent. */
-                arena={arenaEnabled}
-                childBudget={subagentTotal}
-              />
-            )}
-            {onSwarmModeEnabledChange && (
-              <SwarmModeControl
-                enabled={swarmModeEnabled}
-                mode={swarmMode}
-                concurrency={swarmConcurrency}
-                onEnabledChange={onSwarmModeEnabledChange}
-                onModeChange={onSwarmModeChange ?? (() => {})}
-                onConcurrencyChange={onSwarmConcurrencyChange ?? (() => {})}
-                disabled={isLoading}
-              />
-            )}
-            <VoiceControls
+            <ComposerVoice
               onTranscript={(text) => {
                 setInput((current) => (current ? `${current}\n${text}` : text));
                 onDictate?.(text);
@@ -1485,22 +1478,22 @@ export function Composer({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <ApexModePicker />
-            {onEffortChange && (
-              <ReasoningEffortPicker
-                models={models}
-                selectedModel={selectedModel}
-                effort={effort}
-                onEffortChange={onEffortChange}
-                ladder={effortLadder}
-                labels={effortLabels}
-              />
-            )}
+            <button
+              type="button"
+              onClick={() => setOverflowOpen((open) => !open)}
+              aria-expanded={overflowOpen}
+              aria-controls="composer-overflow"
+              aria-label="More composer controls"
+              title="More composer controls"
+              className={`rounded-lg p-1.5 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${overflowOpen ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden="true" />
+            </button>
             {isLoading ? (
               <button
                 type="button"
                 onClick={onStop}
-                className="size-9 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center hover:opacity-90 transition-opacity elev-1"
+                className="size-9 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center hover:opacity-90 motion-safe:transition-opacity motion-reduce:transition-none elev-1 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                 title="Stop generating"
                 aria-label="Stop generating"
               >
@@ -1511,15 +1504,78 @@ export function Composer({
                 type="button"
                 disabled={!input.trim()}
                 onClick={onSubmit}
-                className="size-9 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center disabled:opacity-40 hover:opacity-95 transition-all elev-2 cursor-pointer hover:shadow-blue-500/20"
-                title="Send message"
-                aria-label="Send message"
+                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-primary/90 disabled:opacity-40 elev-1 ${swarmModeEnabled ? "px-3.5" : "w-9"}`}
+                title={swarmModeEnabled ? "Send as swarm" : "Send message"}
+                aria-label={swarmModeEnabled ? "Send as swarm" : "Send message"}
               >
-                <Send className="size-4 -ml-0.5" />
+                {swarmModeEnabled ? (
+                  <>
+                    <Layers className="size-4" aria-hidden="true" />
+                    <span className="text-xs font-medium">Send as swarm</span>
+                  </>
+                ) : (
+                  <Send className="size-4 -ml-0.5" />
+                )}
               </button>
             )}
           </div>
         </div>
+
+        {/*
+          The overflow tray.
+
+          A tray rather than a floating menu: APEX and the reasoning picker are
+          themselves popovers, and a popover that closed on any outside click
+          would dismiss itself the moment the operator clicked inside the nested
+          one. Everything advanced stays mounted here, one disclosure away, and
+          the trigger reports whether it is expanded.
+        */}
+        {overflowOpen && (
+          <div id="composer-overflow" className="mt-1 space-y-2 border-t border-border/40 px-2 pt-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Run controls
+              </span>
+              {delegationMode !== "off" && onSubagentConcurrencyChange && onSubagentTotalChange && (
+                <div className="flex items-center gap-1" aria-label="Subagent capacity controls">
+                  <label className="sr-only" htmlFor="composer-subagent-concurrency">Concurrent subagents</label>
+                  <select id="composer-subagent-concurrency" aria-label="Concurrent subagents" title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit" value={subagentConcurrency} disabled={isLoading} onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
+                    {concurrencyOptionsForTotal(subagentTotal).map((count) => <option key={count} value={count}>{count} at once</option>)}
+                  </select>
+                  <label className="sr-only" htmlFor="composer-subagent-total">Total subagents</label>
+                  <select id="composer-subagent-total" aria-label="Total subagents" title="Maximum task delegations for this run; lowering this also lowers concurrency when needed, and the Gateway may apply a lower process limit" value={subagentTotal} disabled={isLoading} onChange={(event) => {
+                    const total = Number(event.target.value);
+                    onSubagentConcurrencyChange(concurrencyForTotal(subagentConcurrency, total));
+                    onSubagentTotalChange(total);
+                  }} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
+                    {[3, 6, 10, 15, 20, 30, 50].map((count) => <option key={count} value={count}>{count} total</option>)}
+                  </select>
+                </div>
+              )}
+              {onEffortChange && (
+                <ReasoningEffortPicker
+                  models={models}
+                  selectedModel={selectedModel}
+                  effort={effort}
+                  onEffortChange={onEffortChange}
+                  ladder={effortLadder}
+                  labels={effortLabels}
+                />
+              )}
+              <ApexModePicker />
+            </div>
+            {onDelegationModeChange && (
+              <DelegationPlanPreview
+                draft={input}
+                delegationEnabled={delegationMode !== "off"}
+                /* Already tri-state: `null` after a failed read, which the plan
+                   reports as unknown rather than absent. */
+                arena={arenaEnabled}
+                childBudget={subagentTotal}
+              />
+            )}
+          </div>
+        )}
       </div>
       <div className="text-[11px] text-center text-muted-foreground mt-2">
         {branding.name} • Type{" "}

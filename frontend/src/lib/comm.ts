@@ -22,12 +22,12 @@ export const OPERATOR = "operator";
 const SENDER_COLORS = [
   "#35cd71", "#00a0f4", "#e542a3", "#ff8c00", "#7c5cff",
   "#00b8a9", "#e5c100", "#ef4b4b", "#4b9bef", "#9b59b6",
-];
+] as const;
 
 export function senderColor(name: string): string {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return SENDER_COLORS[h % SENDER_COLORS.length];
+  return SENDER_COLORS[h % SENDER_COLORS.length] ?? SENDER_COLORS[0];
 }
 
 export interface ChatMsg {
@@ -672,7 +672,8 @@ export function unreadCount(convId: string, messages?: ChatMsg[] | null): number
 
 export function markSeen(convId: string, messages?: ChatMsg[] | null): void {
   if (!messages || !Array.isArray(messages) || messages.length === 0) return;
-  const lastId = messages[messages.length - 1].id;
+  const lastId = messages.at(-1)?.id;
+  if (lastId === undefined) return;
   seenCache[convId] = lastId;
   seenHydrated = true;
   void saveReadCursor("comm", convId, lastId);

@@ -4,8 +4,6 @@
 use super::*;
 
 impl Store {
-
-    #[allow(unused_variables)]
     pub async fn list_subagent_batch_tasks(
         &self,
         batch_id: &str,
@@ -14,7 +12,6 @@ impl Store {
         self.repositories.batches.tasks(batch_id, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_subagent_batch_task_running(
         &self,
         id: &str,
@@ -23,7 +20,6 @@ impl Store {
         self.repositories.batches.start_task(id, batch_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn complete_subagent_batch_task(
         &self,
         id: &str,
@@ -38,7 +34,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_goal_contract(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -51,7 +46,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goal_contracts(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -62,7 +56,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn check_goal_integrity(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -73,7 +66,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_job(
         &self,
         kind: &str,
@@ -87,7 +79,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_job_state(
         &self,
         id: &str,
@@ -97,7 +88,6 @@ impl Store {
         self.repositories.jobs.set_state(id, state, error).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_jobs(
         &self,
         state_filter: Option<&str>,
@@ -106,7 +96,6 @@ impl Store {
         self.repositories.jobs.list(state_filter, limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn create_goal_loop(
         &self,
         thread_id: &str,
@@ -121,7 +110,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn active_goal_loop(
         &self,
         thread_id: &str,
@@ -129,7 +117,6 @@ impl Store {
         self.repositories.goals.active_goal_loop(thread_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_goal_loop(
         &self,
         id: &str,
@@ -137,7 +124,6 @@ impl Store {
         self.repositories.goals.get_goal_loop(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goal_loops(
         &self,
         thread_id: &str,
@@ -145,7 +131,6 @@ impl Store {
         self.repositories.goals.list_goal_loops(thread_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn record_goal_turn(
         &self,
         goal_id: &str,
@@ -160,7 +145,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goal_turns(
         &self,
         goal_id: &str,
@@ -168,7 +152,6 @@ impl Store {
         self.repositories.goals.list_goal_turns(goal_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_group_goal(
         &self,
         goal: &crate::groups::GroupGoalRow,
@@ -176,7 +159,6 @@ impl Store {
         self.repositories.group_graph.insert_group_goal(goal).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_group_goals(
         &self,
         group_id: &str,
@@ -187,7 +169,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_group_goal_state(
         &self,
         id: &str,
@@ -199,12 +180,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_task(&self, task: &crate::store::TaskRow) -> phoenix_core::Result<()> {
         self.repositories.tasks.insert_task(task).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_task_state(
         &self,
         id: phoenix_core::TaskId,
@@ -213,7 +192,6 @@ impl Store {
         self.repositories.tasks.update_task_state(id, state).await
     }
 
-    #[allow(unused_variables)]
     pub async fn request_task_cancellation(
         &self,
         id: phoenix_core::TaskId,
@@ -221,7 +199,6 @@ impl Store {
         self.repositories.tasks.request_task_cancellation(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn task_cancellation_requested(
         &self,
         id: phoenix_core::TaskId,
@@ -234,7 +211,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn finish_task_cancellation(
         &self,
         id: phoenix_core::TaskId,
@@ -247,7 +223,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_task(
         &self,
         id: phoenix_core::TaskId,
@@ -255,7 +230,6 @@ impl Store {
         self.repositories.tasks.get_task(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn set_task_dependencies(
         &self,
         task_id: phoenix_core::TaskId,
@@ -267,7 +241,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_task_dependencies(
         &self,
         task_id: phoenix_core::TaskId,
@@ -278,7 +251,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn completed_task_dependency_results(
         &self,
         task_id: phoenix_core::TaskId,
@@ -289,7 +261,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn claim_next_task(
         &self,
         worker_id: &str,
@@ -302,7 +273,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn renew_task_lease(
         &self,
         task_id: phoenix_core::TaskId,
@@ -315,12 +285,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn recover_expired_task_leases(&self) -> phoenix_core::Result<usize> {
         self.repositories.tasks.recover_expired_task_leases().await
     }
 
-    #[allow(unused_variables)]
     pub async fn fail_task_claim(
         &self,
         task_id: phoenix_core::TaskId,
@@ -333,7 +301,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn park_task_claim_for_verification(
         &self,
         task_id: phoenix_core::TaskId,
@@ -347,7 +314,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn complete_task_claim(
         &self,
         task_id: phoenix_core::TaskId,
@@ -361,7 +327,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn resolve_task_review(
         &self,
         task_id: phoenix_core::TaskId,
@@ -376,7 +341,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_task_events(
         &self,
         task_id: phoenix_core::TaskId,
@@ -388,55 +352,49 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn add_task_comment(
         &self,
-        task_id: phoenix_core::TaskId,
-        author: &str,
-        kind: &str,
-        body: &str,
+        _task_id: phoenix_core::TaskId,
+        _author: &str,
+        _kind: &str,
+        _body: &str,
     ) -> phoenix_core::Result<crate::store::TaskCommentRow> {
         unavailable("add_task_comment")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_task_comments(
         &self,
-        task_id: phoenix_core::TaskId,
+        _task_id: phoenix_core::TaskId,
     ) -> phoenix_core::Result<Vec<crate::store::TaskCommentRow>> {
         unavailable("list_task_comments")
     }
 
-    #[allow(unused_variables)]
     pub async fn add_task_attachment(
         &self,
-        task_id: phoenix_core::TaskId,
-        kind: &str,
-        reference: &str,
-        note: Option<&str>,
+        _task_id: phoenix_core::TaskId,
+        _kind: &str,
+        _reference: &str,
+        _note: Option<&str>,
     ) -> phoenix_core::Result<crate::store::TaskAttachmentRow> {
         unavailable("add_task_attachment")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_task_attachments(
         &self,
-        task_id: phoenix_core::TaskId,
+        _task_id: phoenix_core::TaskId,
     ) -> phoenix_core::Result<Vec<crate::store::TaskAttachmentRow>> {
         unavailable("list_task_attachments")
     }
 
-    #[allow(unused_variables)]
     pub async fn unblock_task(
         &self,
-        id: phoenix_core::TaskId,
-        reason: &str,
-        author: &str,
+        _id: phoenix_core::TaskId,
+        _reason: &str,
+        _author: &str,
     ) -> phoenix_core::Result<()> {
         unavailable("unblock_task")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_tasks_by_goal(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -444,7 +402,6 @@ impl Store {
         self.repositories.tasks.list_tasks_by_goal(goal_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_tasks(
         &self,
         limit: usize,
@@ -455,16 +412,14 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn assign_task_owner(
         &self,
-        id: phoenix_core::TaskId,
-        owner: Option<&str>,
+        _id: phoenix_core::TaskId,
+        _owner: Option<&str>,
     ) -> phoenix_core::Result<bool> {
         unavailable("assign_task_owner")
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goal_task_dependency_edges(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -475,7 +430,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goal_task_routes(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -483,7 +437,6 @@ impl Store {
         self.repositories.tasks.list_goal_task_routes(goal_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goal_task_graph_rows(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -494,7 +447,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_tasks_by_state(
         &self,
         state: phoenix_core::TaskState,
@@ -506,7 +458,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn apply_goal_task_plan(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -520,7 +471,6 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn apply_goal_task_plan_with_routes(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -535,12 +485,10 @@ impl Store {
             .await
     }
 
-    #[allow(unused_variables)]
     pub async fn insert_goal(&self, goal: &crate::store::GoalRow) -> phoenix_core::Result<()> {
         self.repositories.tasks.insert_goal(goal).await
     }
 
-    #[allow(unused_variables)]
     pub async fn update_goal_state(
         &self,
         id: phoenix_core::GoalId,
@@ -549,7 +497,6 @@ impl Store {
         self.repositories.tasks.update_goal_state(id, state).await
     }
 
-    #[allow(unused_variables)]
     pub async fn get_goal(
         &self,
         id: phoenix_core::GoalId,
@@ -557,7 +504,6 @@ impl Store {
         self.repositories.tasks.get_goal(id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn list_goals(
         &self,
         limit: usize,
@@ -565,7 +511,6 @@ impl Store {
         self.repositories.tasks.list_goals(limit).await
     }
 
-    #[allow(unused_variables)]
     pub async fn task_assigned_bot(
         &self,
         task_id: phoenix_core::TaskId,
@@ -573,15 +518,13 @@ impl Store {
         self.repositories.tasks.task_assigned_bot(task_id).await
     }
 
-    #[allow(unused_variables)]
     pub async fn goal_task_assignments(
         &self,
-        goal_id: phoenix_core::GoalId,
+        _goal_id: phoenix_core::GoalId,
     ) -> phoenix_core::Result<Vec<(String, Option<String>)>> {
         unavailable("goal_task_assignments")
     }
 
-    #[allow(unused_variables)]
     pub async fn task_dispatch_blockers(
         &self,
         task_id: phoenix_core::TaskId,
@@ -591,7 +534,6 @@ impl Store {
             .task_dispatch_blockers(task_id)
             .await
     }
-
 }
 
 #[async_trait::async_trait]
@@ -1075,7 +1017,10 @@ impl crate::TaskRepository for Store {
         &self,
         record_id: &str,
     ) -> phoenix_core::Result<Option<crate::TaskRow>> {
-        self.repositories.tasks.get_task_by_record_id(record_id).await
+        self.repositories
+            .tasks
+            .get_task_by_record_id(record_id)
+            .await
     }
     async fn list_owner_task_events(
         &self,
@@ -1083,10 +1028,7 @@ impl crate::TaskRepository for Store {
     ) -> phoenix_core::Result<Vec<crate::TaskEventRow>> {
         self.repositories.tasks.list_owner_task_events(limit).await
     }
-    async fn append_task_event(
-        &self,
-        event: &crate::TaskEventRow,
-    ) -> phoenix_core::Result<i64> {
+    async fn append_task_event(&self, event: &crate::TaskEventRow) -> phoenix_core::Result<i64> {
         self.repositories.tasks.append_task_event(event).await
     }
     async fn list_tasks_by_board(

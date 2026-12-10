@@ -124,6 +124,7 @@ export function useFocusTrap(
       }
       const first = stops[0];
       const last = stops[stops.length - 1];
+      if (!first || !last) return;
       const active = document.activeElement;
       if (!e.shiftKey && (active === last || !stops.includes(active as HTMLElement))) {
         e.preventDefault();

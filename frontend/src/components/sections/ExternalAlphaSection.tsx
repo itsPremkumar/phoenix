@@ -147,9 +147,9 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
         </Badge>
         <Badge tone="gray">{entry.kind}</Badge>
         {entry.status && <Badge tone={tone(entry.status)}>{entry.status}</Badge>}
-        {entry.sender_id && <span className="text-[10px] text-muted-foreground font-mono">{entry.sender_id}</span>}
+        {entry.sender_id && <span className="text-xs text-muted-foreground font-mono">{entry.sender_id}</span>}
         {hasTime(entry.created_at) && (
-          <span className="text-[10px] text-muted-foreground ml-auto">
+          <span className="text-xs text-muted-foreground ml-auto">
             <Clock className="size-2.5 inline" /> {clockTime(entry.created_at)}
           </span>
         )}
@@ -158,14 +158,14 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       {entry.text ? (
         <div className="text-[12px] leading-relaxed whitespace-pre-wrap break-words">{entry.text}</div>
       ) : (
-        <div className="text-[11px] text-muted-foreground italic">No text on this entry.</div>
+        <div className="text-xs text-muted-foreground italic">No text on this entry.</div>
       )}
 
       {/* Tool receipts are shown as activity, never as the Agent's own words. */}
       {entry.tool_calls && entry.tool_calls.length > 0 && (
         <div className="mt-1.5 space-y-1">
           {entry.tool_calls.map((call) => (
-            <div key={call.id ?? call.name ?? "tool"} className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            <div key={call.id ?? call.name ?? "tool"} className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Wrench className="size-2.5" />
               <span className="font-mono">{call.name ?? "tool"}</span>
               {call.status && <Badge tone={tone(call.status)}>{call.status}</Badge>}
@@ -175,7 +175,7 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       )}
 
       {entry.latency_ms != null && (
-        <div className="mt-1 text-[10px] text-muted-foreground">{entry.latency_ms} ms</div>
+        <div className="mt-1 text-xs text-muted-foreground">{entry.latency_ms} ms</div>
       )}
 
       {/* One row per recipient: a fan-out is not a single delivery claim. */}
@@ -190,13 +190,13 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       )}
 
       {entry.delivery_error && (
-        <div className="mt-1 text-[10px] text-destructive flex items-center gap-1">
+        <div className="mt-1 text-xs text-destructive flex items-center gap-1">
           <AlertTriangle className="size-2.5" /> {entry.delivery_error}
         </div>
       )}
 
       {isReply && entry.run_id && (
-        <div className="mt-1 text-[10px] text-muted-foreground font-mono">
+        <div className="mt-1 text-xs text-muted-foreground font-mono">
           run {entry.run_id}
           {entry.thread_id ? ` · thread ${entry.thread_id}` : ""}
         </div>
@@ -234,33 +234,33 @@ function TurnForensics({ conversationId, runId }: { conversationId: string; runI
     <div className="space-y-2">
       <div className="grid gap-2 md:grid-cols-4">
         <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Status</div>
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">Status</div>
           <Badge tone={tone(turn.status)}>{turn.status ?? "not reported"}</Badge>
         </div>
         <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Model</div>
-          <div className="text-[11px] font-mono">{turn.model_name ?? "not reported"}</div>
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">Model</div>
+          <div className="text-xs font-mono">{turn.model_name ?? "not reported"}</div>
         </div>
         <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+          <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1">
             <Coins className="size-2.5" /> Tokens
           </div>
-          <div className="text-[11px]">
+          <div className="text-xs">
             {turn.total_tokens} total · {turn.total_input_tokens} in / {turn.total_output_tokens} out
           </div>
-          <div className="text-[10px] text-muted-foreground">{turn.llm_call_count} model calls</div>
+          <div className="text-xs text-muted-foreground">{turn.llm_call_count} model calls</div>
         </div>
         <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Messages</div>
-          <div className="text-[11px]">{turn.message_count}</div>
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">Messages</div>
+          <div className="text-xs">{turn.message_count}</div>
         </div>
       </div>
 
       {Object.keys(turn.token_usage_by_model).length > 0 && (
         <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Tokens by model</div>
+          <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">Tokens by model</div>
           {Object.entries(turn.token_usage_by_model).map(([model, counts]) => (
-            <div key={model} className="text-[11px] font-mono flex justify-between gap-2">
+            <div key={model} className="text-xs font-mono flex justify-between gap-2">
               <span>{model}</span>
               <span>
                 {counts.total_tokens} ({counts.input_tokens} in / {counts.output_tokens} out)
@@ -296,17 +296,17 @@ function Histogram({ title, data }: { title: string; data: Record<string, number
   if (!entries.length) {
     return (
       <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-        <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{title}</div>
-        <div className="text-[11px] text-muted-foreground italic">Nothing recorded.</div>
+        <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">{title}</div>
+        <div className="text-xs text-muted-foreground italic">Nothing recorded.</div>
       </div>
     );
   }
   return (
     <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{title}</div>
+      <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">{title}</div>
       <div className="space-y-0.5">
         {entries.map(([key, count]) => (
-          <div key={key} className="flex items-center justify-between gap-2 text-[11px]">
+          <div key={key} className="flex items-center justify-between gap-2 text-xs">
             <span className="font-mono truncate">{key}</span>
             <span className="text-muted-foreground shrink-0">{count}</span>
           </div>
@@ -344,7 +344,7 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-semibold">Behaviour trace</span>
+        <span className="text-xs font-semibold">Behaviour trace</span>
         <Badge tone="gray">{data.count} envelopes</Badge>
         {data.has_more && <Badge tone="amber">more available</Badge>}
       </div>
@@ -356,14 +356,14 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
         <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
           {data.traces.map((trace, index) => (
             <div key={`${trace.event_id ?? trace.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
-              <div className="flex items-center gap-2 flex-wrap text-[10px]">
+              <div className="flex items-center gap-2 flex-wrap text-xs">
                 <Badge tone={(trace.severity === "error" || trace.severity === "fatal") ? "red" : "gray"}>{trace.severity ?? "not reported"}</Badge>
                 <span className="font-mono">{trace.event_type ?? "unknown"}</span>
                 {trace.agent_name && <span className="text-muted-foreground">{trace.agent_name}</span>}
                 {trace.node && <span className="text-muted-foreground font-mono">{trace.node}</span>}
                 {trace.seq != null && <span className="text-muted-foreground ml-auto">#{trace.seq}</span>}
               </div>
-              <div className="text-[10px] font-mono text-muted-foreground mt-0.5 break-words">
+              <div className="text-xs font-mono text-muted-foreground mt-0.5 break-words">
                 {trace.payload_bytes != null ? `${trace.payload_bytes} B` : ""}
                 {trace.payload_sha256 ? ` sha256:${trace.payload_sha256.slice(0, 12)}` : ""}
               </div>
@@ -561,7 +561,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
               key={entry.id}
               type="button"
               onClick={() => setTab(entry.id)}
-              className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
                 tab === entry.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -579,32 +579,32 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             <>
               <div className="grid gap-2 md:grid-cols-4">
                 <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Messages stored</div>
+                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Messages stored</div>
                   <div className="text-[15px] font-semibold">
                     {analytics.totals.messages ?? "—"}
                   </div>
                   {analytics.totals.messages === undefined && (
-                    <div className="text-[10px] text-muted-foreground">not reported by server</div>
+                    <div className="text-xs text-muted-foreground">not reported by server</div>
                   )}
                 </div>
                 <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Conversations</div>
+                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Conversations</div>
                   <div className="text-[15px] font-semibold">{analytics.conversations}</div>
                 </div>
                 <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Peers known</div>
+                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Peers known</div>
                   <div className="text-[15px] font-semibold">{analytics.totals.peers ?? "—"}</div>
                   {analytics.totals.peers == null && (
-                    <div className="text-[10px] text-muted-foreground">not reported by server</div>
+                    <div className="text-xs text-muted-foreground">not reported by server</div>
                   )}
                 </div>
                 <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-muted-foreground">History retained</div>
+                  <div className="text-xs uppercase tracking-wide text-muted-foreground">History retained</div>
                   <div className="text-[15px] font-semibold">
                     {analytics.retention_days === null ? "—" : `${analytics.retention_days}d`}
                   </div>
                   {analytics.retention_days === null && (
-                    <div className="text-[10px] text-muted-foreground">retention not reported</div>
+                    <div className="text-xs text-muted-foreground">retention not reported</div>
                   )}
                 </div>
               </div>
@@ -626,7 +626,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
         <div className="space-y-2">
           <div className="flex items-end gap-2 flex-wrap">
             <div className="flex-1 min-w-[16rem]">
-              <label className="block text-[11px] font-semibold mb-1" htmlFor="peer-transcript-search">
+              <label className="block text-xs font-semibold mb-1" htmlFor="peer-transcript-search">
                 Search all peer conversations
               </label>
               <div className="relative">
@@ -657,7 +657,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
               Search
             </Btn>
           </div>
-          {selectedId && <div className="text-[10px] text-muted-foreground">Scoped to the selected conversation.</div>}
+          {selectedId && <div className="text-xs text-muted-foreground">Scoped to the selected conversation.</div>}
           {searchError && <ErrorBox message={`Search: ${searchError}`} onRetry={() => void runSearch()} />}
           {searchResults && (
             <>
@@ -690,7 +690,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold">Conversations ({filtered.length})</span>
+              <span className="text-xs font-semibold">Conversations ({filtered.length})</span>
               <div className="relative">
                 <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
                 <input
@@ -722,7 +722,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                     <Badge tone="gray">{entry.mode}</Badge>
                     <Badge tone={tone(entry.status)}>{entry.status}</Badge>
                   </div>
-                  <div className="text-[10px] text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
+                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
                     <span className="font-mono">{peerName(entry)}</span>
                     <span>· {entry.counts.messages} messages</span>
                     {entry.peer.trust && <Badge tone={tone(entry.peer.trust)}>{entry.peer.trust}</Badge>}
@@ -790,12 +790,12 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 .reverse()
                 .map((event, position) => (
                   <div key={`${event.seq ?? position}-${position}`} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
-                    <div className="flex items-center gap-2 flex-wrap text-[10px]">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
                       <Badge tone="blue">{event.type}</Badge>
                       {event.seq != null && <span className="font-mono text-muted-foreground">#{event.seq}</span>}
                       {hasTime(event.at) && <span className="text-muted-foreground ml-auto">{clockTime(event.at)}</span>}
                     </div>
-                    <div className="text-[11px] font-mono mt-0.5 break-words text-muted-foreground">
+                    <div className="text-xs font-mono mt-0.5 break-words text-muted-foreground">
                       {Object.keys(event.data).length === 0 ? "no payload" : JSON.stringify(event.data)}
                     </div>
                   </div>
@@ -818,11 +818,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             <>
               <div className="flex items-center gap-2 flex-wrap">
                 <Network className="size-3.5 text-muted-foreground" />
-                <span className="text-[11px] font-semibold">Local turns ({replyRuns.length})</span>
+                <span className="text-xs font-semibold">Local turns ({replyRuns.length})</span>
               </div>
               {replyRuns.map((runId) => (
                 <div key={runId} className="space-y-1">
-                  <div className="text-[10px] font-mono text-muted-foreground">{runId}</div>
+                  <div className="text-xs font-mono text-muted-foreground">{runId}</div>
                   <TurnForensics conversationId={selectedId} runId={runId} />
                   {/* The deeper layer: per-span behaviour, tool outcomes and
                       error codes, which the conversation feed does not carry. */}

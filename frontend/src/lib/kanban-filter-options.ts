@@ -13,7 +13,8 @@ export function uniqueFilterLabels(items: readonly { id: string; name: string }[
   const labels = new Map<string, string>();
   for (const [name, group] of byName) {
     if (group.length === 1) {
-      labels.set(group[0].id, name);
+      const only = group[0];
+      if (only) labels.set(only.id, name);
       continue;
     }
     for (const item of group) {

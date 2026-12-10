@@ -26,7 +26,8 @@ export interface SeedProjectTemplate {
   };
 }
 
-export const SEED_PROJECT_TEMPLATES: SeedProjectTemplate[] = [
+/** Non-empty by generation: the seed always ships the blank template. */
+export const SEED_PROJECT_TEMPLATES: [SeedProjectTemplate, ...SeedProjectTemplate[]] = [
   {
     id: "blank",
     name: "Blank project",

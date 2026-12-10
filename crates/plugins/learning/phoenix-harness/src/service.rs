@@ -172,21 +172,18 @@ impl HarnessService {
                 )
             })
             .collect();
-        let result = report::run_task(
-            task_id,
-            self.settings.k,
-            self.adapter.clone(),
-            self.proposer.clone(),
-            self.selector.clone(),
-            &self.settings.runs_root,
-            &modes,
-            self.settings.seed,
-            &self.settings.tag,
-            &mut libraries,
-            self.settings.probes,
-            self.settings.max_usd,
-        )
-        .await?;
+        let config = report::HarnessRunConfig {
+            adapter: self.adapter.clone(),
+            proposer: self.proposer.clone(),
+            selector: self.selector.clone(),
+            runs_root: &self.settings.runs_root,
+            modes: &modes,
+            seed: self.settings.seed,
+            tag: &self.settings.tag,
+            probes: self.settings.probes,
+            max_usd: self.settings.max_usd,
+        };
+        let result = report::run_task(task_id, self.settings.k, &config, &mut libraries).await?;
         self.persist(&result).await?;
         Ok(result)
     }
@@ -327,22 +324,25 @@ impl HarnessService {
             &self.selector_model(),
         )
         .commit(&self.settings.runs_root)?;
+        let config = report::HarnessRunConfig {
+            adapter: self.adapter.clone(),
+            proposer: self.proposer.clone(),
+            selector: self.selector.clone(),
+            runs_root: &self.settings.runs_root,
+            modes: &modes,
+            seed: self.settings.seed,
+            tag: &self.settings.tag,
+            probes: self.settings.probes,
+            max_usd: self.settings.max_usd,
+        };
         let record = report::run_sweep(
             self.settings.k,
-            self.adapter.clone(),
-            self.proposer.clone(),
-            self.selector.clone(),
-            &self.settings.runs_root,
+            &config,
             &self.settings.library_root,
             &self.settings.split,
-            &modes,
-            self.settings.seed,
-            &self.settings.tag,
             &self.settings.only_domains,
             &self.settings.only_tasks,
             self.settings.max_tasks,
-            self.settings.probes,
-            self.settings.max_usd,
         )
         .await?;
         self.write_sweep_record(&record)?;

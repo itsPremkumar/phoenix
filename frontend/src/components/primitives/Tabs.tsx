@@ -1,0 +1,137 @@
+"use client";
+
+import * as React from "react";
+import { cn } from "@/lib/utils";
+
+export interface TabItem {
+  id: string;
+  label: string;
+  count?: number;
+}
+
+interface TabsBaseProps {
+  items: TabItem[];
+  /** Id of the selected tab. When it matches nothing no tab claims selection. */
+  value: string;
+  onChange: (id: string) => void;
+  /**
+   * Panel id for a tab, when the consumer renders one per tab. Every tab then
+   * emits `aria-controls`, completing the APG relationship the tab ids open.
+   */
+  getPanelId?: (tabId: string) => string;
+  className?: string;
+}
+
+/**
+ * The tablist must have a name: either `label` (rendered as `aria-label`) or
+ * `aria-labelledby` pointing at a visible heading. One of the two is required
+ * by the type, because an unnamed tablist is announced as a nameless group.
+ */
+export type TabsProps = TabsBaseProps &
+  ({ label: string; "aria-labelledby"?: string } | { label?: string; "aria-labelledby": string });
+
+/**
+ * WAI-ARIA tabs with a roving tab stop.
+ *
+ * The tablist owns one tab stop: the selected tab is `tabIndex={0}` and every
+ * other tab is `-1`, so Tab enters the strip once and the arrow keys move
+ * inside it. Arrow keys wrap, Home/End jump, and focus follows selection
+ * (automatic activation) because the panel is driven by the same `onChange`.
+ * Every tab carries a stable id; pass `getPanelId` to also emit
+ * `aria-controls`, and point the panel back with `aria-labelledby` at the tab
+ * id (`${baseId}-tab-${index}`). The consumer owns the `tabpanel` itself.
+ */
+export function Tabs({
+  items,
+  value,
+  onChange,
+  getPanelId,
+  label,
+  "aria-labelledby": labelledBy,
+  className,
+}: TabsProps) {
+  const baseId = React.useId();
+  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const selectedIndex = items.findIndex((item) => item.id === value);
+  // A strip with no selection still needs exactly one tab stop, or it drops
+  // out of the tab order entirely.
+  const rovingIndex = selectedIndex === -1 ? 0 : selectedIndex;
+
+  const activate = (index: number) => {
+    if (items.length === 0) return;
+    const next = ((index % items.length) + items.length) % items.length;
+    const item = items[next];
+    if (!item) return;
+    tabRefs.current[next]?.focus();
+    onChange(item.id);
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    switch (event.key) {
+      case "ArrowRight":
+        event.preventDefault();
+        activate(rovingIndex + 1);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        activate(rovingIndex - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        activate(0);
+        break;
+      case "End":
+        event.preventDefault();
+        activate(items.length - 1);
+        break;
+      default:
+        break;
+    }
+  };
+
+  return (
+    <div
+      data-slot="tabs"
+      role="tablist"
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        "inline-flex flex-wrap items-center gap-1 rounded-xl border border-agent-line-subtle bg-agent-surface-raised p-1",
+        className,
+      )}
+    >
+      {items.map((item, index) => {
+        const selected = item.id === value;
+        return (
+          <button
+            key={item.id}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
+            type="button"
+            role="tab"
+            id={`${baseId}-tab-${index}`}
+            aria-controls={getPanelId ? getPanelId(item.id) : undefined}
+            aria-selected={selected}
+            tabIndex={index === rovingIndex ? 0 : -1}
+            onClick={() => onChange(item.id)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors dur-fast",
+              selected
+                ? "bg-agent-surface-card text-agent-ink-primary"
+                : "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
+            )}
+          >
+            {item.label}
+            {typeof item.count === "number" && (
+              <span className="rounded-full bg-agent-surface-raised px-1.5 text-xs font-bold text-agent-ink-tertiary">
+                {item.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

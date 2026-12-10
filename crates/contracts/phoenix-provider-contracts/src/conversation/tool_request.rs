@@ -38,6 +38,7 @@ impl ToolRequest {
         Some(parts)
     }
 
+    #[must_use]
     pub fn to_readable_string(&self) -> String {
         match &self.tool_call {
             Ok(tool_call) => {
@@ -48,18 +49,20 @@ impl ToolRequest {
                         .unwrap_or_else(|_| "<<invalid json>>".to_string())
                 )
             }
-            Err(e) => format!("Invalid tool call: {}", e),
+            Err(e) => format!("Invalid tool call: {e}"),
         }
     }
 
+    #[must_use]
     pub fn was_executed_externally(&self) -> bool {
         self.tool_meta
             .as_ref()
             .and_then(|v| v.get(TOOL_META_EXTERNAL_DISPATCH_KEY))
-            .and_then(|v| v.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
     }
 
+    #[must_use]
     pub fn generated_title(&self) -> Option<&str> {
         self.tool_meta
             .as_ref()
@@ -67,21 +70,23 @@ impl ToolRequest {
             .and_then(|v| v.as_str())
     }
 
+    #[must_use]
     pub fn provider_index(&self) -> Option<i32> {
         self.tool_meta
             .as_ref()
             .and_then(|v| v.get(TOOL_META_PROVIDER_INDEX_KEY))
-            .and_then(|v| v.as_i64())
+            .and_then(serde_json::Value::as_i64)
             .map(|index| index as i32)
     }
 
+    #[must_use]
     pub fn generated_chain_summary(&self) -> Option<ToolChainSummary> {
         let obj = self
             .tool_meta
             .as_ref()
             .and_then(|v| v.get(TOOL_META_CHAIN_SUMMARY_KEY))?;
         let summary = obj.get("summary").and_then(|v| v.as_str())?.to_string();
-        let count = obj.get("count").and_then(|v| v.as_u64())?;
+        let count = obj.get("count").and_then(serde_json::Value::as_u64)?;
         if count == 0 {
             return None;
         }

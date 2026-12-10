@@ -31,15 +31,26 @@ pub struct UpdateRosterQueue {
     pub actions: Value,
 }
 
-#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct UpdateRosterInFlight {
+pub struct UpdateRosterStreamState {
     pub streaming: bool,
     pub compacting: bool,
     pub bash_running: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UpdateRosterAgentState {
     pub rlm_children: bool,
     pub retrying: bool,
     pub prompt_in_flight: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UpdateRosterInFlight {
+    #[serde(flatten)]
+    pub stream: UpdateRosterStreamState,
+    #[serde(flatten)]
+    pub agent: UpdateRosterAgentState,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -250,7 +261,7 @@ mod tests {
         let session = &roster.sessions[0];
         assert_eq!(session.kind, UpdateRosterSessionKind::TopLevel);
         assert!(session.should_resume);
-        assert!(session.in_flight.bash_running);
+        assert!(session.in_flight.stream.bash_running);
         assert_eq!(
             roster.subagents[0].status,
             UpdateRosterSubagentStatus::Completed

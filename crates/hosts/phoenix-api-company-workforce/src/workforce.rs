@@ -33,6 +33,7 @@ pub fn router() -> Router<AppState> {
             get(get_kill_switch).post(set_kill_switch),
         )
         .route("/api/bots/{bot_id}", get(get_bot).patch(patch_bot).delete(delete_bot))
+        .route("/api/bots/{bot_id}/archive", post(archive_bot))
         .route("/api/bots/{bot_id}/state", post(transition_bot))
         .route("/api/bots/{bot_id}/pause", post(pause_bot))
         .route("/api/bots/{bot_id}/resume", post(resume_bot))
@@ -1296,6 +1297,23 @@ async fn pause_bot(
 async fn resume_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     match state.bots().resume_bot(&bot_id, ACTOR).await {
         Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn archive_bot(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    body: Option<Json<OptionalReason>>,
+) -> Response {
+    let reason = body
+        .and_then(|Json(input)| input.trimmed())
+        .unwrap_or_else(|| "archived by the operator".to_string());
+    if reason.len() > 8 * 1024 {
+        return api_error(StatusCode::BAD_REQUEST, "archive reason exceeds 8 KiB");
+    }
+    match state.bots().archive_bot(&bot_id, &reason, ACTOR).await {
+        Ok(bot) => Json(json!({"data": bot_json(&bot), "archived": true})).into_response(),
         Err(error) => phoenix_error(error),
     }
 }

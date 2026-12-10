@@ -197,7 +197,10 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
             : null,
       };
     });
-    const boundary = mapped.length > 0 ? `${mapped[0].thread_id}:${mapped[mapped.length - 1].thread_id}` : "";
+    const boundaryFirst = mapped[0];
+    const boundaryLast = mapped[mapped.length - 1];
+    const boundary =
+      boundaryFirst && boundaryLast ? `${boundaryFirst.thread_id}:${boundaryLast.thread_id}` : "";
     if (mapped.length === PROJECT_THREAD_PAGE_SIZE && boundary && boundary === previousBoundary) {
       throw new Error("Project conversation pagination did not advance; stopped to avoid an endless loop.");
     }

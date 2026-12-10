@@ -79,17 +79,17 @@ export function RunListCard(props: {
     >
       <div className="flex items-center gap-2 flex-wrap">
         <Badge tone={runListStatusTone(r.status)}>{r.status}</Badge>
-        <span className="text-[11px] font-mono text-muted-foreground" title={r.run_id}>
+        <span className="text-xs font-mono text-muted-foreground" title={r.run_id}>
           {r.run_id.slice(0, 12)}…
         </span>
         <span
-          className="text-[11px] text-muted-foreground ml-auto"
+          className="text-xs text-muted-foreground ml-auto"
           title={absoluteStamp(r.created_at) ?? "the Gateway reported no creation time for this run"}
         >
           {absoluteStamp(r.created_at) ?? "created time not reported"}
         </span>
       </div>
-      <div className="text-[11px] text-muted-foreground mt-1.5">
+      <div className="text-xs text-muted-foreground mt-1.5">
         {r.assistant_id || "agent"} • configured model{" "}
         <span
           className="font-mono"
@@ -99,7 +99,7 @@ export function RunListCard(props: {
         </span>
         {r.error && <span className="text-destructive"> • {r.error.slice(0, 120)}</span>}
       </div>
-      <div className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1.5 flex-wrap">
+      <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1.5 flex-wrap">
         <Cpu className="size-3 text-primary" aria-hidden="true" />
         {r.total_tokens === null ? (
           <span className="italic">token totals not reported by this Gateway</span>
@@ -293,9 +293,9 @@ export function RunsSection(props: { threadId: string | null }) {
                   <SkeletonList rows={2} />
                 ) : (
                   <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
-                    <p className="text-[11px] font-semibold text-muted-foreground">At a glance — the full story is below</p>
+                    <p className="text-xs font-semibold text-muted-foreground">At a glance — the full story is below</p>
                     {selected.stop_reason && (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Stop reason: <span className="font-mono">{selected.stop_reason}</span>
                       </p>
                     )}
@@ -324,7 +324,7 @@ export function RunsSection(props: { threadId: string | null }) {
                         <div className="text-sm font-bold mt-1">
                           {detail.messages.partial ? `${detail.messages.count}+` : detail.messages.count}
                         </div>
-                        <div className="text-[10px] text-muted-foreground">
+                        <div className="text-xs text-muted-foreground">
                           messages
                           {detail.messages.partial ? " (at least)" : ""}
                         </div>
@@ -360,8 +360,8 @@ export function RunsSection(props: { threadId: string | null }) {
                         */}
                         {changeCount === null ? (
                           <>
-                            <div className="text-sm font-bold mt-1 text-amber-600 dark:text-amber-400">unknown</div>
-                            <div className="text-[10px] text-muted-foreground">
+                            <div className="text-sm font-bold mt-1 text-agent-status-attention">unknown</div>
+                            <div className="text-xs text-muted-foreground">
                               {detail.workspace.available === false
                                 ? "comparison not available for this run"
                                 : "file changes not reported"}
@@ -370,7 +370,7 @@ export function RunsSection(props: { threadId: string | null }) {
                         ) : (
                           <>
                             <div className="text-sm font-bold mt-1">{changeCount}</div>
-                            <div className="text-[10px] text-muted-foreground">file changes</div>
+                            <div className="text-xs text-muted-foreground">file changes</div>
                           </>
                         )}
                       </div>
@@ -387,7 +387,7 @@ export function RunsSection(props: { threadId: string | null }) {
             )}
             {cancelNotice ? (
               <p
-                className={`text-[11px] flex items-start gap-1.5 ${cancelNotice.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}
+                className={`text-xs flex items-start gap-1.5 ${cancelNotice.ok ? "text-agent-status-online" : "text-destructive"}`}
               >
                 {cancelNotice.ok ? (
                   <Check className="size-3 mt-0.5 shrink-0" aria-hidden="true" />

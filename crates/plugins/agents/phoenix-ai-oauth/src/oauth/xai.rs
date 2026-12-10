@@ -66,16 +66,18 @@ pub async fn login_xai(
     let verification_uri_raw = required_string(&response.body, "verification_uri")?;
     let url = verification_uri(&verification_uri_raw)?;
     let expires_in = positive_seconds(response.body.get("expires_in"))?;
-    #[allow(clippy::cast_sign_loss)]
-    let deadline = std::time::Instant::now() + Duration::from_secs(expires_in as u64);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let deadline = std::time::Instant::now() + Duration::from_secs(expires_in);
     let mut interval_ms = response
         .body
         .get("interval")
         .and_then(serde_json::Value::as_f64)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
         .map_or(DEFAULT_POLL_INTERVAL_MS, |seconds| {
-            ((seconds * 1000.0) as u64).max(1000)
+            std::time::Duration::try_from_secs_f64(seconds)
+                .map_or(u64::MAX, |duration| {
+                    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+                })
+                .max(1000)
         });
     ui.on_auth(&url, Some(&format!("Enter code: {user_code}")));
 
@@ -86,7 +88,6 @@ pub async fn login_xai(
             break;
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        #[allow(clippy::cast_possible_truncation)]
         let token = post_form(
             http,
             ui,
@@ -96,7 +97,7 @@ pub async fn login_xai(
                 ("client_id", XAI_CLIENT_ID),
                 ("device_code", device_code.as_str()),
             ],
-            remaining.as_millis() as u64,
+            u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
         )
         .await?;
         if token.ok {
@@ -105,13 +106,17 @@ pub async fn login_xai(
         match token.body.get("error").and_then(serde_json::Value::as_str) {
             Some("authorization_pending") => {}
             Some("slow_down") => {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let next = token
                     .body
                     .get("interval")
                     .and_then(serde_json::Value::as_f64)
                     .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-                    .map(|seconds| (seconds * 1000.0) as u64);
+                    .map(|seconds| {
+                        std::time::Duration::try_from_secs_f64(seconds)
+                            .map_or(u64::MAX, |duration| {
+                                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+                            })
+                    });
                 interval_ms = match next {
                     Some(next_ms) => (interval_ms + 5000).max(next_ms),
                     None => interval_ms + 5000,
@@ -271,13 +276,14 @@ fn required_string(
         .ok_or_else(|| format!("Invalid xAI OAuth response field: {field}"))
 }
 
-#[allow(clippy::cast_possible_truncation)]
-fn positive_seconds(value: Option<&serde_json::Value>) -> Result<i64, String> {
+fn positive_seconds(value: Option<&serde_json::Value>) -> Result<u64, String> {
     let seconds = value
         .and_then(serde_json::Value::as_f64)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
         .ok_or_else(|| "Invalid xAI OAuth response field: expires_in".to_string())?;
-    Ok(seconds as i64)
+    std::time::Duration::try_from_secs_f64(seconds)
+        .map(|duration| duration.as_secs())
+        .map_err(|_| "Invalid xAI OAuth response field: expires_in".to_string())
 }
 
 fn verification_uri(raw: &str) -> Result<String, String> {
@@ -301,13 +307,14 @@ async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<()
     super::http_util::cancel_aware_sleep(ui, total, LOGIN_CANCELLED).await
 }
 
-#[allow(clippy::cast_possible_truncation)]
 fn now_ms() -> i64 {
     // Do not fabricate an immortal credential when the system clock predates
     // the Unix epoch; treat it as already expired and force a refresh.
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 #[cfg(test)]
@@ -464,11 +471,11 @@ mod tests {
         let credentials = login_xai(&http, &ui).await.unwrap();
         assert_eq!(credentials.access, "grok-access");
         assert_eq!(credentials.refresh, "grok-refresh");
-        #[allow(clippy::cast_possible_truncation)]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_millis() as i64;
+            .as_millis();
+        let now = i64::try_from(now).unwrap();
         let skew = (credentials.expires - now - (3600 * 1000 - 300_000)).abs();
         assert!(skew < 10_000, "the expiry arithmetic: {skew}");
         let device = &http.bodies_for(DEVICE_CODE_URL)[0];
@@ -510,11 +517,11 @@ mod tests {
             );
         let ui = ScriptedUi::new();
         let credentials = login_xai(&http, &ui).await.unwrap();
-        #[allow(clippy::cast_possible_truncation)]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_millis() as i64;
+            .as_millis();
+        let now = i64::try_from(now).unwrap();
         let skew = (credentials.expires - now - (3600 * 1000 - 300_000)).abs();
         assert!(skew < 10_000, "the default lifetime: {skew}");
     }
@@ -693,11 +700,11 @@ mod tests {
         let credentials = refresh_xai_token(&http, "grok-old").await.unwrap();
         assert_eq!(credentials.access, "grok-fresh");
         assert_eq!(credentials.refresh, "grok-old");
-        #[allow(clippy::cast_possible_truncation)]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_millis() as i64;
+            .as_millis();
+        let now = i64::try_from(now).unwrap();
         let skew = (credentials.expires - now - (600 * 1000 - 300_000)).abs();
         assert!(skew < 10_000, "the capped skew: {skew}");
         let body = http.bodies_for(TOKEN_URL)[0].body.clone().unwrap();
@@ -756,11 +763,11 @@ mod tests {
             .clone();
         let credentials = credentials_from_response(&absent, Some("grok-old")).unwrap();
         assert_eq!(credentials.refresh, "grok-old");
-        #[allow(clippy::cast_possible_truncation)]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_millis() as i64;
+            .as_millis();
+        let now = i64::try_from(now).unwrap();
         let skew = (credentials.expires - now - (3600 * 1000 - 300_000)).abs();
         assert!(skew < 10_000, "the default lifetime: {skew}");
     }

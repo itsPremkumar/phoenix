@@ -99,6 +99,51 @@ export function controllableStub(extraExports = "") {
 }
 
 /**
+ * Faithful stand-in for `@/components/primitives/overlays/ConfirmDialog`.
+ *
+ * Section loaders transpile components into `data:` modules, which cannot
+ * resolve the app's `@/` path alias. The real dialog reaches through `Dialog`
+ * into `react-dom` and the browser focus/scroll hooks, none of which a static
+ * server render exercises. This keeps the exact props contract and renders the
+ * same operator-visible claims when open: title, optional description, and the
+ * cancel/confirm actions with their labels. `reactUrl` must be the resolved
+ * react module URL, because a `data:` module cannot resolve a bare specifier.
+ */
+export function confirmDialogStubUrl(reactUrl) {
+  return stubUrl(`
+import * as React from ${JSON.stringify(reactUrl)};
+export function ConfirmDialog(props) {
+  if (!props.open) return null;
+  const {
+    onCancel,
+    onConfirm,
+    title,
+    description,
+    confirmLabel = "Confirm",
+    cancelLabel = "Cancel",
+    destructive = false,
+  } = props;
+  return React.createElement(
+    "div",
+    { role: "dialog", "aria-modal": "true" },
+    React.createElement("h2", null, title),
+    description === undefined ? null : React.createElement("p", null, description),
+    React.createElement(
+      "div",
+      { "data-slot": "confirm-dialog-actions" },
+      React.createElement("button", { type: "button", onClick: onCancel }, cancelLabel),
+      React.createElement(
+        "button",
+        { type: "button", "data-destructive": destructive || undefined, onClick: () => void onConfirm() },
+        confirmLabel,
+      ),
+    ),
+  );
+}
+`);
+}
+
+/**
  * Transpiled `data:` URL for a `src/lib` module.
  *
  * `options.stubs` maps an import specifier exactly as written in the module

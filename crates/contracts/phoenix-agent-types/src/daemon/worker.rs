@@ -260,7 +260,28 @@ pub struct DaemonUpdateRestartQueue {
     pub next_turn: Vec<AgentMessage>,
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonRestartStreamState {
+    pub should_resume: bool,
+    pub was_streaming: bool,
+    pub was_compacting: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonRestartActivityState {
+    pub was_bash_running: bool,
+    pub had_running_rlm_children: bool,
+    pub was_retrying: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonRestartPromptState {
+    pub had_accepted_prompt_in_flight: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonUpdateRestartSession {
@@ -274,13 +295,12 @@ pub struct DaemonUpdateRestartSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_env: Option<std::collections::BTreeMap<String, String>>,
     pub queue: DaemonUpdateRestartQueue,
-    pub should_resume: bool,
-    pub was_streaming: bool,
-    pub was_compacting: bool,
-    pub was_bash_running: bool,
-    pub had_running_rlm_children: bool,
-    pub was_retrying: bool,
-    pub had_accepted_prompt_in_flight: bool,
+    #[serde(flatten)]
+    pub stream: DaemonRestartStreamState,
+    #[serde(flatten)]
+    pub activity: DaemonRestartActivityState,
+    #[serde(flatten)]
+    pub prompt: DaemonRestartPromptState,
     #[serde(flatten)]
     pub rest: JsonMap,
 }

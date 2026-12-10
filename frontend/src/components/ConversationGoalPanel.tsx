@@ -96,6 +96,7 @@ export function ConversationGoalPanel({
         if (!controls.length) return;
         const first = controls[0];
         const last = controls[controls.length - 1];
+        if (!first || !last) return;
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }

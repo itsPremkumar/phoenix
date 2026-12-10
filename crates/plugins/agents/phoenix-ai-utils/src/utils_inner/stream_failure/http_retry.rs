@@ -16,28 +16,38 @@ pub fn parse_retry_after_ms<S: std::hash::BuildHasher>(
 ) -> Option<u64> {
     if let Some(value) = header_value(headers, "retry-after-ms") {
         if let Ok(ms) = value.parse::<f64>() {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            if ms.is_finite() && ms >= 0.0 {
-                return Some(ms as u64);
+            if let Some(wait) = duration_millis(ms / 1000.0) {
+                return Some(wait);
             }
         }
     }
     let raw = header_value(headers, "retry-after")?;
     if let Ok(seconds) = raw.parse::<f64>() {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        if seconds.is_finite() && seconds >= 0.0 {
-            return Some((seconds * 1000.0) as u64);
+        if let Some(wait) = duration_millis(seconds) {
+            return Some(wait);
         }
     }
     match parse_http_date(&raw) {
         Some(date_ms) => {
-            #[allow(clippy::cast_possible_wrap)]
-            let now = now_ms() as i64;
-            #[allow(clippy::cast_sign_loss)]
-            let wait = (date_ms - now).max(0) as u64;
+            let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+            let wait = u64::try_from((date_ms - now).max(0)).unwrap_or(0);
             Some(wait)
         }
         None => None,
+    }
+}
+
+/// Converts a non-negative, finite duration in seconds to whole milliseconds.
+///
+/// Values outside `Duration`'s range saturate at `u64::MAX`, matching the
+/// saturating float-to-integer cast this replaces.
+fn duration_millis(seconds: f64) -> Option<u64> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return None;
+    }
+    match std::time::Duration::try_from_secs_f64(seconds) {
+        Ok(duration) => Some(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+        Err(_) => Some(u64::MAX),
     }
 }
 

@@ -230,21 +230,35 @@ fn shuffle_with_seed<T>(items: &mut [T], key: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Shared settings for one harness run family.
+#[derive(Clone)]
+pub struct HarnessRunConfig<'a> {
+    pub adapter: Arc<dyn BenchmarkAdapter>,
+    pub proposer: Arc<dyn Proposer>,
+    pub selector: Option<Arc<dyn Proposer>>,
+    pub runs_root: &'a Path,
+    pub modes: &'a [&'a str],
+    pub seed: Option<i64>,
+    pub tag: &'a str,
+    pub probes: usize,
+    pub max_usd: Option<f64>,
+}
+
 pub async fn run_task(
     task_id: &str,
     k: usize,
-    adapter: Arc<dyn BenchmarkAdapter>,
-    proposer: Arc<dyn Proposer>,
-    selector: Option<Arc<dyn Proposer>>,
-    runs_root: &Path,
-    modes: &[&str],
-    seed: Option<i64>,
-    tag: &str,
+    config: &HarnessRunConfig<'_>,
     libraries: &mut BTreeMap<String, Library>,
-    probes: usize,
-    max_usd: Option<f64>,
 ) -> Result<TaskResult> {
+    let adapter = config.adapter.clone();
+    let proposer = config.proposer.clone();
+    let selector = config.selector.clone();
+    let runs_root = config.runs_root;
+    let modes = config.modes;
+    let seed = config.seed;
+    let tag = config.tag;
+    let probes = config.probes;
+    let max_usd = config.max_usd;
     if k < 1 {
         return Err(HarnessError::Config(format!("k must be positive, got {k}")));
     }
@@ -288,17 +302,7 @@ pub async fn run_task(
     let summary_path = work.join("summary.json");
 
     if summary_path.is_file() {
-        if let Some(cached) = resume(
-            &summary_path,
-            task_id,
-            k,
-            adapter.as_ref(),
-            runs_root,
-            modes,
-            seed,
-            tag,
-            libraries,
-        )? {
+        if let Some(cached) = resume(&summary_path, task_id, k, config, libraries)? {
             return Ok(cached);
         }
     }
@@ -415,17 +419,19 @@ pub async fn run_task(
 
         let mode_result = match recursion::run_mode(
             mode,
-            task_id,
-            k,
-            &base,
-            adapter.clone(),
-            proposer.clone(),
-            &work_dir,
-            run_id_of,
-            &base_tree,
-            library_dir.as_deref(),
-            probes,
-            max_usd,
+            recursion::RunSettings {
+                task_id,
+                k,
+                base: &base,
+                adapter: adapter.clone(),
+                proposer: proposer.clone(),
+                work_dir: &work_dir,
+                run_id_of,
+                base_tree: &base_tree,
+                library_dir: library_dir.as_deref(),
+                probes,
+                max_usd,
+            },
         )
         .await
         {
@@ -656,18 +662,18 @@ fn write_summary(path: &Path, result: &TaskResult) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resume(
     summary_path: &Path,
     task_id: &str,
     k: usize,
-    adapter: &dyn BenchmarkAdapter,
-    runs_root: &Path,
-    modes: &[&str],
-    seed: Option<i64>,
-    tag: &str,
+    config: &HarnessRunConfig<'_>,
     libraries: &mut BTreeMap<String, Library>,
 ) -> Result<Option<TaskResult>> {
+    let adapter = config.adapter.as_ref();
+    let runs_root = config.runs_root;
+    let modes = config.modes;
+    let seed = config.seed;
+    let tag = config.tag;
     let Ok(body) = std::fs::read_to_string(summary_path) else {
         return Ok(None);
     };
@@ -835,22 +841,16 @@ fn resume(
     Ok(Some(result))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn run_domain(
     domain: &str,
     task_ids: &[String],
     k: usize,
-    adapter: Arc<dyn BenchmarkAdapter>,
-    proposer: Arc<dyn Proposer>,
-    selector: Option<Arc<dyn Proposer>>,
-    runs_root: &Path,
+    config: &HarnessRunConfig<'_>,
     library_root: &Path,
-    modes: &[&str],
-    seed: Option<i64>,
-    tag: &str,
-    probes: usize,
-    max_usd: Option<f64>,
 ) -> Result<serde_json::Value> {
+    let adapter = config.adapter.clone();
+    let modes = config.modes;
+    let seed = config.seed;
     let surface = adapter.substrate().surface().clone();
     let mut libraries: BTreeMap<String, Library> = modes
         .iter()
@@ -873,22 +873,7 @@ pub async fn run_domain(
             .iter()
             .map(|(mode, library)| (mode.clone(), library.entries().len()))
             .collect();
-        match run_task(
-            task_id,
-            k,
-            adapter.clone(),
-            proposer.clone(),
-            selector.clone(),
-            runs_root,
-            modes,
-            seed,
-            tag,
-            &mut libraries,
-            probes,
-            max_usd,
-        )
-        .await
-        {
+        match run_task(task_id, k, config, &mut libraries).await {
             Ok(result) => {
                 if matches!(result.status.as_str(), "ok" | "skipped") {
                     done += 1;
@@ -928,24 +913,20 @@ pub async fn run_domain(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn run_sweep(
     k: usize,
-    adapter: Arc<dyn BenchmarkAdapter>,
-    proposer: Arc<dyn Proposer>,
-    selector: Option<Arc<dyn Proposer>>,
-    runs_root: &Path,
+    config: &HarnessRunConfig<'_>,
     library_root: &Path,
     split: &str,
-    modes: &[&str],
-    seed: Option<i64>,
-    tag: &str,
     only_domains: &[String],
     only_tasks: &[String],
     max_tasks: Option<usize>,
-    probes: usize,
-    max_usd: Option<f64>,
 ) -> Result<serde_json::Value> {
+    let adapter = config.adapter.clone();
+    let modes = config.modes;
+    let seed = config.seed;
+    let tag = config.tag;
+    let probes = config.probes;
     let ordered = task_stream(
         adapter.as_ref(),
         split,
@@ -956,22 +937,7 @@ pub async fn run_sweep(
     )?;
     let mut rows: Vec<serde_json::Value> = Vec::new();
     for (domain, task_ids) in &ordered {
-        let row = run_domain(
-            domain,
-            task_ids,
-            k,
-            adapter.clone(),
-            proposer.clone(),
-            selector.clone(),
-            runs_root,
-            library_root,
-            modes,
-            seed,
-            tag,
-            probes,
-            max_usd,
-        )
-        .await?;
+        let row = run_domain(domain, task_ids, k, config, library_root).await?;
         rows.push(row);
     }
     Ok(serde_json::json!({

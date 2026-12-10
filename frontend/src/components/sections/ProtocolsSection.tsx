@@ -243,7 +243,7 @@ function A2APanel(props: { refreshKey: number }) {
           ) : (
             <div className="grid gap-2 md:grid-cols-2">
               {cards.map((card) => (
-                <div key={card.agent_id} className="rounded-xl border border-border/60 p-2.5 text-[11px]">
+                <div key={card.agent_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{card.name || card.agent_id}</span>
                     <Badge tone={toneFor(card.availability)}>{card.availability}</Badge>
@@ -259,7 +259,7 @@ function A2APanel(props: { refreshKey: number }) {
           )}
 
           <div className="space-y-2 rounded-xl border border-border/60 p-3">
-            <div className="text-[11px] font-semibold text-muted-foreground">Delegate a task (real dispatch)</div>
+            <div className="text-xs font-semibold text-muted-foreground">Delegate a task (real dispatch)</div>
             <div className="grid gap-2 md:grid-cols-2">
               <Field label="Target agent id" hint="Must match a registered card; unknown targets answer 400/404 with the registry's reason.">
                 <input className={inputCls} value={delegateForm.target_agent_id} onChange={(e) => setDelegateForm({ ...delegateForm, target_agent_id: e.target.value })} />
@@ -279,12 +279,12 @@ function A2APanel(props: { refreshKey: number }) {
             </Btn>
             {delegateError && <ErrorBox message={`Delegation failed: ${delegateError}`} onRetry={() => setDelegateError(null)} />}
             {delegation && (
-              <div className="space-y-1 rounded-lg border border-border/60 p-2 text-[11px]">
+              <div className="space-y-1 rounded-lg border border-border/60 p-2 text-xs">
                 <div className="flex items-center gap-2">
                   <Badge tone={toneFor(delegation.status)}>{delegation.status}</Badge>
                   <span className="text-muted-foreground">{delegation.request_id} · {delegation.execution_seconds}s</span>
                 </div>
-                {delegation.error && <p className="text-red-600 dark:text-red-400">{delegation.error}</p>}
+                {delegation.error && <p className="text-agent-status-error">{delegation.error}</p>}
                 {delegation.deliverable !== null && (
                   <pre className="whitespace-pre-wrap break-words">{JSON.stringify(delegation.deliverable, null, 2)}</pre>
                 )}
@@ -385,7 +385,7 @@ function MessagesPanel(props: { refreshKey: number }) {
 
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         The roster and mailboxes are process-local in-memory state (single worker by design) — restarting the
         gateway clears them. Access is owner-checked per thread.
       </p>
@@ -404,12 +404,12 @@ function MessagesPanel(props: { refreshKey: number }) {
 
       {roster && (
         <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold text-muted-foreground">Roster ({roster.count})</div>
+          <div className="text-xs font-semibold text-muted-foreground">Roster ({roster.count})</div>
           {roster.agents.length === 0 ? (
             <EmptyState title="No agents in this thread's roster" hint="Register one below, or let a send auto-register its sender." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px] text-left">
+              <table className="w-full text-xs text-left">
                 <thead className="text-muted-foreground">
                   <tr>
                     <th className="py-1 pr-3">Name</th>
@@ -436,7 +436,7 @@ function MessagesPanel(props: { refreshKey: number }) {
 
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-2 rounded-xl border border-border/60 p-3">
-          <div className="text-[11px] font-semibold text-muted-foreground">Register an agent</div>
+          <div className="text-xs font-semibold text-muted-foreground">Register an agent</div>
           <Field label="Name" hint="1-64 chars: letters, digits, _ and - (server rule).">
             <input className={inputCls} value={registerForm.name} onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })} />
           </Field>
@@ -452,7 +452,7 @@ function MessagesPanel(props: { refreshKey: number }) {
         </div>
 
         <div className="space-y-2 rounded-xl border border-border/60 p-3">
-          <div className="text-[11px] font-semibold text-muted-foreground">Send a message</div>
+          <div className="text-xs font-semibold text-muted-foreground">Send a message</div>
           <div className="grid gap-2 md:grid-cols-2">
             <Field label="Sender name">
               <input className={inputCls} value={sendForm.sender_name} onChange={(e) => setSendForm({ ...sendForm, sender_name: e.target.value })} />
@@ -477,12 +477,12 @@ function MessagesPanel(props: { refreshKey: number }) {
       </div>
 
       <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="text-[11px] font-semibold text-muted-foreground">Inbox</div>
+        <div className="text-xs font-semibold text-muted-foreground">Inbox</div>
         <div className="flex flex-wrap items-end gap-2">
           <Field label="Agent name">
             <input className={inputCls} value={inboxAgent} onChange={(e) => setInboxAgent(e.target.value)} />
           </Field>
-          <label className="flex items-center gap-1.5 pb-2 text-[11px]">
+          <label className="flex items-center gap-1.5 pb-2 text-xs">
             <input type="checkbox" checked={markRead} onChange={(e) => setMarkRead(e.target.checked)} className="size-3.5" />
             <span>mark as read (off by default — viewing never consumes messages)</span>
           </label>
@@ -494,7 +494,7 @@ function MessagesPanel(props: { refreshKey: number }) {
           inbox.messages.length === 0 ? (
             <EmptyState title="Inbox empty" hint="No messages were returned for this agent — a measurement, not a delivery guarantee." />
           ) : (
-            <ul className="space-y-1.5 text-[11px]">
+            <ul className="space-y-1.5 text-xs">
               {inbox.messages.map((m, i) => (
                 <li key={field(m, "id") || i} className="rounded-lg border border-border/60 px-2 py-1.5">
                   <div className="flex flex-wrap gap-2 text-muted-foreground">
@@ -621,7 +621,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
 
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         The delivery ledger and incident tracker are in-process state recorded by this gateway process — the
         exactly-once claim/mark protocol is real, the storage is not durable.
       </p>
@@ -631,7 +631,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
         <Field label="Task id" hint="Scheduled task whose deliveries/incidents you want to audit.">
           <input className={inputCls} value={taskId} onChange={(e) => setTaskId(e.target.value)} placeholder="task-1" />
         </Field>
-        <label className="flex items-center gap-1.5 pb-2 text-[11px]">
+        <label className="flex items-center gap-1.5 pb-2 text-xs">
           <input type="checkbox" checked={unresolvedOnly} onChange={(e) => setUnresolvedOnly(e.target.checked)} className="size-3.5" />
           <span>unresolved incidents only</span>
         </label>
@@ -644,7 +644,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
         {/* Three different states used to render the same measured-looking "0":
             no task id entered yet, a request that failed, and a server that really
             said zero. Only the third is a measurement. */}
-        <div className="text-[11px] font-semibold text-muted-foreground" data-delivery-count-state={deliveryCountState}>
+        <div className="text-xs font-semibold text-muted-foreground" data-delivery-count-state={deliveryCountState}>
           Delivery ledger ({deliveryCountLabel})
         </div>
         {deliveries && deliveries.deliveries.length === 0 && (
@@ -652,7 +652,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
         )}
         {deliveries && deliveries.deliveries.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px] text-left">
+            <table className="w-full text-xs text-left">
               <thead className="text-muted-foreground">
                 <tr>
                   <th className="py-1 pr-3">Occurrence</th>
@@ -671,7 +671,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
                     </td>
                     <td className="py-1.5 pr-3">{field(d, "channel") || "—"}</td>
                     <td className="py-1.5 pr-3">{field(d, "artifact_ref") || "—"}</td>
-                    <td className="py-1.5 pr-3 text-red-600 dark:text-red-400">{field(d, "error") || "—"}</td>
+                    <td className="py-1.5 pr-3 text-agent-status-error">{field(d, "error") || "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -713,7 +713,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
       </div>
 
       <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
           <ScrollText className="size-3.5" /> Blueprints ({blueprints.length})
         </div>
         <Field label="Launch values (JSON object)" hint="Rendered into the cron job the blueprint defines.">
@@ -722,7 +722,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
         {blueprints.length === 0 ? (
           <EmptyState title="No blueprints registered" hint="The blueprint store is empty in this process." />
         ) : (
-          <ul className="space-y-1.5 text-[11px]">
+          <ul className="space-y-1.5 text-xs">
             {blueprints.map((b, i) => (
               <li key={field(b, "id") || i} className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-2 py-1.5">
                 <span className="font-semibold">{field(b, "id") || "(no id)"}</span>
@@ -737,11 +737,11 @@ function DeliveriesPanel(props: { refreshKey: number }) {
       </div>
 
       <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="text-[11px] font-semibold text-muted-foreground">Incidents ({incidents.length})</div>
+        <div className="text-xs font-semibold text-muted-foreground">Incidents ({incidents.length})</div>
         {incidents.length === 0 ? (
           <EmptyState title="No incidents recorded" hint={unresolvedOnly ? "No unresolved incidents for this task in this process." : "No incidents at all for this task in this process."} />
         ) : (
-          <ul className="space-y-1.5 text-[11px]">
+          <ul className="space-y-1.5 text-xs">
             {incidents.map((inc, i) => (
               <li key={field(inc, "incident_id") || i} className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-2 py-1.5">
                 <span className="font-semibold">{field(inc, "incident_id") || "(no id)"}</span>
@@ -784,7 +784,7 @@ function PolishPanel() {
 
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         A real model call rewrites the draft before sending (intent, entities, paths and any leading slash
         command are preserved). The result is the model's output or an error — never a canned suggestion.
       </p>
@@ -799,7 +799,7 @@ function PolishPanel() {
         <Wand2 className="size-3.5" /> {busy ? "Polishing…" : "Polish draft"}
       </Btn>
       {result && (
-        <div className="space-y-1.5 rounded-xl border border-border/60 p-3 text-[11px]">
+        <div className="space-y-1.5 rounded-xl border border-border/60 p-3 text-xs">
           <div className="flex items-center gap-2">
             <Badge tone={result.changed ? "green" : "gray"}>{result.changed ? "model changed the draft" : "model left it as-is"}</Badge>
           </div>
@@ -867,7 +867,7 @@ function MoaPanel(props: { refreshKey: number }) {
       {statusError && <ErrorBox message={`MoA status unavailable: ${statusError}`} onRetry={load} />}
       {loading && !status && <SkeletonList rows={3} />}
       {status && (
-        <div className="space-y-1.5 rounded-xl border border-border/60 p-3 text-[11px]">
+        <div className="space-y-1.5 rounded-xl border border-border/60 p-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">Mixture-of-Agents</span>
             {status.engine_error ? (
@@ -918,7 +918,7 @@ function MoaPanel(props: { refreshKey: number }) {
       )}
 
       <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="text-[11px] font-semibold text-muted-foreground">Run one real MoA round</div>
+        <div className="text-xs font-semibold text-muted-foreground">Run one real MoA round</div>
         <Field label="Question / prompt" hint="The engine redacts PII and secrets before any advisor sees it; the response shows the redacted prompt actually used.">
           <textarea className={inputCls} rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         </Field>
@@ -930,7 +930,7 @@ function MoaPanel(props: { refreshKey: number }) {
         </Btn>
         {runError && <ErrorBox message={`MoA round failed: ${runError}`} onRetry={() => setRunError(null)} />}
         {run && (
-          <div className="space-y-2 text-[11px]">
+          <div className="space-y-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={evidenceTone(run.evidence_kind)}>evidence: {run.evidence_kind}</Badge>
               <span className="text-muted-foreground">{run.total_duration_ms} ms total</span>
@@ -956,7 +956,7 @@ function MoaPanel(props: { refreshKey: number }) {
                       </td>
                       <td className="py-1.5 pr-3 tabular-nums">{c.duration_ms} ms</td>
                       <td className="py-1.5 pr-3">
-                        {c.success ? c.response : <span className="text-red-600 dark:text-red-400">{c.error ?? "no error text"}</span>}
+                        {c.success ? c.response : <span className="text-agent-status-error">{c.error ?? "no error text"}</span>}
                       </td>
                     </tr>
                   ))}

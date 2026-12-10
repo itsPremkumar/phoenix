@@ -71,7 +71,8 @@ test("the deep per-project surface is handed the project that was opened", () =>
   );
   assert.match(workforce, /const focused = props\.focusedProjectId && p\.some/);
   // The fallback must be the first project, and only when the focus does not apply.
-  assert.match(workforce, /focused \? \(props\.focusedProjectId as string\) : p\[0\]\.id/);
+  assert.match(workforce, /const firstProject = p\[0\]/);
+  assert.match(workforce, /focused \? \(props\.focusedProjectId as string\) : firstProject\.id/);
 });
 
 test("the panel never paints a failed or unknown read as a healthy one", () => {

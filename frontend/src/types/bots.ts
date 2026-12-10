@@ -200,6 +200,8 @@ export function botInitials(bot: BotProfile): string {
   const label = botDisplayName(bot).trim();
   if (!label) return "?";
   const parts = label.split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
+  const first = parts[0] ?? label;
+  if (parts.length === 1) return first.slice(0, 2).toUpperCase();
+  const second = parts[1] ?? first;
+  return (first.charAt(0) + second.charAt(0)).toUpperCase();
 }
