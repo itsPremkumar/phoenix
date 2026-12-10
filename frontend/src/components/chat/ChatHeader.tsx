@@ -122,7 +122,7 @@ export function ChatHeader(props: ChatHeaderProps) {
           onOpenSettings={() => onOpenView("bots")}
           onOpenView={onOpenView}
         >
-          <div className="flex items-center gap-3 p-1 rounded-2xl hover:bg-card/80 transition-colors cursor-pointer group">
+          <div className="flex items-center gap-3 p-1 rounded-2xl hover:bg-card/80 motion-safe:transition-colors motion-reduce:transition-none cursor-pointer group">
             <div className="size-10 rounded-2xl bg-gradient-to-br from-agent-accent-1/15 to-agent-accent-2/15 text-primary border border-primary/30 flex items-center justify-center font-bold text-sm elev-1 shrink-0">
               {bot?.avatar ? (
                 <span className="text-base">{bot.avatar}</span>
@@ -144,7 +144,7 @@ export function ChatHeader(props: ChatHeaderProps) {
                 <span className="font-semibold text-sm text-foreground truncate">
                   {bot ? botDisplayName(bot) : DEFAULT_AGENT_NAME}
                 </span>
-                <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground transition-transform" />
+                <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground motion-safe:transition-transform motion-reduce:transition-none" />
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-agent-status-online shrink-0">
                   <PresenceDot view={presence} />
                   <span className="text-xs">
@@ -197,7 +197,7 @@ export function ChatHeader(props: ChatHeaderProps) {
               onClick={onToggleInspector}
               aria-expanded={inspectorOpen}
               aria-label="Toggle the chat inspector"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-all elev-1 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 elev-1 cursor-pointer ${
                 inspectorOpen
                   ? "bg-primary text-primary-foreground border-primary elev-1"
                   : "border-border/70 bg-card/60 hover:bg-muted text-muted-foreground hover:text-foreground"
@@ -217,7 +217,7 @@ export function ChatHeader(props: ChatHeaderProps) {
           <button
             type="button"
             onClick={() => onNewConversation(project?.id ?? null)}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium transition-colors elev-1 cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 elev-1 cursor-pointer"
             title="Start new conversation"
           >
             <Plus className="size-3.5" />

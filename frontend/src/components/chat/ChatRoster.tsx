@@ -100,7 +100,7 @@ export function ChatRoster({
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder="Search conversations…"
             aria-label="Search conversations"
-            className="w-full bg-muted/50 border border-border/60 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+            className="w-full bg-muted/50 border border-border/60 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
           />
         </div>
         {searchError && (
@@ -139,7 +139,7 @@ export function ChatRoster({
                 data-roster-hit="server"
                 aria-current={id === activeThreadId ? "page" : undefined}
                 onClick={() => onSelectThread(id)}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground [@media(pointer:coarse)]:min-h-11 hover:bg-muted/60 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none"
               >
                 <MessageSquare
                   aria-hidden="true"
@@ -159,7 +159,7 @@ export function ChatRoster({
                   thread.thread_id === activeThreadId ? "page" : undefined
                 }
                 onClick={() => onSelectThread(thread.thread_id)}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground [@media(pointer:coarse)]:min-h-11 hover:bg-muted/60 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none"
               >
                 <MessageSquare
                   aria-hidden="true"
@@ -187,7 +187,7 @@ export function ChatRoster({
                 hit.thread_id === activeThreadId ? "page" : undefined
               }
               onClick={() => onSelectThread(hit.thread_id)}
-              className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left transition-all text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+              className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
             >
               <FileText
                 aria-hidden="true"

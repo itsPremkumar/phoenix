@@ -479,13 +479,18 @@ export function Composer({
    * had read it, so the preference would be destroyed by the act of restoring it.
    */
   const delegationModeReady = useRef(false);
+  // The mount-only restore below must call the LATEST callback without
+  // re-running when its identity changes: a dep on the prop would re-read the
+  // stored mode on every parent render. A ref is the honest dependency here -
+  // refs are stable - so the effect needs no lint suppression.
+  const onDelegationModeChangeRef = useRef(onDelegationModeChange);
+  onDelegationModeChangeRef.current = onDelegationModeChange;
   useEffect(() => {
     const storage = defaultStorage();
     const stored = readStoredDelegationMode(storage);
-    if (stored) onDelegationModeChange?.(stored);
+    if (stored) onDelegationModeChangeRef.current?.(stored);
     delegationModeReady.current = true;
     // Mount only: this is a restore, not a subscription to the value.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Drop a stored mode the current catalog no longer offers. */
@@ -1035,7 +1040,7 @@ export function Composer({
           picker that quietly shows nothing is indistinguishable from a fleet
           with no agents. */}
       {mentionTrigger && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 animate-in fade-in slide-in-from-bottom-2 dur-fast">
+        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <AtSign className="size-3.5 text-primary" />
@@ -1073,7 +1078,7 @@ export function Composer({
                       onClick={() => selectMention(row)}
                       title={row.refusal || `Insert ${row.token}`}
                       aria-selected={index === mentionIndex}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
                         disabled
                           ? "opacity-55 cursor-not-allowed"
                           : index === mentionIndex
@@ -1123,7 +1128,7 @@ export function Composer({
 
       {/* Slash Command Suggestions Palette */}
       {visibleSuggestions.length > 0 && (
-        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 animate-in fade-in slide-in-from-bottom-2 dur-fast">
+        <div className="absolute bottom-full mb-2 left-3 right-3 bg-popover/95 backdrop-blur-md border border-border rounded-xl elev-3 overflow-hidden z-50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-reduce:animate-none dur-fast">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <Terminal className="size-3.5 text-primary" />
@@ -1167,7 +1172,7 @@ export function Composer({
                 data-palette-index={idx}
                 type="button"
                 onClick={() => selectCommand(cmd)}
-                className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between transition-colors ${
+                className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
                   idx === selectedIndex
                     ? "bg-accent text-accent-foreground"
                     : "hover:bg-muted/60"
@@ -1218,7 +1223,7 @@ export function Composer({
       <div
         data-lion-pet-keepout=""
         data-dense-controls=""
-        className="rounded-2xl border border-border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 transition-all p-2.5"
+        className="rounded-2xl border border-border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 motion-safe:transition-all motion-reduce:transition-none p-2.5"
       >
         {/* The chips are the composer's only mode authority. The mode chip
             opens the sheet that hosts the complete selector, the swarm
@@ -1372,7 +1377,7 @@ export function Composer({
             {/* Server preview loading indicator */}
             {roomName && serverPreviewLoading && (
               <span className="inline-flex items-center gap-1 text-muted-foreground/70">
-                <Loader2 className="size-3 animate-spin" />
+                <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" />
                 Checking with server…
               </span>
             )}
@@ -1447,12 +1452,12 @@ export function Composer({
                 type="button"
                 onClick={onPolish}
                 disabled={!input.trim() || polishing || isLoading}
-                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-40"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 disabled:opacity-40"
                 title={polishing ? "Polishing…" : "Improve my draft with AI"}
                 aria-label="Improve draft with AI"
               >
                 <Wand2
-                  className={`size-4 ${polishing ? "animate-pulse text-primary" : ""}`}
+                  className={`size-4 ${polishing ? "motion-safe:animate-pulse motion-reduce:animate-none text-primary" : ""}`}
                 />
               </button>
             )}
@@ -1480,7 +1485,7 @@ export function Composer({
               aria-controls="composer-overflow"
               aria-label="More composer controls"
               title="More composer controls"
-              className={`rounded-lg p-1.5 transition-colors ${overflowOpen ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+              className={`rounded-lg p-1.5 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${overflowOpen ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
             >
               <SlidersHorizontal className="size-4" aria-hidden="true" />
             </button>
@@ -1488,7 +1493,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={onStop}
-                className="size-9 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center hover:opacity-90 transition-opacity elev-1"
+                className="size-9 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center hover:opacity-90 motion-safe:transition-opacity motion-reduce:transition-none elev-1 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                 title="Stop generating"
                 aria-label="Stop generating"
               >
@@ -1499,7 +1504,7 @@ export function Composer({
                 type="button"
                 disabled={!input.trim()}
                 onClick={onSubmit}
-                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40 elev-1 ${swarmModeEnabled ? "px-3.5" : "w-9"}`}
+                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-primary/90 disabled:opacity-40 elev-1 ${swarmModeEnabled ? "px-3.5" : "w-9"}`}
                 title={swarmModeEnabled ? "Send as swarm" : "Send message"}
                 aria-label={swarmModeEnabled ? "Send as swarm" : "Send message"}
               >

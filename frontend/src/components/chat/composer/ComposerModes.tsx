@@ -177,7 +177,7 @@ export function ComposerModes({
         aria-expanded={open}
         aria-controls={open ? PANEL_ID : undefined}
         title={title ?? "Execution mode: what this message runs as"}
-        className={`inline-flex min-w-0 max-w-[16rem] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 ${
+        className={`inline-flex min-w-0 max-w-[16rem] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 ${
           swarm || value !== "off"
             ? "border-primary/40 bg-primary/10 text-primary"
             : "border-border/80 bg-muted/60 text-foreground hover:bg-muted"
@@ -186,7 +186,7 @@ export function ComposerModes({
         <Gauge className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="truncate">{chipLabel}</span>
         <ChevronDown
-          className={`size-3 shrink-0 transition-transform dur-fast ${open ? "rotate-180" : ""}`}
+          className={`size-3 shrink-0 motion-safe:transition-transform motion-reduce:transition-none dur-fast ${open ? "rotate-180" : ""}`}
           aria-hidden="true"
         />
       </button>
@@ -206,7 +206,7 @@ export function ComposerModes({
                 maxHeight: panel?.maxHeight ?? undefined,
                 visibility: panel ? undefined : "hidden",
               }}
-              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-popover p-2 text-popover-foreground elev-3 animate-in fade-in zoom-in-95 dur-fast focus:outline-none"
+              className="z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-border/80 bg-popover p-2 text-popover-foreground elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none dur-fast focus:outline-none"
             >
               <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
                 <div className="min-w-0">
@@ -218,7 +218,7 @@ export function ComposerModes({
                 <button
                   type="button"
                   onClick={closeSheet}
-                  className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="rounded-lg p-1.5 text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-muted hover:text-foreground"
                   aria-label="Close execution modes"
                 >
                   <X className="size-4" aria-hidden="true" />
@@ -238,7 +238,7 @@ export function ComposerModes({
                     placeholder={`Search ${CHAT_MODES.length} modes…`}
                     aria-label="Search execution modes"
                     autoFocus
-                    className="w-full rounded-lg border border-border/70 bg-muted/40 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    className="w-full rounded-lg border border-border/70 bg-muted/40 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
                   />
                 </div>
               )}
@@ -265,7 +265,7 @@ export function ComposerModes({
                               disabled={modeDisabled}
                               aria-pressed={selected}
                               onClick={() => choose(mode)}
-                              className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                              className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 ${
                                 selected
                                   ? "bg-primary/10 text-primary"
                                   : "text-foreground hover:bg-muted/60"

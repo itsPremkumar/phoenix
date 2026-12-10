@@ -3625,7 +3625,7 @@ export default function ChatView({
               <button
                 type="button"
                 onClick={() => setView("agents")}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary transition-colors"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary motion-safe:transition-colors motion-reduce:transition-none"
               >
                 Open Agents view
               </button>
@@ -3645,6 +3645,12 @@ export default function ChatView({
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background">
+      {/* The first tab stop: jump over the top bar and the navigation layers
+          straight into the content. Uses the shared `.skip-link` treatment in
+          globals.css, which until now had no rendered user. */}
+      <a href="#chat-main-content" className="skip-link">
+        Skip to main content
+      </a>
       {/* ── Global Top Bar (Phoenix AI Agent Workspace, Ctrl+K Search, Notifications, Settings, User) ── */}
       <WorkspaceTopBar
         onOpenSearch={() => setOmnisearchOpen(true)}
@@ -3678,7 +3684,7 @@ export default function ChatView({
       {/* ui.shell_v2: the command palette host; off leaves the classic shell. */}
       {shellV2 && <CommandPaletteHost onOpenView={handleViewChange} />}
 
-      <div className="flex flex-1 overflow-hidden min-h-0">
+      <div className="relative flex flex-1 overflow-hidden min-h-0">
         {shellV2 && (
           <AppRail activeView={view} onOpen={handleViewChange} />
         )}
@@ -3739,7 +3745,11 @@ export default function ChatView({
           />
         )}
 
-        <main className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
+        <main
+          id="chat-main-content"
+          tabIndex={-1}
+          className="flex-1 flex flex-col h-full overflow-hidden min-w-0"
+        >
           {/* Workspace navigation for non-chat views */}
           {view !== "chat" && (
             <header data-lion-pet-keepout="" className="border-b border-border/60 px-3 pt-2 pb-1.5 bg-card/20 shrink-0 space-y-1.5">
@@ -3785,7 +3795,7 @@ export default function ChatView({
                   <button
                     type="button"
                     onClick={() => setView("settings")}
-                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 transition-colors"
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 motion-safe:transition-colors motion-reduce:transition-none"
                     title="Open Settings"
                     aria-label="Open Settings — model selection, theme and API diagnostics"
                   >
@@ -3867,7 +3877,7 @@ export default function ChatView({
                 className="max-w-4xl mx-auto flex items-center gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs"
               >
                 <span
-                  className="size-2 rounded-full bg-destructive animate-pulse shrink-0"
+                  className="size-2 rounded-full bg-destructive motion-safe:animate-pulse motion-reduce:animate-none shrink-0"
                   aria-hidden="true"
                 />
                 <span className="flex-1 min-w-0">
@@ -4582,13 +4592,13 @@ export default function ChatView({
                             <button
                               type="button"
                               onClick={jumpToLatest}
-                              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 py-1.5 text-[11px] font-medium text-primary shadow-lg elev-2 hover:bg-primary/10 transition-colors"
+                              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 py-1.5 text-[11px] font-medium text-primary shadow-lg elev-2 hover:bg-primary/10 motion-safe:transition-colors motion-reduce:transition-none"
                               title="Jump to the latest message and resume auto-follow"
                             >
                               ↓ Latest
                               {isLoading && (
                                 <span
-                                  className="size-1.5 animate-pulse rounded-full bg-primary"
+                                  className="size-1.5 motion-safe:animate-pulse motion-reduce:animate-none rounded-full bg-primary"
                                   aria-hidden="true"
                                 />
                               )}
@@ -4623,7 +4633,7 @@ export default function ChatView({
                               key={i}
                               type="button"
                               onClick={() => sendMessage(s)}
-                              className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors text-left"
+                              className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 motion-safe:transition-colors motion-reduce:transition-none text-left"
                             >
                               {s}
                             </button>
@@ -4781,8 +4791,10 @@ export default function ChatView({
                     {/* On an iPhone the home indicator sits over the bottom ~34px, and a
             fixed `pb-3` put the composer's send button underneath it. The
             inset is read from the viewport so the bar clears the indicator
-            without padding it on devices that have none. */}
-                    <footer className="shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            without padding it on devices that have none. Below `md` the
+            collapsed roster is the bottom navigation, so the composer also
+            clears its 56px bar + inset. */}
+                    <footer className="shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]">
                       {/* Swarm feedback, docked above the composer. The run card
                           follows the swarm this chat dispatched and keeps the
                           full monitor behind a disclosure; the preflight

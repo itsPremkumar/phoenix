@@ -141,16 +141,17 @@ export function ThreadSidebar({
 }: ThreadSidebarProps) {
   const [isOpen, setIsOpen] = useState(true);
 
-  // The sidebar is a fixed 16rem rail. On a phone that would consume most of
-  // the viewport and leave the conversation unusable, so it starts collapsed on
-  // narrow screens. The breakpoint is *watched*, not sampled once: with the old
-  // empty-dep effect, rotating a phone or resizing the window left the rail in
-  // the state the previous viewport had decided, and the initial `true` meant
-  // the first paint on a phone was an overlay until the effect ran. This still
-  // runs after mount, keeping the server and client first render identical.
+  // The sidebar is a fixed 16rem rail. Below the 1024 drawer breakpoint that
+  // would consume most of the viewport and leave the conversation unusable, so
+  // it starts collapsed there (the roster is then an overlay sheet, and below
+  // 768 the collapsed rail is the chat page's bottom navigation). The
+  // breakpoint is *watched*, not sampled once: with an empty-dep effect,
+  // rotating a phone or resizing the window left the rail in the state the
+  // previous viewport had decided. This still runs after mount, keeping the
+  // server and client first render identical.
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
-    const query = window.matchMedia("(max-width: 767px)");
+    const query = window.matchMedia("(max-width: 1023px)");
     const apply = () => setIsOpen(!query.matches);
     apply();
     query.addEventListener("change", apply);
@@ -251,10 +252,13 @@ export function ThreadSidebar({
   // rather than touching t.title — the bare `.title.toLowerCase()` threw
   // "Cannot read properties of undefined (reading 'toLowerCase')" and crashed
   // the entire app on load.
+  //
+  // `threadTitle` takes a plain record and `Thread` is an interface (no
+  // implicit index signature), so the row is widened by spreading it into a
+  // fresh literal rather than bridged with `as unknown as`.
+  const titleOf = (t: Thread): string => threadTitle({ ...t });
   const local = threads.filter((t) =>
-    threadTitle(t as unknown as Record<string, unknown>)
-      .toLowerCase()
-      .includes(search.toLowerCase()),
+    titleOf(t).toLowerCase().includes(search.toLowerCase()),
   );
 
   /**
@@ -271,11 +275,13 @@ export function ThreadSidebar({
     const buckets = new Map<string, Thread[]>();
     for (const t of local) {
       const key = t.projectId || "";
-      if (!buckets.has(key)) {
-        buckets.set(key, []);
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.push(t);
+      } else {
+        buckets.set(key, [t]);
         order.push(key);
       }
-      buckets.get(key)!.push(t);
     }
     return order.map((key) => ({
       key,
@@ -283,7 +289,7 @@ export function ThreadSidebar({
         ? projects.find((p) => p.id === key)?.name || key
         : "No project",
       isUngrouped: key === "",
-      items: buckets.get(key)!,
+      items: buckets.get(key) ?? [],
     }));
   })();
 
@@ -294,7 +300,7 @@ export function ThreadSidebar({
     return (
       <div
         key={t.thread_id}
-        className={`group relative rounded-lg transition-all ${isActive ? "bg-muted text-foreground elev-1" : "hover:bg-muted/50"}`}
+        className={`group relative rounded-lg motion-safe:transition-all motion-reduce:transition-none ${isActive ? "bg-muted text-foreground elev-1" : "hover:bg-muted/50"}`}
       >
         <div className="flex items-center gap-1 pl-3 pr-1 py-1">
           <button
@@ -323,7 +329,7 @@ export function ThreadSidebar({
             ) : (
               <span className="flex-1 min-w-0">
                 <span className="block truncate">
-                  {threadTitle(t as unknown as Record<string, unknown>)}
+                  {titleOf(t)}
                 </span>
                 {!scopeLabel && ownerLabel(t) && (
                   <span className="block text-xs text-primary/80 font-medium truncate">
@@ -347,7 +353,7 @@ export function ThreadSidebar({
               type="button"
               onClick={() => setMenuFor(menuOpen ? null : t.thread_id)}
               className={`p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted ${menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-              aria-label={`Options for ${threadTitle(t as unknown as Record<string, unknown>)}`}
+              aria-label={`Options for ${titleOf(t)}`}
             >
               <MoreHorizontal className="size-3.5" />
             </button>
@@ -361,7 +367,7 @@ export function ThreadSidebar({
               onClick={() => {
                 setRenaming({
                   id: t.thread_id,
-                  title: threadTitle(t as unknown as Record<string, unknown>),
+                  title: titleOf(t),
                 });
                 setMenuFor(null);
               }}
@@ -404,7 +410,7 @@ export function ThreadSidebar({
               onClick={() =>
                 setDeleteTarget({
                   id: t.thread_id,
-                  title: threadTitle(t as unknown as Record<string, unknown>),
+                  title: titleOf(t),
                 })
               }
             />
@@ -489,13 +495,22 @@ export function ThreadSidebar({
   };
 
   if (!isOpen) {
+    // Below `md` this is the chat page's bottom navigation: the conversation
+    // keeps the one column and the navigation sits at thumb height. At `md`+
+    // the same markup is the narrow left rail, and the expanded roster overlays
+    // from the side. Nothing is added or removed - the controls are the ones
+    // the collapsed rail always had, only re-flowed on a phone.
     return (
-      <div className="p-2 border-r border-border bg-card/40 flex flex-col items-center gap-2">
+      <nav
+        aria-label="Chat navigation"
+        data-collapsed-roster=""
+        className="p-2 border-r border-border bg-card/40 flex flex-col items-center gap-2 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:h-auto max-md:flex-row max-md:justify-between max-md:border-r-0 max-md:border-t max-md:px-3 max-md:py-1.5 max-md:pb-[calc(0.375rem+env(safe-area-inset-bottom))]"
+      >
         <BrandMark size={26} />
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+          className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           aria-label="Expand sidebar"
         >
           <PanelLeft className="size-4" />
@@ -503,7 +518,7 @@ export function ThreadSidebar({
         <button
           type="button"
           onClick={() => onNewChat()}
-          className="p-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+          className="p-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 motion-safe:transition-opacity motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           aria-label="New conversation"
         >
           <Plus className="size-4" />
@@ -512,19 +527,19 @@ export function ThreadSidebar({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors mt-auto"
+            className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none mt-auto max-md:mt-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             aria-label="Open Settings"
           >
             <Settings className="size-4" />
           </button>
         )}
-      </div>
+      </nav>
     );
   }
 
   return (
     <>
-      {/* Below `md` the rail is an overlay, so it needs a way out that is not
+      {/* Below `lg` the rail is an overlay, so it needs a way out that is not
           the 16px collapse icon: tapping the covered conversation closes it.
           `aria-hidden` would hide an interactive control from AT, so it is a
           real button with a name instead. Display is decided by the same
@@ -534,7 +549,7 @@ export function ThreadSidebar({
           type="button"
           aria-label="Close conversation sidebar"
           onClick={() => setIsOpen(false)}
-          className="hidden max-md:block fixed inset-0 z-30 bg-agent-surface-canvas/80"
+          className="hidden max-lg:block fixed inset-0 z-30 bg-agent-surface-canvas/80"
         />
       )}
       {/* `data-dense-controls` puts the invisible 24px hit-area floor on this
@@ -544,7 +559,7 @@ export function ThreadSidebar({
           frequently clicked controls in the product. */}
       <aside
         data-dense-controls=""
-        className="w-64 border-r border-border bg-card/40 flex flex-col h-full shrink-0 transition-all max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:elev-3"
+        className="w-64 border-r border-border bg-card/40 flex flex-col h-full shrink-0 motion-safe:transition-all motion-reduce:transition-none max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:elev-3"
       >
         {/* Top Header */}
         <div className="p-3 border-b border-border/60 flex items-center justify-between shrink-0">
@@ -556,7 +571,7 @@ export function ThreadSidebar({
           <button
             type="button"
             onClick={() => setIsOpen(false)}
-            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none shrink-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             aria-label="Collapse sidebar"
           >
             <PanelLeftClose className="size-4" />
@@ -606,7 +621,7 @@ export function ThreadSidebar({
                 <button
                   type="button"
                   onClick={() => onNewChat()}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 shadow-xs transition-opacity"
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 shadow-xs motion-safe:transition-opacity motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
                   title={
                     scopeLabel
                       ? `Start a new chat with ${scopeLabel}`
@@ -694,7 +709,7 @@ export function ThreadSidebar({
                               type="button"
                               data-hit-row=""
                               onClick={() => onSelectThread(id)}
-                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-all"
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
                             >
                               <MessageSquare className="size-3.5 shrink-0 opacity-60" />
                               <span className="truncate flex-1">{title}</span>
@@ -716,7 +731,7 @@ export function ThreadSidebar({
                                 data-hit-row=""
                                 onClick={() => toggleGroup(group.key)}
                                 aria-expanded={!isCollapsed}
-                                className="w-full flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-left flex-1 min-w-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors"
+                                className="w-full flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-left flex-1 min-w-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
                                 title={
                                   group.isUngrouped
                                     ? "Conversations not in any project"
@@ -744,7 +759,7 @@ export function ThreadSidebar({
                                 <button
                                   type="button"
                                   onClick={() => onOpenProjectDetails(group.key)}
-                                  className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted shrink-0 transition-colors"
+                                  className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted shrink-0 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                                   aria-label={`Open full project details for ${group.name}`}
                                 >
                                   <FolderSearch className="size-3.5" />
@@ -771,7 +786,7 @@ export function ThreadSidebar({
                         key={`${h.thread_id}-${h.messageId}`}
                         type="button"
                         onClick={() => onSelectThread(h.thread_id)}
-                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left transition-all text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
                       >
                         <FileText className="size-3.5 shrink-0 opacity-60 mt-0.5" />
                         <span className="flex-1 min-w-0">
@@ -951,7 +966,7 @@ function MenuBtn(props: {
     <button
       type="button"
       onClick={props.onClick}
-      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors ${props.danger ? "text-destructive hover:bg-destructive/10" : "text-foreground/80 hover:bg-muted"}`}
+      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${props.danger ? "text-destructive hover:bg-destructive/10" : "text-foreground/80 hover:bg-muted"}`}
     >
       {props.icon}
       <span>{props.label}</span>

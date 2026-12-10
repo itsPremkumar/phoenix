@@ -21,7 +21,7 @@
  * verbatim - the inspector never substitutes an empty success.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Brain,
   FileText,
@@ -64,10 +64,84 @@ export const CHAT_INSPECTOR_TABS: readonly InspectorTab[] = [
  */
 export const WIDE_INSPECTOR_QUERY = "(min-width: 1280px)";
 
+/**
+ * The chat page's responsive matrix, declared once.
+ *
+ * The widths are the boundaries themselves, not the widths below them:
+ * `drawer: 1024` means the inspector drawer exists from 1024 up to 1279, and
+ * the roster sheet from 768 up to 1023.
+ */
+export const CHAT_LAYOUT_BREAKPOINTS = {
+  /** Four columns: rail, roster, chat, inspector column. */
+  wide: 1280,
+  /** Inspector folds to its tabbed drawer; the roster is still a column. */
+  drawer: 1024,
+  /** Roster folds to its sheet; the chat is one column with bottom nav. */
+  sheet: 768,
+} as const;
+
+/** Which arrangement the chat page uses at one viewport width. */
+export type ChatLayout =
+  | "four-column"
+  | "inspector-drawer"
+  | "roster-sheet"
+  | "single-column";
+
+/**
+ * The layout for a viewport width.
+ *
+ * Pure on purpose: the shell has no DOM harness, so the four branches are
+ * driven directly at the screenshot widths (1440/1024/768/390) and at each
+ * boundary. A non-finite width is not a viewport, so it reads as the narrowest
+ * layout rather than silently claiming a wide one.
+ */
+export function chatLayoutForWidth(width: number): ChatLayout {
+  if (!Number.isFinite(width) || width < CHAT_LAYOUT_BREAKPOINTS.sheet) {
+    return "single-column";
+  }
+  if (width < CHAT_LAYOUT_BREAKPOINTS.drawer) return "roster-sheet";
+  if (width < CHAT_LAYOUT_BREAKPOINTS.wide) return "inspector-drawer";
+  return "four-column";
+}
+
+/**
+ * The tab a tablist key press moves to, or `null` when the key is not the
+ * tablist's to handle.
+ *
+ * The tab row is horizontal and circular in practice - from the last tab,
+ * Right is the first - so arrows wrap. Home/End jump to the ends. Enter and
+ * Space are deliberately absent: the browser already activates a focused
+ * button on them, and stealing them would fire the change twice.
+ */
+export function nextInspectorTabIndex(
+  activeIndex: number,
+  key: string,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  const index = ((activeIndex % count) + count) % count;
+  switch (key) {
+    case "ArrowRight":
+      return (index + 1) % count;
+    case "ArrowLeft":
+      return (index - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
 /** Whether the current viewport has room for the inspector column. */
 export function matchesWideInspectorLayout(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return true;
+  if (typeof window === "undefined") return true;
+  // A renderer without matchMedia still has a viewport, so the matrix answers
+  // for it rather than the old blanket `true` (which claimed a column existed
+  // on a phone). Browsers with matchMedia use the pinned query instead.
+  if (typeof window.matchMedia !== "function") {
+    return chatLayoutForWidth(window.innerWidth) === "four-column";
   }
   return window.matchMedia(WIDE_INSPECTOR_QUERY).matches;
 }
@@ -126,7 +200,31 @@ export function ChatInspector({
   panels,
 }: ChatInspectorProps) {
   const wide = useWideInspectorLayout();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   if (!open) return null;
+
+  /**
+   * Roving focus: only the selected tab is in the tab order, and the arrow
+   * keys move both the selection and the focus. Selection follows focus
+   * because switching a tab here is a pure render - no read, no history - so
+   * the extra Enter press the manual pattern requires would buy nothing.
+   */
+  const onTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const next = nextInspectorTabIndex(
+      index,
+      event.key,
+      CHAT_INSPECTOR_TABS.length,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    const tab = CHAT_INSPECTOR_TABS[next];
+    if (!tab) return;
+    onTabChange(tab.id);
+    tabRefs.current[next]?.focus();
+  };
 
   const body = (
     <>
@@ -135,17 +233,26 @@ export function ChatInspector({
         aria-label="Chat inspector"
         className="grid shrink-0 grid-cols-5 gap-0.5 border-b border-agent-line-subtle bg-agent-surface-panel px-1.5 py-1"
       >
-        {CHAT_INSPECTOR_TABS.map(({ id, label, Icon }) => {
+        {CHAT_INSPECTOR_TABS.map(({ id, label, Icon }, index) => {
           const selected = id === activeTab;
           return (
             <button
               key={id}
+              ref={(node) => {
+                tabRefs.current[index] = node;
+              }}
               type="button"
               role="tab"
               id={`chat-inspector-tab-${id}`}
               aria-selected={selected}
+              /* Only the rendered panel exists, so only the selected tab may
+                 claim to control one; a dangling aria-controls is worse than
+                 none because AT follows it into nothing. */
+              aria-controls={selected ? `chat-inspector-panel-${id}` : undefined}
+              tabIndex={selected ? 0 : -1}
               onClick={() => onTabChange(id)}
-              className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium transition-colors dur-fast ${
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+              className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${
                 selected
                   ? "bg-agent-surface-raised text-agent-ink-primary"
                   : "text-agent-ink-tertiary hover:bg-agent-surface-raised/60 hover:text-agent-ink-primary"
