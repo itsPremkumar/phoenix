@@ -4014,7 +4014,7 @@ export function MessagesSection(props: {
                       <select
                         value={kind}
                         onChange={(e) => setKind(e.target.value)}
-                        className="text-xs bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none shrink-0 transition-colors dur-fast"
+                        className="text-xs bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40 shrink-0 transition-colors dur-fast"
                         title="Message type"
                         aria-label="Message type"
                       >
@@ -4055,7 +4055,7 @@ export function MessagesSection(props: {
                             ? `messages-mention-option-${activeMention}`
                             : undefined
                         }
-                        className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none placeholder:text-muted-foreground/70"
+                        className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground/70"
                       />
                       <button
                         type="button"
@@ -4699,6 +4699,7 @@ function DetailsPane(props: {
                 }}
                 className="rounded-md border border-border/50 px-1.5 py-0.5 text-xs hover:bg-muted/40 cursor-pointer"
                 title={`Set the room icon to ${emoji}`}
+                aria-label={`Set the room icon to ${emoji}`}
               >
                 {emoji}
               </button>

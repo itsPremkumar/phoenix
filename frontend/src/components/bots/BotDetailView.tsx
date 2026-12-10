@@ -190,7 +190,7 @@ function TabPanel({ tab, active, children }: { tab: HubTabId; active: HubTabId; 
       aria-labelledby={tabId(tab)}
       hidden={active !== tab}
       tabIndex={0}
-      className="focus-visible:outline-none"
+      className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas"
     >
       {children}
     </div>

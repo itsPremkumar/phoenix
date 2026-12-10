@@ -1088,7 +1088,7 @@ export function ProjectsSection(props: {
                 );
                 return (
                   <div key={p.id} className="rounded-xl border border-border/60 bg-card">
-                    <div className="flex items-start gap-2 px-4 py-3 cursor-pointer" onClick={() => toggle(p)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(p); } }}>
+                    <div className="flex items-start gap-2 px-4 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => toggle(p)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(p); } }}>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <p className="text-sm font-semibold truncate">{p.name}</p>

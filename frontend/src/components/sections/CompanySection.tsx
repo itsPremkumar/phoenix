@@ -1159,6 +1159,7 @@ function GroupsPanel({
                 />
                 <Btn
                   variant="ghost"
+                  ariaLabel="Announce to the room"
                   onClick={async () => {
                     setErr(null);
                     setSent(null);

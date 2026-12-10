@@ -531,7 +531,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               const loaded = groupMsgs[g.name];
               return (
               <div key={g.name} className="rounded-xl border border-border/60 bg-card">
-                <div className="flex items-center gap-2 px-4 py-3 cursor-pointer" onClick={() => openMessages(g.name)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMessages(g.name); } }}>
+                <div className="flex items-center gap-2 px-4 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => openMessages(g.name)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMessages(g.name); } }}>
                   <p className="text-sm font-semibold flex-1">{g.name || "unnamed room — the server sent no name"}</p>
                   {/* "0 members" claims a measured empty roster. A room whose
                       member list the server did not send has an unknown one. */}
