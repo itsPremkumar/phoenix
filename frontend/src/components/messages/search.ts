@@ -128,6 +128,53 @@ export function searchState(input: {
   return "results";
 }
 
+/**
+ * Does a Link inbox reason describe an unavailable feature rather than a
+ * failed read?
+ *
+ * `listPhoenixLinkMessages` collapses both into `available: false` with the
+ * server's sentence. A disabled or unconfigured Link answers 503 with a
+ * remedy ("set [phoenix_link] ..."), which is a configuration state: on a
+ * default install it is permanent, so treating it as a failure would put an
+ * ErrorBox over every search and make the explicit no-match state
+ * unreachable. Anything else is a real failure and stays an error.
+ */
+export function linkIsUnavailable(reason: string): boolean {
+  const text = reason.toLowerCase();
+  return (
+    text.includes("phoenix link is disabled") ||
+    text.includes("phoenix link has no private key") ||
+    text.includes("phoenix_link.private_key could not be resolved")
+  );
+}
+
+/**
+ * The one search-failure sentence, or null when every source was searchable.
+ *
+ * Each source is attributed so the panel can say which read failed. Link is
+ * folded in only when it is a real failure: a disabled/unconfigured Link is
+ * reported by the caller as unavailable instead, because it is a feature
+ * state, not a failed search.
+ */
+export function searchFailureReason(input: {
+  roomsError: string | null;
+  dmsError: string | null;
+  linkError: string | null;
+  error: string | null;
+}): string | null {
+  const linkFailure =
+    input.linkError && !linkIsUnavailable(input.linkError)
+      ? input.linkError
+      : null;
+  const reasons = [
+    input.roomsError ? `Group rooms: ${input.roomsError}` : null,
+    input.dmsError ? `A2A threads: ${input.dmsError}` : null,
+    linkFailure ? `Phoenix Link: ${linkFailure}` : null,
+    input.error ? `Workspace: ${input.error}` : null,
+  ].filter((reason): reason is string => Boolean(reason));
+  return reasons.length > 0 ? reasons.join(" · ") : null;
+}
+
 /** The shape of the conversation that is open, as far as a hit cares. */
 export type OpenConversation =
   | { kind: "group"; name: string }

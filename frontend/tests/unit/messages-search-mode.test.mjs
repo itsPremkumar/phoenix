@@ -53,8 +53,14 @@ new Function("require", "module", "exports", compiled)(
   moduleShim,
   moduleShim.exports,
 );
-const { searchWorkspace, searchState, snippetAround, targetIsOpen } =
-  moduleShim.exports;
+const {
+  searchWorkspace,
+  searchState,
+  snippetAround,
+  targetIsOpen,
+  linkIsUnavailable,
+  searchFailureReason,
+} = moduleShim.exports;
 
 const message = (id, place, sender, content, target) => ({
   id,
@@ -223,19 +229,28 @@ test("a failed search renders the reason and a retry, never the no-match text", 
   assert.doesNotMatch(errorBranch, /No room or message matches/);
   assert.match(PANEL, /No room or message matches/);
   // The reason the panel reports is composed from the real read failures.
-  assert.match(HOOK, /const searchError =[\s\S]{0,120}roomsError[\s\S]{0,120}dmsError/);
+  assert.match(
+    HOOK,
+    /const searchError = searchFailureReason\(\{[\s\S]{0,160}linkError,[\s\S]{0,80}error,?\s*\}\)/,
+  );
 });
 
-/* -- fix round: every source failure is surfaced --------------------------- */
+/* -- fix rounds: every source failure is surfaced -------------------------- */
 
-test("a failed Link inbox read is an error, not an empty search", () => {
-  // Link is one of the three message sources; its failure empties it, so the
-  // panel must not answer "no match" as if it had been searched.
-  assert.match(HOOK, /linkError \? `Phoenix Link: \$\{linkError\}` : null/);
+test("a real Link read failure is an error, not an empty search", () => {
+  // Link is one of the three message sources; a failed read empties it, so
+  // the panel must not answer "no match" as if it had been searched.
+  const reason = searchFailureReason({
+    roomsError: null,
+    dmsError: null,
+    linkError: "Network error",
+    error: null,
+  });
+  assert.match(reason, /Phoenix Link: Network error/);
   assert.equal(
     searchState({
       loading: false,
-      error: "Phoenix Link: unreachable",
+      error: reason,
       messageCount: 0,
       roomCount: 0,
     }),
@@ -246,13 +261,59 @@ test("a failed Link inbox read is an error, not an empty search", () => {
   assert.equal(
     searchState({
       loading: false,
-      error: "Phoenix Link: unreachable",
+      error: reason,
       messageCount: 2,
       roomCount: 0,
     }),
     "results",
   );
   assert.match(PANEL, /Some sources could not be searched\./);
+});
+
+test("a disabled or unconfigured Link is unavailable, not a search failure", () => {
+  // The inbox route answers 503 on a default install; that is a feature
+  // state, not a failed read, and must not take over the panel.
+  const disabled =
+    "Phoenix Link is disabled; set [phoenix_link] enabled = true and configure a private key";
+  const noKey =
+    "Phoenix Link has no private key; POST /api/phoenix-link/identity/init to create one";
+  assert.equal(linkIsUnavailable(disabled), true);
+  assert.equal(linkIsUnavailable(noKey), true);
+  assert.equal(linkIsUnavailable("Network error"), false);
+
+  const reason = searchFailureReason({
+    roomsError: null,
+    dmsError: null,
+    linkError: disabled,
+    error: null,
+  });
+  assert.equal(reason, null, "a disabled feature is not a failed search");
+  assert.equal(
+    searchState({ loading: false, error: reason, messageCount: 0, roomCount: 0 }),
+    "empty",
+    "the explicit no-match state is reachable",
+  );
+  // Instead of an ErrorBox the panel carries one neutral line.
+  assert.match(
+    HOOK,
+    /const linkUnavailable = linkError !== null && linkIsUnavailable\(linkError\);/,
+  );
+  assert.match(PANEL, /data-search-link-unavailable/);
+  assert.match(PANEL, /Phoenix Link is not configured/);
+});
+
+test("search failures name the source that failed", () => {
+  const reason = searchFailureReason({
+    roomsError: "boom",
+    dmsError: "bam",
+    linkError: "Network error",
+    error: "workspace down",
+  });
+  assert.ok(reason, "a real failure yields a reason");
+  assert.match(reason, /Group rooms: boom/);
+  assert.match(reason, /A2A threads: bam/);
+  assert.match(reason, /Phoenix Link: Network error/);
+  assert.match(reason, /Workspace: workspace down/);
 });
 
 /* -- fix round: a message hit is reachable --------------------------------- */

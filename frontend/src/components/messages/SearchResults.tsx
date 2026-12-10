@@ -28,6 +28,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
     fmtTime,
     load,
     loading,
+    linkUnavailable,
     onSearchKeyDown,
     openDm,
     openLink,
@@ -55,9 +56,10 @@ export function SearchResults({ model }: { model: MessagesModel }) {
   /**
    * Open one message hit and leave search.
    *
-   * The transcript has no per-message jump target yet, so opening the
-   * conversation is as far as the existing machinery reaches; the target is
-   * carried per hit so each kind opens through its own handler.
+   * The hit's id rides along as a jump request, so the conversation opens on
+   * the matched message - `RoomTranscript` scrolls it into view and highlights
+   * it - instead of wherever the transcript happened to be scrolled. Each
+   * target kind opens through its own handler.
    */
   const openMessage = (hit: MessageHit) => {
     const target = hit.target;
@@ -135,6 +137,18 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                   onRetry={() => load()}
                 />
               </div>
+            )}
+            {/* A disabled Link is a feature state, not a failed read: one
+                quiet line, no ErrorBox, so the no-match state stays reachable
+                on a default install. */}
+            {linkUnavailable && (
+              <p
+                className="px-3 py-2 text-xs text-muted-foreground"
+                data-search-link-unavailable
+              >
+                Phoenix Link is not configured, so its messages were not
+                searched.
+              </p>
             )}
             {/* Rooms whose history was never opened cannot be message-searched.
                 Saying how many keeps the empty section below from reading as a

@@ -85,6 +85,8 @@ import { orgEvents } from "@/lib/teamops";
 import { asList, errMsg, get } from "@/lib/http";
 import { linkBelongsTo, linkCounterparty, linkToChatMsg } from "./link";
 import {
+  linkIsUnavailable,
+  searchFailureReason,
   searchWorkspace,
   targetIsOpen,
   type SearchableMessage,
@@ -1108,22 +1110,26 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     [rooms, roomMsgs],
   );
   /**
+   * Link is disabled or unconfigured: a neutral unavailable state.
+   *
+   * The inbox route answers 503 on a default install, so folding that into the
+   * failure chain would put an ErrorBox over every search and make the
+   * explicit no-match state unreachable.
+   */
+  const linkUnavailable = linkError !== null && linkIsUnavailable(linkError);
+  /**
    * What the results panel must report instead of results.
    *
-   * Every message source is named, Link included: its inbox is one of the
-   * three sources and a failed read there empties it, so leaving it out would
-   * let the panel claim "no match" over a source that never answered. The
-   * workspace error is the last resort.
+   * Every source is attributed, Link included, but only when it actually
+   * failed: a disabled Link is reported as unavailable instead. The workspace
+   * error is the last resort.
    */
-  const searchError =
-    [
-      roomsError ? `Group rooms: ${roomsError}` : null,
-      dmsError ? `A2A threads: ${dmsError}` : null,
-      linkError ? `Phoenix Link: ${linkError}` : null,
-      error ? `Workspace: ${error}` : null,
-    ]
-      .filter((reason): reason is string => Boolean(reason))
-      .join(" · ") || null;
+  const searchError = searchFailureReason({
+    roomsError,
+    dmsError,
+    linkError,
+    error,
+  });
   /** Leave search mode: the mode IS the query, so clearing it is the exit. */
   const exitSearch = () => setSearch("");
   /** Escape in either search field clears the query and leaves the mode. */
@@ -1904,6 +1910,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     linkInitBusy,
     linkInitNote,
     linkMessages,
+    linkUnavailable,
     live,
     load,
     loadActivity,
