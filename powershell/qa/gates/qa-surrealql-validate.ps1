@@ -138,7 +138,29 @@ if (-not $surrealExe) {
     Write-Host "  FAIL  SurrealDB CLI not found; install the pinned $($script:SurrealVersion) component"
     exit 1
 }
-$prefix = @(Get-SurrealCommandPrefix -SurrealExe $surrealExe)
+try {
+    $prefix = @(Get-SurrealCommandPrefix -SurrealExe $surrealExe)
+}
+catch {
+    Write-Host "  FAIL  $($_.Exception.Message)"
+    exit 1
+}
+
+# Report the CLI that actually runs, not the pin. A different parser can accept
+# or reject files the pinned one does not, so a mismatch is a failure rather
+# than a silently different validation result.
+$resolvedVersionOutput = (& $surrealExe @prefix --version 2>&1 | Out-String).Trim()
+$resolvedVersionExit = $LASTEXITCODE
+$resolvedVersion = if ($resolvedVersionExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($resolvedVersionOutput)) {
+    $resolvedVersionOutput
+}
+else {
+    "unknown (--version exited $resolvedVersionExit)"
+}
+if ($resolvedVersionExit -ne 0 -or $resolvedVersion -notmatch [regex]::Escape($script:SurrealVersion)) {
+    Write-Host "  FAIL  resolved SurrealDB CLI is not the pinned $($script:SurrealVersion): $resolvedVersion ($(Get-RelativePath $surrealExe))"
+    exit 1
+}
 
 $previousPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
@@ -173,7 +195,7 @@ foreach ($result in @($document.files)) {
 }
 
 # ------------------------------------------------------------------ report
-Write-Host "SurrealQL validation (SurrealDB $($script:SurrealVersion), $(Get-RelativePath $surrealExe))"
+Write-Host "SurrealQL validation (SurrealDB $resolvedVersion, pinned $($script:SurrealVersion), $(Get-RelativePath $surrealExe))"
 $validCount = 0
 $legacyCount = 0
 $failures = @()

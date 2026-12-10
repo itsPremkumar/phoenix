@@ -23,6 +23,11 @@ pub(crate) struct StoreServer {
     args: Vec<String>,
     password: Option<PasswordSource>,
     health_url: String,
+    version_url: String,
+    /// The server release this build's SDK and schema are tested against.
+    /// `/health` alone cannot tell the pinned server from any other one
+    /// listening on the same port.
+    expected_version: String,
     startup_timeout: Duration,
     check_interval: Duration,
     seed_import: Option<PathBuf>,
@@ -145,6 +150,8 @@ impl StoreServer {
             args,
             password,
             health_url: format!("http://{}/health", parts.bind),
+            version_url: format!("http://{}/version", parts.bind),
+            expected_version: phoenix_config::versions::surrealdb_version().to_string(),
             startup_timeout: Duration::from_secs(config.service.store.startup_seconds),
             check_interval: Duration::from_secs(config.service.store.check_interval_seconds),
             seed_import: parts.seed_import,
@@ -159,12 +166,28 @@ impl StoreServer {
         else {
             return false;
         };
-        client
+        let health = client
             .get(&self.health_url)
             .send()
             .await
             .map(|response| response.status().is_success())
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if !health {
+            return false;
+        }
+        // Any SurrealDB answers /health. Accept only the pinned release: the
+        // scheduled task must not report a foreign server (or a stale one from
+        // another install) as the managed store.
+        let Ok(response) = client.get(&self.version_url).send().await else {
+            return false;
+        };
+        if !response.status().is_success() {
+            return false;
+        }
+        let Ok(reported) = response.text().await else {
+            return false;
+        };
+        version_matches(&self.expected_version, &reported)
     }
 
     pub(crate) fn task_action(&self) -> String {
@@ -289,7 +312,8 @@ impl StoreServer {
             let now = tokio::time::Instant::now();
             if now >= deadline {
                 anyhow::bail!(
-                    "SurrealDB did not become healthy at {} within {} seconds",
+                    "SurrealDB {} did not become healthy at {} within {} seconds",
+                    self.expected_version,
                     self.health_url,
                     self.startup_timeout.as_secs()
                 );
@@ -307,6 +331,16 @@ impl StoreServer {
         let _ = std::fs::remove_file(&self.launcher);
         Ok(())
     }
+}
+
+/// `/version` answers `surrealdb-4.0.1` (or `4.0.1 for windows on x86_64`):
+/// compare the dotted version token exactly, so `4.0.10` never satisfies a
+/// `4.0.1` pin and a foreign release is never accepted.
+fn version_matches(expected: &str, reported: &str) -> bool {
+    !expected.is_empty()
+        && reported
+            .split(|character: char| !(character.is_ascii_digit() || character == '.'))
+            .any(|token| token.trim_matches('.') == expected)
 }
 
 /// Compatibility shim: classifies through the shared canonical reference
@@ -626,6 +660,8 @@ mod tests {
             args: Vec::new(),
             password: None,
             health_url: String::new(),
+            version_url: String::new(),
+            expected_version: String::new(),
             startup_timeout: Duration::from_secs(30),
             check_interval: Duration::from_secs(1),
             seed_import: None,
@@ -899,6 +935,8 @@ mod tests {
             args: vec!["start".to_string(), "--log".to_string(), "warn".to_string()],
             password: None,
             health_url: String::new(),
+            version_url: String::new(),
+            expected_version: String::new(),
             startup_timeout: Duration::from_secs(30),
             check_interval: Duration::from_secs(1),
             seed_import,
@@ -1034,5 +1072,87 @@ mod tests {
             "the store must serve the configured directory: {:?}",
             store.args
         );
+    }
+
+    async fn serve_health_and_version(
+        version_body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a probe server");
+        let address = listener.local_addr().expect("probe address");
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buffer = [0_u8; 1024];
+                    let Ok(read) = socket.read(&mut buffer).await else {
+                        return;
+                    };
+                    let request = String::from_utf8_lossy(&buffer[..read]);
+                    let body = if request.starts_with("GET /health ") {
+                        "OK"
+                    } else if request.starts_with("GET /version ") {
+                        version_body
+                    } else {
+                        ""
+                    };
+                    let status = if body.is_empty() {
+                        "404 Not Found"
+                    } else {
+                        "200 OK"
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+        (format!("127.0.0.1:{}", address.port()), handle)
+    }
+
+    fn probe_store(authority: &str, expected: &str) -> StoreServer {
+        StoreServer {
+            program: PathBuf::new(),
+            args: Vec::new(),
+            password: None,
+            health_url: format!("http://{authority}/health"),
+            version_url: format!("http://{authority}/version"),
+            expected_version: expected.to_string(),
+            startup_timeout: Duration::from_secs(30),
+            check_interval: Duration::from_secs(1),
+            seed_import: None,
+            launcher: PathBuf::from("store.cmd"),
+            pid_marker: PathBuf::from("sidecar.pid"),
+        }
+    }
+
+    #[test]
+    fn a_version_token_must_match_exactly() {
+        assert!(version_matches("4.0.1", "surrealdb-4.0.1"));
+        assert!(version_matches("4.0.1", "4.0.1 for windows on x86_64"));
+        assert!(!version_matches("4.0.1", "surrealdb-4.0.10"));
+        assert!(!version_matches("4.0.1", "surrealdb-3.3.5"));
+        assert!(!version_matches("4.0.1", ""));
+        assert!(!version_matches("", "surrealdb-4.0.1"));
+    }
+
+    #[tokio::test]
+    async fn health_accepts_only_the_pinned_server_version() {
+        let (authority, task) = serve_health_and_version("surrealdb-4.0.1").await;
+        assert!(probe_store(&authority, "4.0.1").is_healthy().await);
+        task.abort();
+
+        let (authority, task) = serve_health_and_version("surrealdb-3.3.5").await;
+        assert!(
+            !probe_store(&authority, "4.0.1").is_healthy().await,
+            "a different SurrealDB on the same port is not the managed store"
+        );
+        task.abort();
     }
 }

@@ -133,7 +133,7 @@ This plan prioritizes a reproducible, observable, production-ready system. It do
 4. Cover create/read/update/delete and transaction boundaries for each repository family, plus persistence across Phoenix restarts. Verify migrations are ordered, repeatable where designed, and fail visibly on incompatible schemas.
 5. Exercise connection loss, timeout, retry with bounded backoff, reconnect, and recovery. Ensure cancellation and duplicate requests do not create duplicate durable runs.
 6. Keep durable user data out of temporary cleanup. Backups, restore drills, retention, and destructive migration approval must be separate controlled operations.
-7. Take an external `surreal export` backup of the operator namespace/database before any migration or rebaseline attempt, and prove it restores into an isolated namespace first.
+7. Take an external `surreal export` backup of the operator namespace/database (over the server's HTTP(S) endpoint, never the `ws://` client endpoint) before any migration or rebaseline attempt, and prove it restores into an isolated namespace first.
 
 **Gate:** integration tests prove durable data survives a Phoenix restart and Phoenix reconnects safely to the external server after a transient outage.
 
@@ -194,7 +194,7 @@ The migration path is now an explicit, inspectable release step instead of an im
    - exit 1: usable, but pending migrations exist
    - exit 2: incompatible (database ahead of the binary, renamed or changed migration, checksum drift) - stop and fix the deployment
    It reuses the exact verification code the server runs at boot (`verify_applied_migrations` over the full embedded set), so the check and the boot decision cannot disagree.
-3. **Back up before mutating.** `phoenix backup <dir>` writes a logical backup through the SurrealDB WebSocket client. `surreal export` is *not* a working alternative on this build ("The protocol or storage engine does not support backups on this architecture"); a file-level copy with the store stopped is the fallback and must be verified byte-for-byte.
+3. **Back up before mutating.** `phoenix backup <dir>` writes a logical backup through the SurrealDB WebSocket client. `surreal export` also works on the pinned 4.0.1 build, but only over an HTTP(S) endpoint: the CLI rejects the shared `ws://` endpoint (`Get-SurrealUrl`) with "The protocol or storage engine does not support backups on this architecture". The HTTP(S) endpoint must therefore be derived from the configured authority before exporting; changing `powershell/runtime/backup-db.ps1` to do that is owned by the backup slice. A file-level copy with the store stopped remains the fallback and must be verified byte-for-byte.
 4. **Migrate explicitly** with the same runner the server uses:
    `phoenix db migrate --backup <dir>` (refuses without `--backup` or `--no-backup`; refuses outright when the preflight is incompatible).
 5. **Start the matching server.** Startup keeps its mandatory compatibility check. Set `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` to make startup validation-only when the ledger is non-empty; an empty database still bootstraps so first-run installs work.

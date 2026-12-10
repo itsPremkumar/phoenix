@@ -171,6 +171,18 @@
     },
     {
       "rule": "silently-continue",
+      "file": "powershell/qa/gates/qa-surrealql-validate.ps1",
+      "text": "$rg = Get-Command rg -ErrorAction SilentlyContinue",
+      "reason": "Optional tool probe for the *.surql scan; when rg is absent the script falls back to git ls-files, and having neither is a hard failure."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/qa-surrealql-validate.ps1",
+      "text": "$git = Get-Command git -ErrorAction SilentlyContinue",
+      "reason": "Optional tool probe for the *.surql scan fallback; when git is also absent the script fails closed instead of scanning nothing."
+    },
+    {
+      "rule": "silently-continue",
       "file": "powershell/qa/gates/verify-hardcodes.ps1",
       "text": "$exe = Get-Command phoenix -ErrorAction SilentlyContinue",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."

@@ -8,8 +8,12 @@ use serde_json::json;
 
 use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::{
-    overnight::RunBudget, overnight::RunControlState, plan_evolution::PlanChangeSet,
-    provider_diagnostics::FailureClass, run_recovery::RecoveryStatus, scope::ScopeViolation,
+    overnight::RunBudget,
+    overnight::RunControlState,
+    plan_evolution::PlanChangeSet,
+    provider_diagnostics::{FailureClass, ProviderDiagnosticEntry},
+    run_recovery::RecoveryStatus,
+    scope::ScopeViolation,
     worktree::ChangedFileInput,
 };
 
@@ -650,19 +654,17 @@ async fn record_diagnostic(
         None => return unavailable(),
     };
     let failure = body.failure_class.as_deref().map(FailureClass::parse);
-    match repo
-        .record(
-            &body.provider,
-            &body.model,
-            failure,
-            body.status,
-            body.latency_ms,
-            body.attempt,
-            body.recovered,
-            body.detail.as_deref(),
-        )
-        .await
-    {
+    let entry = ProviderDiagnosticEntry {
+        provider: &body.provider,
+        model: &body.model,
+        failure_class: failure,
+        status: body.status,
+        latency_ms: body.latency_ms,
+        attempt: body.attempt,
+        recovered: body.recovered,
+        detail: body.detail.as_deref(),
+    };
+    match repo.record(entry).await {
         Ok(diag) => (StatusCode::CREATED, Json(json!(diag))).into_response(),
         Err(error) => api_err(error),
     }
