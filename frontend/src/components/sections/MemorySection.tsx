@@ -80,6 +80,7 @@ import {
 } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { relTime } from "@/lib/time";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import {
   Plus,
   Trash2,
@@ -170,7 +171,7 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
     <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3" aria-label="Runtime memory settings">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Brain className="size-4 text-cyan-400" />
+          <Brain className="size-4 text-agent-accent-8" />
           <span className="text-xs font-semibold">Runtime memory settings</span>
         </div>
         <Badge
@@ -180,7 +181,7 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
           retrieval {boolText(status.retrieval_enabled)}
         </Badge>
       </div>
-      <div className="grid gap-x-4 gap-y-1 text-[11px] text-muted-foreground sm:grid-cols-2">
+      <div className="grid gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2">
         <span>Scope: <span className="text-foreground">{status.scope ?? "not reported"}</span></span>
         <span>Retrieval limit: <span className="text-foreground">{countText(status.retrieval_limit)}</span></span>
         <span>Active memory records: <span className="text-foreground">{countText(status.local_items)}</span></span>
@@ -191,7 +192,7 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
           </span>
         </span>
       </div>
-      <p className="border-t border-border/50 pt-2 text-[10px] text-muted-foreground">
+      <p className="border-t border-border/50 pt-2 text-xs text-muted-foreground">
         This runtime does not report extraction health or L1 capture status. They are not shown as
         green, disabled, or zero.
       </p>
@@ -203,20 +204,20 @@ function ConsolidationCard({ result }: { result: ConsolidationResult | null }) {
   return (
     <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-2">
       <div className="flex items-center gap-2">
-        <Moon className="size-4 text-indigo-400" />
+        <Moon className="size-4 text-agent-accent-2" />
         <span className="text-xs font-semibold">Consolidation</span>
       </div>
       <p className="text-xs text-muted-foreground">
         Moves episodic memories at or above the runtime&apos;s strength threshold into semantic facts.
       </p>
       {result ? (
-        <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+        <div className="flex flex-wrap gap-2 pt-1 text-xs">
           <Badge tone="blue">moved {countText(result.moved)}</Badge>
           <Badge tone="gray">scope {result.scope ?? "not reported"}</Badge>
           <Badge tone="gray">{result.facts.length} fact ids returned</Badge>
         </div>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           No consolidation has run from this view since the page loaded.
         </p>
       )}
@@ -228,7 +229,7 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
   return (
     <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-2">
       <div className="flex items-center gap-2">
-        <Sparkles className="size-4 text-amber-400" />
+        <Sparkles className="size-4 text-agent-status-attention" />
         <span className="text-xs font-semibold">Reconciliation</span>
       </div>
       <p className="text-xs text-muted-foreground">
@@ -236,7 +237,7 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
       </p>
       {result ? (
         <>
-          <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+          <div className="flex flex-wrap gap-2 pt-1 text-xs">
             <Badge tone="amber">conflicts found {countText(result.conflicts_detected_count)}</Badge>
             <Badge tone="blue">conflicts reconciled {countText(result.reconciled_count)}</Badge>
             <Badge tone="gray">expired working {countText(result.expired_working)}</Badge>
@@ -244,7 +245,7 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
             <Badge tone="amber">cancelled intentions {countText(result.cancelled_intentions)}</Badge>
           </div>
           {result.details.length > 0 ? (
-            <ul className="space-y-1 border-t border-border/50 pt-2 text-[11px]" aria-label="Semantic conflicts found">
+            <ul className="space-y-1 border-t border-border/50 pt-2 text-xs" aria-label="Semantic conflicts found">
               {result.details.slice(0, 5).map((conflict, index) => (
                 <li key={`${conflict.first_id ?? index}:${conflict.second_id ?? index}`} className="rounded-lg bg-muted/30 p-2">
                   <p className="text-foreground">{conflict.n1} ↔ {conflict.n2}</p>
@@ -252,22 +253,22 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
                 </li>
               ))}
               {result.conflicts_truncated === true ? (
-                <li className="text-amber-300">The scan reached its safety limit; run reconciliation again to continue.</li>
+                <li className="text-agent-status-attention">The scan reached its safety limit; run reconciliation again to continue.</li>
               ) : null}
             </ul>
           ) : null}
         </>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           No reconciliation has run from this view since the page loaded.
         </p>
       )}
       <div className="border-t border-border/50 pt-2">
-        <p className="mb-1 text-[11px] font-medium">Saved reconciliation evidence</p>
+        <p className="mb-1 text-xs font-medium">Saved reconciliation evidence</p>
         {evidenceError ? (
-          <p className="text-[11px] text-amber-300">Saved evidence is unavailable: {evidenceError}</p>
+          <p className="text-xs text-agent-status-attention">Saved evidence is unavailable: {evidenceError}</p>
         ) : evidence.length ? (
-          <ul className="space-y-1 text-[11px]" aria-label="Saved semantic conflict evidence">
+          <ul className="space-y-1 text-xs" aria-label="Saved semantic conflict evidence">
             {evidence.slice(0, 5).map((item) => (
               <li key={item.id} className="rounded-lg bg-muted/30 p-2">
                 <p className="text-foreground">{item.subject} · {item.predicate} · {item.outcome}</p>
@@ -277,7 +278,7 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
             ))}
           </ul>
         ) : (
-          <p className="text-[11px] text-muted-foreground">No saved semantic conflict evidence.</p>
+          <p className="text-xs text-muted-foreground">No saved semantic conflict evidence.</p>
         )}
       </div>
     </div>
@@ -326,6 +327,15 @@ export function MemorySection() {
   const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  type PendingConfirm = {
+    title: string;
+    description?: string;
+    confirmLabel?: string;
+    destructive?: boolean;
+    run: () => Promise<void>;
+  };
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   const [factsError, setFactsError] = useState<string | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
@@ -914,15 +924,22 @@ export function MemorySection() {
     }
   };
 
-  const onClearWorking = async () => {
-    if (!window.confirm("Clear all items from working scratchpad?")) return;
-    try {
-      await clearWorkingMemory();
-      setWorkingItems([]);
-      flash("Working memory cleared.");
-    } catch (e) {
-      setError(errMsg(e));
-    }
+  const onClearWorking = () => {
+    setPendingConfirm({
+      title: "Clear working memory?",
+      description: "Every item in the working scratchpad is removed.",
+      confirmLabel: "Clear",
+      destructive: true,
+      run: async () => {
+        try {
+          await clearWorkingMemory();
+          setWorkingItems([]);
+          flash("Working memory cleared.");
+        } catch (e) {
+          setError(errMsg(e));
+        }
+      },
+    });
   };
 
   const onAddBelief = async () => {
@@ -957,27 +974,39 @@ export function MemorySection() {
     }
   };
 
-  const onDeleteBelief = async (nodeId: string) => {
-    if (!window.confirm("Delete this semantic belief?")) return;
-    try {
-      await deleteSemanticBelief(nodeId);
-      setSemanticNodes((prev) => prev.filter((node) => node.id !== nodeId));
-      setSemanticEdges((prev) => prev.filter((edge) => edge.id !== nodeId));
-      flash("Semantic belief removed.");
-    } catch (e) {
-      setError(errMsg(e));
-    }
+  const onDeleteBelief = (nodeId: string) => {
+    setPendingConfirm({
+      title: "Delete this semantic belief?",
+      confirmLabel: "Delete",
+      destructive: true,
+      run: async () => {
+        try {
+          await deleteSemanticBelief(nodeId);
+          setSemanticNodes((prev) => prev.filter((node) => node.id !== nodeId));
+          setSemanticEdges((prev) => prev.filter((edge) => edge.id !== nodeId));
+          flash("Semantic belief removed.");
+        } catch (e) {
+          setError(errMsg(e));
+        }
+      },
+    });
   };
 
-  const onDeleteSkill = async (skillId: string) => {
-    if (!window.confirm("Delete this procedural skill?")) return;
-    try {
-      await deleteProceduralSkill(skillId);
-      setProceduralSkills((prev) => prev.filter((skill) => skill.skill_id !== skillId));
-      flash("Procedural skill removed.");
-    } catch (e) {
-      setError(errMsg(e));
-    }
+  const onDeleteSkill = (skillId: string) => {
+    setPendingConfirm({
+      title: "Delete this procedural skill?",
+      confirmLabel: "Delete",
+      destructive: true,
+      run: async () => {
+        try {
+          await deleteProceduralSkill(skillId);
+          setProceduralSkills((prev) => prev.filter((skill) => skill.skill_id !== skillId));
+          flash("Procedural skill removed.");
+        } catch (e) {
+          setError(errMsg(e));
+        }
+      },
+    });
   };
 
   const onAddFact = async () => {
@@ -992,14 +1021,20 @@ export function MemorySection() {
     }
   };
 
-  const onDeleteFact = async (id: string) => {
-    if (!window.confirm("Forget this fact?")) return;
-    try {
-      await deleteFact(id);
-      await loadAll();
-    } catch (e) {
-      setError(errMsg(e));
-    }
+  const onDeleteFact = (id: string) => {
+    setPendingConfirm({
+      title: "Forget this fact?",
+      confirmLabel: "Forget",
+      destructive: true,
+      run: async () => {
+        try {
+          await deleteFact(id);
+          await loadAll();
+        } catch (e) {
+          setError(errMsg(e));
+        }
+      },
+    });
   };
 
   const totalTierCount = cognitive?.tiers.reduce(
@@ -1016,11 +1051,11 @@ export function MemorySection() {
           <Btn variant="ghost" onClick={() => reloadMemory().then(loadAll).catch((e) => setError(errMsg(e)))}>
             <RefreshCw className="size-3.5" /> Reload
           </Btn>
-          <Btn variant="ghost" onClick={onTriggerConsolidation} disabled={actionBusy} title="Move eligible episodic memories into semantic facts">
-            <Moon className="size-3.5 text-indigo-400" /> Run consolidation
+          <Btn variant="ghost" onClick={onTriggerConsolidation} disabled={actionBusy} ariaLabel="Run consolidation: move eligible episodic memories into semantic facts">
+            <Moon className="size-3.5 text-agent-accent-2" /> Run consolidation
           </Btn>
-          <Btn variant="ghost" onClick={onTriggerReconciliation} disabled={actionBusy} title="Clear expired working memory and due reminders">
-            <Sparkles className="size-3.5 text-amber-400" /> Reconcile
+          <Btn variant="ghost" onClick={onTriggerReconciliation} disabled={actionBusy} ariaLabel="Reconcile: clear expired working memory and due reminders">
+            <Sparkles className="size-3.5 text-agent-status-attention" /> Reconcile
           </Btn>
         </>
       }
@@ -1028,12 +1063,12 @@ export function MemorySection() {
       {error && <ErrorBox message={error} onRetry={loadAll} />}
       {notice && <Notice message={notice} />}
       {statusError && (
-        <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[11px] text-destructive">
+        <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
           Memory status is unavailable: {statusError}. Retrieval settings and tier counts stay unknown until the status read succeeds.
         </p>
       )}
 
-      <div className="flex gap-2 flex-wrap text-[11px] items-center">
+      <div className="flex gap-2 flex-wrap text-xs items-center">
         {overviewError && <Badge tone="red">overview unavailable</Badge>}
         {status && (
           <Badge
@@ -1204,7 +1239,7 @@ export function MemorySection() {
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0 space-y-1">
                             <p className="text-sm whitespace-pre-wrap break-words">{item.intent || "Intent not reported"}</p>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                               <Badge tone={prospectiveTone(item.state)}>{item.state}</Badge>
                               {due && <span>Due {due}</span>}
                               <span>Created {timeText(item.created_at)}</span>
@@ -1245,7 +1280,7 @@ export function MemorySection() {
                       placeholder="Enter query to search memory…"
                       className={inputCls}
                     />
-                    <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
                       Limit
                       <input
                         type="number"
@@ -1288,7 +1323,7 @@ export function MemorySection() {
                             <Badge tone="blue">{item.tier}</Badge>
                             {item.state && <Badge tone={semanticTone(item.state)}>{item.state}</Badge>}
                           </div>
-                          <div className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground">
+                          <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
                             {item.confidence !== null && <span>Confidence {Math.round(item.confidence * 100)}%</span>}
                             {item.strength !== null && <span>Strength {Math.round(item.strength * 100)}%</span>}
                           </div>
@@ -1353,8 +1388,8 @@ export function MemorySection() {
                             <Badge tone={semanticTone(node.state)}>{node.state}</Badge>
                             <button
                               onClick={() => onDeleteBelief(node.id)}
-                              className="text-muted-foreground/60 hover:text-red-500 transition-colors p-0.5 rounded"
-                              title="Delete belief"
+                              className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
+                              aria-label="Delete belief"
                             >
                               <Trash2 className="size-3" />
                             </button>
@@ -1366,10 +1401,10 @@ export function MemorySection() {
                           {node.object ?? "object not reported"}
                         </p>
                         {node.superseded_by ? (
-                          <p className="text-[10px] text-muted-foreground">Superseded by belief {node.superseded_by}</p>
+                          <p className="text-xs text-muted-foreground">Superseded by belief {node.superseded_by}</p>
                         ) : null}
                         {node.content && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{node.content}</p>}
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1">
+                        <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
                           <span>
                             Confidence:{" "}
                             {node.confidence === null ? "not reported" : `${Math.round(node.confidence * 100)}%`}
@@ -1397,10 +1432,10 @@ export function MemorySection() {
                               <span className="text-primary font-mono">{edge.relation}</span>
                               <span className="text-foreground">{edge.to_id}</span>
                               {edge.weight !== null && (
-                                <span className="text-[10px] text-muted-foreground">weight {edge.weight}</span>
+                                <span className="text-xs text-muted-foreground">weight {edge.weight}</span>
                               )}
                               {edge.valid_to && (
-                                <span className="text-[10px] text-muted-foreground">valid until {timeText(edge.valid_to)}</span>
+                                <span className="text-xs text-muted-foreground">valid until {timeText(edge.valid_to)}</span>
                               )}
                             </li>
                           );
@@ -1468,7 +1503,7 @@ export function MemorySection() {
                         <div className="flex items-center justify-between">
                           <div>
                             <span className="text-xs font-bold text-foreground">{skill.title || "Title not reported"}</span>
-                            <span className="ml-2 font-mono text-[10px] text-muted-foreground">{skill.skill_id}</span>
+                            <span className="ml-2 font-mono text-xs text-muted-foreground">{skill.skill_id}</span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <Badge tone={rate === null ? "gray" : rate >= 0.8 ? "green" : "amber"}>
@@ -1476,14 +1511,14 @@ export function MemorySection() {
                             </Badge>
                             <button
                               onClick={() => onDeleteSkill(skill.skill_id)}
-                              className="text-muted-foreground/60 hover:text-red-500 transition-colors p-0.5 rounded"
-                              title="Delete skill"
+                              className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
+                              aria-label="Delete skill"
                             >
                               <Trash2 className="size-3" />
                             </button>
                           </div>
                         </div>
-                        <div className="flex gap-2 text-[11px] text-muted-foreground">
+                        <div className="flex gap-2 text-xs text-muted-foreground">
                           <span>{countText(skill.success_count)} success</span>
                           <span>·</span>
                           <span>{countText(skill.failure_count)} failure</span>
@@ -1559,7 +1594,7 @@ export function MemorySection() {
                           {item.value || "Value not reported"}
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                         <span>Task: {item.task_id || "not reported"}</span>
                         <span>Created: {timeText(item.created_at)}</span>
                         {item.expires_at && <span>Expires: {timeText(item.expires_at)}</span>}
@@ -1577,7 +1612,7 @@ export function MemorySection() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-medium">Canonical memory substrate</h3>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       One memory_item table · pillar / category · tri-temporal rows · auto-refresh every 5s
                     </p>
                   </div>
@@ -1631,10 +1666,10 @@ export function MemorySection() {
                         <Badge tone="blue">{record.pillar}</Badge>
                         <Badge tone="gray">{record.category}</Badge>
                         <Badge tone={record.state === "active" ? "green" : "gray"}>{record.state}</Badge>
-                        {record.about && <span className="text-[11px] text-muted-foreground">about: {record.about}</span>}
+                        {record.about && <span className="text-xs text-muted-foreground">about: {record.about}</span>}
                       </div>
                       <p className="mt-1.5 text-xs line-clamp-2">{record.content || "Content not reported"}</p>
-                      <p className="mt-1 text-[10px] text-muted-foreground">
+                      <p className="mt-1 text-xs text-muted-foreground">
                         {record.source_kind ? `source: ${record.source_kind}` : "source: unstamped"}
                         {record.source_ref ? ` · ${record.source_ref}` : ""}
                         {record.created_at ? ` · ${timeText(record.created_at)}` : ""}
@@ -1649,7 +1684,7 @@ export function MemorySection() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <h3 className="text-sm font-medium">Provenance, trace &amp; governance layer</h3>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         {substrateDetail.recent_traces.length} recent recall traces · {substrateDetail.associations.length} linked_to edges · {substrateDetail.corroboration_count ?? 0} corroboration(s)
                       </p>
                     </div>
@@ -1683,18 +1718,18 @@ export function MemorySection() {
                   {substrateDetail.recent_traces.length > 0 ? (
                     <ul className="space-y-1">
                       {substrateDetail.recent_traces.slice(0, 8).map((trace, index) => (
-                        <li key={`${trace.at}-${index}`} className="text-[11px] text-muted-foreground">
+                        <li key={`${trace.at}-${index}`} className="text-xs text-muted-foreground">
                           #{trace.rank} “{trace.query}” {trace.at ? `· ${timeText(trace.at)}` : ""}
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">No recall traces for this record yet.</p>
+                    <p className="text-xs text-muted-foreground">No recall traces for this record yet.</p>
                   )}
                   {substrateDetail.associations.length > 0 && (
                     <ul className="space-y-1">
                       {substrateDetail.associations.slice(0, 8).map((edge, index) => (
-                        <li key={`${edge.to}-${index}`} className="text-[11px] text-muted-foreground">
+                        <li key={`${edge.to}-${index}`} className="text-xs text-muted-foreground">
                           {edge.kind} → {edge.to} ({edge.confidence.toFixed(2)})
                         </li>
                       ))}
@@ -1706,7 +1741,7 @@ export function MemorySection() {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
                   <h3 className="text-sm font-medium">Remember &amp; reconcile</h3>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Writes through the calibration gate and reconciles same-about facts automatically.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
@@ -1760,7 +1795,7 @@ export function MemorySection() {
 
                 <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
                   <h3 className="text-sm font-medium">Strategy preset recall</h3>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     One-query BM25 + HNSW + graph + reinforcement recall with per-type presets.
                   </p>
                   <div className="flex flex-wrap gap-2 items-center">
@@ -1800,28 +1835,28 @@ export function MemorySection() {
                       {subRecallHits.slice(0, 5).map((hit) => (
                         <li key={hit.record_id} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium truncate">{hit.text}</span>
+                            <span className="min-w-0 font-medium truncate">{hit.text}</span>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <Badge tone="blue">{hit.score.toFixed(2)}</Badge>
                               <button
                                 type="button"
                                 onClick={() => void onRecallFeedback(true)}
-                                className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                                title="Upvote (+1 helpful)"
+                                className="text-xs px-1.5 py-0.5 rounded border border-agent-status-online/30 text-agent-status-online hover:bg-agent-status-online/10"
+                                aria-label="Upvote (+1 helpful)"
                               >
                                 +1
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void onRecallFeedback(false)}
-                                className="text-[10px] px-1.5 py-0.5 rounded border border-border/60 text-muted-foreground hover:bg-muted"
-                                title="Downvote (0 unhelpful)"
+                                className="text-xs px-1.5 py-0.5 rounded border border-border/60 text-muted-foreground hover:bg-muted"
+                                aria-label="Downvote (0 unhelpful)"
                               >
                                 0
                               </button>
                             </div>
                           </div>
-                          <p className="text-[10px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             {hit.pillar} · {hit.category} · {hit.confidence == null ? "conf not reported" : `conf ${hit.confidence.toFixed(2)}`}
                           </p>
                         </li>
@@ -1868,14 +1903,14 @@ export function MemorySection() {
                       onRetry={() => void loadSubstrateAuxiliary()}
                     />
                   ) : bbEntries.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground">No live entries in section “{bbSection}”.</p>
+                    <p className="text-xs text-muted-foreground">No live entries in section “{bbSection}”.</p>
                   ) : (
                     <ul className="space-y-1">
                       {bbEntries.slice(0, 6).map((entry) => (
                         <li key={entry.id || entry.key} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
-                          <span className="font-mono text-[11px] text-cyan-400">{entry.key}</span>
+                          <span className="font-mono text-xs text-agent-accent-8">{entry.key}</span>
                           <span className="ml-2 text-muted-foreground">by {entry.written_by}</span>
-                          <pre className="mt-1 text-[10px] text-muted-foreground overflow-x-auto">
+                          <pre className="mt-1 text-xs text-muted-foreground overflow-x-auto">
                             {JSON.stringify(entry.payload)}
                           </pre>
                         </li>
@@ -1931,7 +1966,7 @@ export function MemorySection() {
                   {parametricEntries.length > 0 && (
                     <ul className="space-y-1">
                       {parametricEntries.slice(0, 4).map((item) => (
-                        <li key={item.record_id} className="text-[11px] text-muted-foreground">
+                        <li key={item.record_id} className="text-xs text-muted-foreground">
                           <span className="text-foreground font-medium">{item.model_name ?? item.model_id}</span>
                           {item.provider ? ` · ${item.provider}` : ""}
                           {item.version ? ` (${item.version})` : ""}
@@ -1951,7 +1986,7 @@ export function MemorySection() {
                         {lifecycleWatermark ? `${lifecycleWatermark.passes_completed} passes` : "idle / unstamped"}
                       </Badge>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Durable watermark in _lifecycle_watermark blackboard section · survives restart
                     </p>
                   </div>
@@ -1976,25 +2011,25 @@ export function MemorySection() {
                   <div className="space-y-2">
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Owner / Workspace</p>
+                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Owner / Workspace</p>
                         <p className="text-xs font-semibold text-foreground truncate">
                           {lifecycleWatermark.owner || "default"} / {lifecycleWatermark.workspace || "default"}
                         </p>
                       </div>
                       <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Passes Completed</p>
+                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Passes Completed</p>
                         <p className="text-xs font-semibold text-foreground">
                           {lifecycleWatermark.passes_completed}
                         </p>
                       </div>
                       <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Last Pass At</p>
+                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Last Pass At</p>
                         <p className="text-xs font-semibold text-foreground truncate" title={lifecycleWatermark.last_pass_at}>
                           {timeText(lifecycleWatermark.last_pass_at)}
                         </p>
                       </div>
                       <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Dispatched Intentions</p>
+                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Dispatched Intentions</p>
                         <p className="text-xs font-semibold text-foreground">
                           {lifecycleWatermark.last_dispatched_intentions?.length ?? 0}
                         </p>
@@ -2002,14 +2037,14 @@ export function MemorySection() {
                     </div>
 
                     {lifecycleWatermark.last_dispatched_intentions && lifecycleWatermark.last_dispatched_intentions.length > 0 && (
-                      <div className="text-[11px] text-muted-foreground">
+                      <div className="text-xs text-muted-foreground">
                         <span className="font-medium text-foreground">Recently dispatched intentions: </span>
                         {lifecycleWatermark.last_dispatched_intentions.join(", ")}
                       </div>
                     )}
 
                     {lifecycleWatermark.last_report && (
-                      <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-[11px] text-muted-foreground space-y-1">
+                      <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
                         <div className="flex flex-wrap gap-x-4 gap-y-1">
                           <span>Due intentions: <strong className="text-foreground">{lifecycleWatermark.last_report.due_intentions ?? 0}</strong></span>
                           <span>Reflections committed: <strong className="text-foreground">{lifecycleWatermark.last_report.reflections_committed ?? 0}</strong></span>
@@ -2032,7 +2067,7 @@ export function MemorySection() {
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-medium">Sensory frame promotion</h3>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Promote sensory frames into episodic memory records (`POST /api/memory/substrate/sensory/promote`)
                       </p>
                     </div>
@@ -2100,7 +2135,7 @@ export function MemorySection() {
                           {dueIntentions.length} due
                         </Badge>
                       </div>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Prospective intentions due for execution (`GET /api/memory/substrate/prospective/due`)
                       </p>
                     </div>
@@ -2130,16 +2165,16 @@ export function MemorySection() {
                               <Badge tone="blue">{item.pillar}</Badge>
                               <Badge tone="gray">{item.category}</Badge>
                               <Badge tone={item.state === "active" ? "amber" : "green"}>{item.state}</Badge>
-                              {item.about && <span className="text-[11px] text-muted-foreground">about: {item.about}</span>}
+                              {item.about && <span className="text-xs text-muted-foreground">about: {item.about}</span>}
                             </div>
                             {item.valid_until && (
-                              <span className="text-[10px] text-amber-500 font-mono">
+                              <span className="text-xs text-agent-status-attention font-mono">
                                 deadline: {timeText(item.valid_until)}
                               </span>
                             )}
                           </div>
                           <p className="text-xs font-medium text-foreground">{item.content || "Intention not reported"}</p>
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                          <div className="flex items-center justify-between text-xs text-muted-foreground">
                             <span>id: {item.id}</span>
                             <span>Created: {timeText(item.created_at)}</span>
                           </div>
@@ -2154,7 +2189,7 @@ export function MemorySection() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <h3 className="text-sm font-medium">Portable Substrate Bundle</h3>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Export &amp; import signed cryptographic substrate bundles with SHA-256 verification and calibration gating.
                       </p>
                     </div>
@@ -2180,11 +2215,11 @@ export function MemorySection() {
                     onChange={(e) => setBundleJsonText(e.target.value)}
                     placeholder="Substrate bundle JSON payload..."
                     rows={4}
-                    className={`${inputCls} font-mono text-[11px]`}
+                    className={`${inputCls} font-mono text-xs`}
                     aria-label="Substrate bundle JSON"
                   />
                   {bundleImportReport && (
-                    <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-[11px] text-muted-foreground space-y-1">
+                    <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
                       <div className="flex flex-wrap gap-x-4 gap-y-1">
                         <span>Committed: <strong className="text-foreground">{bundleImportReport.committed}</strong></span>
                         <span>Superseded: <strong className="text-foreground">{bundleImportReport.superseded}</strong></span>
@@ -2201,7 +2236,7 @@ export function MemorySection() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <h3 className="text-sm font-medium">Strategy Benchmark</h3>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Profile recall strategies across candidate volume, precision, and latency distributions.
                       </p>
                     </div>
@@ -2211,7 +2246,7 @@ export function MemorySection() {
                   </div>
                   {benchmarkReport ? (
                     <div className="space-y-2 max-h-60 overflow-y-auto">
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
                         <span>Evaluated <strong className="text-foreground">{benchmarkReport.strategies_evaluated}</strong> strategies</span>
                         <Badge tone="blue">p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95: {benchmarkReport.latency_p95_ms.toFixed(1)}ms</Badge>
                       </div>
@@ -2224,9 +2259,9 @@ export function MemorySection() {
                           <div key={idx} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-foreground capitalize">{entry.strategy}</span>
-                              <span className="text-[10px] text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>
+                              <span className="text-xs text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>
                             </div>
-                            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                               <span>query: &ldquo;{entry.query}&rdquo;</span>
                               <Badge tone={entry.hit_at_1 ? "green" : "gray"}>hit@1: {entry.hit_at_1 ? "yes" : "no"}</Badge>
                               <Badge tone={entry.hit_at_k ? "green" : "gray"}>hit@k: {entry.hit_at_k ? "yes" : "no"}</Badge>
@@ -2284,7 +2319,7 @@ export function MemorySection() {
                         type="button"
                         onClick={() => onDeleteFact(fact.id)}
                         className="text-muted-foreground hover:text-destructive p-1"
-                        title="Forget"
+                        aria-label="Forget"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -2296,6 +2331,20 @@ export function MemorySection() {
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? "Confirm action"}
+        {...(pendingConfirm?.description ? { description: pendingConfirm.description } : {})}
+        confirmLabel={pendingConfirm?.confirmLabel ?? "Confirm"}
+        destructive={pendingConfirm?.destructive ?? false}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) return;
+          await pendingConfirm.run();
+          setPendingConfirm(null);
+        }}
+      />
     </Section>
   );
 }

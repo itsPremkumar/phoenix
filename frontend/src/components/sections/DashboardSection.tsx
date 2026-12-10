@@ -12,8 +12,8 @@ function Bar(props: { label: string; value: number; max: number }) {
   const pct = props.max > 0 ? Math.min(100, Math.round((props.value / props.max) * 100)) : 0;
   return (
     <div>
-      <div className="flex justify-between text-[10px] text-muted-foreground mb-0.5">
-        <span className="truncate">{props.label}</span>
+      <div className="flex justify-between text-xs text-muted-foreground mb-0.5">
+        <span className="truncate min-w-0">{props.label}</span>
         <span className="font-mono ml-2">{props.value.toLocaleString()}</span>
       </div>
       <div className="h-1.5 rounded-full bg-muted overflow-hidden">
@@ -108,7 +108,7 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
             <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
               <p className="text-xs font-semibold">Tokens per day (last 14)</p>
               {series.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">No daily data yet.</p>
+                <p className="text-xs text-muted-foreground">No daily data yet.</p>
               ) : (
                 series.map((p) => <Bar key={p.day} label={p.day} value={p.tokens} max={maxTokens} />)
               )}
@@ -116,12 +116,12 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
             <div className="rounded-2xl border border-border/60 bg-card p-4">
               <p className="text-xs font-semibold mb-2">By model</p>
               {byModel.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">No per-model data yet.</p>
+                <p className="text-xs text-muted-foreground">No per-model data yet.</p>
               ) : (
                 <div className="space-y-2">
                   {byModel.map((m) => (
-                    <div key={m.model} className="flex items-center gap-2 text-[11px]">
-                      <span className="font-mono flex-1 truncate">{m.model}</span>
+                    <div key={m.model} className="flex items-center gap-2 text-xs">
+                      <span className="font-mono flex-1 min-w-0 truncate">{m.model}</span>
                       <span className="font-mono text-muted-foreground">{m.tokens.toLocaleString()} tok</span>
                       {/*
                         This used to be `{m.cost !== null && <span>…</span>}`,
@@ -145,11 +145,11 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
 
           <div className="rounded-2xl border border-border/60 bg-card p-4">
             <p className="text-xs font-semibold mb-2">Recent runs</p>            {runs.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">No runs recorded yet.</p>
+              <p className="text-xs text-muted-foreground">No runs recorded yet.</p>
             ) : (
               <div className="space-y-1.5">
                 {runs.map((r) => (
-                  <div key={r.run_id} className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
+                  <div key={r.run_id} className="flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
                     <Badge tone={r.status === "success" || r.status === "completed" ? "green" : "gray"}>{r.status}</Badge>
                     <button type="button" onClick={() => r.thread_id && props.onOpenThread(r.thread_id)} className="font-medium flex-1 min-w-32 text-left truncate hover:text-primary" title={r.thread_id}>
                       {/* The server named no title for this run, so there is
@@ -213,7 +213,7 @@ function WatchdogBlock() {
     return (
       <div className="rounded-2xl border border-border/60 bg-card p-4">
         <p className="text-xs font-semibold">Safety watchdog</p>
-        <p className="text-[11px] text-muted-foreground mt-1">Checking worker liveness…</p>
+        <p className="text-xs text-muted-foreground mt-1">Checking worker liveness…</p>
       </div>
     );
   }
@@ -239,7 +239,7 @@ function WatchdogBlock() {
   return (
     <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
       <div className="flex items-center gap-2">
-        <ShieldCheck className={`size-4 ${observed && !issues ? "text-emerald-500" : "text-muted-foreground"}`} />
+        <ShieldCheck className={`size-4 ${observed && !issues ? "text-agent-status-online" : "text-muted-foreground"}`} />
         <p className="text-xs font-semibold flex-1">Safety watchdog</p>
         <Badge tone={issues ? "amber" : observed ? "green" : "gray"}>
           {issues
@@ -249,12 +249,12 @@ function WatchdogBlock() {
               : "no workers reporting"}
         </Badge>
       </div>
-      {msg && <p className="text-[11px] text-emerald-600">{msg}</p>}
-      <p className="text-[11px] text-muted-foreground">
+      {msg && <p className="text-xs text-agent-status-online">{msg}</p>}
+      <p className="text-xs text-muted-foreground">
         {workers.length} worker{workers.length === 1 ? "" : "s"} reporting in.
       </p>
       {anomalies.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {workers.length === 0
             ? "No heartbeats received yet, so there are no anomalies to report."
             : "Workers are reporting in normally. Frozen or looping workers appear here with a one-tap fix."}
@@ -265,8 +265,8 @@ function WatchdogBlock() {
             const worker = String(a.worker_id ?? a.worker ?? "worker");
             return (
               <div key={i} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
-                <span className="text-[11px] font-mono font-semibold flex-1 min-w-32">{worker}</span>
-                <span className="text-[11px] text-muted-foreground flex-1 min-w-40">{String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly").slice(0, 120)}</span>
+                <span className="text-xs font-mono font-semibold flex-1 min-w-32">{worker}</span>
+                <span className="text-xs text-muted-foreground flex-1 min-w-40">{String(a.anomaly_type ?? a.type ?? a.description ?? "anomaly").slice(0, 120)}</span>
                 <Btn variant="ghost" onClick={() => recoverWorker(worker).then((m) => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e)))}>
                   Fix it
                 </Btn>

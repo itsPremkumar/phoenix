@@ -190,7 +190,7 @@ function CapabilityCard({ capability }: { capability: HarnessCapability | null }
     return (
       <div className="rounded-xl border border-border/60 p-3 space-y-1.5" data-harness-capability="not-reported">
         <p className="text-xs font-semibold">Execution plane</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           The Gateway sent no capability row, so the execution plane's state is not reported — that is not the same as wiring being complete.
         </p>
       </div>
@@ -212,18 +212,18 @@ function CapabilityCard({ capability }: { capability: HarnessCapability | null }
           {executesLabel}
         </Badge>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         An improvement run needs an executor, an editor and a baseline provider. This Gateway wires none of them, so a start is refused or parked with the missing collaborator named — never faked.
       </p>
       {capability.missing_wiring === null ? (
-        <p className="text-[11px] text-muted-foreground">The Gateway sent no missing-wiring list; nothing here says the wiring is complete.</p>
+        <p className="text-xs text-muted-foreground">The Gateway sent no missing-wiring list; nothing here says the wiring is complete.</p>
       ) : capability.missing_wiring.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">The Gateway reports no missing wiring.</p>
+        <p className="text-xs text-muted-foreground">The Gateway reports no missing wiring.</p>
       ) : (
         <div className="space-y-1.5">
-          <p className="text-[11px] font-medium">Wiring this process would need:</p>
+          <p className="text-xs font-medium">Wiring this process would need:</p>
           {capability.missing_wiring.map((row) => (
-            <div key={row.wiring_point} className="text-[10px] text-muted-foreground space-y-0.5">
+            <div key={row.wiring_point} className="text-xs text-muted-foreground space-y-0.5">
               <p className="font-mono break-all">{row.wiring_point || "wiring point not reported"}</p>
               <p>{row.why_absent || "no reason reported"}</p>
             </div>
@@ -240,7 +240,7 @@ function StoreCard({ store }: { store: HarnessStatus["store"] }) {
     return (
       <div className="rounded-xl border border-border/60 p-3 space-y-1.5" data-harness-store="not-reported">
         <p className="text-xs font-semibold">Store</p>
-        <p className="text-[11px] text-muted-foreground">The Gateway sent no store block; readability and counts are not reported.</p>
+        <p className="text-xs text-muted-foreground">The Gateway sent no store block; readability and counts are not reported.</p>
       </div>
     );
   }
@@ -252,11 +252,11 @@ function StoreCard({ store }: { store: HarnessStatus["store"] }) {
           {store.readable === true ? "readable" : store.readable === false ? "could not be read" : "readability not reported"}
         </Badge>
       </div>
-      <p className="text-[10px] text-muted-foreground font-mono break-all">{store.root ?? "store root not reported"}</p>
+      <p className="text-xs text-muted-foreground font-mono break-all">{store.root ?? "store root not reported"}</p>
       {store.readable === false ? (
         <ErrorBox message={`The store could not be read: ${store.reason ?? "no reason reported"}`} />
       ) : store.readable === null ? (
-        <p className="text-[11px] text-muted-foreground">Store readability is not reported, so no count below can be read as a measurement.</p>
+        <p className="text-xs text-muted-foreground">Store readability is not reported, so no count below can be read as a measurement.</p>
       ) : (
         <div className="grid grid-cols-3 gap-2">
           <StatCard label="bundles" value={countText(store.counts === null ? null : store.counts.bundles ?? null)} sub="stored manifests" />
@@ -264,9 +264,9 @@ function StoreCard({ store }: { store: HarnessStatus["store"] }) {
           <StatCard label="experiences" value={countText(store.counts === null ? null : store.counts.experiences ?? null)} sub="lesson entries" />
         </div>
       )}
-      {store.counts === null && store.readable === true && <p className="text-[11px] text-muted-foreground">The Gateway sent no counts block; every count here would read "not reported" rather than 0.</p>}
+      {store.counts === null && store.readable === true && <p className="text-xs text-muted-foreground">The Gateway sent no counts block; every count here would read "not reported" rather than 0.</p>}
       {store.unreadable !== null && store.unreadable.length > 0 && (
-        <div className="text-[10px] text-muted-foreground space-y-0.5">
+        <div className="text-xs text-muted-foreground space-y-0.5">
           <p className="font-medium">{store.unreadable.length} store row(s) could not be read and are not counted above:</p>
           {store.unreadable.map((row) => (
             <p key={row} className="font-mono break-all">{row}</p>
@@ -283,7 +283,7 @@ function ActiveBundleCard({ active }: { active: HarnessStatus["active_bundle"] }
     return (
       <div className="rounded-xl border border-border/60 p-3 space-y-1.5" data-harness-active="none">
         <p className="text-xs font-semibold">Active bundle</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           No active bundle is recorded. A start is therefore expected to refuse with the absent-baseline reason rather than inventing one.
         </p>
       </div>
@@ -293,7 +293,7 @@ function ActiveBundleCard({ active }: { active: HarnessStatus["active_bundle"] }
     <div className="rounded-xl border border-border/60 p-3 space-y-2" data-harness-active={active.manifest_error !== null ? "manifest-degraded" : "recorded"}>
       <div className="flex items-center gap-1.5 flex-wrap">
         <p className="text-xs font-semibold">Active bundle</p>
-        <span className="text-[11px] font-mono break-all">{active.bundle_id || "id not reported"}</span>
+        <span className="text-xs font-mono break-all">{active.bundle_id || "id not reported"}</span>
         <Badge tone="gray" title="The promotion state of the active bundle's manifest">
           {active.manifest?.promotion_state || "promotion state not reported"}
         </Badge>
@@ -307,7 +307,7 @@ function ActiveBundleCard({ active }: { active: HarnessStatus["active_bundle"] }
       </div>
       {active.manifest_error !== null && <ErrorBox message={`The active pointer is recorded, but its manifest could not be read: ${active.manifest_error}`} />}
       {active.manifest_error === null && active.manifest === null && (
-        <p className="text-[11px] text-muted-foreground">The active pointer is recorded, but the Gateway sent no manifest for it.</p>
+        <p className="text-xs text-muted-foreground">The active pointer is recorded, but the Gateway sent no manifest for it.</p>
       )}
     </div>
   );
@@ -323,7 +323,7 @@ function RunRow(props: { run: HarnessRunRow; selected: boolean; onOpen: (runId: 
     <div className="px-3 py-2 space-y-1.5" data-harness-run={run.run_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium font-mono">{run.run_id || "id not reported"}</span>
+          <span className="text-xs font-medium font-mono">{run.run_id || "id not reported"}</span>
           <Badge tone={stageTone(run.stage)} title="The run record's own stage string">
             {run.stage === "" ? "stage not reported" : run.stage}
           </Badge>
@@ -335,21 +335,21 @@ function RunRow(props: { run: HarnessRunRow; selected: boolean; onOpen: (runId: 
           Open
         </Btn>
       </div>
-      <div className="text-[10px] text-muted-foreground flex items-center gap-2 flex-wrap">
+      <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
         <span>{stampText(run.created_at)}</span>
         <span>{run.task_type !== null && run.task_type !== "" ? `task type ${run.task_type}` : "task type not reported"}</span>
         <span className="font-mono">{run.task_fingerprint === null || run.task_fingerprint === "" ? "fingerprint not reported" : run.task_fingerprint}</span>
       </div>
-      <p className="text-[11px] min-w-0 break-words">{run.outcome !== null && run.outcome !== "" ? run.outcome : "outcome not reported"}</p>
+      <p className="text-xs min-w-0 break-words">{run.outcome !== null && run.outcome !== "" ? run.outcome : "outcome not reported"}</p>
       {counts === null ? (
-        <p className="text-[10px] text-muted-foreground">counts not reported</p>
+        <p className="text-xs text-muted-foreground">counts not reported</p>
       ) : (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           checkpoints {countText(counts.checkpoints)} · proposals {countText(counts.proposals)} · validations {countText(counts.validations)} (accepted {countText(counts.accepted_validations)}) · probes {countText(counts.probes)} · contrasts {countText(counts.contrasts)} · experiences {countText(counts.experiences)}
         </p>
       )}
-      {run.blocked_reason !== null && run.blocked_reason !== "" && <p className="text-[10px] text-amber-600 dark:text-amber-400">blocked: {run.blocked_reason}</p>}
-      {run.error !== null && run.error !== "" && <p className="text-[10px] text-red-600 dark:text-red-400">error: {run.error}</p>}
+      {run.blocked_reason !== null && run.blocked_reason !== "" && <p className="text-xs text-agent-status-attention">blocked: {run.blocked_reason}</p>}
+      {run.error !== null && run.error !== "" && <p className="text-xs text-agent-status-error">error: {run.error}</p>}
     </div>
   );
 }
@@ -381,7 +381,7 @@ function RunDetailPanel(props: {
   if (run === null) {
     return (
       <div className="rounded-xl border border-border/60 p-3 space-y-2" data-harness-run-detail="absent">
-        <p className="text-[11px] text-muted-foreground">The Gateway answered with no run record for this id; the journal lines below are all that remain of it.</p>
+        <p className="text-xs text-muted-foreground">The Gateway answered with no run record for this id; the journal lines below are all that remain of it.</p>
         <JournalTail detail={detail} />
       </div>
     );
@@ -427,24 +427,24 @@ function RunDetailPanel(props: {
 
       {run.task_text !== null && (
         <div className="space-y-1">
-          <p className="text-[11px] font-medium">Task</p>
-          <p className="text-[11px] text-muted-foreground break-words">{run.task_text}</p>
+          <p className="text-xs font-medium">Task</p>
+          <p className="text-xs text-muted-foreground break-words">{run.task_text}</p>
         </div>
       )}
       {run.task_outcome !== null && (
         <div className="space-y-1">
-          <p className="text-[11px] font-medium">Declared outcome</p>
-          <p className="text-[11px] text-muted-foreground break-words">{run.task_outcome}</p>
+          <p className="text-xs font-medium">Declared outcome</p>
+          <p className="text-xs text-muted-foreground break-words">{run.task_outcome}</p>
         </div>
       )}
 
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         measured so far — proposals {countText(run.proposal_count)} · validations {countText(run.validation_count)} · probe outcomes {countText(run.probe_outcome_count)} · contrasts {countText(run.contrast_count)} · experiences {countText(run.experience_count)}
       </p>
 
       {notes.length > 0 && (
-        <div className="space-y-0.5 text-[10px] text-muted-foreground">
-          <p className="font-medium text-[11px]">Notes</p>
+        <div className="space-y-0.5 text-xs text-muted-foreground">
+          <p className="font-medium text-xs">Notes</p>
           {notes.map((note, index) => (
             <p key={`${index}-${note}`}>{note}</p>
           ))}
@@ -452,8 +452,8 @@ function RunDetailPanel(props: {
       )}
 
       {history.length > 0 && (
-        <details className="text-[10px] text-muted-foreground">
-          <summary className="cursor-pointer text-[11px] font-medium text-foreground">Stage history ({history.length})</summary>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer text-xs font-medium text-foreground">Stage history ({history.length})</summary>
           <div className="mt-1 space-y-0.5">
             {history.slice(-12).map((row, index) => (
               <p key={`${index}-${row.event ?? "event"}`} className="font-mono break-all">
@@ -475,25 +475,25 @@ function JournalTail({ detail }: { detail: HarnessRunDetail }) {
   const events = detail.events;
   return (
     <div className="space-y-1" data-harness-run-journal="present">
-      <p className="text-[11px] font-medium">Journal</p>
+      <p className="text-xs font-medium">Journal</p>
       {events === null ? (
-        <p className="text-[10px] text-muted-foreground">The Gateway sent no journal tail for this run; that is not a claim that nothing was recorded.</p>
+        <p className="text-xs text-muted-foreground">The Gateway sent no journal tail for this run; that is not a claim that nothing was recorded.</p>
       ) : events.length === 0 ? (
-        <p className="text-[10px] text-muted-foreground">The journal is empty.</p>
+        <p className="text-xs text-muted-foreground">The journal is empty.</p>
       ) : (
         <div className="space-y-0.5">
           {events.slice(-12).map((row, index) => (
-            <p key={`${index}-${row.at ?? "at"}`} className="text-[10px] text-muted-foreground font-mono break-all">
+            <p key={`${index}-${row.at ?? "at"}`} className="text-xs text-muted-foreground font-mono break-all">
               {row.at ?? "no timestamp reported"} · {row.event ?? "event not reported"} · {row.stage ?? "stage not reported"}
               {row.reason !== null && row.reason !== "" ? ` — ${row.reason}` : ""}
               {row.extra !== null ? ` · ${JSON.stringify(row.extra)}` : ""}
             </p>
           ))}
-          {events.length > 12 && <p className="text-[10px] text-muted-foreground">… showing the last 12 of {events.length} journal lines.</p>}
+          {events.length > 12 && <p className="text-xs text-muted-foreground">… showing the last 12 of {events.length} journal lines.</p>}
         </div>
       )}
       {detail.unreadable_event_lines !== null && detail.unreadable_event_lines.length > 0 && (
-        <p className="text-[10px] text-amber-600 dark:text-amber-400">{detail.unreadable_event_lines.length} journal line(s) could not be read and are not shown.</p>
+        <p className="text-xs text-agent-status-attention">{detail.unreadable_event_lines.length} journal line(s) could not be read and are not shown.</p>
       )}
     </div>
   );
@@ -506,7 +506,7 @@ function BundleRow(props: { bundle: HarnessBundleRow; selected: boolean; active:
     <div className="px-3 py-2 space-y-1.5" data-harness-bundle={bundle.bundle_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium font-mono">{bundle.bundle_id || "id not reported"}</span>
+          <span className="text-xs font-medium font-mono">{bundle.bundle_id || "id not reported"}</span>
           <Badge tone={promotionTone(bundle.promotion_state)} title="The manifest's own promotion state">
             {bundle.promotion_state === "" ? "promotion state not reported" : bundle.promotion_state}
           </Badge>
@@ -520,13 +520,13 @@ function BundleRow(props: { bundle: HarnessBundleRow; selected: boolean; active:
           Open
         </Btn>
       </div>
-      <div className="text-[10px] text-muted-foreground flex items-center gap-2 flex-wrap">
+      <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
         <span>{stampText(bundle.created_at)}</span>
         <span>{bundle.parent_bundle_id === null || bundle.parent_bundle_id === "" ? "no parent recorded (a baseline snapshot)" : `parent ${bundle.parent_bundle_id}`}</span>
         <span>{bundle.component_count === null ? "component count not reported" : `${bundle.component_count} component(s)`}</span>
         <span>{bundle.source_run_id === null || bundle.source_run_id === "" ? "no source run recorded" : `from run ${bundle.source_run_id}`}</span>
       </div>
-      {bundle.created_by !== null && bundle.created_by !== "" && <p className="text-[10px] text-muted-foreground">created by {bundle.created_by}</p>}
+      {bundle.created_by !== null && bundle.created_by !== "" && <p className="text-xs text-muted-foreground">created by {bundle.created_by}</p>}
     </div>
   );
 }
@@ -550,7 +550,7 @@ function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading:
   return (
     <div className="rounded-xl border border-border/60 p-3 space-y-3" data-harness-bundle-detail={bundle === null ? "absent-record" : bundle.bundle_id}>
       {bundle === null ? (
-        <p className="text-[11px] text-muted-foreground">The Gateway answered with no bundle record for this id.</p>
+        <p className="text-xs text-muted-foreground">The Gateway answered with no bundle record for this id.</p>
       ) : (
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-xs font-semibold font-mono">{bundle.bundle_id || "id not reported"}</span>
@@ -566,18 +566,18 @@ function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading:
       </div>
       {detail.note !== null && detail.note !== "" && <Notice tone="neutral" message={detail.note} />}
       {components === null ? (
-        <p className="text-[11px] text-muted-foreground">The Gateway sent no component list; that is not a claim that the manifest is empty.</p>
+        <p className="text-xs text-muted-foreground">The Gateway sent no component list; that is not a claim that the manifest is empty.</p>
       ) : components.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">The manifest declares no components.</p>
+        <p className="text-xs text-muted-foreground">The manifest declares no components.</p>
       ) : (
         <div className="space-y-2">
-          <p className="text-[11px] font-medium">Components ({components.length})</p>
+          <p className="text-xs font-medium">Components ({components.length})</p>
           {components.map((component) => (
             <div key={component.component_id} className="rounded-lg border border-border/50 px-2.5 py-2 space-y-1">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] font-mono break-all">{component.component_id || "id not reported"}</span>
+                <span className="text-xs font-mono break-all">{component.component_id || "id not reported"}</span>
                 <Badge tone="gray">{component.kind || "kind not reported"}</Badge>
-                <span className="text-[10px] text-muted-foreground">{sizeText(component.size_bytes)}</span>
+                <span className="text-xs text-muted-foreground">{sizeText(component.size_bytes)}</span>
                 {component.missing === true ? (
                   <Badge tone="amber" title="The manifest references a blob this store does not hold; the manifest itself is still valid">
                     body not stored
@@ -588,11 +588,11 @@ function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading:
                   </Badge>
                 ) : null}
               </div>
-              <p className="text-[10px] text-muted-foreground font-mono break-all">sha256 {component.sha256 ?? "digest not reported"}</p>
+              <p className="text-xs text-muted-foreground font-mono break-all">sha256 {component.sha256 ?? "digest not reported"}</p>
               {component.content !== null && (
                 <details>
-                  <summary className="cursor-pointer text-[10px] text-muted-foreground">body ({sizeText(component.size_bytes)})</summary>
-                  <pre className="mt-1 max-h-64 overflow-auto rounded bg-muted/40 p-2 text-[10px] whitespace-pre-wrap break-all">{component.content}</pre>
+                  <summary className="cursor-pointer text-xs text-muted-foreground">body ({sizeText(component.size_bytes)})</summary>
+                  <pre className="mt-1 max-h-64 overflow-auto rounded bg-muted/40 p-2 text-xs whitespace-pre-wrap break-all">{component.content}</pre>
                 </details>
               )}
             </div>
@@ -600,7 +600,7 @@ function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading:
         </div>
       )}
       {detail.redactions !== null && detail.redactions.length > 0 && (
-        <div className="text-[10px] text-muted-foreground space-y-0.5">
+        <div className="text-xs text-muted-foreground space-y-0.5">
           <p className="font-medium">Redacted before this read left the server:</p>
           {detail.redactions.map((finding, index) => (
             <p key={`${index}-${finding}`} className="font-mono break-all">{finding}</p>
@@ -628,9 +628,9 @@ function BundleDiffPanel(props: { diff: HarnessDiffDetail | null; loading: boole
   const inner = diff.diff;
   return (
     <div className="rounded-xl border border-border/60 p-3 space-y-2" data-harness-bundle-diff="present">
-      <p className="text-[11px] font-medium">Diff against the parent (or the base the server resolved)</p>
+      <p className="text-xs font-medium">Diff against the parent (or the base the server resolved)</p>
       {inner === null ? (
-        <p className="text-[11px] text-muted-foreground">The Gateway sent no diff block.</p>
+        <p className="text-xs text-muted-foreground">The Gateway sent no diff block.</p>
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -639,7 +639,7 @@ function BundleDiffPanel(props: { diff: HarnessDiffDetail | null; loading: boole
             <StatCard label="modified" value={countText(inner.modified === null ? null : inner.modified.length)} />
             <StatCard label="unchanged" value={countText(inner.unchanged === null ? null : inner.unchanged.length)} />
           </div>
-          <div className="text-[10px] text-muted-foreground space-y-0.5">
+          <div className="text-xs text-muted-foreground space-y-0.5">
             {inner.added !== null && inner.added.length > 0 && <p className="break-all">added: {inner.added.join(", ")}</p>}
             {inner.removed !== null && inner.removed.length > 0 && <p className="break-all">removed: {inner.removed.join(", ")}</p>}
             {(inner.modified ?? []).map((row) => (
@@ -649,10 +649,10 @@ function BundleDiffPanel(props: { diff: HarnessDiffDetail | null; loading: boole
             ))}
             {inner.added === null && inner.removed === null && inner.modified === null && inner.unchanged === null && <p>The diff block arrived with every list absent.</p>}
           </div>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Bodies are skipped here (the client asks the server for the diff without them); open the bundle above for component bodies. {diff.note ?? ""}
           </p>
-          {diff.redactions !== null && diff.redactions.length > 0 && <p className="text-[10px] text-muted-foreground">{diff.redactions.length} redaction finding(s) were recorded while building this diff.</p>}
+          {diff.redactions !== null && diff.redactions.length > 0 && <p className="text-xs text-muted-foreground">{diff.redactions.length} redaction finding(s) were recorded while building this diff.</p>}
         </>
       )}
     </div>
@@ -667,15 +667,15 @@ function PromotionEventRow({ event }: { event: HarnessPromotionEvent }) {
         <Badge tone={eventTone(event.event)} title="The promotion log's own event string">
           {event.event ?? "event not reported"}
         </Badge>
-        <span className="text-[10px] font-mono break-all">{event.bundle_id ?? "bundle not reported"}</span>
-        {event.previous_bundle_id !== null && event.previous_bundle_id !== "" && <span className="text-[10px] text-muted-foreground">from {event.previous_bundle_id}</span>}
+        <span className="text-xs font-mono break-all">{event.bundle_id ?? "bundle not reported"}</span>
+        {event.previous_bundle_id !== null && event.previous_bundle_id !== "" && <span className="text-xs text-muted-foreground">from {event.previous_bundle_id}</span>}
       </div>
-      <div className="text-[10px] text-muted-foreground flex items-center gap-2 flex-wrap">
+      <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
         <span>{stampText(event.at)}</span>
         <span>{event.actor === null || event.actor === "" ? "actor not reported" : `by ${event.actor}`}</span>
         {event.granted !== null && event.granted.length > 0 && <span>granted: {event.granted.join(", ")}</span>}
       </div>
-      {event.reason !== null && event.reason !== "" && <p className="text-[10px] text-muted-foreground break-words">{event.reason}</p>}
+      {event.reason !== null && event.reason !== "" && <p className="text-xs text-muted-foreground break-words">{event.reason}</p>}
     </div>
   );
 }
@@ -685,29 +685,29 @@ function ExperienceRow({ entry }: { entry: HarnessExperienceRow }) {
   return (
     <div className="px-3 py-2 space-y-1" data-harness-experience={entry.experience_id}>
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[11px] font-medium">{entry.title ?? "title not reported"}</span>
+        <span className="text-xs font-medium">{entry.title ?? "title not reported"}</span>
         <Badge tone={findingTone(entry.finding)} title="The entry's own finding string">
           {entry.finding ?? "finding not reported"}
         </Badge>
         {entry.status !== null && entry.status !== "" && <Badge tone="gray">status: {entry.status}</Badge>}
         {entry.superseded_by !== null && entry.superseded_by !== "" && <Badge tone="amber">superseded by {entry.superseded_by}</Badge>}
       </div>
-      {entry.lesson !== null && entry.lesson !== "" && <p className="text-[11px] text-muted-foreground break-words">{entry.lesson}</p>}
-      <div className="text-[10px] text-muted-foreground flex items-center gap-2 flex-wrap">
+      {entry.lesson !== null && entry.lesson !== "" && <p className="text-xs text-muted-foreground break-words">{entry.lesson}</p>}
+      <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
         <span>{stampText(entry.created_at)}</span>
         <span>{entry.scope === null || entry.scope === "" ? "scope not reported" : `scope ${entry.scope}`}</span>
         <span>{entry.task_type === null || entry.task_type === "" ? "task type not reported" : `task type ${entry.task_type}`}</span>
         {entry.domain_tags !== null && entry.domain_tags.length > 0 && <span>tags: {entry.domain_tags.join(", ")}</span>}
       </div>
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {entry.staleness === null
           ? "staleness not reported"
           : entry.staleness.length === 0
             ? "not stale per the recorded conditions"
             : `stale: ${entry.staleness.join("; ")}`}
       </p>
-      {entry.benefit !== null && entry.benefit !== "" && <p className="text-[10px] text-muted-foreground break-words">benefit: {entry.benefit}</p>}
-      {entry.counter_evidence !== null && entry.counter_evidence !== "" && <p className="text-[10px] text-muted-foreground break-words">counter-evidence: {entry.counter_evidence}</p>}
+      {entry.benefit !== null && entry.benefit !== "" && <p className="text-xs text-muted-foreground break-words">benefit: {entry.benefit}</p>}
+      {entry.counter_evidence !== null && entry.counter_evidence !== "" && <p className="text-xs text-muted-foreground break-words">counter-evidence: {entry.counter_evidence}</p>}
     </div>
   );
 }
@@ -717,14 +717,14 @@ function BudgetRow({ row }: { row: HarnessBudgetRow }) {
   return (
     <div className="px-3 py-1.5 space-y-0.5" data-harness-budget-row={row.run_id ?? "unknown"}>
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[10px] font-mono break-all">{row.run_id ?? "run not reported"}</span>
+        <span className="text-xs font-mono break-all">{row.run_id ?? "run not reported"}</span>
         <Badge tone="gray">{row.stage ?? "stage not reported"}</Badge>
-        <span className="text-[10px] text-muted-foreground">{row.model ?? "model not reported"}</span>
+        <span className="text-xs text-muted-foreground">{row.model ?? "model not reported"}</span>
       </div>
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         input {countText(row.input_tokens)} · output {countText(row.output_tokens)} · cost {costText(row.cost_usd)} · elapsed {row.elapsed_ms === null ? "not reported" : `${row.elapsed_ms} ms`}
       </p>
-      <p className="text-[10px] text-muted-foreground">{stampText(row.recorded_at)}</p>
+      <p className="text-xs text-muted-foreground">{stampText(row.recorded_at)}</p>
     </div>
   );
 }
@@ -1086,7 +1086,7 @@ export function HarnessLabSection() {
               {status.config_hash !== null && status.config_hash !== "" && <Badge tone="gray" title="The hash of the settings the engine resolved">config {status.config_hash}</Badge>}
             </div>
             {status.enabled_note !== null && status.enabled_note !== "" && <Notice tone={status.enabled === false ? "warn" : "neutral"} message={status.enabled_note} />}
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               While the feature is disabled the run/advance writes answer <span className="font-mono">503</span> naming the setting, while cancelling, rejecting and rolling back stay reachable — the kill switch must not trap work in flight. The kill switch is never re-checked here; whichever answer the server gives is rendered.
             </p>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -1096,7 +1096,7 @@ export function HarnessLabSection() {
               <div className="rounded-xl border border-border/60 p-3 space-y-2" data-harness-ceilings="present">
                 <p className="text-xs font-semibold">Ceilings & promotion policy</p>
                 {status.ceilings === null ? (
-                  <p className="text-[11px] text-muted-foreground">The Gateway sent no ceilings; no cap can be read as measured here.</p>
+                  <p className="text-xs text-muted-foreground">The Gateway sent no ceilings; no cap can be read as measured here.</p>
                 ) : (
                   <div>
                     {Object.entries(status.ceilings).map(([key, value]) => (
@@ -1105,10 +1105,10 @@ export function HarnessLabSection() {
                   </div>
                 )}
                 {status.promotion_policy === null ? (
-                  <p className="text-[11px] text-muted-foreground">The Gateway sent no promotion policy.</p>
+                  <p className="text-xs text-muted-foreground">The Gateway sent no promotion policy.</p>
                 ) : (
                   <details>
-                    <summary className="cursor-pointer text-[11px] font-medium">Promotion policy</summary>
+                    <summary className="cursor-pointer text-xs font-medium">Promotion policy</summary>
                     <div className="mt-1">
                       {Object.entries(status.promotion_policy).map(([key, value]) => (
                         <DetailRow key={key} label={key} value={<span className="font-mono">{scalarText(value)}</span>} />
@@ -1118,7 +1118,7 @@ export function HarnessLabSection() {
                 )}
               </div>
             </div>
-            {status.durability !== null && status.durability !== "" && <p className="text-[10px] text-muted-foreground">durability: {status.durability}</p>}
+            {status.durability !== null && status.durability !== "" && <p className="text-xs text-muted-foreground">durability: {status.durability}</p>}
           </div>
         )}
       </Block>
@@ -1146,7 +1146,7 @@ export function HarnessLabSection() {
               <FlaskConical className="size-3.5" />
               Start run
             </Btn>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               Both fields are required; the client refuses an empty field locally with the same bound the server would 422 on. A refusal such as{" "}
               <span className="font-mono">409 harness_baseline_absent</span> is rendered verbatim above.
             </span>
@@ -1215,7 +1215,7 @@ export function HarnessLabSection() {
             <UnavailableNotice what="the bundle tree" reason={bundlesError} onRetry={loadBundles} retrying={bundlesLoading} />
           ) : bundles === null ? null : (
             <>
-              <div className="text-[11px] text-muted-foreground" data-harness-active-pointer>
+              <div className="text-xs text-muted-foreground" data-harness-active-pointer>
                 {bundles.active_bundle === null
                   ? "No active bundle is recorded."
                   : `Active bundle: ${bundles.active_bundle.bundle_id || "id not reported"}${bundles.active_bundle.previous_bundle_id !== null ? ` (previous ${bundles.active_bundle.previous_bundle_id})` : " (no previous bundle recorded)"}.`}
@@ -1259,9 +1259,9 @@ export function HarnessLabSection() {
           ) : promotions === null ? null : (
             <>
               {promotions.ladder === null ? (
-                <p className="text-[11px] text-muted-foreground">The Gateway sent no ladder; the stage transitions are not reported here.</p>
+                <p className="text-xs text-muted-foreground">The Gateway sent no ladder; the stage transitions are not reported here.</p>
               ) : (
-                <div className="flex items-center gap-1.5 flex-wrap text-[10px]" data-harness-ladder>
+                <div className="flex items-center gap-1.5 flex-wrap text-xs" data-harness-ladder>
                   {Object.entries(promotions.ladder).map(([from, to]) => (
                     <Badge key={from} tone="gray" title="One forward edge of the promotion ladder, as the Gateway reports it">
                       {from} → {to}
@@ -1274,11 +1274,11 @@ export function HarnessLabSection() {
                 <ErrorBox message={`The promotion pointer could not be read: ${promotions.pointer_error}`} />
               )}
               {promotions.pointer_error === null && promotions.pointer === null && (
-                <p className="text-[11px] text-muted-foreground">No active bundle is recorded, so there is nothing to roll back.</p>
+                <p className="text-xs text-muted-foreground">No active bundle is recorded, so there is nothing to roll back.</p>
               )}
 
               <div className="rounded-xl border border-border/60 p-3 space-y-2">
-                <p className="text-[11px] font-medium">
+                <p className="text-xs font-medium">
                   Actions {selectedBundleId === null ? "— select a bundle above first" : `on ${selectedBundleId}`}
                 </p>
                 <input
@@ -1289,7 +1289,7 @@ export function HarnessLabSection() {
                 />
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {HARNESS_APPROVAL_KINDS.map((kind) => (
-                    <label key={kind} className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                    <label key={kind} className="flex items-center gap-1 text-xs text-muted-foreground">
                       <input
                         type="checkbox"
                         checked={approvals[kind] === true}
@@ -1299,7 +1299,7 @@ export function HarnessLabSection() {
                     </label>
                   ))}
                 </div>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   An approval is recorded, not applied — it can never satisfy a substantive gate, and a granted kind the server does not consider pending is refused by name. The server stays the authority on which approvals are pending.
                 </p>
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1312,11 +1312,11 @@ export function HarnessLabSection() {
                   <Btn onClick={submitActivate} disabled={busy || selectedBundleId === null}>
                     Activate
                   </Btn>
-                  <Btn variant="danger" onClick={submitRollback} disabled={busy || activeBundleId === null} title="Restores the active pointer's previous known-good bundle">
+                  <Btn variant="danger" onClick={submitRollback} disabled={busy || activeBundleId === null} ariaLabel="Roll back the active bundle: restores the active pointer's previous known-good bundle">
                     Roll back the active bundle
                   </Btn>
                 </div>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Nothing is painted as promoted from a click: every decision re-reads the promotion log, the bundle tree and the posture, and a refusal is shown exactly as the server wrote it.
                 </p>
               </div>
@@ -1356,7 +1356,7 @@ export function HarnessLabSection() {
               {experiences.unreadable !== null && experiences.unreadable.length > 0 && (
                 <Notice tone="warn" message={`${experiences.unreadable.length} experience file(s) could not be read and are not shown: ${experiences.unreadable.join(", ")}`} />
               )}
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 total reported: {countText(experiences.total)} · limit {countText(experiences.limit)}
               </p>
               {experiences.experiences === null ? (
@@ -1395,7 +1395,7 @@ export function HarnessLabSection() {
                   Object.entries(budgets.ceilings).map(([key, value]) => <StatCard key={key} label={key} value={scalarText(value)} />)
                 )}
               </div>
-              {budgets.note !== null && budgets.note !== "" && <p className="text-[10px] text-muted-foreground">{budgets.note}</p>}
+              {budgets.note !== null && budgets.note !== "" && <p className="text-xs text-muted-foreground">{budgets.note}</p>}
               {budgets.complete === false && <Notice tone="warn" message="The ledger is partial: the store reported that it could not be read completely." />}
               {budgets.unreadable !== null && budgets.unreadable.length > 0 && (
                 <Notice tone="warn" message={`${budgets.unreadable.length} ledger file(s) could not be read and are not shown: ${budgets.unreadable.join(", ")}`} />

@@ -47,18 +47,18 @@ function seconds(value: number | null): string {
 function WorkloadRow({ workload }: { workload: ReliabilityMatrix["workloads"][number] }) {
   const tone = verdictTone(workload.verdict);
   return (
-    <div className={`rounded-xl border border-border/60 bg-card px-3 py-2.5 ${tone.broken ? "border-l-2 border-l-amber-500/70" : ""}`}>
+    <div className={`rounded-xl border border-border/60 bg-card px-3 py-2.5 ${tone.broken ? "border-l-2 border-l-agent-status-attention/70" : ""}`}>
       <div className="flex items-start gap-2.5 flex-wrap">
         <Badge tone={tone.tone} title={workload.detail ?? undefined}>
           {tone.label}
         </Badge>
-        <span className="font-mono text-[11px] text-muted-foreground shrink-0">{workload.key}</span>
+        <span className="font-mono text-xs text-muted-foreground shrink-0">{workload.key}</span>
         <div className="flex-1 min-w-40">
           <p className="text-xs font-medium leading-snug">{workload.title ?? "Untitled workload"}</p>
-          {workload.detail && <p className="text-[11px] text-muted-foreground mt-0.5 break-words">{workload.detail}</p>}
+          {workload.detail && <p className="text-xs text-muted-foreground mt-0.5 break-words">{workload.detail}</p>}
         </div>
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[10px] text-muted-foreground">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground">
         {workload.kind && <span>kind: {workload.kind}</span>}
         <span>checked: {when(workload.checkedAt)}</span>
         <span>took: {seconds(workload.elapsedSeconds)}</span>
@@ -66,7 +66,7 @@ function WorkloadRow({ workload }: { workload: ReliabilityMatrix["workloads"][nu
         {workload.runId && <span>run: {workload.runId.slice(0, 8)}</span>}
       </div>
       {workload.serverError && (
-        <p className="text-[11px] text-destructive/90 mt-1.5 break-words">
+        <p className="text-xs text-destructive/90 mt-1.5 break-words">
           <span className="font-medium">Gateway reported:</span> {workload.serverError}
         </p>
       )}
@@ -111,7 +111,7 @@ export function ReliabilitySection() {
         <button
           type="button"
           onClick={() => void load(false)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-[11px] font-medium hover:bg-accent"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs font-medium hover:bg-accent"
         >
           <RefreshCw className="size-3.5" />
           Refresh
@@ -161,12 +161,12 @@ export function ReliabilitySection() {
             )}
 
             {brokenRows.length > 0 && (
-              <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2.5">
+              <div className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5">
                 <p className="text-xs font-medium flex items-center gap-1.5">
-                  <AlertTriangle className="size-3.5 text-amber-600" />
+                  <AlertTriangle className="size-3.5 text-agent-status-attention" />
                   {brokenRows.length} workload{brokenRows.length === 1 ? "" : "s"} did not pass
                 </p>
-                <ul className="mt-1.5 space-y-1 text-[11px] text-muted-foreground">
+                <ul className="mt-1.5 space-y-1 text-xs text-muted-foreground">
                   {brokenRows.map((row) => (
                     <li key={row.key} className="break-words">
                       <span className="font-mono">{row.key}</span> {verdictTone(row.verdict).label}
@@ -186,12 +186,12 @@ export function ReliabilitySection() {
             )}
 
             {matrix.truncated && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Showing {matrix.returned} of {matrix.total} recorded workloads; the rest are not displayed.
               </p>
             )}
 
-            <p className="text-[10px] text-muted-foreground flex items-center gap-1.5 break-all">
+            <p className="text-xs text-muted-foreground flex items-center gap-1.5 break-all">
               <ShieldCheck className="size-3 shrink-0" />
               Ledger: {matrix.ledgerPath ?? NOT_REPORTED}
             </p>

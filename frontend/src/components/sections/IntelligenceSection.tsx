@@ -68,9 +68,9 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
             {d.mode !== null && <Badge tone="gray">{d.mode}</Badge>}
           </div>
           {d.permits === null ? (
-            <p className="text-[10px] text-muted-foreground">permits not reported</p>
+            <p className="text-xs text-muted-foreground">permits not reported</p>
           ) : (
-            <ul className="text-[10px] text-muted-foreground space-y-0.5">
+            <ul className="text-xs text-muted-foreground space-y-0.5">
               {Object.entries(d.permits).map(([mode, permitted]) => (
                 <li key={mode}>
                   {mode}: {permitted === true ? "permitted" : permitted === false ? "not permitted" : "not reported"}
@@ -84,36 +84,36 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
     case "loop_health": {
       const d = props.data as LoopHealthData;
       const report = d.report;
-      if (!report) return <p className="text-[11px] text-muted-foreground">The composition returned no report.</p>;
+      if (!report) return <p className="text-xs text-muted-foreground">The composition returned no report.</p>;
       return (
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             <Badge tone={healthStateTone(report.regime)} title="Verdict from alpha.intelligence.loop_health">
               {healthStateText(report.regime)}
             </Badge>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {report.scored_attempts === null ? "scored attempts not reported" : `${report.scored_attempts} scored attempts`}
             </span>
           </div>
-          {report.reason !== null && <p className="text-[11px] text-amber-700 dark:text-amber-300">{report.reason}</p>}
+          {report.reason !== null && <p className="text-xs text-agent-status-attention">{report.reason}</p>}
           {report.bottleneck !== null && report.bottleneck !== "" && (
-            <p className="text-[11px]">
+            <p className="text-xs">
               <span className="font-semibold">Bottleneck:</span> {report.bottleneck}
             </p>
           )}
           {report.recommended_action !== null && report.recommended_action !== "" && (
-            <p className="text-[11px]">
+            <p className="text-xs">
               <span className="font-semibold">Recommended:</span> {report.recommended_action}
             </p>
           )}
           {report.reasons !== null && report.reasons.length > 0 && (
-            <ul className="text-[10px] text-muted-foreground list-disc pl-4 space-y-0.5">
+            <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-0.5">
               {report.reasons.map((reason, index) => (
                 <li key={index}>{reason}</li>
               ))}
             </ul>
           )}
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {report.gain_per_attempt_trend === null ? "gain trend not reported" : `gain trend ${report.gain_per_attempt_trend}`} ·{" "}
             {report.subsystems_agreeing === null || report.subsystems_total === null
               ? "subsystem agreement not reported"
@@ -121,7 +121,7 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
             · {d.observed_events === null ? "observed events not reported" : `${d.observed_events} observed events`}
           </p>
           {d.required_subsystems !== null && d.required_subsystems.length > 0 && (
-            <p className="text-[10px] text-muted-foreground">Requires: {d.required_subsystems.join(", ")}</p>
+            <p className="text-xs text-muted-foreground">Requires: {d.required_subsystems.join(", ")}</p>
           )}
         </div>
       );
@@ -129,17 +129,17 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
     case "ledger": {
       const d = props.data as LedgerData;
       return (
-        <div className="space-y-1.5 text-[11px]">
+        <div className="space-y-1.5 text-xs">
           <p>
             {d.candidates === null ? "candidates not reported" : `${d.candidates} candidates`} ·{" "}
             {d.records === null ? "records not reported" : `${d.records} records`}
           </p>
           {d.enabled_subsystems === null ? (
-            <p className="text-[10px] text-muted-foreground">enabled subsystems not reported</p>
+            <p className="text-xs text-muted-foreground">enabled subsystems not reported</p>
           ) : d.enabled_subsystems.length === 0 ? (
-            <p className="text-[10px] text-muted-foreground">no subsystems enabled for the quorum</p>
+            <p className="text-xs text-muted-foreground">no subsystems enabled for the quorum</p>
           ) : (
-            <p className="text-[10px] text-muted-foreground">Quorum: {d.enabled_subsystems.join(", ")}</p>
+            <p className="text-xs text-muted-foreground">Quorum: {d.enabled_subsystems.join(", ")}</p>
           )}
         </div>
       );
@@ -161,16 +161,16 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
             ) : (
               <Badge tone="amber">chain integrity not reported</Badge>
             )}
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {integrity !== null && integrity.checked !== null ? `${integrity.checked} entries checked` : "entries checked not reported"}
             </span>
           </div>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {d.entry_count === null ? "recent entries not reported" : `${d.entry_count} recent entries`} ·{" "}
             {d.corrupt_lines === null ? "corrupt lines not reported" : `${d.corrupt_lines} corrupt lines`}
           </p>
           {integrity !== null && integrity.ok === false && integrity.reason !== null && integrity.reason !== "" && (
-            <p className="text-[11px] text-red-600 dark:text-red-400">{integrity.reason}</p>
+            <p className="text-xs text-agent-status-error">{integrity.reason}</p>
           )}
         </div>
       );
@@ -179,12 +179,12 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
       const d = props.data as FabricData;
       const counts = d.status_counts === null ? null : Object.entries(d.status_counts).sort(([a], [b]) => a.localeCompare(b));
       return (
-        <div className="space-y-1.5 text-[11px]">
+        <div className="space-y-1.5 text-xs">
           <p>{d.active === null ? "active experts not reported" : `${d.active} active experts`}</p>
           {counts === null ? (
-            <p className="text-[10px] text-muted-foreground">status counts not reported</p>
+            <p className="text-xs text-muted-foreground">status counts not reported</p>
           ) : counts.length === 0 ? (
-            <p className="text-[10px] text-muted-foreground">no records by status</p>
+            <p className="text-xs text-muted-foreground">no records by status</p>
           ) : (
             <div className="flex flex-wrap gap-1">
               {counts.map(([status, count]) => (
@@ -194,7 +194,7 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
               ))}
             </div>
           )}
-          {d.note !== null && <p className="text-[10px] text-muted-foreground">{d.note}</p>}
+          {d.note !== null && <p className="text-xs text-muted-foreground">{d.note}</p>}
         </div>
       );
     }
@@ -202,7 +202,7 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
       const d = props.data as ReplayData;
       const strata = d.strata === null ? null : Object.entries(d.strata).sort(([a], [b]) => a.localeCompare(b));
       return (
-        <div className="space-y-1.5 text-[11px]">
+        <div className="space-y-1.5 text-xs">
           <p>
             {d.size === null ? "size not reported" : `${d.size} items`}
             {d.capacity === null ? " (capacity not reported)" : ` of ${d.capacity} capacity`}
@@ -226,16 +226,16 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
     case "goals": {
       const d = props.data as GoalsData;
       return (
-        <div className="space-y-1.5 text-[11px]">
+        <div className="space-y-1.5 text-xs">
           <p>{d.tracked === null ? "tracked goals not reported" : `${d.tracked} goals tracked`}</p>
-          {d.note !== null && <p className="text-[10px] text-muted-foreground">{d.note}</p>}
+          {d.note !== null && <p className="text-xs text-muted-foreground">{d.note}</p>}
         </div>
       );
     }
     default:
       // A section id this build does not know how to render: say so rather
       // than dropping its data silently.
-      return <p className="text-[11px] text-muted-foreground">No facts are declared for this section in this build.</p>;
+      return <p className="text-xs text-muted-foreground">No facts are declared for this section in this build.</p>;
   }
 }
 
@@ -251,7 +251,7 @@ function SourceCard(props: { id: SourceSectionId; envelope: SourceEnvelope<unkno
         </span>
         <Badge tone={props.envelope.available ? "blue" : "red"}>{props.envelope.available ? "read" : "unavailable"}</Badge>
       </div>
-      {disclosure !== null && <p className="text-[11px] text-muted-foreground">{disclosure}</p>}
+      {disclosure !== null && <p className="text-xs text-muted-foreground">{disclosure}</p>}
       {props.envelope.data !== null && <SectionFacts id={props.id} data={props.envelope.data} />}
     </div>
   );
@@ -278,7 +278,7 @@ function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
         </span>
       </div>
       {collections.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">The summary reported no collections.</p>
+        <p className="text-xs text-muted-foreground">The summary reported no collections.</p>
       ) : (
         <div className="flex flex-wrap gap-1">
           {collections.map(([collection, count]) => (
@@ -289,7 +289,7 @@ function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
           <Badge tone="blue">{total} records</Badge>
         </div>
       )}
-      {props.summary.detail !== null && <p className="text-[10px] text-muted-foreground">{props.summary.detail}</p>}
+      {props.summary.detail !== null && <p className="text-xs text-muted-foreground">{props.summary.detail}</p>}
     </div>
   );
 }
@@ -334,7 +334,7 @@ export function IntelligenceSection() {
           <Badge tone={healthStateTone(summary.health_state)} title="The loop-health regime, mirrored from the Gateway">
             {healthStateText(summary.health_state)}
           </Badge>
-          <Btn onClick={() => void refresh()} disabled={busy} title="Re-read every source">
+          <Btn onClick={() => void refresh()} disabled={busy} aria-label="Refresh: re-read every source">
             <RefreshCw className="size-3.5" />
             {busy ? "Refreshing…" : "Refresh"}
           </Btn>
@@ -357,7 +357,7 @@ export function IntelligenceSection() {
           )
         )}
         {unavailableLine !== null && <Notice tone="warn" message={unavailableLine} />}
-        <p className="text-[11px] text-muted-foreground">{summaryCountsLine(summary)}</p>
+        <p className="text-xs text-muted-foreground">{summaryCountsLine(summary)}</p>
         {summary.unowned !== null && summary.unowned > 0 && (
           <Notice
             tone="neutral"
@@ -379,7 +379,7 @@ export function IntelligenceSection() {
         <div className="rounded-xl border border-border/60">
           <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-semibold">Metrics</span>
-            <span className="text-[10px] text-muted-foreground">the basis decides what renders — only a measured metric shows a number</span>
+            <span className="text-xs text-muted-foreground">the basis decides what renders — only a measured metric shows a number</span>
           </div>
           {plane.metrics === null ? (
             <div className="p-3">
@@ -394,15 +394,15 @@ export function IntelligenceSection() {
               {plane.metrics.map((metric) => (
                 <div key={metric.name} className="px-3 py-2 space-y-1" data-metric={metric.name}>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] font-medium">{metric.name}</span>
+                    <span className="text-xs font-medium">{metric.name}</span>
                     <span className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-mono">{metricValueText(metric)}</span>
+                      <span className="text-xs font-mono">{metricValueText(metric)}</span>
                       <Badge tone={metricBasisTone(metric.basis)} title={metric.reason || undefined}>
                         {metricBasisLabel(metric.basis)}
                       </Badge>
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] text-muted-foreground">
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground">
                     <span>{metric.reason || (metric.basis === "measured" ? "" : "no reason reported")}</span>
                     <span>{[metric.unit, metric.source].filter(Boolean).join(" · ")}</span>
                   </div>
@@ -412,7 +412,7 @@ export function IntelligenceSection() {
           )}
         </div>
 
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           schema {plane.schema_version ?? "not reported"} · read-only route GET /api/intelligence/control-plane · every figure is read from the
           subsystem that owns it; nothing here is recomputed.
         </p>

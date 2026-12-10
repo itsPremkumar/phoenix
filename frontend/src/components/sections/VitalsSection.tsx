@@ -125,7 +125,7 @@ function LoadBar({ percent, label }: { percent: number | null; label: string }) 
           style={{ width: percent === null ? "0%" : `${Math.min(100, Math.max(0, percent))}%` }}
         />
       </div>
-      <span className="w-14 shrink-0 text-right text-[11px] font-medium tabular-nums">
+      <span className="w-14 shrink-0 text-right text-xs font-medium tabular-nums">
         {percent === null ? "not reported" : `${percent.toFixed(1)}%`}
       </span>
     </div>
@@ -158,10 +158,10 @@ function Tile({
       data-tile={label}
     >
       <div className="flex items-center gap-1.5 text-muted-foreground">
-        <span className={tone === "red" ? "text-red-500" : tone === "amber" ? "text-amber-500" : tone === "green" ? "text-emerald-500" : ""} aria-hidden="true">
+        <span className={tone === "red" ? "text-agent-status-error" : tone === "amber" ? "text-agent-status-attention" : tone === "green" ? "text-agent-status-online" : ""} aria-hidden="true">
           {icon}
         </span>
-        <span className="text-[10px] font-medium uppercase tracking-wide">{label}</span>
+        <span className="text-xs font-medium uppercase tracking-wide">{label}</span>
       </div>
       <div className="mt-1 text-sm font-bold leading-tight break-words">{value}</div>
     </div>
@@ -193,8 +193,8 @@ function Sparkline({
   if (finite.length < 2) {
     return (
       <div className="space-y-1">
-        <div className="text-[11px] font-semibold">{label}</div>
-        <p className="text-[11px] text-muted-foreground">
+        <div className="text-xs font-semibold">{label}</div>
+        <p className="text-xs text-muted-foreground">
           Not enough measured samples to draw a trend, so no line is drawn rather than a
           fabricated one.
         </p>
@@ -220,8 +220,8 @@ function Sparkline({
   return (
     <div className="space-y-1">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-semibold">{label}</span>
-        <span className="text-[10px] text-muted-foreground tabular-nums">
+        <span className="text-xs font-semibold">{label}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">
           {min.toFixed(1)}–{max.toFixed(1)} {unit}
         </span>
       </div>
@@ -402,7 +402,7 @@ function VitalsBody({
         </>
       }
       actions={
-        <Btn variant="ghost" onClick={onRefresh} title="Re-read every measurement on this page">
+        <Btn variant="ghost" onClick={onRefresh} ariaLabel="Refresh: re-read every measurement on this page">
           <RefreshCw className="size-3.5" />
           Refresh
         </Btn>
@@ -421,16 +421,16 @@ function VitalsBody({
           <div className="space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
               <Badge tone={link.tone}>{link.value}</Badge>
-              <span className="text-[11px] text-muted-foreground">{link.title}</span>
+              <span className="text-xs text-muted-foreground">{link.title}</span>
               {link.canRetry && (
-                <Btn variant="ghost" onClick={onRecheck} disabled={rechecking} className="!px-2 !py-1 !text-[11px]">
+                <Btn variant="ghost" onClick={onRecheck} disabled={rechecking} className="!px-2 !py-1 !text-xs">
                   <RefreshCw className={`size-3 ${rechecking ? "animate-spin" : ""}`} />
                   {rechecking ? "Re-checking…" : "Measure now"}
                 </Btn>
               )}
             </div>
             {recheckError && (
-              <p className="text-[11px] text-amber-600 dark:text-amber-400">Last re-check did not run: {recheckError}</p>
+              <p className="text-xs text-agent-status-attention">Last re-check did not run: {recheckError}</p>
             )}
 
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -461,9 +461,9 @@ function VitalsBody({
 
             {data.connectivity.targets.length > 0 && (
               <div className="space-y-1">
-                <p className="text-[11px] font-semibold">Per endpoint</p>
+                <p className="text-xs font-semibold">Per endpoint</p>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-[11px]">
+                  <table className="w-full text-xs">
                     <thead>
                       <tr className="text-left text-muted-foreground">
                         <th className="py-1 pr-3 font-medium">Endpoint</th>
@@ -547,7 +547,7 @@ function VitalsBody({
               <Sparkline points={data.history} pick={(p) => p.upload_mbps} label="Upload, last 5 minutes" unit="Mbps" tone="#a78bfa" />
             </div>
             {data.historyError && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Trend not drawn — the history read failed: {data.historyError}.
               </p>
             )}
@@ -570,7 +570,7 @@ function VitalsBody({
               <DetailRow label="Used percentage" value={pct(host.ram.percent)} />
               <DetailRow label="Used, in MB" value={formatMB(host.ram.used_mb)} />
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Swap: {formatGiB(host.swap.used_mb)} used of {formatGiB(host.swap.total_mb)} ({pct(host.swap.percent)}),{" "}
               {formatGiB(host.swap.free_mb)} free.
             </p>
@@ -605,7 +605,7 @@ function VitalsBody({
           <NullDisclosure what="disk mounts" why="the Gateway reported no mounts for this host" />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
+            <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-muted-foreground">
                   <th className="py-1 pr-3 font-medium">Mount</th>
@@ -645,7 +645,7 @@ function VitalsBody({
               <div key={g.index} className="rounded-xl border border-border/60 bg-card/60 p-3 space-y-2">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-xs font-semibold">{g.name}</span>
-                  <span className="text-[10px] text-muted-foreground">{g.vendor || "vendor not reported"}</span>
+                  <span className="text-xs text-muted-foreground">{g.vendor || "vendor not reported"}</span>
                 </div>
                 <LoadBar percent={g.utilization_percent} label={`${g.name} utilisation`} />
                 <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
@@ -669,7 +669,7 @@ function VitalsBody({
         ) : data.processes.processes === null ? (
           // The route succeeded and told us it could not enumerate. That is a
           // THIRD state, distinct from "no processes" and from a failed read.
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Process telemetry is not available on this host
             {data.processes.reason ? ` — ${data.processes.reason}` : ""}. An absent list here is not a host
             running no processes.
@@ -678,7 +678,7 @@ function VitalsBody({
           <NullDisclosure what="processes" why="the Gateway reported none" />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
+            <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-muted-foreground">
                   <th className="py-1 pr-3 font-medium">PID</th>
@@ -714,7 +714,7 @@ function VitalsBody({
           <NullDisclosure what="interface list" why="the route has not answered for this view yet" />
         ) : data.interfaces.interfaces === null ? (
           // A disclosed host limitation: null, never a fabricated empty list.
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Interface enumeration is not supported on this host
             {data.interfaces.reason ? ` — ${data.interfaces.reason}` : ""}. No interface is claimed to exist.
           </p>
@@ -722,7 +722,7 @@ function VitalsBody({
           <NullDisclosure what="interfaces" why="the Gateway reported none" />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
+            <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-muted-foreground">
                   <th className="py-1 pr-3 font-medium">Interface</th>
@@ -779,7 +779,7 @@ function VitalsBody({
         {!host ? (
           <UnavailableNotice what="host alerts" reason={data.hostError} />
         ) : host.alerts.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             No active alerts. The Gateway measured and raised none.
           </p>
         ) : (
@@ -787,10 +787,10 @@ function VitalsBody({
             {host.alerts.map((a, i) => (
               <li
                 key={`${a.key}-${i}`}
-                className="flex items-start gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-1.5 text-[11px]"
+                className="flex items-start gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-1.5 text-xs"
               >
                 <TriangleAlert
-                  className={`mt-0.5 size-3.5 shrink-0 ${a.severity === "critical" ? "text-red-500" : "text-amber-500"}`}
+                  className={`mt-0.5 size-3.5 shrink-0 ${a.severity === "critical" ? "text-agent-status-error" : "text-agent-status-attention"}`}
                   aria-hidden="true"
                 />
                 <div className="min-w-0 flex-1">
@@ -800,7 +800,7 @@ function VitalsBody({
                   </div>
                   <p className="text-muted-foreground">{a.message}</p>
                   {a.value !== null && a.threshold !== null && (
-                    <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                    <p className="mt-0.5 font-mono text-xs text-muted-foreground">
                       measured {a.value} against a threshold of {a.threshold}
                     </p>
                   )}
@@ -841,14 +841,14 @@ function VitalsBody({
         {data.probesFailed ? (
           <UnavailableNotice what="subsystem probes" reason="The probe request itself failed, so no subsystem was measured. This is neither 0 of 7 nor 7 of 7 — nobody measured anything." />
         ) : data.probes.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             The Gateway reported no subsystems to probe, which is its answer rather than a failed measurement.
           </p>
         ) : (
           <ul className="space-y-1.5">
             {data.probes.map((p) => (
-              <li key={p.key} className="flex items-start gap-2 text-[11px]">
-                <span className={`mt-1 size-2 shrink-0 rounded-full ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-emerald-500" : "bg-red-500"}`} aria-hidden="true" />
+              <li key={p.key} className="flex items-start gap-2 text-xs">
+                <span className={`mt-1 size-2 shrink-0 rounded-full ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-agent-status-online" : "bg-agent-status-error"}`} aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2 flex-wrap">
                     <span className="font-medium">{p.label}</span>

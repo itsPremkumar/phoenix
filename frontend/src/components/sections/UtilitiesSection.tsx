@@ -150,7 +150,7 @@ function ToolsPanel() {
       <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">Tool catalogue</h3>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {tools.length} registered · {visible?.visible.length ?? 0} visible to the model · tool
             search <code>{visible?.tool_search ?? "not reported"}</code>
             {visible && visible.deferred.length > 0
@@ -309,7 +309,7 @@ function ApprovalsPanel() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <h3 className="text-sm font-semibold">Tool approval review</h3>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Each decision is bound to one call and expires. Deciding does not resume the run:
               resume is the separate, explicit step.
             </p>
@@ -339,15 +339,15 @@ function ApprovalsPanel() {
                     <Badge tone={row.risk === "read_only" ? "gray" : "amber"}>{row.risk}</Badge>
                     <Badge tone="blue">{row.state}</Badge>
                   </div>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     expires {when(row.expires_at)}
                   </span>
                 </div>
                 <p className="text-muted-foreground">{row.reason ?? "Reason not reported"}</p>
-                <p className="font-mono text-[10px] text-muted-foreground">
+                <p className="font-mono text-xs text-muted-foreground">
                   call {row.call_id} · digest {row.argument_digest}
                 </p>
-                <p className="font-mono text-[10px] text-muted-foreground">
+                <p className="font-mono text-xs text-muted-foreground">
                   run {row.run_id} · thread {row.thread_id}
                 </p>
                 <div className="flex flex-wrap items-end gap-2">
@@ -381,7 +381,7 @@ function ApprovalsPanel() {
                       variant="ghost"
                       disabled={busy !== null}
                       onClick={() => void expire(row)}
-                      title="Mark this approval expired; the server refuses until its recorded expiry has passed"
+                      aria-label="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
                     >
                       Expire
                     </Btn>
@@ -478,7 +478,7 @@ function SearchPanel() {
         </div>
         {error && <ErrorBox message={error} />}
         {results && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {results.hits.length} message{results.hits.length === 1 ? "" : "s"} across{" "}
             {results.sessions.length} session{results.sessions.length === 1 ? "" : "s"} · searched{" "}
             {results.scanned} rows with {results.strategy}
@@ -496,7 +496,7 @@ function SearchPanel() {
               {results.hits.map((hit) => (
                 <li key={hit.message_id} className="rounded-lg border border-border/50 px-2 py-1.5 text-xs">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {when(hit.created_at)} · {hit.role} · score {hit.score.toFixed(2)}
                     </span>
                     <Btn variant="ghost" onClick={() => void copy(hit.thread_id)}>
@@ -507,7 +507,7 @@ function SearchPanel() {
                     {hit.content.slice(0, 400)}
                     {hit.truncated ? " …" : ""}
                   </p>
-                  <p className="font-mono text-[10px] text-muted-foreground">thread {hit.thread_id}</p>
+                  <p className="font-mono text-xs text-muted-foreground">thread {hit.thread_id}</p>
                 </li>
               ))}
             </ul>
@@ -517,7 +517,7 @@ function SearchPanel() {
               <h4 className="text-xs font-semibold pt-1">Sessions in this result</h4>
               <ul className="space-y-1">
                 {results.sessions.map((session) => (
-                  <li key={session.thread_id} className="text-[11px] text-muted-foreground">
+                  <li key={session.thread_id} className="text-xs text-muted-foreground">
                     <strong className="text-foreground">{session.title ?? session.thread_id}</strong> ·{" "}
                     {session.message_count} messages · last {when(session.last_message_at)}
                     {session.demoted ? " · demoted" : ""}
@@ -560,7 +560,7 @@ function LearningPanel() {
             Reload
           </Btn>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           A node is here only because it carries a real learning signal — a skill that shipped with
           the project is not something the agent learned.
         </p>
@@ -692,7 +692,7 @@ function RecoveryPanel() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <h3 className="text-sm font-semibold">Interrupted run recovery</h3>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               A resume records the operator's intent; the run's own lifecycle still decides its
               terminal state.
             </p>
@@ -718,9 +718,9 @@ function RecoveryPanel() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge tone="amber">{run.state}</Badge>
-                      <code className="text-[11px]">{run.id}</code>
+                      <code className="text-xs">{run.id}</code>
                     </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                    <p className="text-xs text-muted-foreground mt-0.5">
                       {run.latest_event?.kind ?? "no journal event"} ·{" "}
                       {run.latest_event?.message ?? run.error ?? "No interruption detail"}
                     </p>
@@ -753,7 +753,7 @@ export function UtilitiesSection() {
               key={entry.id}
               variant={panel === entry.id ? "primary" : "ghost"}
               onClick={() => setPanel(entry.id)}
-              title={entry.blurb}
+              aria-label={`${entry.label}: ${entry.blurb}`}
               ariaCurrent={panel === entry.id}
             >
               {entry.label}

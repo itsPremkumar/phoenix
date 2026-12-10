@@ -127,7 +127,7 @@ function AnalyticsPanel(props: { refreshKey: number }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge tone={health.tone} title={health.reason}>
           {health.label}
         </Badge>
@@ -170,13 +170,13 @@ function AnalyticsPanel(props: { refreshKey: number }) {
       {/* The window these totals were measured over. Without it a capped total
           reads as the whole journal. */}
       {window && window.total_on_disk > analytics.passes && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {analytics.dropped_by_cap} older pass(es) are outside this window of {window.limit}; these totals
           describe the window, not the whole journal.
         </p>
       )}
       {analytics.first_recorded_at && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           folded window: {analytics.first_recorded_at} to {analytics.last_recorded_at ?? "unknown"}
         </p>
       )}
@@ -186,8 +186,8 @@ function AnalyticsPanel(props: { refreshKey: number }) {
 
       {analytics.errors.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] font-semibold text-muted-foreground">Errors recorded in the folded window</div>
-          <ul className="list-disc pl-4 text-[11px] text-red-600 dark:text-red-400">
+          <div className="text-xs font-semibold text-muted-foreground">Errors recorded in the folded window</div>
+          <ul className="list-disc pl-4 text-xs text-agent-status-error">
             {analytics.errors.map((e, i) => (
               <li key={i}>{e}</li>
             ))}
@@ -195,7 +195,7 @@ function AnalyticsPanel(props: { refreshKey: number }) {
         </div>
       )}
 
-      <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+      <ul className="space-y-0.5 text-xs text-muted-foreground">
         {analytics.disclosures.map((d) => (
           <li key={d}>{d}</li>
         ))}
@@ -208,8 +208,8 @@ function StatCard(props: { label: string; value: string; sub?: string | undefine
   return (
     <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
       <div className="text-sm font-bold leading-tight break-words">{props.value}</div>
-      <div className="text-[10px] text-muted-foreground mt-1">{props.label}</div>
-      {props.sub && <div className="text-[10px] text-muted-foreground">{props.sub}</div>}
+      <div className="text-xs text-muted-foreground mt-1">{props.label}</div>
+      {props.sub && <div className="text-xs text-muted-foreground">{props.sub}</div>}
     </div>
   );
 }
@@ -227,11 +227,11 @@ function KindTable(props: { kinds: SentinelKindReading[] }) {
   }
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
         <ListChecks className="size-3.5" /> Fault intelligence ({props.kinds.length} kind(s), worst first)
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-[11px] text-left">
+        <table className="w-full text-xs text-left">
           <thead className="text-muted-foreground">
             <tr>
               <th className="py-1 pr-3">Kind</th>
@@ -287,9 +287,9 @@ function OutcomeBar(props: { kind: SentinelKindReading }) {
   const share = (value: number) => `${Math.round((value / named) * 100)}%`;
   return (
     <div className="mt-1 flex h-1.5 w-full max-w-40 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-      {kind.fixed > 0 && <div className="bg-emerald-500" style={{ width: share(kind.fixed) }} />}
-      {kind.reverted > 0 && <div className="bg-amber-500" style={{ width: share(kind.reverted) }} />}
-      {kind.escalated > 0 && <div className="bg-red-500" style={{ width: share(kind.escalated) }} />}
+      {kind.fixed > 0 && <div className="bg-agent-status-online" style={{ width: share(kind.fixed) }} />}
+      {kind.reverted > 0 && <div className="bg-agent-status-attention" style={{ width: share(kind.reverted) }} />}
+      {kind.escalated > 0 && <div className="bg-agent-status-error" style={{ width: share(kind.escalated) }} />}
       {kind.skipped > 0 && <div className="bg-muted-foreground/40" style={{ width: share(kind.skipped) }} />}
     </div>
   );
@@ -299,15 +299,15 @@ function RepeatTable(props: { repeats: SentinelAnalytics["repeats"] }) {
   if (props.repeats.length === 0) return null;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
         <GitCompareArrows className="size-3.5" /> Faults that came back ({props.repeats.length} fingerprint(s))
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         A fingerprint recurring is not automatically a failure — a flapping tool spans two passes. It is
         the row that says whether a repair held, so it carries its kind&apos;s verdict beside the count.
       </p>
       <div className="overflow-x-auto">
-        <table className="w-full text-[11px] text-left">
+        <table className="w-full text-xs text-left">
           <thead className="text-muted-foreground">
             <tr>
               <th className="py-1 pr-3">Fingerprint</th>
@@ -364,12 +364,12 @@ function KindRegistryPanel(props: { refreshKey: number }) {
 
   return (
     <div className="space-y-2 border-t border-border/60 pt-3">
-      <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
         <Wrench className="size-3.5" /> Fault-kind registry ({kinds.kinds.length} declared)
       </div>
       {error && <ErrorBox message={`The registry could not be refreshed: ${error}`} onRetry={load} />}
       <div className="overflow-x-auto">
-        <table className="w-full text-[11px] text-left">
+        <table className="w-full text-xs text-left">
           <thead className="text-muted-foreground">
             <tr>
               <th className="py-1 pr-3">Kind</th>
@@ -398,14 +398,14 @@ function KindRegistryPanel(props: { refreshKey: number }) {
         </table>
       </div>
       {Object.keys(kinds.verification_commands).length > 0 && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           A repair may only commit after these checks pass:{" "}
           {Object.entries(kinds.verification_commands)
             .map(([name, command]) => `${name} (${command.join(" ")})`)
             .join("; ")}
         </p>
       )}
-      <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+      <ul className="space-y-0.5 text-xs text-muted-foreground">
         {kinds.disclosures.map((d) => (
           <li key={d}>{d}</li>
         ))}
@@ -465,7 +465,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
 
   return (
     <div className="space-y-2 border-t border-border/60 pt-3">
-      <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
         <ShieldAlert className="size-3.5" /> Human handoffs ({rows.total} on record)
         {rows.truncated && <Badge tone="amber">showing newest {rows.returned}</Badge>}
       </div>
@@ -478,7 +478,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
         />
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px] text-left">
+          <table className="w-full text-xs text-left">
             <thead className="text-muted-foreground">
               <tr>
                 <th className="py-1 pr-3">Opened</th>
@@ -497,7 +497,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                   <tr key={row.escalation_id} className="border-t border-border/60 align-top">
                     <td className="py-1.5 pr-3">{row.created_at_iso ?? "not reported"}</td>
                     <td className="py-1.5 pr-3">
-                      <div className="font-mono text-[10px] text-muted-foreground">{row.task_id ?? "no fingerprint"}</div>
+                      <div className="font-mono text-xs text-muted-foreground">{row.task_id ?? "no fingerprint"}</div>
                       <div>{row.detail ?? "no detail recorded"}</div>
                       <div className="text-muted-foreground">
                         reason: {row.reason ?? "not reported"}
@@ -520,7 +520,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                           <Btn
                             disabled={pending !== null}
                             onClick={() => void decide(row, "acknowledge")}
-                            title="Marks this handoff as seen. It resolves nothing and repairs nothing."
+                            aria-label="Acknowledge: marks this handoff as seen. It resolves nothing and repairs nothing."
                           >
                             Acknowledge
                           </Btn>
@@ -528,7 +528,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                             variant="ghost"
                             disabled={pending !== null}
                             onClick={() => void decide(row, "resolve")}
-                            title="Records the human decision with a note. It changes no engine state."
+                            aria-label="Resolve: records the human decision with a note. It changes no engine state."
                           >
                             Resolve
                           </Btn>
@@ -541,7 +541,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                       {pending === `acknowledge:${row.escalation_id}` && <span className="ml-1 text-muted-foreground">recording…</span>}
                       {pending === `resolve:${row.escalation_id}` && <span className="ml-1 text-muted-foreground">recording…</span>}
                       {rowError?.id === row.escalation_id && (
-                        <div className="mt-1 text-red-600 dark:text-red-400">{rowError.message}</div>
+                        <div className="mt-1 text-agent-status-error">{rowError.message}</div>
                       )}
                     </td>
                   </tr>
@@ -551,11 +551,11 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
           </table>
         </div>
       )}
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         An escalation is a handoff, not a fault count: one record covers one (fingerprint, reason) while it
         stays open. Recording a decision is admin-only and changes no engine state.
       </p>
-      <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+      <ul className="space-y-0.5 text-xs text-muted-foreground">
         {rows.disclosures.map((d) => (
           <li key={d}>{d}</li>
         ))}
@@ -593,7 +593,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
     <div className="space-y-2 border-t border-border/60 pt-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="text-sm font-semibold">Run one pass</div>
-        <label className="flex items-center gap-1.5 text-[11px]">
+        <label className="flex items-center gap-1.5 text-xs">
           <input
             type="checkbox"
             checked={autoHeal}
@@ -607,12 +607,12 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
         <Btn
           disabled={running}
           onClick={runPass}
-          title="POST /api/autonomy/sentinel/run — runs on a worker thread and is journaled at the same choke point the supervisor loop uses"
+          aria-label="Run pass: POST /api/autonomy/sentinel/run - runs on a worker thread and is journaled at the same choke point the supervisor loop uses"
         >
           <Activity className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
         </Btn>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Safety model: a repair pass checkpoints the files it is about to touch, applies a bounded set of
         verified fixes, re-runs the checks and reverts anything that comes back red before it may commit.
         An unknown signal kind is escalated, never guessed at. An observe pass registers no repair
@@ -620,7 +620,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
       </p>
       {runError && <ErrorBox message={`Sentinel pass failed: ${runError}`} onRetry={() => setRunError(null)} />}
       {report && (
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge tone={report.fixed > 0 ? "green" : report.escalated > 0 ? "amber" : "gray"}>
             {report.summary || "no summary returned"}
           </Badge>
@@ -666,7 +666,7 @@ function HistoryPanel(props: { refreshKey: number }) {
 
   return (
     <div className="space-y-2 border-t border-border/60 pt-3">
-      <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
         <ScrollText className="size-3.5" /> Pass history (durable journal)
       </div>
       {error && <ErrorBox message={`The journal could not be refreshed: ${error}`} onRetry={load} />}
@@ -677,12 +677,12 @@ function HistoryPanel(props: { refreshKey: number }) {
         />
       ) : (
         <>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {reports.total} pass(es) on disk
             {reports.cap !== null ? ` · showing newest ${reports.reports.length}` : ""} · {reports.source}
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px] text-left">
+            <table className="w-full text-xs text-left">
               <thead className="text-muted-foreground">
                 <tr>
                   <th className="py-1 pr-3">Recorded</th>
@@ -715,7 +715,7 @@ function HistoryPanel(props: { refreshKey: number }) {
                         {entry.report.errors.length === 0 ? (
                           <span className="text-muted-foreground">none</span>
                         ) : (
-                          <ul className="list-disc pl-4 text-red-600 dark:text-red-400">
+                          <ul className="list-disc pl-4 text-agent-status-error">
                             {entry.report.errors.map((e, i) => (
                               <li key={i}>{e}</li>
                             ))}
@@ -725,11 +725,11 @@ function HistoryPanel(props: { refreshKey: number }) {
                     </tr>
                     <tr className="border-t border-border/30">
                       <td colSpan={8} className="py-1.5 pr-3">
-                        <p className="text-[11px]">
+                        <p className="text-xs">
                           {entry.report.summary || "The pass recorded no summary."}
                         </p>
                         {entry.report.outcomes.length === 0 && (
-                          <p className="text-[10px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             No per-outcome detail recorded — the counts above are the whole record.
                           </p>
                         )}
@@ -740,7 +740,7 @@ function HistoryPanel(props: { refreshKey: number }) {
               </tbody>
             </table>
           </div>
-          <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+          <ul className="space-y-0.5 text-xs text-muted-foreground">
             {reports.disclosures.map((d) => (
               <li key={d}>{d}</li>
             ))}
@@ -780,13 +780,13 @@ function SignalsPanel() {
           <Radar className="size-3.5" /> {loading ? "Observing…" : "Observe now"}
         </Btn>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Collects what the configured sources can see right now. Nothing is diagnosed, fixed or committed.
       </p>
       {error && <ErrorBox message={`Signal collection failed: ${error}`} onRetry={observe} />}
       {signals && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
             Observed signals ({signals.count})
             <Badge tone={signals.observe_only && !signals.fixes_applied ? "blue" : "amber"}>
               {signals.observe_only && !signals.fixes_applied ? "observe-only" : "check the report"}
@@ -798,7 +798,7 @@ function SignalsPanel() {
               hint="The configured sources produced nothing on this pass — that is a measurement, not a success claim."
             />
           ) : (
-            <ul className="space-y-1 text-[11px]">
+            <ul className="space-y-1 text-xs">
               {signals.signals.map((s) => (
                 <li key={s.fingerprint} className="rounded-lg border border-border/60 px-2 py-1.5">
                   <div className="flex flex-wrap items-center gap-2">

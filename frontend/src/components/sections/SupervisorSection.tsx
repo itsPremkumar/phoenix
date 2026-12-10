@@ -125,7 +125,7 @@ function StatusPanel(props: { refreshKey: number }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge tone={status.supervisor_enabled === true ? "green" : "gray"}>
           {status.supervisor_enabled === null
             ? "supervisor not reported"
@@ -158,7 +158,7 @@ function StatusPanel(props: { refreshKey: number }) {
         )
       )}
       {status.notes.map((n) => (
-        <p key={n} className="text-[11px] text-muted-foreground">
+        <p key={n} className="text-xs text-muted-foreground">
           {n}
         </p>
       ))}
@@ -174,7 +174,7 @@ function StatusPanel(props: { refreshKey: number }) {
         )
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px] text-left">
+          <table className="w-full text-xs text-left">
             <thead className="text-muted-foreground">
               <tr>
                 <th className="py-1 pr-3">Loop</th>
@@ -228,7 +228,7 @@ function StatusPanel(props: { refreshKey: number }) {
                   <td className="py-1.5 pr-3">{fmtDuration(loop.last_duration_seconds)}</td>
                   <td className="py-1.5 pr-3">
                     {loop.last_error ? (
-                      <span className="text-red-600 dark:text-red-400">{loop.last_error}</span>
+                      <span className="text-agent-status-error">{loop.last_error}</span>
                     ) : loop.last_summary ? (
                       <span>{loop.last_summary}</span>
                     ) : (
@@ -312,7 +312,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     <div className="space-y-3 border-t border-border/60 pt-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="text-sm font-semibold">Sentinel</div>
-        <label className="flex items-center gap-1.5 text-[11px]">
+        <label className="flex items-center gap-1.5 text-xs">
           <input
             type="checkbox"
             checked={autoHeal}
@@ -323,7 +323,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
             auto-heal <span className="text-muted-foreground">(off by default — observe-only)</span>
           </span>
         </label>
-        <Btn disabled={running} onClick={runPass} title="POST /api/autonomy/sentinel/run (asyncio.to_thread; the pass is journaled at the same choke point the supervisor uses)">
+        <Btn disabled={running} onClick={runPass} ariaLabel="Run pass: POST /api/autonomy/sentinel/run (asyncio.to_thread; the pass is journaled at the same choke point the supervisor uses)">
           <Play className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
         </Btn>
         <Btn variant="ghost" disabled={loadingSignals} onClick={observeSignals}>
@@ -331,7 +331,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         </Btn>
       </div>
 
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Safety model: a repair pass checkpoints, applies a bounded set of verified fixes (5 per run),
         re-runs verification and reverts anything that comes back red; an unknown signal kind is
         escalated, never guessed at.
@@ -341,7 +341,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
 
       {/* Report history */}
       <div className="space-y-1.5">
-        <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
           <ScrollText className="size-3.5" /> Pass history (durable journal)
         </div>
         {historyError && (
@@ -356,12 +356,12 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         )}
         {!historyError && reports && reports.reports.length > 0 && (
           <>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {reports.total} pass(es) on disk
               {reports.cap !== null ? ` · showing newest ${reports.reports.length}` : ""} · {reports.source}
             </p>
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px] text-left">
+              <table className="w-full text-xs text-left">
                 <thead className="text-muted-foreground">
                   <tr>
                     <th className="py-1 pr-3">Recorded</th>
@@ -401,7 +401,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                         ) : (
                           <ul className="list-disc pl-4">
                             {entry.report.errors.map((e, i) => (
-                              <li key={i} className="text-red-600 dark:text-red-400">
+                              <li key={i} className="text-agent-status-error">
                                 {e}
                               </li>
                             ))}
@@ -415,19 +415,19 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                     <tr className="border-t border-border/30">
                       <td colSpan={8} className="py-1.5 pr-3">
                         {entry.report.summary ? (
-                          <p className="text-[11px]">{entry.report.summary}</p>
+                          <p className="text-xs">{entry.report.summary}</p>
                         ) : (
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             The pass recorded no summary.
                           </p>
                         )}
                         {entry.report.outcomes.length === 0 ? (
-                          <p className="text-[10px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             No per-outcome detail recorded — the counts above are the whole record.
                           </p>
                         ) : (
                           <details className="mt-1">
-                            <summary className="cursor-pointer text-[10px] text-muted-foreground">
+                            <summary className="cursor-pointer text-xs text-muted-foreground">
                               {entry.report.outcomes.length} outcome(s): what was seen and what happened
                             </summary>
                             <ul className="mt-1 space-y-1">
@@ -452,7 +452,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                                 return (
                                   <li
                                     key={`${fingerprint ?? "outcome"}-${i}`}
-                                    className="rounded-lg border border-border/50 px-2 py-1.5 text-[10px]"
+                                    className="rounded-lg border border-border/50 px-2 py-1.5 text-xs"
                                   >
                                     <div className="flex flex-wrap items-center gap-2">
                                       <Badge
@@ -500,7 +500,7 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 </tbody>
               </table>
             </div>
-            <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+            <ul className="space-y-0.5 text-xs text-muted-foreground">
               {reports.disclosures.map((d) => (
                 <li key={d}>{d}</li>
               ))}
@@ -513,17 +513,17 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
       {signalsError && <ErrorBox message={`Signal collection failed: ${signalsError}`} onRetry={observeSignals} />}
       {signals && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+          <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
             <ShieldAlert className="size-3.5" /> Observed signals ({signals.count})
             <Badge tone={signals.observe_only && !signals.fixes_applied ? "blue" : "amber"}>
               {signals.observe_only && !signals.fixes_applied ? "observe-only" : "check the report"}
             </Badge>
           </div>
-          <p className="text-[11px] text-muted-foreground">{signals.note}</p>
+          <p className="text-xs text-muted-foreground">{signals.note}</p>
           {signals.signals.length === 0 ? (
             <EmptyState title="No signals observed" hint="The configured sources produced nothing on this pass — that is a measurement, not a success claim." />
           ) : (
-            <ul className="space-y-1 text-[11px]">
+            <ul className="space-y-1 text-xs">
               {signals.signals.map((s) => (
                 <li key={s.fingerprint} className="rounded-lg border border-border/60 px-2 py-1.5">
                   <div className="flex flex-wrap items-center gap-2">
