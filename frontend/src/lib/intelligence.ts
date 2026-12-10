@@ -1,5 +1,5 @@
 import { get } from "./http";
-import { optStr, optNum, optBool } from "./api-envelope";
+import { optStr, optNum, optBool, optCounts } from "./api-envelope";
 
 type Rec = Record<string, unknown>;
 
@@ -11,6 +11,14 @@ type Rec = Record<string, unknown>;
  * list and summary the Gateway assembles in
  * `alpha.intelligence.control_plane`. It is a client of a **read-only** route:
  * the module imports `get` only, and `intelligence.test.mjs` pins that.
+ *
+ * The Rust backend currently answers this route with a capability-plane
+ * summary instead (`plane`, `backend`, `collections`, `state_only`, `detail`)
+ * rather than the composed payload. Both shapes are read here: the summary is
+ * surfaced as `capability_summary`, and the seven source cards say that those
+ * sources are not composed in this build instead of pretending they were
+ * omitted by accident. The composed contract is still fully supported for a
+ * Gateway that serves it.
  *
  * Three honesty rules decide every mapper here, mirroring the backend's own
  * contract (the payload carries `schema_version: alpha.control-plane.v1`):
@@ -149,6 +157,12 @@ export interface GoalsData {
 
 export interface ControlPlane {
   schema_version: string | null;
+  /**
+   * The capability-plane summary this backend actually serves at the route,
+   * when it serves one instead of the composed payload. `null` means the
+   * response was the composed contract (or neither shape).
+   */
+  capability_summary: CapabilitySummary | null;
   mode: SourceEnvelope<ModeData>;
   loop_health: SourceEnvelope<LoopHealthData>;
   ledger: SourceEnvelope<LedgerData>;
@@ -159,6 +173,19 @@ export interface ControlPlane {
   /** `null` when the Gateway sent no list at all — distinct from `[]`. */
   metrics: ControlPlaneMetric[] | null;
   summary: ControlPlaneSummary;
+}
+
+/**
+ * The capability-plane summary
+ * (`crates/hosts/phoenix-api-parity-rest/src/surfaces.rs`): durable ledger
+ * counts per collection, not the seven composed intelligence sources.
+ */
+export interface CapabilitySummary {
+  plane: string | null;
+  backend: string | null;
+  collections: Record<string, number>;
+  state_only: boolean | null;
+  detail: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -182,9 +209,13 @@ function optObj(v: unknown): Rec | null {
  * `available: false` with its own reason — never silently `available: true`,
  * and never an exception that blanks the other six.
  */
-function section<T>(raw: unknown, read: (data: Rec | null) => T): SourceEnvelope<T> {
+function section<T>(
+  raw: unknown,
+  read: (data: Rec | null) => T,
+  omittedReason = "the Gateway did not include this section in the payload",
+): SourceEnvelope<T> {
   if (raw === undefined || raw === null) {
-    return { available: false, reason: "the Gateway did not include this section in the payload", data: null };
+    return { available: false, reason: omittedReason, data: null };
   }
   const envelope = rec(raw);
   const available = envelope.available === true;
@@ -323,18 +354,44 @@ function toSummary(raw: unknown): ControlPlaneSummary {
   };
 }
 
+/**
+ * Read the capability-plane summary, or `null` when the payload is not that
+ * shape. The composed contract is identified by its `schema_version`; the
+ * summary is the response that carries a numeric `collections` table and no
+ * schema version. A collections table with any non-numeric entry is not
+ * partially trusted: the whole summary is refused.
+ */
+export function toCapabilitySummary(raw: unknown): CapabilitySummary | null {
+  const d = rec(raw);
+  if (d.schema_version !== undefined) return null;
+  const collections = optCounts(d.collections);
+  if (collections === null) return null;
+  return {
+    plane: optStr(d.plane),
+    backend: optStr(d.backend),
+    collections,
+    state_only: optBool(d.state_only),
+    detail: optStr(d.detail),
+  };
+}
+
 /** Map a raw Gateway payload onto the typed plane. Pure; exported for tests. */
 export function toControlPlane(raw: unknown): ControlPlane {
   const d = rec(raw);
+  const capabilitySummary = toCapabilitySummary(raw);
+  const omittedReason = capabilitySummary
+    ? "the Gateway answered with the capability-plane summary; this composed source is not part of this build"
+    : undefined;
   return {
     schema_version: optStr(d.schema_version),
-    mode: section(d.mode, readMode),
-    loop_health: section(d.loop_health, readLoopHealth),
-    ledger: section(d.ledger, readLedger),
-    journal: section(d.journal, readJournal),
-    capability_fabric: section(d.capability_fabric, readFabric),
-    replay: section(d.replay, readReplay),
-    goals: section(d.goals, readGoals),
+    capability_summary: capabilitySummary,
+    mode: section(d.mode, readMode, omittedReason),
+    loop_health: section(d.loop_health, readLoopHealth, omittedReason),
+    ledger: section(d.ledger, readLedger, omittedReason),
+    journal: section(d.journal, readJournal, omittedReason),
+    capability_fabric: section(d.capability_fabric, readFabric, omittedReason),
+    replay: section(d.replay, readReplay, omittedReason),
+    goals: section(d.goals, readGoals, omittedReason),
     metrics: Array.isArray(d.metrics) ? d.metrics.map(toMetric).filter((metric): metric is ControlPlaneMetric => metric !== null) : null,
     summary: toSummary(d.summary),
   };

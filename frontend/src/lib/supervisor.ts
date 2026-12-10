@@ -46,6 +46,8 @@ export interface LoopStatus {
 
 /** Request-time AutonomyConfig view (autonomy.py::_config_block). */
 export interface ConfigBlock {
+  /** Whether the server sent a config block at all. Absent is not "unavailable". */
+  reported: boolean;
   available: boolean;
   /** Real error string when available is false; null otherwise. */
   error: string | null;
@@ -55,8 +57,12 @@ export interface ConfigBlock {
 }
 
 export interface SupervisorStatus {
-  /** The supervisor's own master switch at process start. */
-  supervisor_enabled: boolean;
+  /**
+   * The supervisor's own master switch at process start. `null` when the
+   * server did not report a supervisor block at all — that is "not reported",
+   * never "disabled".
+   */
+  supervisor_enabled: boolean | null;
   /** null when the supervisor has not started (0.0). */
   started_at: number | null;
   loops: LoopStatus[];
@@ -98,13 +104,21 @@ function toLoop(loopId: string, raw: Record<string, unknown>, cfg: Record<string
 /** GET /autonomy/status → live supervisor counters + config flags + notes. */
 export async function getSupervisorStatus(): Promise<SupervisorStatus> {
   const d = await get<Record<string, unknown>>("/autonomy/status");
-  const supervisor = (d.supervisor && typeof d.supervisor === "object" ? d.supervisor : {}) as Record<string, unknown>;
-  const configRaw = (d.config && typeof d.config === "object" ? d.config : {}) as Record<string, unknown>;
+  const supervisorRaw =
+    d.supervisor && typeof d.supervisor === "object" && !Array.isArray(d.supervisor)
+      ? (d.supervisor as Record<string, unknown>)
+      : null;
+  const configRaw =
+    d.config && typeof d.config === "object" && !Array.isArray(d.config)
+      ? (d.config as Record<string, unknown>)
+      : null;
+  const supervisor = supervisorRaw ?? {};
+  const config = configRaw ?? {};
   const rawLoops =
     supervisor.loops && typeof supervisor.loops === "object" ? (supervisor.loops as Record<string, unknown>) : {};
   const cfgLoops =
-    configRaw.loops && typeof configRaw.loops === "object" ? (configRaw.loops as Record<string, unknown>) : {};
-  const available = configRaw.available === true;
+    config.loops && typeof config.loops === "object" ? (config.loops as Record<string, unknown>) : {};
+  const available = configRaw !== null && config.available === true;
   const loops = Object.entries(rawLoops).map(([loopId, value]) => {
     const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
     const cfgValue = cfgLoops[loopId];
@@ -113,15 +127,17 @@ export async function getSupervisorStatus(): Promise<SupervisorStatus> {
     return toLoop(loopId, raw, available ? cfg : null);
   });
   return {
-    supervisor_enabled: supervisor.enabled === true,
+    supervisor_enabled: supervisorRaw === null ? null : supervisor.enabled === true,
     started_at: numOrNull(supervisor.started_at),
     loops,
     config: {
+      reported: configRaw !== null,
       available,
-      error: available ? null : strOrNull(configRaw.error),
-      autonomy_enabled: available ? configRaw.autonomy_enabled === true : null,
-      bus_enabled: available ? configRaw.bus_enabled === true : null,
-      note: strOrNull(configRaw.note),
+      error: available ? null : strOrNull(config.error),
+      autonomy_enabled:
+        available && typeof config.autonomy_enabled === "boolean" ? config.autonomy_enabled : null,
+      bus_enabled: available && typeof config.bus_enabled === "boolean" ? config.bus_enabled : null,
+      note: strOrNull(config.note),
     },
     notes: Array.isArray(d.notes) ? d.notes.map((n) => String(n)) : [],
   };

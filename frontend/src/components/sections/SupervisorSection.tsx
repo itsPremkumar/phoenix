@@ -126,26 +126,36 @@ function StatusPanel(props: { refreshKey: number }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
-        <Badge tone={status.supervisor_enabled ? "green" : "gray"}>
-          supervisor {status.supervisor_enabled ? "enabled" : "disabled"}
+        <Badge tone={status.supervisor_enabled === true ? "green" : "gray"}>
+          {status.supervisor_enabled === null
+            ? "supervisor not reported"
+            : `supervisor ${status.supervisor_enabled ? "enabled" : "disabled"}`}
         </Badge>
-        <Badge tone={config.available ? (config.autonomy_enabled ? "blue" : "gray") : "amber"}>
-          {config.available
-            ? `config autonomy ${config.autonomy_enabled ? "on" : "off"}`
-            : "config unavailable"}
+        <Badge tone={!config.reported ? "gray" : config.available ? (config.autonomy_enabled ? "blue" : "gray") : "amber"}>
+          {!config.reported
+            ? "config not reported"
+            : config.available
+              ? `config autonomy ${config.autonomy_enabled === null ? "not reported" : config.autonomy_enabled ? "on" : "off"}`
+              : "config unavailable"}
         </Badge>
-        {config.available && (
+        {config.available && config.bus_enabled !== null && (
           <Badge tone={config.bus_enabled ? "blue" : "gray"}>
             event bus {config.bus_enabled ? "on" : "off"}
           </Badge>
         )}
         <span className="text-muted-foreground">
-          started {fmtEpoch(status.started_at)}
+          {status.supervisor_enabled === null
+            ? "start not reported"
+            : `started ${fmtEpoch(status.started_at)}`}
         </span>
       </div>
 
-      {!config.available && (
-        <Notice message={`Request-time config could not be read — ${config.error ?? "no reason given"}`} />
+      {!config.reported ? (
+        <Notice message="The server did not report an autonomy config block; the badges above are not a measurement." />
+      ) : (
+        !config.available && (
+          <Notice message={`Request-time config could not be read — ${config.error ?? "no reason given"}`} />
+        )
       )}
       {status.notes.map((n) => (
         <p key={n} className="text-[11px] text-muted-foreground">
@@ -154,7 +164,14 @@ function StatusPanel(props: { refreshKey: number }) {
       ))}
 
       {status.loops.length === 0 ? (
-        <EmptyState title="No loops registered" hint="The supervisor singleton registered no loops in this process." />
+        status.supervisor_enabled === null ? (
+          <EmptyState
+            title="No loop status was reported"
+            hint="The server did not send a supervisor block; this is not a claim that no loops exist."
+          />
+        ) : (
+          <EmptyState title="No loops registered" hint="The supervisor singleton registered no loops in this process." />
+        )
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-[11px] text-left">

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ControlPlane,
+  CapabilitySummary,
   FabricData,
   GoalsData,
   JournalData,
@@ -256,6 +257,43 @@ function SourceCard(props: { id: SourceSectionId; envelope: SourceEnvelope<unkno
   );
 }
 
+/**
+ * The capability-plane summary the Rust backend actually serves at this route.
+ * It is a real ledger read, so it is shown with its own counts and the server's
+ * own `detail`; it is not dressed up as any of the seven composed sources.
+ */
+function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
+  const collections = Object.entries(props.summary.collections).sort(([a], [b]) => a.localeCompare(b));
+  const total = collections.reduce((sum, [, count]) => sum + count, 0);
+  return (
+    <div className="rounded-xl border border-border/60 p-3 space-y-2" data-capability-summary>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-xs font-semibold">Capability plane</span>
+        <span className="flex items-center gap-1.5 flex-wrap">
+          <Badge tone="blue">{props.summary.plane ?? "plane not reported"}</Badge>
+          <Badge tone="gray">{props.summary.backend ?? "backend not reported"}</Badge>
+          {props.summary.state_only !== null && (
+            <Badge tone="gray">{props.summary.state_only ? "state only" : "dispatches work"}</Badge>
+          )}
+        </span>
+      </div>
+      {collections.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">The summary reported no collections.</p>
+      ) : (
+        <div className="flex flex-wrap gap-1">
+          {collections.map(([collection, count]) => (
+            <Badge key={collection} tone="gray">
+              {collection}: {count}
+            </Badge>
+          ))}
+          <Badge tone="blue">{total} records</Badge>
+        </div>
+      )}
+      {props.summary.detail !== null && <p className="text-[10px] text-muted-foreground">{props.summary.detail}</p>}
+    </div>
+  );
+}
+
 export function IntelligenceSection() {
   const [plane, setPlane] = useState<ControlPlane | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -305,11 +343,18 @@ export function IntelligenceSection() {
     >
       <div className="space-y-4">
         {error !== null && <Notice tone="warn" message={`The last control-plane read failed: ${error}`} />}
-        {plane.schema_version !== CONTROL_PLANE_SCHEMA && (
+        {plane.capability_summary !== null ? (
           <Notice
-            tone="warn"
-            message={`The Gateway reports payload schema ${plane.schema_version ?? "not reported"}; this build renders ${CONTROL_PLANE_SCHEMA}, so fields above may be missing.`}
+            tone="neutral"
+            message={`This Gateway serves the capability-plane summary at this route, not the composed ${CONTROL_PLANE_SCHEMA} payload. The seven source cards below say so instead of pretending their sources were omitted by accident.`}
           />
+        ) : (
+          plane.schema_version !== CONTROL_PLANE_SCHEMA && (
+            <Notice
+              tone="warn"
+              message={`The Gateway reports payload schema ${plane.schema_version ?? "not reported"}; this build renders ${CONTROL_PLANE_SCHEMA}, so fields above may be missing.`}
+            />
+          )
         )}
         {unavailableLine !== null && <Notice tone="warn" message={unavailableLine} />}
         <p className="text-[11px] text-muted-foreground">{summaryCountsLine(summary)}</p>
@@ -319,6 +364,8 @@ export function IntelligenceSection() {
             message={`${summary.unowned} dashboard metrics have no aggregate owner. Each is declared with the subsystem that would own it and renders its reason instead of a number — wiring one later is a local change; a fabricated zero is not.`}
           />
         )}
+
+        {plane.capability_summary !== null && <CapabilitySummaryCard summary={plane.capability_summary} />}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="md:col-span-2">
