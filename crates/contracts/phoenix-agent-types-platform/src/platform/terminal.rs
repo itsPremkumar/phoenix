@@ -68,15 +68,16 @@ fn tty() -> Option<File> {
 
 #[cfg(unix)]
 fn read_attrs(fd: RawFd) -> Option<libc::termios> {
-    // SAFETY: `libc::termios` is a plain C struct of integers and a byte array for which
-    // the all-zero bit pattern is a valid value; `tcgetattr` initializes it on success.
-    let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
-    // SAFETY: `fd` is a live descriptor borrowed by the caller and `attrs` is a valid,
-    // writable `termios` for the duration of the call.
-    if unsafe { libc::tcgetattr(fd, &raw mut attrs) } != 0 {
-        return None;
+    let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: `fd` is a live descriptor borrowed by the caller and `attrs.as_mut_ptr()` is
+    // a valid out-parameter for one `termios`; `tcgetattr` initializes every field on
+    // success, and the value is only read after the success check.
+    unsafe {
+        if libc::tcgetattr(fd, attrs.as_mut_ptr()) != 0 {
+            return None;
+        }
+        Some(attrs.assume_init())
     }
-    Some(attrs)
 }
 
 #[cfg(unix)]

@@ -593,6 +593,19 @@ fn spawn_restricted(
     spawn_restricted_inner(command, &sids, capture_stdout)
 }
 
+/// Marks an already-valid handle inheritable by a child process.
+///
+/// `SetHandleInformation` only validates the handle value, so an invalid handle
+/// is a reported error, never memory unsafety; the caller checks handle validity
+/// where it matters.
+fn make_inheritable(handle: HANDLE) {
+    // SAFETY: `handle` is a live standard-stream or pipe handle supplied by the caller
+    // and the flags are plain values; the return value is intentionally ignored as before.
+    unsafe {
+        SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
+}
+
 fn spawn_restricted_inner(
     command: &[String],
     sids: &[OwnedSid],
@@ -654,15 +667,7 @@ fn spawn_restricted_inner(
         // The read end stays in this process. `std::io::pipe` creates both handles
         // non-inheritable (`CreatePipe` without a security descriptor), so only the
         // write end is marked inheritable for the child's stdout.
-        // SAFETY: `writer` is a live pipe handle and the flags are plain values; the
-        // return value is intentionally ignored as before.
-        unsafe {
-            SetHandleInformation(
-                writer.as_raw_handle(),
-                HANDLE_FLAG_INHERIT,
-                HANDLE_FLAG_INHERIT,
-            )
-        };
+        make_inheritable(writer.as_raw_handle());
         startup.dwFlags |= STARTF_USESTDHANDLES;
         startup.hStdInput = std::io::stdin().as_raw_handle();
         startup.hStdOutput = writer.as_raw_handle();
@@ -676,9 +681,7 @@ fn spawn_restricted_inner(
         let valid = |handle: HANDLE| !handle.is_null() && handle != INVALID_HANDLE_VALUE;
         if valid(input) && valid(output) && valid(error) {
             for handle in [input, output, error] {
-                // SAFETY: `handle` was just checked to be a valid standard handle and
-                // the flags are plain values; the return value is intentionally ignored.
-                unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+                make_inheritable(handle);
             }
             startup.dwFlags |= STARTF_USESTDHANDLES;
             startup.hStdInput = input;

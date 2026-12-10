@@ -77,8 +77,7 @@ pub fn process_start_id(pid: u32) -> Option<String> {
         return None;
     }
     let handle = winapi::open_process(winapi::PROCESS_QUERY_LIMITED_INFORMATION, pid)?;
-    let ticks = winapi::process_creation_ticks(handle);
-    winapi::close_handle(handle);
+    let ticks = winapi::process_creation_ticks(&handle);
     ticks.map(|ticks| format!("win:{ticks}"))
 }
 
@@ -143,11 +142,10 @@ pub fn process_executable_path(pid: u32) -> Option<std::path::PathBuf> {
         return None;
     };
     let written = winapi::query_full_process_image_name(
-        handle,
+        &handle,
         buffer.as_mut_ptr(),
         std::ptr::from_mut(&mut size),
     );
-    winapi::close_handle(handle);
     if written == 0 {
         return None;
     }
@@ -348,6 +346,7 @@ mod darwin {
 #[cfg(windows)]
 mod winapi {
     use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
     pub(crate) const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     pub(crate) const STILL_ACTIVE: u32 = 259;
@@ -369,12 +368,13 @@ mod winapi {
     type Handle = *mut c_void;
 
     // SAFETY: These are the documented Win32 process APIs; call sites below pass
-    // handles obtained from `OpenProcess` and valid out-parameters.
+    // handles obtained from `OpenProcess` and valid out-parameters. `OpenProcess`
+    // takes only integer arguments and returns a handle value, so calling it has
+    // no memory-safety preconditions; using the returned handle still requires the
+    // ownership established at the call site.
     unsafe extern "system" {
         #[link_name = "OpenProcess"]
-        fn open_process_win32(access: u32, inherit_handle: i32, process_id: usize) -> Handle;
-        #[link_name = "CloseHandle"]
-        fn close_handle_win32(handle: Handle) -> i32;
+        safe fn open_process_win32(access: u32, inherit_handle: i32, process_id: usize) -> Handle;
         #[link_name = "QueryFullProcessImageNameW"]
         fn query_full_process_image_name_win32(
             handle: Handle,
@@ -394,39 +394,36 @@ mod winapi {
         ) -> i32;
     }
 
-    pub(crate) fn open_process(access: u32, pid: u32) -> Option<Handle> {
-        // SAFETY: `OpenProcess` has no memory-safety preconditions; the result is null
-        // or an owned process handle, checked here.
-        let handle = unsafe { open_process_win32(access, 0, pid as usize) };
-        (!handle.is_null()).then_some(handle)
-    }
-
-    pub(crate) fn close_handle(handle: Handle) {
-        // SAFETY: `handle` is an owned, live handle from `open_process`; the caller
-        // gives up ownership and never uses it again.
-        unsafe { close_handle_win32(handle) };
+    pub(crate) fn open_process(access: u32, pid: u32) -> Option<OwnedHandle> {
+        let handle = open_process_win32(access, 0, pid as usize);
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: `OpenProcess` succeeded, so `handle` is an owned process handle;
+        // `OwnedHandle` closes it exactly once on every later path and on drop.
+        Some(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
     pub(crate) fn query_full_process_image_name(
-        handle: Handle,
+        handle: &OwnedHandle,
         buffer: *mut u16,
         size: *mut u32,
     ) -> i32 {
-        // SAFETY: The caller guarantees `handle` is live and `buffer`/`size` describe a
-        // valid writable UTF-16 buffer and its capacity.
-        unsafe { query_full_process_image_name_win32(handle, 0, buffer, size) }
+        // SAFETY: `handle` owns a live process handle and the caller guarantees
+        // `buffer`/`size` describe a valid writable UTF-16 buffer and its capacity.
+        unsafe { query_full_process_image_name_win32(handle.as_raw_handle(), 0, buffer, size) }
     }
 
-    pub(crate) fn process_creation_ticks(handle: Handle) -> Option<u64> {
+    pub(crate) fn process_creation_ticks(handle: &OwnedHandle) -> Option<u64> {
         let mut creation = FileTime::default();
         let mut exit = FileTime::default();
         let mut kernel = FileTime::default();
         let mut user = FileTime::default();
-        // SAFETY: `handle` is a live process handle and all four out-parameters are
-        // valid, distinct `FileTime` values on this stack frame.
+        // SAFETY: `handle` owns a live process handle and all four out-parameters
+        // are valid, distinct `FileTime` values on this stack frame.
         let ok = unsafe {
             get_process_times(
-                handle,
+                handle.as_raw_handle(),
                 std::ptr::from_mut(&mut creation),
                 std::ptr::from_mut(&mut exit),
                 std::ptr::from_mut(&mut kernel),
@@ -443,9 +440,11 @@ mod winapi {
             return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
         };
         let mut exit_code = 0;
-        // SAFETY: `handle` is live and `exit_code` is a valid `u32` out-parameter.
-        let ok = unsafe { get_exit_code_process(handle, std::ptr::from_mut(&mut exit_code)) };
-        close_handle(handle);
+        // SAFETY: `handle` owns a live process handle and `exit_code` is a valid
+        // `u32` out-parameter; the handle is closed by its owner on return.
+        let ok = unsafe {
+            get_exit_code_process(handle.as_raw_handle(), std::ptr::from_mut(&mut exit_code))
+        };
         ok != 0 && exit_code == STILL_ACTIVE
     }
 
@@ -651,13 +650,14 @@ mod suspend_shield_tests {
     use super::*;
 
     fn sigint_disposition() -> &'static str {
-        // SAFETY: `libc::sigaction` is a C-layout struct with a valid all-zero bit
-        // pattern; the query below fills it.
-        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-        // SAFETY: `action` is a live out-parameter and a null new-handler means "query
-        // only"; `sigaction` does not install anything here.
-        unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &raw mut action) };
-        let handler = action.sa_sigaction;
+        let mut action = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+        // SAFETY: `action` is zero-initialized, which is a valid `sigaction` bit pattern,
+        // and a null new-handler means "query only"; the call fills `action` and the
+        // handler field is read from the initialized value.
+        let handler = unsafe {
+            libc::sigaction(libc::SIGINT, std::ptr::null(), action.as_mut_ptr());
+            action.assume_init().sa_sigaction
+        };
         if handler == libc::SIG_DFL {
             "default"
         } else if handler == libc::SIG_IGN {

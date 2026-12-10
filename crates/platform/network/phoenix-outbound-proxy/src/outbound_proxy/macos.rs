@@ -23,7 +23,6 @@ use system_configuration::core_foundation::runloop::CFRunLoop;
 use system_configuration::core_foundation::runloop::CFRunLoopSource;
 use system_configuration::core_foundation::runloop::CFRunLoopSourceInvalidate;
 use system_configuration::core_foundation::runloop::CFRunLoopSourceRef;
-use system_configuration::core_foundation::runloop::kCFRunLoopDefaultMode;
 use system_configuration::core_foundation::string::CFString;
 use system_configuration::core_foundation::string::CFStringRef;
 use system_configuration::core_foundation::url::CFURL;
@@ -53,10 +52,13 @@ struct CFStreamClientContext {
 type CFProxyAutoConfigurationResultCallback = extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef);
 
 #[link(name = "CFNetwork", kind = "framework")]
-// Every declaration matches the documented CFNetwork C ABI; the statics are
-// immutable globals that are safe to read, and each function is called with
-// valid CoreFoundation objects.
+// Every declaration matches the documented C ABI; the statics are immutable
+// globals that are safe to read, and each function is called with valid
+// CoreFoundation objects. `kCFRunLoopDefaultMode` is a CoreFoundation export
+// that is already linked in this binary through the SystemConfiguration
+// dependency graph.
 unsafe extern "C" {
+    safe static kCFRunLoopDefaultMode: CFStringRef;
     safe static kCFProxyTypeKey: CFStringRef;
     safe static kCFProxyHostNameKey: CFStringRef;
     safe static kCFProxyPortNumberKey: CFStringRef;
@@ -131,8 +133,7 @@ fn proxy_type_auto_config_script() -> CFStringRef {
 }
 
 fn run_loop_default_mode() -> CFStringRef {
-    // SAFETY: CoreFoundation exports this immutable global constant for the process lifetime.
-    unsafe { kCFRunLoopDefaultMode }
+    kCFRunLoopDefaultMode
 }
 
 pub(super) fn resolve(request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
