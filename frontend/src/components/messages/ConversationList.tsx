@@ -35,6 +35,7 @@ import {
   sectionBodyId,
   sectionHeadingId,
   sectionIsOpen,
+  withoutGroupRows,
   type AttentionKind,
 } from "./inbox";
 import type { Conv, Filter } from "./types";
@@ -181,7 +182,8 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     scopedConvs,
     filter === "a2u" ? FILTER_LABELS.a2u : FILTER_LABELS.direct,
   );
-  const groupRows = kindSections.find((section) => section.key === "groups")?.rows ?? [];
+  // Every GROUPS lens reads the scoped rows: with scope=Direct the Working
+  // tab must not list groups the scope hid.
   const scopedGroupRows =
     scopedKindSections.find((section) => section.key === "groups")?.rows ?? [];
   /**
@@ -833,16 +835,28 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 })}
               </div>
             )}
-            {/* What the filter and search hid. `null` when nothing was hidden,
-                so the happy path carries no sentence at all. */}
+            {/* What the filter/search and then the scope hid. The body renders
+                `scopedConvs`, so the sentence is measured against it - a
+                summary counting the pre-scope list contradicted an empty body
+                ("Showing 5 of 12" over "No unread conversations in Direct").
+                The filter's own intermediate count is named when the scope
+                took more, so both narrowings stay legible. `null` when
+                nothing was hidden, so the happy path carries no sentence. */}
             {(() => {
               const hidden = hiddenSummary(convs.length, allConvs.length);
+              const scopedHidden = hiddenSummary(
+                scopedConvs.length,
+                allConvs.length,
+              );
               return hidden ? (
                 <p
                   className="text-xs text-muted-foreground"
                   data-messages-hidden-summary
                 >
-                  {hidden}
+                  {scopedHidden ?? hidden}
+                  {scopedHidden && scopedHidden !== hidden
+                    ? ` (${convs.length} left by the filter, before the scope)`
+                    : null}
                 </p>
               ) : null;
             })()}
@@ -1066,9 +1080,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
             ) : (
               /* The inbox's own organization: attention first, then the
                  structural lists. Group creation and the GROUPS lenses render
-                 above the sections they act on; a lens that re-lists every
-                 group replaces the group-family sections so a room is never
-                 listed twice while it is open. */
+                 above the sections they act on; an open lens re-lists the
+                 groups, so only group rows are dropped from the sections below
+                 it - direct threads and the attention trays stay reachable. */
               <>
                 {kindSections.map((section) =>
                   section.key === "groups" ? (
@@ -1078,9 +1092,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                     </div>
                   ) : null,
                 )}
-                {groupsTab !== "all" && groupRows.length > 0 ? (
+                {groupsTab !== "all" && scopedGroupRows.length > 0 ? (
                   groupsTab === "working" ? (
-                    renderWorkingTab(groupRows)
+                    renderWorkingTab(scopedGroupRows)
                   ) : groupsTab === "tree" ? (
                     treeError ? (
                       <>
@@ -1090,7 +1104,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                             onRetry={() => load()}
                           />
                         </div>
-                        {groupRows.map(renderConvRow)}
+                        {scopedGroupRows.map(renderConvRow)}
                       </>
                     ) : tree.length > 0 ? (
                       <div className="px-1 py-1.5" aria-label="Group structure">
@@ -1119,13 +1133,20 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                         />
                       </div>
                     ) : (
-                      groupRows.map(renderConvRow)
+                      scopedGroupRows.map(renderConvRow)
                     )
                   ) : (
-                    groupRows.map(renderConvRow)
+                    scopedGroupRows.map(renderConvRow)
                   )
-                ) : (
-                  orderedSections(inboxBuckets).map((section) => (
+                ) : null}
+                {/* The lens above re-lists the groups, so only group rows are
+                    dropped here: Direct threads, the folded A2A slice and the
+                    attention trays' DM rows stay reachable beside it. */}
+                {orderedSections(
+                  groupsTab === "all"
+                    ? inboxBuckets
+                    : withoutGroupRows(inboxBuckets),
+                ).map((section) => (
                     <section
                       key={section.key}
                       aria-labelledby={sectionHeadingId(section.key)}
@@ -1172,8 +1193,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                         </div>
                       )}
                     </section>
-                  ))
-                )}
+                  ))}
               </>
             )}
           </div>

@@ -225,8 +225,11 @@ export function attentionRank(kind: AttentionKind | null): number {
  *
  * Each scope is one of the lists the workspace already has - rooms, direct
  * threads, rooms bound to a project, and that project's company - so nothing
- * is duplicated to make a scope. Archived rooms live in the archive: they are
- * reachable there and are not counted again under All.
+ * is duplicated to make a scope. A company-owned room is filed under Companies
+ * and a plain project room under Projects: the company binding is the more
+ * specific scope, so the two lists never show the same room under one chip
+ * press. Archived rooms live in the archive: they are reachable there and are
+ * not counted again under All.
  */
 export function matchesScope(item: InboxItem, scope: InboxScope): boolean {
   const archived = item.scopeState === "archived";
@@ -240,7 +243,7 @@ export function matchesScope(item: InboxItem, scope: InboxScope): boolean {
     case "direct":
       return item.kind === "dm";
     case "projects":
-      return item.kind === "group" && Boolean(item.projectId);
+      return item.kind === "group" && Boolean(item.projectId) && !item.companyId;
     case "companies":
       return item.kind === "group" && Boolean(item.companyId);
   }
@@ -344,8 +347,10 @@ function isAgentOnly(item: InboxItem, me: string): boolean {
  *
  * First match wins, so a conversation is listed once: the attention trays
  * first, then the direct family (operator-involving threads under Direct, the
- * agent↔agent slice under the folded A2A section), then rooms by their project
- * and company binding. Every section is returned with its own rows; callers
+ * agent↔agent slice under the folded A2A section), then rooms by their company
+ * and project binding. A company-owned room is filed under Companies and a
+ * plain project room under Projects, so both sections are reachable and agree
+ * with their scope chips. Every section is returned with its own rows; callers
  * drop the empty ones with `orderedSections`.
  */
 export function inboxSections<T extends InboxItem>(
@@ -374,10 +379,10 @@ export function inboxSections<T extends InboxItem>(
     } else if (item.kind === "dm") {
       if (isAgentOnly(item, me)) buckets["agent-conversations"].push(item);
       else buckets.direct.push(item);
-    } else if (item.projectId) {
-      buckets.projects.push(item);
     } else if (item.companyId) {
       buckets.companies.push(item);
+    } else if (item.projectId) {
+      buckets.projects.push(item);
     } else {
       buckets["group-rooms"].push(item);
     }
@@ -401,6 +406,23 @@ export function orderedSections<T extends InboxItem>(
       (a, b) =>
         INBOX_SECTION_ORDER.indexOf(a.key) - INBOX_SECTION_ORDER.indexOf(b.key),
     );
+}
+
+/**
+ * The inbox with its group rows removed, for when a GROUPS lens is open.
+ *
+ * The lens (tree / working now) re-lists the groups, so keeping the group
+ * rows in the sections below it would list a room twice. Only group rows are
+ * removed: a Direct thread, the folded A2A slice and the attention trays that
+ * hold DM rows stay reachable beside the lens instead of vanishing with it.
+ */
+export function withoutGroupRows<T extends InboxItem>(
+  sections: readonly InboxSection<T>[],
+): InboxSection<T>[] {
+  return sections.map((section) => ({
+    ...section,
+    rows: section.rows.filter((row) => row.kind !== "group"),
+  }));
 }
 
 /** Is a section open? The A2A slice's own default is folded. */

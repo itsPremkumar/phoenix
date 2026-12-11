@@ -75,6 +75,7 @@ const {
   sectionHeadingId,
   sectionBodyId,
   inboxEmptyState,
+  withoutGroupRows,
   INBOX_SCOPES,
   INBOX_FILTERS,
   ATTENTION_ORDER,
@@ -119,6 +120,7 @@ const INBOX_ROWS = [
     projectId: "project-atlas",
     companyId: "company-atlas",
   }),
+  item({ id: "group:beacon", kind: "group", projectId: "project-beacon" }),
   item({ id: "dm:ada" }),
   item({ id: "group:old", kind: "group", scopeState: "archived" }),
 ];
@@ -127,17 +129,21 @@ test("each scope keeps only its family", () => {
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "all"))), [
     "group:alpha",
     "group:atlas",
+    "group:beacon",
     "dm:ada",
   ]);
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "groups"))), [
     "group:alpha",
     "group:atlas",
+    "group:beacon",
   ]);
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "direct"))), [
     "dm:ada",
   ]);
+  // A company-owned room is the Companies scope; a plain project room is
+  // Projects. One room is never listed under both chip presses.
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "projects"))), [
-    "group:atlas",
+    "group:beacon",
   ]);
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "companies"))), [
     "group:atlas",
@@ -307,20 +313,26 @@ test("sections are attention-ordered and a count is the array's own length", () 
       item({ id: "group:room", kind: "group" }),
       item({ id: "group:project", kind: "group", projectId: "p1" }),
       item({ id: "group:company", kind: "group", companyId: "co1" }),
+      item({
+        id: "group:atlas",
+        kind: "group",
+        projectId: "p2",
+        companyId: "co2",
+      }),
     ],
     ME,
   );
   const byKey = Object.fromEntries(sections.map((section) => [section.key, section]));
-  for (const key of [
-    "needs-you",
-    "unread",
-    "direct",
-    "group-rooms",
-    "projects",
-    "companies",
-  ]) {
+  for (const key of ["needs-you", "unread", "direct", "group-rooms"]) {
     assert.equal(byKey[key]?.rows.length, 1, `${key} holds its one row`);
   }
+  // The company binding wins the filing, so Companies is reachable for the
+  // realistic row that carries both ids, and Projects keeps the plain one.
+  assert.deepEqual(ids(byKey.projects?.rows ?? []), ["group:project"]);
+  assert.deepEqual(ids(byKey.companies?.rows ?? []), [
+    "group:company",
+    "group:atlas",
+  ]);
   // The displayed order is the attention order, and empty sections render
   // nothing at all.
   const ordered = orderedSections(sections);
@@ -397,6 +409,68 @@ test("A2A is collapsed by default and the disclosure expands it", () => {
   assert.match(LIST, /<button[\s\S]{0,400}onClick=\{\(\) => setFolded/);
   assert.equal(sectionHeadingId("agent-conversations"), "messages-inbox-agent-conversations-heading");
   assert.equal(sectionBodyId("agent-conversations"), "messages-inbox-agent-conversations-rows");
+});
+
+/* -- fix round 1: lens, summary and company reachability ------------------ */
+
+test("a groups lens never hides the non-group sections, and is scoped", () => {
+  const mixed = inboxSections(
+    [
+      item({ id: "group:room", kind: "group" }),
+      item({ id: "dm:ada" }),
+      item({ id: "dm:unread", unread: 2 }),
+    ],
+    ME,
+  );
+  // While a lens re-lists the groups, the DM trays stay in the column.
+  const remaining = orderedSections(withoutGroupRows(mixed));
+  assert.deepEqual(remaining.map((section) => section.key), ["unread", "direct"]);
+  assert.deepEqual(
+    ids(remaining.flatMap((section) => section.rows)),
+    ["dm:unread", "dm:ada"],
+  );
+  // Every lens reads the scoped rows: a Direct scope must not leave the
+  // Working tab listing groups the scope hid.
+  assert.match(LIST, /renderWorkingTab\(scopedGroupRows\)/);
+  assert.match(LIST, /scopedGroupRows\.map\(renderConvRow\)/);
+  assert.doesNotMatch(LIST, /renderWorkingTab\(groupRows\)/);
+  assert.doesNotMatch(LIST, /groupRows\.map\(renderConvRow\)/);
+  // The lens is rendered beside the remaining sections, not instead of them.
+  assert.match(
+    LIST,
+    /\{orderedSections\(\s*groupsTab === "all"\s*\?\s*inboxBuckets\s*:\s*withoutGroupRows\(inboxBuckets\),\s*\)\.map\(/,
+  );
+});
+
+test("the hidden summary agrees with the visible body", () => {
+  // The body renders `scopedConvs`, so the printed count is measured against
+  // it; the filter's intermediate count is named separately.
+  assert.match(
+    LIST,
+    /const hidden = hiddenSummary\(convs\.length, allConvs\.length\);/,
+  );
+  assert.match(
+    LIST,
+    /const scopedHidden = hiddenSummary\(\s*scopedConvs\.length,\s*allConvs\.length,\s*\);/,
+  );
+  assert.match(LIST, /\{scopedHidden \?\? hidden\}/);
+  assert.match(LIST, /left by the filter, before the scope/);
+});
+
+test("a company-owned room is reachable under Companies, not only Projects", () => {
+  const room = item({
+    id: "group:atlas",
+    kind: "group",
+    projectId: "p1",
+    companyId: "c1",
+  });
+  assert.equal(matchesScope(room, "companies"), true);
+  assert.equal(matchesScope(room, "projects"), false);
+  const companies = inboxSections([room], ME).find(
+    (section) => section.key === "companies",
+  );
+  assert.ok(companies, "the Companies section holds the room");
+  assert.deepEqual(ids(companies.rows), ["group:atlas"]);
 });
 
 /* -- 4. retention: nothing the old list offered is gone ------------------- */
