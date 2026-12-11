@@ -5,6 +5,9 @@ use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::{engine::value, SurrealEngine};
 
+/// Rows per keyset page when a list method drains a full result.
+const CREDENTIAL_REQUEST_PAGE_SIZE: usize = 500;
+
 #[derive(Debug, Clone, SurrealValue)]
 struct BenchmarkRecord {
     record_id: String,
@@ -75,6 +78,40 @@ impl SurrealOperationsRepository {
         }
     }
 
+    /// One bounded keyset page of credential requests ordered by `record_id`.
+    ///
+    /// `list_credential_requests` drains it and restores the caller-facing
+    /// `created_at, record_id` order, so the public response shape is unchanged
+    /// while every datastore read is bounded.
+    async fn credential_requests_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<CredentialRequestRecord>, Option<String>)> {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement = String::from("SELECT * FROM credential_request");
+        let mut bindings = vec![("limit", value(fetch as i64))];
+        if let Some(cursor) = cursor {
+            statement.push_str(" WHERE record_id > $cursor");
+            bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows: Vec<CredentialRequestRecord> = self
+            .engine
+            .query_with(&statement, bindings)
+            .await
+            .map_err(Self::storage)?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
     fn prediction_row(row: PredictionRecord) -> RecordedPrediction {
         RecordedPrediction {
             id: row.record_id,
@@ -130,14 +167,24 @@ impl OperationsRepository for SurrealOperationsRepository {
     }
 
     async fn list_credential_requests(&self) -> Result<Vec<CredentialRequestRow>> {
-        let rows: Vec<CredentialRequestRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM credential_request ORDER BY created_at ASC, record_id ASC;",
-                vec![],
-            )
-            .await
-            .map_err(Self::storage)?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .credential_requests_page(cursor.as_deref(), CREDENTIAL_REQUEST_PAGE_SIZE)
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        // The page read is ordered by record_id; restore the historical order.
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(Self::credential_row).collect())
     }
 
@@ -237,5 +284,68 @@ impl OperationsRepository for SurrealOperationsRepository {
             .await
             .map_err(Self::storage)?;
         Ok(!changed.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn credential(id: &str, second: usize) -> CredentialRequestRow {
+        CredentialRequestRow {
+            id: id.to_owned(),
+            provider: "github".into(),
+            name: "token".into(),
+            reason: None,
+            state: "pending".into(),
+            created_at: format!("2026-01-01T00:00:{second:02}Z"),
+            resolved_at: None,
+        }
+    }
+
+    /// Task 10: `list_credential_requests` used to be one unbounded SELECT. 120
+    /// rows at page size 50 must take exactly three bounded pages, every row
+    /// once, and the public list keeps its created_at ordering and length.
+    #[tokio::test]
+    async fn credential_requests_are_paged_and_walk_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let repository = SurrealOperationsRepository::new(engine);
+        for n in 0..120 {
+            repository
+                .insert_credential_request(&credential(&format!("cred-{n:03}"), n % 60))
+                .await
+                .expect("credential request persists");
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = repository
+                .credential_requests_page(cursor.as_deref(), 50)
+                .await
+                .expect("page loads");
+            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "120 rows at 50 per page is exactly three pages");
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no row is returned by two pages");
+
+        let all = repository
+            .list_credential_requests()
+            .await
+            .expect("list drains every page");
+        assert_eq!(all.len(), 120, "the draining list still returns every row");
+        let stamps: Vec<&str> = all.iter().map(|row| row.created_at.as_str()).collect();
+        let mut sorted = stamps.clone();
+        sorted.sort();
+        assert_eq!(stamps, sorted, "the public created_at order is preserved");
     }
 }
