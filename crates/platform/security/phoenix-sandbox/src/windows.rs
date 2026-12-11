@@ -54,6 +54,16 @@ fn current_process() -> HANDLE {
     unsafe { GetCurrentProcess() }
 }
 
+/// Adopts a Win32 handle that the caller owns into an `OwnedHandle`.
+///
+/// The caller must transfer a live handle that no other owner closes; the
+/// returned value closes it exactly once when dropped.
+fn adopt_owned_handle(handle: HANDLE) -> OwnedHandle {
+    // SAFETY: Every caller passes a handle returned under the Win32 create rule
+    // and transfers its single ownership here; `OwnedHandle` closes it once.
+    unsafe { OwnedHandle::from_raw_handle(handle) }
+}
+
 /// Opens the current process's token with `access`, returning the Win32 error on
 /// failure.
 fn current_process_token(access: u32) -> Result<OwnedHandle, u32> {
@@ -63,9 +73,7 @@ fn current_process_token(access: u32) -> Result<OwnedHandle, u32> {
     if unsafe { OpenProcessToken(current_process(), access, &mut token) } == 0 {
         return Err(last_error());
     }
-    // SAFETY: `OpenProcessToken` succeeded, so `token` is an owned token handle;
-    // `OwnedHandle` closes it exactly once on every later path.
-    Ok(unsafe { OwnedHandle::from_raw_handle(token) })
+    Ok(adopt_owned_handle(token))
 }
 
 /// An allocation made by a Win32 API with `LocalAlloc` and released with
@@ -644,9 +652,7 @@ fn spawn_restricted_inner(
             last_error()
         )));
     }
-    // SAFETY: `CreateRestrictedToken` succeeded, so `restricted_token` is an owned
-    // token handle; `OwnedHandle` closes it exactly once on every later path.
-    let restricted_token = unsafe { OwnedHandle::from_raw_handle(restricted_token) };
+    let restricted_token = adopt_owned_handle(restricted_token);
 
     let mut startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
@@ -722,13 +728,8 @@ fn spawn_restricted_inner(
             last_error()
         )));
     }
-    // SAFETY: `CreateProcessAsUserW` succeeded, so both handles in
-    // `process_info` are owned by this frame; each `OwnedHandle` closes one exactly
-    // once on every later path.
-    let process = unsafe { OwnedHandle::from_raw_handle(process_info.hProcess) };
-    // SAFETY: the primary-thread handle from the successful call is owned by this
-    // frame; `OwnedHandle` closes it exactly once on every later path.
-    let thread = unsafe { OwnedHandle::from_raw_handle(process_info.hThread) };
+    let process = adopt_owned_handle(process_info.hProcess);
+    let thread = adopt_owned_handle(process_info.hThread);
 
     // SAFETY: `CreateJobObjectW` has no pointer preconditions; null name and
     // attributes request an unnamed job.
@@ -736,10 +737,9 @@ fn spawn_restricted_inner(
     let job = if job.is_null() {
         None
     } else {
-        // SAFETY: `CreateJobObjectW` succeeded, so `job` is an owned job handle;
-        // `OwnedHandle` closes it exactly once, even on the paths below where the
-        // process could not be assigned.
-        Some(unsafe { OwnedHandle::from_raw_handle(job) })
+        // The job handle stays owned here even when the process below cannot be
+        // assigned to it, so it is released exactly once on every path.
+        Some(adopt_owned_handle(job))
     };
     if let Some(job) = &job {
         let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
@@ -907,6 +907,52 @@ impl Dacl {
     }
 }
 
+/// Appends one initialized ACE of `ace_len` bytes to an ACL buffer.
+///
+/// The ACL header must describe at most the buffer's byte length, which the
+/// `Dacl` and `InitializeAcl` construction in this module guarantees.
+fn append_ace(acl: &mut [u32], ace: &[u8], ace_len: u32) -> Result<(), u32> {
+    // SAFETY: `acl` is a live ACL whose declared size fits its allocation, `ace`
+    // holds `ace_len` initialized bytes describing the ACE, and `u32::MAX`
+    // appends it.
+    let appended = unsafe {
+        AddAce(
+            acl.as_mut_ptr().cast::<ACL>(),
+            ACL_REVISION,
+            u32::MAX,
+            ace.as_ptr().cast(),
+            ace_len,
+        )
+    };
+    if appended == 0 {
+        Err(last_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// Replaces the DACL of `wide_path` with `acl`.
+fn apply_dacl(wide_path: &[u16], acl: &[u32]) -> Result<(), u32> {
+    // SAFETY: `wide_path` is a null-terminated wide path, `acl` is a live ACL
+    // buffer, and the remaining arguments are documented null values.
+    let applied = unsafe {
+        SetNamedSecurityInfoW(
+            wide_path.as_ptr().cast_mut(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl.as_ptr().cast::<ACL>().cast_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if applied == 0 {
+        Ok(())
+    } else {
+        Err(applied)
+    }
+}
+
 fn ensure_ace(sid: &OwnedSid, root: &Path) -> Result<(), SandboxError> {
     let dacl = Dacl::open(root)?;
     let sid_bytes = sid.as_bytes();
@@ -939,44 +985,16 @@ fn ensure_ace(sid: &OwnedSid, root: &Path) -> Result<(), SandboxError> {
     ace_bytes[2..4].copy_from_slice(&(ace_size as u16).to_le_bytes());
     ace_bytes[4..8].copy_from_slice(&CAPABILITY_WRITE_MASK.to_le_bytes());
     ace_bytes[ACE_SID_OFFSET..].copy_from_slice(sid_bytes);
-    let new_dacl_ptr = new_dacl.as_mut_ptr().cast::<ACL>();
-    // SAFETY: `new_dacl_ptr` points at the live buffer whose ACL header was copied
-    // above and sized for the new ACE, `ace_bytes` holds `ace_size` initialized bytes
-    // describing it, and `u32::MAX` appends it.
-    if unsafe {
-        AddAce(
-            new_dacl_ptr,
-            ACL_REVISION,
-            u32::MAX,
-            ace_bytes.as_ptr().cast(),
-            ace_size as u32,
-        )
-    } == 0
-    {
+    if let Err(error) = append_ace(&mut new_dacl, &ace_bytes, ace_size as u32) {
         return Err(SandboxError::Backend(format!(
-            "AddAce failed for `{}` with error {}",
-            root.display(),
-            last_error()
+            "AddAce failed for `{}` with error {error}",
+            root.display()
         )));
     }
 
-    // SAFETY: `dacl.wide_path` is a null-terminated wide path, `new_dacl_ptr` is a
-    // valid ACL owned by this frame, and the remaining arguments are documented null
-    // values.
-    let applied = unsafe {
-        SetNamedSecurityInfoW(
-            dacl.wide_path.as_ptr() as *mut u16,
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            new_dacl_ptr,
-            std::ptr::null_mut(),
-        )
-    };
-    if applied != 0 {
+    if let Err(error) = apply_dacl(&dacl.wide_path, &new_dacl) {
         return Err(SandboxError::Backend(format!(
-            "SetNamedSecurityInfoW failed for `{}` with error {applied}",
+            "SetNamedSecurityInfoW failed for `{}` with error {error}",
             root.display()
         )));
     }
@@ -988,48 +1006,31 @@ fn remove_aces(sid: &OwnedSid, root: &Path) -> Result<(), SandboxError> {
     let sid_bytes = sid.as_bytes();
     let buffer_size = dacl.size.AclBytesInUse + size_of::<ACL>() as u32;
     let mut new_dacl = vec![0u32; (buffer_size as usize).div_ceil(size_of::<u32>())];
-    let new_dacl_ptr = new_dacl.as_mut_ptr().cast::<ACL>();
-    // SAFETY: `new_dacl_ptr` points at a zeroed buffer of `buffer_size` bytes;
-    // `InitializeAcl` initializes it as an ACL of that size and revision.
-    if unsafe { InitializeAcl(new_dacl_ptr, buffer_size, ACL_REVISION) } == 0 {
+    // SAFETY: `new_dacl` is a zeroed word buffer of at least `buffer_size` bytes;
+    // `InitializeAcl` initializes its header as an ACL of exactly that size.
+    if unsafe {
+        InitializeAcl(
+            new_dacl.as_mut_ptr().cast::<ACL>(),
+            buffer_size,
+            ACL_REVISION,
+        )
+    } == 0
+    {
         return Err(SandboxError::Backend("InitializeAcl failed".into()));
     }
     for ace in AclAces::new(dacl.bytes()) {
         if matches!(ace.ace_type(), 0 | 1) && ace.sid() == Some(sid_bytes) {
             continue;
         }
-        // SAFETY: `new_dacl_ptr` is the live ACL initialized above, `ace` is a valid
-        // ACE read from the file's DACL, and `u32::MAX` appends it.
-        if unsafe {
-            AddAce(
-                new_dacl_ptr,
-                ACL_REVISION,
-                u32::MAX,
-                ace.bytes.as_ptr().cast(),
-                ace.len(),
-            )
-        } == 0
-        {
-            return Err(SandboxError::Backend("AddAce failed while revoking".into()));
+        if let Err(error) = append_ace(&mut new_dacl, ace.bytes, ace.len()) {
+            return Err(SandboxError::Backend(format!(
+                "AddAce failed while revoking: error {error}"
+            )));
         }
     }
-    // SAFETY: `dacl.wide_path` is a null-terminated wide path, `new_dacl_ptr` is a
-    // valid ACL owned by this frame, and the remaining arguments are documented null
-    // values.
-    let applied = unsafe {
-        SetNamedSecurityInfoW(
-            dacl.wide_path.as_ptr() as *mut u16,
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            new_dacl_ptr,
-            std::ptr::null_mut(),
-        )
-    };
-    if applied != 0 {
+    if let Err(error) = apply_dacl(&dacl.wide_path, &new_dacl) {
         return Err(SandboxError::Backend(format!(
-            "SetNamedSecurityInfoW failed while revoking `{}` with error {applied}",
+            "SetNamedSecurityInfoW failed while revoking `{}` with error {error}",
             root.display()
         )));
     }
