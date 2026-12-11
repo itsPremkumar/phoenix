@@ -977,9 +977,12 @@ fn record_body(
     // Derive expires_at from the retention deadline: the consolidation expiry
     // sweep reads only expires_at, so substrate-written records that kept the
     // deadline solely in valid_until were never reclaimed (logic audit L4).
+    // `NONE` is the absence SurrealDB accepts for `option<datetime>`; an
+    // explicit `NULL` is rejected by the schema and made every substrate write
+    // fail.
     body.insert(
         "expires_at",
-        valid_until.map(Value::Datetime).unwrap_or(Value::Null),
+        valid_until.map(Value::Datetime).unwrap_or(Value::None),
     );
     body.insert("content_hash", Option::<String>::None);
     body.insert("superseded_by", Option::<String>::None);
@@ -990,7 +993,7 @@ fn record_body(
     body.insert("asserted_at", asserted_at);
     body.insert(
         "valid_until",
-        valid_until.map(Value::Datetime).unwrap_or(Value::Null),
+        valid_until.map(Value::Datetime).unwrap_or(Value::None),
     );
     body.insert("supersedes", supersedes);
     body.insert("source_span", optional(req.source_span.as_deref()));
@@ -3428,9 +3431,11 @@ mod tests {
         );
     }
 
-    /// Without a deadline both fields stay null together (no invented expiry).
+    /// Without a deadline both fields stay absent together (no invented
+    /// expiry). `NONE` is the only absence `option<datetime>` accepts; `NULL`
+    /// is rejected by the schema.
     #[test]
-    fn record_body_without_deadline_keeps_both_null() {
+    fn record_body_without_deadline_keeps_both_none() {
         let req = RememberRequest {
             content: "no deadline".to_string(),
             owner: "owner".to_string(),
@@ -3452,13 +3457,13 @@ mod tests {
 
         assert_eq!(
             body.get("expires_at"),
-            Some(&Value::Null),
+            Some(&Value::None),
             "no deadline means no invented expiry"
         );
         assert_eq!(
             body.get("valid_until"),
-            Some(&Value::Null),
-            "no deadline remains an explicit null"
+            Some(&Value::None),
+            "no deadline remains an explicit absence"
         );
     }
 

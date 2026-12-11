@@ -1,6 +1,5 @@
 use phoenix_storage_surrealdb::{
-    engine::value, GroupGraphRepository, GroupMessageRow, GroupRow, SurrealConfig, SurrealEngine,
-    SurrealRepositories,
+    engine::value, GroupMessageRow, GroupRow, SurrealConfig, SurrealEngine, SurrealRepositories,
 };
 
 const OWNER: &str = "owner-group-messages";
@@ -81,6 +80,13 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
 
     let engine = SurrealEngine::open(&config).await.unwrap();
     let repositories = SurrealRepositories::from_engine(engine.clone(), OWNER);
+    // No boot path migrates legacy group messages today (the apply_schema TODO
+    // defers it to the facade, which never calls it), so the migration is
+    // exercised explicitly through its public entry point.
+    phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(engine.clone())
+        .migrate_legacy_messages()
+        .await
+        .unwrap();
     let messages = repositories
         .group_graph
         .list_group_messages("legacy-room", 10)

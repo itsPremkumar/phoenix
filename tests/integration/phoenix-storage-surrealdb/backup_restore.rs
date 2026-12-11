@@ -1,6 +1,17 @@
+//! Backup and restore rehearsal against the isolated external SurrealDB test
+//! store.
+//!
+//! The original version of this file opened its own `surrealkv://` datastore
+//! through `SurrealEndpoint::Local` and restored into a second local path.
+//! Phoenix is external-server-only now: tests run against the store started by
+//! `powershell/tests/Run-IsolatedDbTests.ps1`, and a restore must target the
+//! same namespace/database identity recorded in the manifest. The rehearsal
+//! therefore backs up one isolated database, drops it, and restores it in
+//! place; assertions tied to the removed "separate target datastore" model are
+//! re-expressed against the database identity on the shared server.
+
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
 
 use phoenix_core::{EventId, MessageId, RunId, RunState, ThreadId};
 use phoenix_storage_surrealdb::backup::{
@@ -8,22 +19,31 @@ use phoenix_storage_surrealdb::backup::{
     SNAPSHOT_NAME,
 };
 use phoenix_storage_surrealdb::{
-    EventRow, MemoryRow, MessageRow, SurrealConfig, SurrealEndpoint, SurrealEngine,
-    SurrealRepositories, UsageRecord,
+    EventRow, MemoryRow, MessageRow, SurrealConfig, SurrealEngine, SurrealRepositories, UsageRecord,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-fn configuration(path: &Path) -> SurrealConfig {
-    SurrealConfig {
-        endpoint: SurrealEndpoint::Local {
-            path: path.to_path_buf(),
-        },
-        namespace: "backup_rehearsal".into(),
-        database: "isolated_fixture".into(),
-        username: None,
-        password: None,
-    }
+fn configuration() -> SurrealConfig {
+    SurrealConfig::isolated_for_tests().expect("the isolated SurrealDB test store is configured")
+}
+
+/// Names of the databases that currently exist in the test namespace.
+async fn database_names(engine: &SurrealEngine) -> Vec<String> {
+    let info: surrealdb::types::Value = engine
+        .db()
+        .query("INFO FOR NS;")
+        .await
+        .unwrap()
+        .check()
+        .unwrap()
+        .take(0)
+        .unwrap();
+    let json = info.into_json_value();
+    json.get("databases")
+        .and_then(Value::as_object)
+        .map(|databases| databases.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 fn canonical(value: Value) -> Value {
@@ -97,7 +117,7 @@ impl Fixture {
             .prefix("phoenix-restore-rehearsal-")
             .tempdir()
             .unwrap();
-        let source_config = configuration(&root.path().join("source data"));
+        let source_config = configuration();
         let repositories = SurrealRepositories::open(&source_config, "alice")
             .await
             .unwrap();
@@ -144,7 +164,8 @@ impl Fixture {
             output_tokens: 30,
             cached: Some(10),
             reasoning: None,
-            cost_micros: 150,
+            cost_micros: Some(150),
+            cost_unknown: false,
             latency_ms: 2,
             ok: true,
             error_kind: None,
@@ -193,7 +214,7 @@ impl Fixture {
         }
     }
 
-    fn backup_directory(&self) -> PathBuf {
+    fn backup_directory(&self) -> std::path::PathBuf {
         self.root.path().join("verified backup")
     }
 }
@@ -240,12 +261,22 @@ async fn persistent_restore_preserves_all_tables_schema_lineage_usage_and_owner_
         phoenix_storage_surrealdb::schema::SCHEMA_REVISION
     );
 
-    let target = configuration(&fixture.root.path().join("restored data"));
-    let restored_engine = restore_backup(&directory, &target).await.unwrap();
+    // A restore is only allowed into the manifest's own namespace/database
+    // identity, and that database must not already exist, so the backed-up
+    // source database is dropped first (the same sequence the wired
+    // `backup_restore` test uses).
+    fixture
+        .repositories
+        .engine
+        .remove_database(&fixture.source_config.database)
+        .await
+        .unwrap();
+    let restored_engine = restore_backup(&directory, &fixture.source_config)
+        .await
+        .unwrap();
     let after = logical_snapshot(&restored_engine).await;
     assert_eq!(digest(&before), digest(&after));
     assert_eq!(before, after);
-    assert_eq!(before, logical_snapshot(&fixture.repositories.engine).await);
 
     let restored = SurrealRepositories::from_engine(restored_engine, "alice");
     let run = restored.runs.get_run(fixture.run).await.unwrap().unwrap();
@@ -287,13 +318,8 @@ async fn persistent_restore_preserves_all_tables_schema_lineage_usage_and_owner_
         cursor_before + 1
     );
     assert_eq!(
-        fixture
-            .repositories
-            .runs
-            .latest_event_seq(fixture.run)
-            .await
-            .unwrap(),
-        cursor_before
+        restored.runs.latest_event_seq(fixture.run).await.unwrap(),
+        cursor_before + 1
     );
 }
 
@@ -314,11 +340,13 @@ async fn a_corrupt_export_is_refused_before_creating_a_restore_target() {
         .unwrap()
         .write_all(b"corruption")
         .unwrap();
-    let target_path = fixture.root.path().join("must not be created");
-    assert!(restore_backup(&corrupt, &configuration(&target_path))
+    let target = configuration();
+    assert!(restore_backup(&corrupt, &target).await.is_err());
+    // The verification failure must happen before the target database is
+    // reserved: the target identity is still absent from the namespace.
+    assert!(!database_names(&fixture.repositories.engine)
         .await
-        .is_err());
-    assert!(!target_path.exists());
+        .contains(&target.database));
     assert_eq!(verify_backup(&directory).unwrap().digest, backup.digest);
     assert!(fixture
         .repositories
@@ -341,12 +369,26 @@ async fn a_valid_backup_cannot_overwrite_the_source_or_an_existing_empty_target(
         .await
         .is_err());
     assert_eq!(before, logical_snapshot(&fixture.repositories.engine).await);
-    let empty = fixture.root.path().join("existing empty directory");
-    std::fs::create_dir(&empty).unwrap();
-    assert!(restore_backup(&directory, &configuration(&empty))
+
+    // The equivalent of the old "existing empty directory" target: a database
+    // with the right identity that already exists must be refused too.
+    fixture
+        .repositories
+        .engine
+        .remove_database(&fixture.source_config.database)
+        .await
+        .unwrap();
+    let empty_target = SurrealEngine::create_restore_target(&fixture.source_config)
+        .await
+        .unwrap();
+    assert!(restore_backup(&directory, &fixture.source_config)
         .await
         .is_err());
-    assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+    let threads: Vec<serde_json::Value> = empty_target
+        .query_with("SELECT * FROM thread;", vec![])
+        .await
+        .unwrap();
+    assert!(threads.is_empty(), "the existing target must stay untouched");
 }
 
 #[tokio::test]
@@ -359,15 +401,18 @@ async fn a_checksummed_invalid_dump_leaves_an_isolated_non_reusable_destination(
     std::fs::create_dir(&directory).unwrap();
     let data = b"this is not a SurrealDB export;";
     std::fs::write(directory.join(SNAPSHOT_NAME), data).unwrap();
+    let target = configuration();
     let manifest = BackupManifest {
         version: MANIFEST_VERSION,
         snapshot: SNAPSHOT_NAME.into(),
-        namespace: "backup_rehearsal".into(),
-        database: "isolated_fixture".into(),
+        namespace: target.namespace.clone(),
+        database: target.database.clone(),
+        owner: phoenix_storage_surrealdb::engine::configured_owner(),
         schema_revision: phoenix_storage_surrealdb::schema::SCHEMA_REVISION,
         bytes: data.len() as u64,
         checksum: format!("{:x}", Sha256::digest(data)),
         created_at: chrono::Utc::now().to_rfc3339(),
+        row_counts: Default::default(),
     };
     std::fs::write(
         directory.join(MANIFEST_NAME),
@@ -375,14 +420,14 @@ async fn a_checksummed_invalid_dump_leaves_an_isolated_non_reusable_destination(
     )
     .unwrap();
     verify_backup(&directory).unwrap();
-    let target_path = root.path().join("quarantined destination");
-    let target = configuration(&target_path);
     assert!(restore_backup(&directory, &target).await.is_err());
-    assert!(target_path.exists());
     let second = restore_backup(&directory, &target)
         .await
         .err()
         .unwrap()
         .to_string();
-    assert!(second.contains("nonexistent directory"), "{second}");
+    assert!(
+        second.contains("restore requires a new database name"),
+        "{second}"
+    );
 }
