@@ -234,20 +234,19 @@ impl BatchRepository for SurrealBatchRepository {
                         .map_err(query_error)?
                         .check()
                         .map_err(query_error)?;
-                    for task in tasks {
-                        tx.query("CREATE $id CONTENT $task;")
-                            .bind((
-                                "id",
-                                value(RecordId::new(
-                                    "subagent_batch_task",
-                                    task.record_id.as_str(),
-                                )),
-                            ))
-                            .bind(("task", value(task)))
-                            .await
-                            .map_err(query_error)?
-                            .check()
-                            .map_err(query_error)?;
+                    if !tasks.is_empty() {
+                        // One statement for the whole batch instead of one
+                        // CREATE round trip per task.
+                        tx.query(
+                            "FOR $task IN $tasks { \
+                                 CREATE type::record('subagent_batch_task', $task.record_id) CONTENT $task; \
+                             };",
+                        )
+                        .bind(("tasks", value(tasks)))
+                        .await
+                        .map_err(query_error)?
+                        .check()
+                        .map_err(query_error)?;
                     }
                     Ok(())
                 })

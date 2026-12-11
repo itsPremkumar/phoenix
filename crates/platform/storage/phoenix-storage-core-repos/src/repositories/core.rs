@@ -1689,10 +1689,7 @@ impl SurrealCoreStore {
         let fork = fork.clone();
         let messages: Vec<MessageRecord> = messages.to_vec();
         let owner_id = owner_id.to_string();
-        let origin = fork
-            .forked_from
-            .as_deref()
-            .map(|id| Self::id("thread", id));
+        let origin = fork.forked_from.as_deref().map(|id| Self::id("thread", id));
         self.engine
             .transaction_with_retry(move || {
                 let fork = fork.clone();
@@ -2196,132 +2193,235 @@ impl SurrealCoreStore {
             thread_id: Option<RecordId>,
         }
         #[derive(Deserialize, SurrealValue)]
-        struct Count {
+        struct RunCount {
+            run_id: RecordId,
             total: i64,
+        }
+        #[derive(Deserialize, SurrealValue)]
+        struct ThreadRunCount {
+            thread_id: RecordId,
+            run_id: RecordId,
+            total: i64,
+        }
+        #[derive(Deserialize, SurrealValue)]
+        struct RunSeq {
+            run_id: RecordId,
+            seq: i64,
         }
 
         let owner = owner_id.to_string();
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
-                    let mut response = transaction
-                        .query("SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;")
-                        .bind(("owner", value(owner.clone())))
-                        .await
-                        .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?;
-                    let runs: Vec<InterruptedRun> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted runs: {error}")))?;
-                    let mut summary = crate::RunRecoverySummary::default();
-                    for run in runs {
-                        let state = phoenix_core::RunState::parse(&run.state)
-                            .ok_or_else(|| SurrealError::Record(format!("invalid persisted run state: {}", run.state)))?;
-                        let run_id = run.id.clone();
-
-                        let mut approval_response = transaction
-                            .query("SELECT count() AS total FROM approval WHERE owner_id = $owner AND run_id = $run AND state IN ['pending','approved'] GROUP ALL;")
+            .transaction_with_retry(move || {
+                let owner = owner.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        let mut response = transaction
+                            .query("SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;")
                             .bind(("owner", value(owner.clone())))
-                            .bind(("run", value(run_id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?;
+                        let runs: Vec<InterruptedRun> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted runs: {error}")))?;
+                        if runs.is_empty() {
+                            return Ok(crate::RunRecoverySummary::default());
+                        }
+                        let run_ids: Vec<RecordId> = runs.iter().map(|run| run.id.clone()).collect();
+
+                        // One aggregate per table for the whole run set instead
+                        // of three queries per run.
+                        let mut response = transaction
+                            .query("SELECT run_id, count() AS total FROM approval WHERE owner_id = $owner AND run_id IN $runs AND state IN ['pending','approved'] GROUP BY run_id;")
+                            .bind(("owner", value(owner.clone())))
+                            .bind(("runs", value(run_ids.clone())))
                             .await
                             .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run approvals: {error}")))?
                             .check()
                             .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run approvals: {error}")))?;
-                        let approvals: Vec<Count> = approval_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run approvals: {error}")))?;
-                        if approvals.first().is_some_and(|count| count.total > 0) {
-                            continue;
+                        let blocked: Vec<RunCount> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run approvals: {error}")))?;
+
+                        let mut thread_ids: Vec<RecordId> = Vec::new();
+                        for run in &runs {
+                            if !Self::recovery_candidate(run.state.as_str(), run.cancel_requested, &run.parent_run_id, &run.goal_id, &run.agent_id) {
+                                continue;
+                            }
+                            if let Some(thread) = &run.thread_id {
+                                if !thread_ids.contains(thread) {
+                                    thread_ids.push(thread.clone());
+                                }
+                            }
+                        }
+                        let mut user_messages: Vec<ThreadRunCount> = Vec::new();
+                        let mut task_links: Vec<RunCount> = Vec::new();
+                        if !thread_ids.is_empty() {
+                            let mut response = transaction
+                                .query("SELECT thread_id, run_id, count() AS total FROM message WHERE owner_id = $owner AND thread_id IN $threads AND run_id IN $runs AND role = 'user' GROUP BY thread_id, run_id;")
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("threads", value(thread_ids)))
+                                .bind(("runs", value(run_ids.clone())))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run transcript: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run transcript: {error}")))?;
+                            user_messages = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run transcript: {error}")))?;
+                            let mut response = transaction
+                                .query("SELECT out AS run_id, count() AS total FROM task_run WHERE owner_id = $owner AND out IN $runs GROUP BY out;")
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("runs", value(run_ids.clone())))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run task links: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run task links: {error}")))?;
+                            task_links = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run task links: {error}")))?;
                         }
 
-                        let resumable = if state == phoenix_core::RunState::Running
-                            && !run.cancel_requested
-                            && run.parent_run_id.is_none()
-                            && run.goal_id.is_none()
-                            && run.agent_id.is_none()
-                        {
-                            if let Some(thread) = run.thread_id.as_ref() {
-                                let mut message_response = transaction
-                                    .query("SELECT count() AS total FROM message WHERE owner_id = $owner AND thread_id = $thread AND run_id = $run AND role = 'user' GROUP ALL;")
-                                    .bind(("owner", value(owner.clone())))
-                                    .bind(("thread", value(thread.clone())))
-                                    .bind(("run", value(run_id.clone())))
-                                    .await
-                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run transcript: {error}")))?
-                                    .check()
-                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run transcript: {error}")))?;
-                                let messages: Vec<Count> = message_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run transcript: {error}")))?;
-
-                                let mut task_response = transaction
-                                    .query("SELECT count() AS total FROM task_run WHERE owner_id = $owner AND out = $run GROUP ALL;")
-                                    .bind(("owner", value(owner.clone())))
-                                    .bind(("run", value(run_id.clone())))
-                                    .await
-                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run task links: {error}")))?
-                                    .check()
-                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run task links: {error}")))?;
-                                let task_links: Vec<Count> = task_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run task links: {error}")))?;
-                                messages.first().is_some_and(|count| count.total > 0)
-                                    && task_links.first().is_none_or(|count| count.total == 0)
-                            } else { false }
-                        } else { false };
-
-                        let target = if resumable {
-                            phoenix_core::RunState::Paused
-                        } else if run.cancel_requested {
-                            phoenix_core::RunState::Cancelled
-                        } else {
-                            phoenix_core::RunState::Failed
-                        };
-                        state.transition_to(target).map_err(|error| SurrealError::Record(error.to_string()))?;
-                        let reason = if resumable {
-                            "process stopped during a resumable root chat run"
-                        } else if run.cancel_requested {
-                            "cancellation was requested before the process stopped"
-                        } else {
-                            "process stopped while the run was in flight"
-                        };
-                        transaction
-                            .query("UPDATE $run SET state = $target, updated_at = time::now(), ended_at = IF $target = 'paused' THEN NONE ELSE time::now() END, finished_at = IF $target = 'paused' THEN NONE ELSE time::now() END, error = IF $target = 'paused' OR error != NONE THEN error ELSE $reason END, checkpoint = IF $target = 'paused' THEN checkpoint ELSE NONE END WHERE owner_id = $owner;")
-                            .bind(("run", value(run_id.clone())))
-                            .bind(("owner", value(owner.clone())))
-                            .bind(("target", value(target.as_str().to_string())))
-                            .bind(("reason", value(reason.to_string())))
-                            .await
-                            .map_err(|error| SurrealError::Query(format!("cannot recover interrupted run: {error}")))?
-                            .check()
-                            .map_err(|error| SurrealError::Query(format!("cannot recover interrupted run: {error}")))?;
-                        if target != phoenix_core::RunState::Paused {
+                        let mut summary = crate::RunRecoverySummary::default();
+                        let mut by_target: Vec<(&str, &str, Vec<RecordId>)> = Vec::new();
+                        let mut recovered_events: Vec<(RecordId, serde_json::Value)> = Vec::new();
+                        for run in runs {
+                            if blocked.iter().any(|row| row.run_id == run.id) {
+                                continue;
+                            }
+                            let state = phoenix_core::RunState::parse(&run.state)
+                                .ok_or_else(|| SurrealError::Record(format!("invalid persisted run state: {}", run.state)))?;
+                            let resumable = Self::recovery_candidate(run.state.as_str(), run.cancel_requested, &run.parent_run_id, &run.goal_id, &run.agent_id)
+                                && run.thread_id.as_ref().is_some_and(|thread| {
+                                    user_messages.iter().any(|row| &row.thread_id == thread && row.run_id == run.id && row.total > 0)
+                                        && !task_links.iter().any(|row| row.run_id == run.id && row.total > 0)
+                                });
+                            let target = if resumable {
+                                phoenix_core::RunState::Paused
+                            } else if run.cancel_requested {
+                                phoenix_core::RunState::Cancelled
+                            } else {
+                                phoenix_core::RunState::Failed
+                            };
+                            state.transition_to(target).map_err(|error| SurrealError::Record(error.to_string()))?;
+                            let reason = if resumable {
+                                "process stopped during a resumable root chat run"
+                            } else if run.cancel_requested {
+                                "cancellation was requested before the process stopped"
+                            } else {
+                                "process stopped while the run was in flight"
+                            };
+                            if target == phoenix_core::RunState::Paused { summary.resumable += 1; }
+                            else if target == phoenix_core::RunState::Cancelled { summary.cancelled += 1; }
+                            else { summary.failed += 1; }
+                            if let Some(slot) = by_target.iter_mut().find(|(name, _, _)| *name == target.as_str()) {
+                                slot.2.push(run.id.clone());
+                            } else {
+                                by_target.push((target.as_str(), reason, vec![run.id.clone()]));
+                            }
+                            recovered_events.push((run.id, serde_json::json!({
+                                "from": state.as_str(),
+                                "to": target.as_str(),
+                                "reason": reason,
+                                "resumable": resumable,
+                                "run_id": run.record_id,
+                            })));
+                        }
+                        let mut non_paused: Vec<RecordId> = Vec::new();
+                        for (target, reason, ids) in &by_target {
+                            if *target != "paused" {
+                                non_paused.extend(ids.iter().cloned());
+                            }
                             transaction
-                                .query("UPDATE approval SET state = 'expired', arguments = NONE WHERE owner_id = $owner AND run_id = $run AND state IN ['pending','approved'] RETURN NONE;")
+                                .query(
+                                    "UPDATE run SET state = $target, updated_at = time::now(), \
+                                     ended_at = IF $target = 'paused' THEN NONE ELSE time::now() END, \
+                                     finished_at = IF $target = 'paused' THEN NONE ELSE time::now() END, \
+                                     error = IF $target = 'paused' OR error != NONE THEN error ELSE $reason END, \
+                                     checkpoint = IF $target = 'paused' THEN checkpoint ELSE NONE END \
+                                     WHERE owner_id = $owner AND id IN $ids;",
+                                )
+                                .bind(("target", value((*target).to_string())))
+                                .bind(("reason", value(reason.to_string())))
                                 .bind(("owner", value(owner.clone())))
-                                .bind(("run", value(run_id.clone())))
+                                .bind(("ids", value(ids.clone())))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot recover interrupted runs: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot recover interrupted runs: {error}")))?;
+                        }
+                        if !non_paused.is_empty() {
+                            transaction
+                                .query("UPDATE approval SET state = 'expired', arguments = NONE WHERE owner_id = $owner AND run_id IN $runs AND state IN ['pending','approved'] RETURN NONE;")
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("runs", value(non_paused.clone())))
                                 .await
                                 .map_err(|error| SurrealError::Query(format!("cannot expire interrupted run approvals: {error}")))?
                                 .check()
                                 .map_err(|error| SurrealError::Query(format!("cannot expire interrupted run approvals: {error}")))?;
+                            transaction
+                                .query("UPDATE tool_invocation SET status = 'indeterminate', finished_at = time::now() WHERE owner_id = $owner AND run_id IN $runs AND status = 'pending' RETURN NONE;")
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("runs", value(non_paused)))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot reconcile interrupted tool intents: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot reconcile interrupted tool intents: {error}")))?;
                         }
-                        transaction
-                            .query("UPDATE tool_invocation SET status = 'indeterminate', finished_at = time::now() WHERE owner_id = $owner AND run_id = $run AND status = 'pending' RETURN NONE;")
-                            .bind(("owner", value(owner.clone())))
-                            .bind(("run", value(run_id.clone())))
-                            .await
-                            .map_err(|error| SurrealError::Query(format!("cannot reconcile interrupted tool intents: {error}")))?
-                            .check()
-                            .map_err(|error| SurrealError::Query(format!("cannot reconcile interrupted tool intents: {error}")))?;
-                        append_run_event_tx(
-                            transaction,
-                            &run_id,
-                            &owner,
-                            "run.recovered",
-                            serde_json::json!({"from": state.as_str(), "to": target.as_str(), "reason": reason, "resumable": resumable, "run_id": run.record_id}),
-                            Datetime::now(),
-                        ).await?;
-                        if target == phoenix_core::RunState::Paused { summary.resumable += 1; }
-                        else if target == phoenix_core::RunState::Cancelled { summary.cancelled += 1; }
-                        else { summary.failed += 1; }
-                    }
-                    Ok(summary)
-                })
+
+                        // Journal events: one grouped cursor read plus one bulk
+                        // create, keeping (run_id, seq) unique.
+                        if !recovered_events.is_empty() {
+                            let mut response = transaction
+                                .query("SELECT run_id, math::max(seq) AS seq FROM run_event WHERE run_id IN $runs GROUP BY run_id;")
+                                .bind(("runs", value(run_ids.clone())))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot read run journal cursors: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot read run journal cursors: {error}")))?;
+                            let cursors: Vec<RunSeq> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode run journal cursors: {error}")))?;
+                            let events: Vec<RunEventRecord> = recovered_events
+                                .into_iter()
+                                .map(|(run_id, payload)| {
+                                    let seq = cursors
+                                        .iter()
+                                        .find(|row| row.run_id == run_id)
+                                        .map_or(1, |row| row.seq + 1);
+                                    let record_id = format!("event_{}", uuid::Uuid::now_v7());
+                                    RunEventRecord {
+                                        id: RecordId::new("run_event", record_id.clone()),
+                                        record_id,
+                                        owner_id: owner.clone(),
+                                        run_id,
+                                        seq,
+                                        kind: "run.recovered".into(),
+                                        payload: Some(payload.to_string()),
+                                        created_at: Datetime::now(),
+                                    }
+                                })
+                                .collect();
+                            transaction
+                                .query("FOR $event IN $events { CREATE $event.id CONTENT $event; };")
+                                .bind(("events", value(events)))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot append run journal events: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot append run journal events: {error}")))?;
+                        }
+                        Ok(summary)
+                    })
+                }
             })
             .await
+    }
+
+    /// A run is a recovery candidate when it is still running, not cancelled and
+    /// has no parent run, goal or agent: only a plain root chat run can resume.
+    fn recovery_candidate(
+        state: &str,
+        cancel_requested: bool,
+        parent_run_id: &Option<RecordId>,
+        goal_id: &Option<RecordId>,
+        agent_id: &Option<String>,
+    ) -> bool {
+        phoenix_core::RunState::parse(state) == Some(phoenix_core::RunState::Running)
+            && !cancel_requested
+            && parent_run_id.is_none()
+            && goal_id.is_none()
+            && agent_id.is_none()
     }
 
     pub async fn transition_run_state_for_owner(
@@ -3424,32 +3524,52 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot check existing goal tasks: {error}")))?;
                 let counts: Vec<Count> = existing.take(0).map_err(|error| SurrealError::Query(format!("cannot decode existing goal task count: {error}")))?;
                 if counts.first().is_some_and(|count| count.total > 0) { return Err(SurrealError::Record("task plans can only be applied before tasks already exist".into())); }
+                let mut prepared_tasks: Vec<TaskRecord> = Vec::new();
                 for mut task in tasks {
                     task.id = Self::id("task", &task.record_id);
                     if dependencies.iter().any(|(dependent, parents)| dependent == &task.record_id && !parents.is_empty()) { task.state = "waiting_dependency".into(); }
-                    transaction.query("CREATE $id CONTENT $task;").bind(("id", value(task.id.clone()))).bind(("task", value(task))).await
-                        .map_err(|error| SurrealError::Query(format!("cannot create plan task: {error}")))?
-                        .check().map_err(|error| SurrealError::Query(format!("cannot create plan task: {error}")))?;
+                    prepared_tasks.push(task);
                 }
+                if !prepared_tasks.is_empty() {
+                    transaction.query("FOR $task IN $tasks { CREATE $task.id CONTENT $task; };")
+                        .bind(("tasks", value(prepared_tasks)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot create plan tasks: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot create plan tasks: {error}")))?;
+                }
+                let mut edges: Vec<Vec<RecordId>> = Vec::new();
                 for (target, parents) in dependencies {
                     for source in parents {
-                        transaction.query("RELATE $target->task_dep->$source SET kind = 'depends_on', weight = 1, created_at = time::now();")
-                            .bind(("source", value(Self::id("task", &source)))).bind(("target", value(Self::id("task", &target)))).await
-                            .map_err(|error| SurrealError::Query(format!("cannot create task dependency: {error}")))?
-                            .check().map_err(|error| SurrealError::Query(format!("cannot create task dependency: {error}")))?;
+                        // RELATE target->task_dep->source keeps the original
+                        // in/out direction.
+                        edges.push(vec![Self::id("task", &target), Self::id("task", &source)]);
                     }
                 }
+                if !edges.is_empty() {
+                    transaction.query("FOR $edge IN $edges { RELATE $edge[0]->task_dep->$edge[1] SET kind = 'depends_on', weight = 1, created_at = time::now(); };")
+                        .bind(("edges", value(edges)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot create task dependencies: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot create task dependencies: {error}")))?;
+                }
+                let mut planned_routes: Vec<surrealdb::types::Object> = Vec::new();
                 for (source, target, condition_json) in routes {
                     let record_id = format!("route_{}_{}", uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
                     let id = Self::id("task_route", &record_id);
                     let mut body = surrealdb::types::Object::new();
+                    body.insert("id", value(id));
                     body.insert("record_id", value(record_id)); body.insert("owner_id", value(owner.clone()));
                     body.insert("goal_id", value(goal_id.clone())); body.insert("source_task_id", value(Self::id("task", &source)));
                     body.insert("target_task_id", value(Self::id("task", &target))); body.insert("condition_json", value(condition_json));
                     body.insert("resolved", value(false)); body.insert("taken", surrealdb::types::Value::None); body.insert("evaluated_at", surrealdb::types::Value::None);
-                    transaction.query("CREATE $id CONTENT $body;").bind(("id", value(id))).bind(("body", surrealdb::types::Value::from(body))).await
-                        .map_err(|error| SurrealError::Query(format!("cannot create task route: {error}")))?
-                        .check().map_err(|error| SurrealError::Query(format!("cannot create task route: {error}")))?;
+                    planned_routes.push(body);
+                }
+                if !planned_routes.is_empty() {
+                    transaction.query("FOR $route IN $routes { CREATE $route.id CONTENT $route; };")
+                        .bind(("routes", value(planned_routes)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot create task routes: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot create task routes: {error}")))?;
                 }
                 transaction.query("UPDATE $id SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner;")
                     .bind(("id", value(goal_id))).bind(("plan", value(plan))).bind(("owner", value(owner))).await

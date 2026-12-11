@@ -6,6 +6,10 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{value, SurrealEngine};
@@ -86,6 +90,90 @@ impl SurrealScheduledJobRepository {
             PhoenixError::Invalid(format!("invalid scheduled-job cursor timestamp: {error}"))
         })?;
         Ok((created_at, record_id.to_owned()))
+    }
+
+    /// Set-based stale-run sweep.
+    ///
+    /// `statements` counts the statements issued on the transaction, so a test
+    /// can pin the loop-free shape: two statements regardless of how many runs
+    /// are interrupted.
+    async fn sweep_stale_runs(
+        &self,
+        older_than: &str,
+        detail: &str,
+        statements: Arc<AtomicU64>,
+    ) -> Result<usize> {
+        let cutoff = Self::timestamp(older_than, "stale-run cutoff")?;
+        let detail = detail.chars().take(2048).collect::<String>();
+        let now = Datetime::now();
+        let owner_id = self.owner_id.clone();
+        self.engine
+            .transaction_with_retry(move || {
+                let cutoff = cutoff.clone();
+                let detail = detail.clone();
+                let now = now.clone();
+                let owner_id = owner_id.clone();
+                let statements = statements.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        // One set-based UPDATE replaces the scan-then-update-per-row
+                        // loop: the number of statements no longer grows with the
+                        // number of stale runs, and the whole sweep is atomic.
+                        let mut statement = String::from(
+                            "UPDATE scheduled_run SET finished_at = $now, status = 'interrupted', \
+                             detail = $detail WHERE status = 'running' AND started_at <= $cutoff",
+                        );
+                        let mut bindings = vec![
+                            ("now", value(now.clone())),
+                            ("detail", value(detail.clone())),
+                            ("cutoff", value(cutoff.clone())),
+                        ];
+                        if let Some(owner_id) = &owner_id {
+                            statement.push_str(" AND job_id.owner_id = $owner");
+                            bindings.push(("owner", value(owner_id.clone())));
+                        }
+                        statement.push_str(" RETURN AFTER;");
+                        let mut query = transaction.query(&statement);
+                        for (key, binding) in bindings {
+                            query = query.bind((key, binding));
+                        }
+                        statements.fetch_add(1, Ordering::Relaxed);
+                        let mut response = query
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let interrupted: Vec<ScheduledRunRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if interrupted.is_empty() {
+                            return Ok(0usize);
+                        }
+                        let mut job_ids: Vec<RecordId> = Vec::new();
+                        for run in &interrupted {
+                            if !job_ids.contains(&run.job_id) {
+                                job_ids.push(run.job_id.clone());
+                            }
+                        }
+                        statements.fetch_add(1, Ordering::Relaxed);
+                        transaction
+                            .query(
+                                "UPDATE scheduled_job SET last_run_at = $now, \
+                                 last_status = 'interrupted', updated_at = $now \
+                                 WHERE id IN $jobs;",
+                            )
+                            .bind(("jobs", value(job_ids)))
+                            .bind(("now", value(now)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(interrupted.len())
+                    })
+                }
+            })
+            .await
+            .map_err(Self::error)
     }
 
     fn timestamp(raw: &str, field: &str) -> Result<Datetime> {
@@ -337,67 +425,67 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                 let owner_id = owner_id.clone();
                 move |transaction| {
                     Box::pin(async move {
-                    let mut response = transaction
-                        .query("SELECT * FROM $id;")
-                        .bind(("id", value(job_key.clone())))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let jobs: Vec<ScheduledJobRecord> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let Some(job) = jobs.into_iter().next() else {
-                        return Ok(false);
-                    };
-                    if job.state != JobState::Active.as_str()
-                        || owner_id
-                            .as_ref()
-                            .is_some_and(|owner| job.owner_id.as_deref() != Some(owner))
-                    {
-                        return Ok(false);
-                    }
+                        let mut response = transaction
+                            .query("SELECT * FROM $id;")
+                            .bind(("id", value(job_key.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let jobs: Vec<ScheduledJobRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let Some(job) = jobs.into_iter().next() else {
+                            return Ok(false);
+                        };
+                        if job.state != JobState::Active.as_str()
+                            || owner_id
+                                .as_ref()
+                                .is_some_and(|owner| job.owner_id.as_deref() != Some(owner))
+                        {
+                            return Ok(false);
+                        }
 
-                    let mut response = transaction
-                        .query(
-                            "SELECT * FROM scheduled_run WHERE job_id = $id \
+                        let mut response = transaction
+                            .query(
+                                "SELECT * FROM scheduled_run WHERE job_id = $id \
                              AND status = 'running' LIMIT 1;",
-                        )
-                        .bind(("id", value(job_key.clone())))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let active_runs: Vec<ScheduledRunRecord> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    if !active_runs.is_empty() {
-                        return Ok(false);
-                    }
+                            )
+                            .bind(("id", value(job_key.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let active_runs: Vec<ScheduledRunRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if !active_runs.is_empty() {
+                            return Ok(false);
+                        }
 
-                    let statement = if owner_id.is_some() {
-                        "UPDATE $id SET next_run_at = $now, updated_at = $now \
+                        let statement = if owner_id.is_some() {
+                            "UPDATE $id SET next_run_at = $now, updated_at = $now \
                          WHERE state = 'active' AND owner_id = $owner RETURN AFTER;"
-                    } else {
-                        "UPDATE $id SET next_run_at = $now, updated_at = $now \
+                        } else {
+                            "UPDATE $id SET next_run_at = $now, updated_at = $now \
                          WHERE state = 'active' RETURN AFTER;"
-                    };
-                    let mut query = transaction
-                        .query(statement)
-                        .bind(("id", value(job_key)))
-                        .bind(("now", value(now)));
-                    if let Some(owner) = owner_id {
-                        query = query.bind(("owner", value(owner)));
-                    }
-                    let mut response = query
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let updated: Vec<ScheduledJobRecord> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    Ok(!updated.is_empty())
+                        };
+                        let mut query = transaction
+                            .query(statement)
+                            .bind(("id", value(job_key)))
+                            .bind(("now", value(now)));
+                        if let Some(owner) = owner_id {
+                            query = query.bind(("owner", value(owner)));
+                        }
+                        let mut response = query
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let updated: Vec<ScheduledJobRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(!updated.is_empty())
                     })
                 }
             })
@@ -452,79 +540,79 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                 let next_run_at = next_run_at.clone();
                 move |transaction| {
                     Box::pin(async move {
-                    let mut response = transaction
-                        .query("SELECT * FROM $id;")
-                        .bind(("id", value(job_key.clone())))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let jobs: Vec<ScheduledJobRecord> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let Some(job) = jobs.into_iter().next() else {
-                        return Ok(None);
-                    };
-                    if job.state != JobState::Active.as_str() || job.next_run_at > now {
-                        return Ok(None);
-                    }
-                    let instant = job.next_run_at.clone();
-                    let run_record_id = Self::run_id(&job_record_id, &instant.to_string());
-                    let run_key = Self::id("scheduled_run", &run_record_id);
-                    let mut response = transaction
-                        .query(
-                            "UPDATE $id SET next_run_at = $next, state = $state, \
+                        let mut response = transaction
+                            .query("SELECT * FROM $id;")
+                            .bind(("id", value(job_key.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let jobs: Vec<ScheduledJobRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let Some(job) = jobs.into_iter().next() else {
+                            return Ok(None);
+                        };
+                        if job.state != JobState::Active.as_str() || job.next_run_at > now {
+                            return Ok(None);
+                        }
+                        let instant = job.next_run_at.clone();
+                        let run_record_id = Self::run_id(&job_record_id, &instant.to_string());
+                        let run_key = Self::id("scheduled_run", &run_record_id);
+                        let mut response = transaction
+                            .query(
+                                "UPDATE $id SET next_run_at = $next, state = $state, \
                              updated_at = $now WHERE state = 'active' AND next_run_at <= $now \
                              RETURN BEFORE;",
-                        )
-                        .bind((
-                            "next",
-                            value(next_run_at.clone().unwrap_or_else(|| now.clone())),
-                        ))
-                        .bind((
-                            "state",
-                            value(if next_run_at.is_some() {
-                                JobState::Active.as_str()
-                            } else {
-                                JobState::Completed.as_str()
-                            }),
-                        ))
-                        .bind(("now", value(now.clone())))
-                        .bind(("id", value(job_key.clone())))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let claimed: Vec<ScheduledJobRecord> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let Some(before) = claimed.into_iter().next() else {
-                        return Ok(None);
-                    };
-                    let run = ScheduledRunRecord {
-                        id: run_key.clone(),
-                        record_id: run_record_id,
-                        job_id: run_job_key,
-                        scheduled_instant: instant.clone(),
-                        started_at: now,
-                        finished_at: None,
-                        status: "running".to_string(),
-                        run_id: None,
-                        detail: None,
-                    };
-                    transaction
-                        .query("CREATE $id CONTENT $run;")
-                        .bind(("id", value(run_key)))
-                        .bind(("run", value(run)))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    Ok(Some(ClaimedOccurrence {
-                        job: Self::job_row(before),
-                        instant: instant.to_string(),
-                        next_run_at: next_run_at.map(|time| time.to_string()),
-                    }))
+                            )
+                            .bind((
+                                "next",
+                                value(next_run_at.clone().unwrap_or_else(|| now.clone())),
+                            ))
+                            .bind((
+                                "state",
+                                value(if next_run_at.is_some() {
+                                    JobState::Active.as_str()
+                                } else {
+                                    JobState::Completed.as_str()
+                                }),
+                            ))
+                            .bind(("now", value(now.clone())))
+                            .bind(("id", value(job_key.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let claimed: Vec<ScheduledJobRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let Some(before) = claimed.into_iter().next() else {
+                            return Ok(None);
+                        };
+                        let run = ScheduledRunRecord {
+                            id: run_key.clone(),
+                            record_id: run_record_id,
+                            job_id: run_job_key,
+                            scheduled_instant: instant.clone(),
+                            started_at: now,
+                            finished_at: None,
+                            status: "running".to_string(),
+                            run_id: None,
+                            detail: None,
+                        };
+                        transaction
+                            .query("CREATE $id CONTENT $run;")
+                            .bind(("id", value(run_key)))
+                            .bind(("run", value(run)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(Some(ClaimedOccurrence {
+                            job: Self::job_row(before),
+                            instant: instant.to_string(),
+                            next_run_at: next_run_at.map(|time| time.to_string()),
+                        }))
                     })
                 }
             })
@@ -562,42 +650,42 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                 let detail = detail.clone();
                 move |transaction| {
                     Box::pin(async move {
-                    let mut response = transaction
-                        .query(
-                            "UPDATE $run SET finished_at = $now, status = $status, \
+                        let mut response = transaction
+                            .query(
+                                "UPDATE $run SET finished_at = $now, status = $status, \
                              run_id = $run_id, detail = $detail \
                              WHERE status = 'running' RETURN AFTER;",
-                        )
-                        .bind(("run", value(run_key)))
-                        .bind(("now", value(now.clone())))
-                        .bind(("status", value(status.clone())))
-                        .bind(("run_id", crate::engine::optional(run_id)))
-                        .bind(("detail", crate::engine::optional(detail)))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    let updated: Vec<ScheduledRunRecord> = response
-                        .take(0)
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    if updated.is_empty() {
-                        return Err(crate::SurrealError::Query(
-                            "scheduled occurrence is no longer running".into(),
-                        ));
-                    }
-                    transaction
-                        .query(
-                            "UPDATE $job SET last_run_at = $now, last_status = $status, \
+                            )
+                            .bind(("run", value(run_key)))
+                            .bind(("now", value(now.clone())))
+                            .bind(("status", value(status.clone())))
+                            .bind(("run_id", crate::engine::optional(run_id)))
+                            .bind(("detail", crate::engine::optional(detail)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let updated: Vec<ScheduledRunRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if updated.is_empty() {
+                            return Err(crate::SurrealError::Query(
+                                "scheduled occurrence is no longer running".into(),
+                            ));
+                        }
+                        transaction
+                            .query(
+                                "UPDATE $job SET last_run_at = $now, last_status = $status, \
                              updated_at = $now;",
-                        )
-                        .bind(("job", value(job_key)))
-                        .bind(("now", value(now)))
-                        .bind(("status", value(status)))
-                        .await
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    Ok(())
+                            )
+                            .bind(("job", value(job_key)))
+                            .bind(("now", value(now)))
+                            .bind(("status", value(status)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(())
                     })
                 }
             })
@@ -610,74 +698,8 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         older_than: &str,
         detail: &str,
     ) -> Result<usize> {
-        let cutoff = Self::timestamp(older_than, "stale-run cutoff")?;
-        let detail = detail.chars().take(2048).collect::<String>();
-        let now = Datetime::now();
-        let owner_id = self.owner_id.clone();
-        self.engine
-            .transaction_with_retry(move || {
-                let cutoff = cutoff.clone();
-                let detail = detail.clone();
-                let now = now.clone();
-                let owner_id = owner_id.clone();
-                move |transaction| {
-                    Box::pin(async move {
-                        // One set-based UPDATE replaces the scan-then-update-per-row
-                        // loop: the number of statements no longer grows with the
-                        // number of stale runs, and the whole sweep is atomic.
-                        let mut statement = String::from(
-                            "UPDATE scheduled_run SET finished_at = $now, status = 'interrupted', \
-                             detail = $detail WHERE status = 'running' AND started_at <= $cutoff",
-                        );
-                        let mut bindings = vec![
-                            ("now", value(now.clone())),
-                            ("detail", value(detail.clone())),
-                            ("cutoff", value(cutoff.clone())),
-                        ];
-                        if let Some(owner_id) = &owner_id {
-                            statement.push_str(" AND job_id.owner_id = $owner");
-                            bindings.push(("owner", value(owner_id.clone())));
-                        }
-                        statement.push_str(" RETURN AFTER;");
-                        let mut query = transaction.query(&statement);
-                        for (key, binding) in bindings {
-                            query = query.bind((key, binding));
-                        }
-                        let mut response = query
-                            .await
-                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                            .check()
-                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                        let interrupted: Vec<ScheduledRunRecord> = response
-                            .take(0)
-                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                        if interrupted.is_empty() {
-                            return Ok(0usize);
-                        }
-                        let mut job_ids: Vec<RecordId> = Vec::new();
-                        for run in &interrupted {
-                            if !job_ids.contains(&run.job_id) {
-                                job_ids.push(run.job_id.clone());
-                            }
-                        }
-                        transaction
-                            .query(
-                                "UPDATE scheduled_job SET last_run_at = $now, \
-                                 last_status = 'interrupted', updated_at = $now \
-                                 WHERE id IN $jobs;",
-                            )
-                            .bind(("jobs", value(job_ids)))
-                            .bind(("now", value(now)))
-                            .await
-                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
-                            .check()
-                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                        Ok(interrupted.len())
-                    })
-                }
-            })
+        self.sweep_stale_runs(older_than, detail, Arc::new(AtomicU64::new(0)))
             .await
-            .map_err(Self::error)
     }
 
     async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
@@ -1272,11 +1294,21 @@ mod tests {
                 .unwrap();
         }
 
+        let statements = Arc::new(AtomicU64::new(0));
         let interrupted = repository
-            .interrupt_stale_scheduled_runs("2026-01-01T09:00:00Z", "interrupted after restart")
+            .sweep_stale_runs(
+                "2026-01-01T09:00:00Z",
+                "interrupted after restart",
+                statements.clone(),
+            )
             .await
             .unwrap();
         assert_eq!(interrupted, 64, "every stale run is interrupted once");
+        assert_eq!(
+            statements.load(Ordering::Relaxed),
+            2,
+            "64 stale runs are interrupted and their jobs stamped by exactly two set-based statements"
+        );
 
         let runs = engine
             .query_with::<ScheduledRunRecord>("SELECT * FROM scheduled_run;", vec![])

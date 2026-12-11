@@ -350,23 +350,33 @@ impl AutomationRepository for SurrealAutomationRepository {
             )
             .await
             .map_err(Self::storage_error)?;
-        let mut claimed = Vec::with_capacity(due.len());
-        for job in due {
-            let rows: Vec<AutomationRecord> = self
-                .engine
-                .query_with(
-                    "UPDATE $id SET next_run_at = NONE \
-                     WHERE enabled = true AND next_run_at != NONE AND next_run_at <= $now RETURN BEFORE;",
-                    vec![
-                        ("id", value(job.id.clone())),
-                        ("now", value(now.clone())),
-                    ],
-                )
-                .await
-                .map_err(Self::storage_error)?;
-            claimed.extend(rows.into_iter().map(Self::automation_row));
+        if due.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(claimed)
+        let ids: Vec<RecordId> = due.into_iter().map(|job| job.id).collect();
+        // One set-based claim for the whole due batch instead of one UPDATE
+        // per job; the per-row guard is kept in the WHERE clause.
+        let mut claimed: Vec<AutomationRecord> = self
+            .engine
+            .query_with(
+                "UPDATE automation SET next_run_at = NONE \
+                 WHERE id IN $ids AND enabled = true AND next_run_at != NONE AND next_run_at <= $now \
+                 RETURN BEFORE;",
+                vec![
+                    ("ids", value(ids.clone())),
+                    ("now", value(now)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        // Preserve the previous due-order (next_run_at ASC, record_id ASC).
+        let mut ordered = Vec::with_capacity(claimed.len());
+        for id in &ids {
+            if let Some(position) = claimed.iter().position(|row| &row.id == id) {
+                ordered.push(claimed.remove(position));
+            }
+        }
+        Ok(ordered.into_iter().map(Self::automation_row).collect())
     }
 
     async fn insert_automation_run(&self, run: &AutomationRunRow) -> Result<()> {

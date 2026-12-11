@@ -792,25 +792,35 @@ impl SurrealGraphRepository {
                         .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
                         .check()
                         .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
-                    for community in &communities {
-                        tx.query("INSERT INTO graph_community $row;")
-                            .bind(("row", value(community.clone())))
+                    if !communities.is_empty() {
+                        tx.query("INSERT INTO graph_community $rows;")
+                            .bind(("rows", value(communities)))
                             .await
                             .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
                             .check()
                             .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
                     }
-                    for (community_id, entity_id) in &memberships {
-                        tx.query("RELATE $community->graph_member->$entity SET owner_id = $owner, workspace = $ws, level = $level;")
-                            .bind(("community", value(RecordId::new(GRAPH_COMMUNITY_TABLE, community_id.clone()))))
-                            .bind(("entity", value(RecordId::new(GRAPH_ENTITY_TABLE, entity_id.clone()))))
-                            .bind(("owner", value(scope.owner_id.clone())))
-                            .bind(("ws", value(scope.workspace.clone())))
-                            .bind(("level", value(level)))
-                            .await
-                            .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
-                            .check()
-                            .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
+                    if !memberships.is_empty() {
+                        // One statement for every membership instead of one
+                        // RELATE round trip per pair.
+                        let pairs: Vec<Vec<String>> = memberships
+                            .into_iter()
+                            .map(|(community_id, entity_id)| vec![community_id, entity_id])
+                            .collect();
+                        tx.query(
+                            "FOR $pair IN $pairs { \
+                                 RELATE type::record('graph_community', $pair[0])->graph_member->type::record('graph_entity', $pair[1]) \
+                                 SET owner_id = $owner, workspace = $ws, level = $level; \
+                             };",
+                        )
+                        .bind(("pairs", value(pairs)))
+                        .bind(("owner", value(scope.owner_id.clone())))
+                        .bind(("ws", value(scope.workspace.clone())))
+                        .bind(("level", value(level)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("{STEP}: {error}")))?;
                     }
                     Ok(())
                 })

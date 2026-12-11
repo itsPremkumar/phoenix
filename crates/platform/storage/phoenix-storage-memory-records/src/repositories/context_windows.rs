@@ -197,10 +197,11 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                         .check()
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
-                    for row in records {
-                        tx.query("UPSERT $id CONTENT $row")
-                            .bind(("id", value(row.id.clone())))
-                            .bind(("row", value(row)))
+                    if !records.is_empty() {
+                        // One statement for every window message instead of a
+                        // round trip per message.
+                        tx.query("FOR $row IN $rows { UPSERT $row.id CONTENT $row; };")
+                            .bind(("rows", value(records)))
                             .await
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                             .check()
