@@ -80,6 +80,20 @@ jobs:
         # No -ReportOnly and no continue-on-error.
         run: node scripts/version/sync-version.mjs --check
 
+      - name: Install the pinned SurrealDB CLI
+        shell: pwsh
+        # check-surrealql.ps1 parses with the database component pinned in
+        # config/versions.json; the installer reads that same source of truth.
+        run: ./powershell/entrypoints/install-surrealdb.ps1
+
+      - name: SurrealQL CLI validation (blocking)
+        # Version pin + `surreal validate` for every checked-in *.surql
+        # (already-applied migrations are explicit allowlist entries) +
+        # surqlfmt formatting ratchet. No -ReportOnly and no
+        # continue-on-error: a missing CLI/formatter fails the job.
+        shell: pwsh
+        run: ./powershell/qa/gates/check-surrealql.ps1
+
       - name: Validate checked-in config files against the generated schema (blocking)
         # The validation rules live in phoenix-config (Rust) and are emitted to
         # qa/config-schema.json; the checked-in artifact is verified by

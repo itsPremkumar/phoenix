@@ -217,7 +217,7 @@ impl UsageRepository for SurrealUsageRepository {
             let totals = self
                 .core
                 .engine()
-                .query_with::<SessionUsageTotals>(&usage_sql, bindings)
+                .query_with::<SessionUsageTotals>(usage_sql, bindings)
                 .await
                 .map_err(Self::storage_error)?
                 .into_iter()

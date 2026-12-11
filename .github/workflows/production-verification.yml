@@ -144,6 +144,72 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: frontend
         run: bunx playwright install --with-deps chromium
+      - name: Install pinned SurrealDB (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          version="$(node -p "require('./config/versions.json').surrealdb")"
+          curl -sSf https://install.surrealdb.com | sh -s -- --version "$version" --db
+      - name: Install pinned SurrealDB (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./powershell/entrypoints/install-surrealdb.ps1
+      - name: Verify the pinned SurrealDB starts and reports ready
+        # The E2E fixture owns its own server, but a clean runner has no
+        # SurrealDB at all. Prove the pinned component is installed and can
+        # start before the browser suite spends its time on it.
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw config/versions.json | ConvertFrom-Json).surrealdb
+          $homeRoot = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
+          $onWindows = ($env:OS -eq 'Windows_NT') -or $IsWindows
+          $names = if ($onWindows) { @('surreal-db.exe', 'surreal.exe') } else { @('surreal-db', 'surreal') }
+          $componentRoot = Join-Path $homeRoot ".surrealdb/components/db/$version"
+          $exe = $names | ForEach-Object { Join-Path $componentRoot $_ } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $exe) { throw "Pinned SurrealDB $version was not found under $componentRoot" }
+          $prefix = @()
+          if ((Split-Path -Leaf $exe) -notlike 'surreal-db*') { $prefix = @('db') }
+          $work = Join-Path ([System.IO.Path]::GetTempPath()) "phoenix-surreal-ready-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          $saved = @{ SURREAL_USER = $env:SURREAL_USER; SURREAL_PASS = $env:SURREAL_PASS }
+          $process = $null
+          try {
+            $env:SURREAL_USER = 'ci-readiness'
+            $env:SURREAL_PASS = [guid]::NewGuid().ToString('N')
+            $arguments = @($prefix) + @('start', '--bind', "127.0.0.1:$port", '--log', 'warn', 'surrealkv://data')
+            $startArgs = @{
+              FilePath = $exe
+              ArgumentList = $arguments
+              WorkingDirectory = $work
+              PassThru = $true
+              RedirectStandardOutput = (Join-Path $work 'stdout.log')
+              RedirectStandardError = (Join-Path $work 'stderr.log')
+            }
+            if ($onWindows) { $startArgs.WindowStyle = 'Hidden' }
+            $process = Start-Process @startArgs
+            $deadline = (Get-Date).AddSeconds(90)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              & $exe @prefix is-ready --endpoint "http://127.0.0.1:$port" 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw "SurrealDB $version did not become ready on 127.0.0.1:$port; see $work/stderr.log" }
+            Write-Host "SurrealDB $version is ready on 127.0.0.1:$port"
+          }
+          finally {
+            if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+            foreach ($name in $saved.Keys) {
+              if ($null -eq $saved[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+              else { Set-Item "Env:$name" $saved[$name] }
+            }
+            Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          }
       - name: Real browser to isolated Rust and SurrealDB
         working-directory: frontend
         env:

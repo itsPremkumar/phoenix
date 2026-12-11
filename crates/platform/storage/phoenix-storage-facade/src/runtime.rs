@@ -418,7 +418,7 @@ impl SurrealRepositories {
                 self.core.clone(),
                 owner_id.clone(),
             )),
-            cross_session: self.cross_session.clone(),
+            cross_session: self.cross_session.scoped_to(&owner_id),
             session_search: Arc::new(SurrealSessionSearchRepository::new(
                 self.engine.clone(),
                 owner_id.clone(),
@@ -589,7 +589,7 @@ impl SurrealRepositories {
 mod tests {
     use super::*;
     use crate::{
-        ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow, NotificationRepository,
+        ExpertCatalogRow, MemoryRecordFilter, MemoryRow, NotificationRepository,
         OperationsRepository,
     };
     use std::any::{Any, TypeId};
@@ -674,7 +674,7 @@ mod tests {
         };
         repositories
             .experts
-            .initialize_experts(&[default.clone()])
+            .initialize_experts(std::slice::from_ref(&default))
             .await
             .unwrap();
         assert_eq!(

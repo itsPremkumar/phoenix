@@ -97,6 +97,25 @@ max_output_tokens = 128
 `;
 }
 
+/** Executable candidates for the pinned SurrealDB, in resolution order. */
+export function surrealExecutableCandidates({ version, platform = process.platform, environment = process.env }) {
+  if (environment.SURREAL_CLI) return [environment.SURREAL_CLI];
+  // The launcher installs the database component under this versioned
+  // directory on every platform; only the executable suffix differs.
+  const component = join(environment.USERPROFILE || environment.HOME || tmpdir(), ".surrealdb", "components", "db", version,
+    platform === "win32" ? "surreal-db.exe" : "surreal-db");
+  if (platform !== "win32") return [component];
+  return [component,
+    join(environment.ProgramFiles || "C:/Program Files", "SurrealDB", "surreal.exe"),
+    join(environment.LOCALAPPDATA || tmpdir(), "SurrealDB", "surreal.exe")];
+}
+
+/** The `db` subcommand belongs to the umbrella launcher, not the db component. */
+export function surrealCommandPrefix(binary) {
+  const name = binary.toLowerCase().replaceAll("\\", "/").split("/").pop();
+  return name === "surreal-db" || name === "surreal-db.exe" ? [] : ["db"];
+}
+
 export async function startIsolatedRuntime() {
 const frontendArtifact = verificationFrontendArtifact(ROOT, process.env.PHOENIX_FRONTEND_VERIFY_DIST);
 if (frontendArtifact.sourceFingerprint !== inspectRepository(ROOT).verification_input_fingerprint) {
@@ -108,14 +127,10 @@ const surrealVersion = process.env.PHOENIX_SURREALDB_VERSION?.trim() || versionF
 if (typeof surrealVersion !== "string" || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(surrealVersion)) {
   throw new Error("The pinned SurrealDB version is missing or invalid");
 }
-const surrealCandidates = process.env.SURREAL_CLI ? [process.env.SURREAL_CLI] : [
-  join(process.env.USERPROFILE || process.env.HOME || tmpdir(), ".surrealdb", "components", "db", surrealVersion, "surreal-db.exe"),
-  join(process.env.ProgramFiles || "C:/Program Files", "SurrealDB", "surreal.exe"),
-  join(process.env.LOCALAPPDATA || tmpdir(), "SurrealDB", "surreal.exe"),
-];
+const surrealCandidates = surrealExecutableCandidates({ version: surrealVersion });
 const surrealBinary = surrealCandidates.find((candidate) => typeof candidate === "string" && existsSync(candidate));
 if (!surrealBinary) throw new Error(`Pinned SurrealDB ${surrealVersion} executable was not found; install it with powershell/entrypoints/install-surrealdb.ps1`);
-const surrealPrefix = surrealBinary.toLowerCase().endsWith("surreal.exe") ? ["db"] : [];
+const surrealPrefix = surrealCommandPrefix(surrealBinary);
 const { execFileSync } = await import("node:child_process");
 const installedSurrealVersion = execFileSync(surrealBinary, [...surrealPrefix, "--version"], { encoding: "utf8", windowsHide: true }).trim();
 if (!installedSurrealVersion.includes(surrealVersion)) throw new Error(`Fixture requires SurrealDB ${surrealVersion}; discovered ${installedSurrealVersion}`);

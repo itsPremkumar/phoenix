@@ -93,6 +93,36 @@ struct GroupDocument {
     payload: String,
 }
 
+/// Metadata of a `GroupDocument` row; bundled so `document` stays within the
+/// argument limit.
+struct DocumentMeta<'a> {
+    domain: &'a str,
+    id: &'a str,
+    group_id: Option<&'a str>,
+    key1: Option<&'a str>,
+    key2: Option<&'a str>,
+    key3: Option<&'a str>,
+    status: Option<&'a str>,
+    order_num: Option<i64>,
+    created_at: &'a str,
+}
+
+impl<'a> DocumentMeta<'a> {
+    fn new(domain: &'a str, id: &'a str, created_at: &'a str) -> Self {
+        Self {
+            domain,
+            id,
+            group_id: None,
+            key1: None,
+            key2: None,
+            key3: None,
+            status: None,
+            order_num: None,
+            created_at,
+        }
+    }
+}
+
 #[derive(Debug, Clone, SurrealValue)]
 struct MessageDocument {
     id: RecordId,
@@ -186,29 +216,21 @@ impl SurrealGroupGraphRepository {
         serde_json::from_str(&row.payload).map_err(Self::storage)
     }
 
-    fn document<T: serde::Serialize>(
-        domain: &str,
-        id: &str,
-        group_id: Option<&str>,
-        key1: Option<&str>,
-        key2: Option<&str>,
-        key3: Option<&str>,
-        status: Option<&str>,
-        order_num: Option<i64>,
-        created_at: &str,
-        row: &T,
-    ) -> Result<GroupDocument> {
+    fn document<T: serde::Serialize>(meta: DocumentMeta<'_>, row: &T) -> Result<GroupDocument> {
         Ok(GroupDocument {
-            id: RecordId::new("phoenix_group_document", format!("{domain}-{id}")),
-            record_id: id.to_owned(),
-            domain: domain.to_owned(),
-            group_id: group_id.map(str::to_owned),
-            key1: key1.map(str::to_owned),
-            key2: key2.map(str::to_owned),
-            key3: key3.map(str::to_owned),
-            status: status.map(str::to_owned),
-            order_num,
-            created_at: created_at.to_owned(),
+            id: RecordId::new(
+                "phoenix_group_document",
+                format!("{}-{}", meta.domain, meta.id),
+            ),
+            record_id: meta.id.to_owned(),
+            domain: meta.domain.to_owned(),
+            group_id: meta.group_id.map(str::to_owned),
+            key1: meta.key1.map(str::to_owned),
+            key2: meta.key2.map(str::to_owned),
+            key3: meta.key3.map(str::to_owned),
+            status: meta.status.map(str::to_owned),
+            order_num: meta.order_num,
+            created_at: meta.created_at.to_owned(),
             payload: Self::encode(row)?,
         })
     }
@@ -771,15 +793,12 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
         };
         let record = Self::document(
-            "member",
-            &id,
-            Some(group_id),
-            Some(bot_name),
-            None,
-            None,
-            Some("active"),
-            None,
-            &row.joined_at,
+            DocumentMeta {
+                group_id: Some(group_id),
+                key1: Some(bot_name),
+                status: Some("active"),
+                ..DocumentMeta::new("member", &id, &row.joined_at)
+            },
             &row,
         )?;
         self.save(record).await
@@ -800,15 +819,12 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         };
         row.state = "excluded".into();
         let record = Self::document(
-            "member",
-            &id,
-            Some(group_id),
-            Some(bot_name),
-            None,
-            None,
-            Some("excluded"),
-            None,
-            &row.joined_at,
+            DocumentMeta {
+                group_id: Some(group_id),
+                key1: Some(bot_name),
+                status: Some("excluded"),
+                ..DocumentMeta::new("member", &id, &row.joined_at)
+            },
             &row,
         )?;
         self.save(record).await?;
@@ -996,15 +1012,12 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let now = chrono::Utc::now().to_rfc3339();
         let payload = serde_json::json!({"bot_name": bot_name, "reaction": reaction});
         let record = Self::document(
-            "reaction",
-            &id,
-            None,
-            Some(message_id),
-            Some(bot_name),
-            Some(reaction),
-            None,
-            None,
-            &now,
+            DocumentMeta {
+                key1: Some(message_id),
+                key2: Some(bot_name),
+                key3: Some(reaction),
+                ..DocumentMeta::new("reaction", &id, &now)
+            },
             &payload,
         )?;
         self.save(record).await
@@ -1035,15 +1048,11 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let now = chrono::Utc::now().to_rfc3339();
         let payload = serde_json::json!({"bot_name": bot_name});
         let record = Self::document(
-            "read",
-            &id,
-            None,
-            Some(message_id),
-            Some(bot_name),
-            None,
-            None,
-            None,
-            &now,
+            DocumentMeta {
+                key1: Some(message_id),
+                key2: Some(bot_name),
+                ..DocumentMeta::new("read", &id, &now)
+            },
             &payload,
         )?;
         self.save(record).await
@@ -1080,15 +1089,12 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             last_seen_at: now.clone(),
         };
         let record = Self::document(
-            "presence",
-            &id,
-            Some(group_id),
-            Some(bot_name),
-            None,
-            None,
-            Some(status),
-            None,
-            &now,
+            DocumentMeta {
+                group_id: Some(group_id),
+                key1: Some(bot_name),
+                status: Some(status),
+                ..DocumentMeta::new("presence", &id, &now)
+            },
             &row,
         )?;
         self.save(record).await
@@ -1102,15 +1108,12 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
 
     async fn insert_group_activity(&self, row: &GroupActivityRow) -> Result<()> {
         let record = Self::document(
-            "activity",
-            &row.id,
-            Some(&row.group_id),
-            Some(&row.bot_name),
-            Some(&row.kind),
-            None,
-            None,
-            None,
-            &row.created_at,
+            DocumentMeta {
+                group_id: Some(&row.group_id),
+                key1: Some(&row.bot_name),
+                key2: Some(&row.kind),
+                ..DocumentMeta::new("activity", &row.id, &row.created_at)
+            },
             row,
         )?;
         self.save(record).await
@@ -1157,15 +1160,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             released_at: None,
         };
         let record = Self::document(
-            "claim",
-            &natural,
-            Some(group_id),
-            Some(resource),
-            Some(bot_name),
-            None,
-            Some("held"),
-            None,
-            &row.claimed_at,
+            DocumentMeta {
+                group_id: Some(group_id),
+                key1: Some(resource),
+                key2: Some(bot_name),
+                status: Some("held"),
+                ..DocumentMeta::new("claim", &natural, &row.claimed_at)
+            },
             &row,
         )?;
         self.save(record).await
@@ -1182,15 +1183,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         row.state = "released".into();
         row.released_at = Some(chrono::Utc::now().to_rfc3339());
         let record = Self::document(
-            "claim",
-            &id,
-            Some(group_id),
-            Some(resource),
-            Some(&row.bot_name),
-            None,
-            Some("released"),
-            None,
-            &row.claimed_at,
+            DocumentMeta {
+                group_id: Some(group_id),
+                key1: Some(resource),
+                key2: Some(&row.bot_name),
+                status: Some("released"),
+                ..DocumentMeta::new("claim", &id, &row.claimed_at)
+            },
             &row,
         )?;
         self.save(record).await?;
@@ -1203,15 +1202,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
 
     async fn insert_group_rule(&self, row: &GroupRuleRow) -> Result<()> {
         let record = Self::document(
-            "rule",
-            &row.id,
-            Some(&row.group_id),
-            Some(&row.kind),
-            Some(&row.pattern),
-            None,
-            Some(if row.enabled { "enabled" } else { "disabled" }),
-            None,
-            &row.created_at,
+            DocumentMeta {
+                group_id: Some(&row.group_id),
+                key1: Some(&row.kind),
+                key2: Some(&row.pattern),
+                status: Some(if row.enabled { "enabled" } else { "disabled" }),
+                ..DocumentMeta::new("rule", &row.id, &row.created_at)
+            },
             row,
         )?;
         self.save(record).await
@@ -1237,15 +1234,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             row.created_at = old.created_at;
         }
         let record = Self::document(
-            "link",
-            &natural,
-            Some(&row.group_id),
-            Some(&row.target_group_id),
-            Some(&row.kind),
-            None,
-            None,
-            Some(row.position),
-            &row.created_at,
+            DocumentMeta {
+                group_id: Some(&row.group_id),
+                key1: Some(&row.target_group_id),
+                key2: Some(&row.kind),
+                order_num: Some(row.position),
+                ..DocumentMeta::new("link", &natural, &row.created_at)
+            },
             &row,
         )?;
         self.save(record).await
@@ -1328,15 +1323,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
 
     async fn insert_group_goal(&self, row: &GroupGoalRow) -> Result<()> {
         let record = Self::document(
-            "goal",
-            &row.id,
-            Some(&row.group_id),
-            Some(&row.title),
-            row.owner_bot.as_deref(),
-            None,
-            Some(&row.state),
-            None,
-            &row.created_at,
+            DocumentMeta {
+                group_id: Some(&row.group_id),
+                key1: Some(&row.title),
+                key2: row.owner_bot.as_deref(),
+                status: Some(&row.state),
+                ..DocumentMeta::new("goal", &row.id, &row.created_at)
+            },
             row,
         )?;
         self.save(record).await
@@ -1353,15 +1346,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         row.state = state.to_owned();
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
         let record = Self::document(
-            "goal",
-            id,
-            Some(&row.group_id),
-            Some(&row.title),
-            row.owner_bot.as_deref(),
-            None,
-            Some(state),
-            None,
-            &row.created_at,
+            DocumentMeta {
+                group_id: Some(&row.group_id),
+                key1: Some(&row.title),
+                key2: row.owner_bot.as_deref(),
+                status: Some(state),
+                ..DocumentMeta::new("goal", id, &row.created_at)
+            },
             &row,
         )?;
         self.save(record).await?;
@@ -1377,15 +1368,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let mut row = event.clone();
         row.seq = seq;
         let record = Self::document(
-            "event",
-            &row.id,
-            Some(&row.group_id),
-            Some(&row.kind),
-            row.actor.as_deref(),
-            None,
-            None,
-            Some(seq),
-            &row.created_at,
+            DocumentMeta {
+                group_id: Some(&row.group_id),
+                key1: Some(&row.kind),
+                key2: row.actor.as_deref(),
+                order_num: Some(seq),
+                ..DocumentMeta::new("event", &row.id, &row.created_at)
+            },
             &row,
         )?;
         self.save(record).await?;

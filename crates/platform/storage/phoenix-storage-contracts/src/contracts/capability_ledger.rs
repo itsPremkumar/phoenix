@@ -50,8 +50,9 @@ pub fn validate_collection(collection: &str) -> Result<()> {
             "collection `{collection}` exceeds {MAX_COLLECTION_LEN} bytes"
         )));
     }
-    let mut chars = collection.chars();
-    let first = chars.next().expect("non-empty is checked above");
+    let Some(first) = collection.chars().next() else {
+        return Err(PhoenixError::Invalid("collection must not be empty".into()));
+    };
     if !(first.is_ascii_lowercase() || first == '_') {
         return Err(PhoenixError::Invalid(format!(
             "collection `{collection}` must start with a lowercase letter or underscore"
@@ -192,5 +193,19 @@ pub trait CapabilityLedger: Send + Sync {
             .events(collection, record_id, 0, MAX_LIST_LIMIT)
             .await?;
         Ok(RecordWithEvents { record, events })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_collection_is_rejected_before_the_first_char() {
+        assert!(matches!(
+            validate_collection(""),
+            Err(PhoenixError::Invalid(_))
+        ));
+        assert!(matches!(validate_collection("a"), Ok(())));
     }
 }
