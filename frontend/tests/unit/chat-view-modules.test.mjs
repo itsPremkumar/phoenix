@@ -181,6 +181,30 @@ test("no module imports the shell back", () => {
   }
 });
 
+test("the moved on-demand surfaces stay lazy", () => {
+  // A move must not turn a code-split point into a first-paint import: the
+  // workspace sheet and the bots/agents surfaces only mount on demand.
+  const inspectorColumn = moduleSource("ChatInspectorColumn.tsx");
+  assert.match(
+    inspectorColumn,
+    /const WorkspaceSheet = dynamic\(\s*\(\) => import\("@\/components\/WorkspaceSheet"\)/,
+    "WorkspaceSheet must stay a dynamic import in the inspector column",
+  );
+  assert.doesNotMatch(
+    inspectorColumn,
+    /import \{ WorkspaceSheet \} from/,
+    "WorkspaceSheet must not be statically imported",
+  );
+  const workspace = moduleSource("WorkspaceSections.tsx");
+  for (const name of ["BotGallery", "AgentsWorkspace"]) {
+    assert.match(
+      workspace,
+      new RegExp(`const ${name} = dynamic\\(`),
+      `${name} must stay a dynamic import in the workspace switch`,
+    );
+  }
+});
+
 /* -- 4. the default export and its prop shape remain ---------------------- */
 
 test("ChatView keeps its default export and prop shape", () => {

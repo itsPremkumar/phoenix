@@ -9,15 +9,22 @@
  */
 
 import { Suspense } from "react";
+import dynamic from "@/lib/dynamic";
 import { ChatInspector, type ChatInspectorTab } from "./ChatInspector";
 import { ProjectDetailPanel } from "@/components/chat-shell/ChatShell";
-import { WorkspaceSheet } from "@/components/WorkspaceSheet";
 import { RegistrySection, SectionFallback } from "./WorkspaceSections";
 import type { BotProfile } from "@/types/bots";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceContent } from "@/lib/workspace-sheet";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
+
+// The agent-workspace sheet only mounts when its inspector tab is opened, so it
+// stays its own chunk instead of riding in the chat shell's first paint.
+const WorkspaceSheet = dynamic(
+  () => import("@/components/WorkspaceSheet").then((m) => ({ default: m.WorkspaceSheet })),
+  { loading: () => null },
+);
 
 export interface ChatInspectorColumnProps {
   inspectorVisible: boolean;
