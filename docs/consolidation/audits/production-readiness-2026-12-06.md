@@ -103,6 +103,23 @@ The gap is between the repository and a running, recoverable install:
 | PRA-26 | Low | Tray opens the UI through `cmd /C start` with a config-derived URL | Security |
 | PRA-27 | Low | Supervisor operator messages are fire-and-forget and can be lost silently | Reliability |
 
+### Status refresh (2026-12-11)
+
+Docs-only re-verification against HEAD `3df61bba` (no cargo). Blockers: PRA-01
+code hardened in `1d13ce92` with operator configuration still pending; PRA-02
+fixed in source (`51f7edcc`, `98d3001f`, `b9554402`) with deployment pending;
+PRA-03 verified at file level (`3fb8698b`); PRA-04 still open; PRA-05 fixed in
+source (`c4429abf`, `24ecfdd7`, `c689e3c2`, `9201fd66`, `f647cf91`) with
+deployment pending. The installed binary is still the 2026-12-05 19:24 build.
+
+- **MSRV:** the workspace `rust-version` floor is **1.87** since `4476e5fd`
+  (raised from 1.82 for `std::io::pipe`); the pinned toolchain remains `1.99.1`.
+- **Strictness scoreboard:** **85** unsafe operations / **109** literal
+  occurrences in 9 crates (the reduction lane reported 86; the register's
+  independent re-read counts 85), **102** `allow`/`expect` attributes (+9
+  `cfg_attr`-wrapped), **157** `#![forbid(unsafe_code)]` roots in 155 crates -
+  register `c19be267`/`030f42f0`.
+
 ---
 
 ## Definition of production-ready
@@ -208,6 +225,17 @@ refused unless every resolved address is loopback
 (`crates/hosts/phoenix-cli/src/server/serve.rs:227-231`) and an empty token is
 rejected (`:237-241`). That stops network exposure but not another local process or
 user. Related: 2026-12-05 `PR-03`, runtime plan `RC-7-05` (open).
+
+**Status (2026-12-11): code hardened, operator action pending.** `1d13ce92`
+added constant-time bearer comparison (`phoenix_security::secret::constant_time_eq`,
+`phoenix-api-kernel/src/auth.rs:295`), a unified 401 carrying `WWW-Authenticate`
+(`phoenix-api/src/lib.rs:1538`), opened `/api/health` alongside `/api/live` and
+`/api/ready`, and moved the example token into `[server]` (`phoenix.toml.example`).
+The live config is still unauthenticated: `phoenix.toml:30` keeps `api_token`
+commented, `[auth] enabled = false` is at `:42`, and `.env` defines no
+`PHOENIX_API_TOKEN`. Remaining action is operator configuration:
+`[server] api_token = "env:PHOENIX_API_TOKEN"` in `phoenix.toml` plus the value in
+`.env`.
 
 #### PRA-08 (High) - Service home is writable by `BUILTIN\Users`
 
@@ -318,6 +346,14 @@ branches still engage the kill switch, back off and `continue`
 (`supervisor.rs:608-621` and `:664-677`) even though `SupervisorOutcome::CrashLoop`
 and exit code 70 exist (`:196-215`). Related: 2026-12-05 `PR-04`, bug-hunt P0-1/P0-3.
 
+**Status (2026-12-11): fixed in source, deploy pending.** A loopback endpoint
+without a `[service.store]` section now resolves a supervised managed store by
+default (`51f7edcc`, `98d3001f`; `phoenix-cli/src/server/store.rs:71-72`), the
+store task's restart-on-failure settings are live (measured:
+`ExecutionTimeLimit=PT0S`, `RestartCount=3`, `RestartInterval=PT1M`), and the
+foreign kill-switch adoption bug is fixed (`b9554402`). The installed binary is
+the 2026-12-05 19:24 build, so the running service does not contain the fix.
+
 #### PRA-05 (Blocker) - The silent-hang class is not closed in the deployed binary
 
 The 7 h 41 m silent hang is recorded in
@@ -342,6 +378,15 @@ for DB health (`phoenix-api/src/lib.rs:1783-1790`,
 There is **no `TimeoutLayer` anywhere in `crates/hosts`** (repo search), so a hung
 handler has no upper bound. The dispatched follow-ups (health-signal 1 s fail-closed,
 collab stall watchdog, supervisor probe margin/streak window) are not landed.
+
+**Status (2026-12-11): fixed in source, deploy pending.** The hang-class fixes
+are committed: watcher termination (`c4429abf`, compiled against the current
+client API by `24ecfdd7`), the 10 s bounded live open, SSE terminal-event
+guarantee and bounded chat stream (`c689e3c2`), bounded health-signal status and
+collaboration termination (`9201fd66` - `engine.status()` now runs under a
+timeout and fails closed), and the supervisor probe timeout margin plus
+failure-window streak (`f647cf91`). The installed binary is the 2026-12-05 19:24
+build and contains none of them.
 
 #### PRA-09 (High) - Startup grace below measured startup
 
@@ -477,6 +522,16 @@ endpoint (`workspace/backup.rs:94-109`), and the live config is remote
 (`phoenix.toml:77`). No restore has been rehearsed, no runbook exists yet (runtime plan
 `RC-7-04` is open), and the datastore is currently down, so a backup cannot even be
 taken now. Related: 2026-12-05 `PR-02`.
+
+**Status (2026-12-11): verified (file-level method).** The restore drill was
+proved end-to-end on the isolated SurrealDB test store (stop the store, copy the
+data directory with SHA-256 comparison, start a server on the copy, query the
+marker, and assert the marker is absent from a fresh store) in `3fb8698b`
+(`powershell/tests/Test-RestoreDrill.ps1`, recorded exit 0), and is documented in
+`production-readiness-audit.md` § Restore drill. Limits are unchanged: this
+proves the stopped-store file-copy method for a local SurrealKV directory, not
+`surreal export`, the CLI logical `phoenix backup` format, or a production
+procedure; scheduled backups and the remote-restore runbook remain open.
 
 #### PRA-06 (High) - `server.log` is unbounded between child restarts
 
@@ -618,6 +673,15 @@ no `SHA256SUMS` (only the winget installer hash is computed,
 file is produced. Related: 2026-12-05 `PR-15`, `PHOENIX_BOTTLENECKS.md:19` (installed
 binary skew).
 
+**Status (2026-12-11): open.** Re-checked the installer and release path:
+`powershell/entrypoints/install.ps1:111` still `Expand-Archive -Force`s the
+downloaded release with no checksum or signature verification, `release.yml`
+still computes only the winget installer hash and publishes no `SHA256SUMS`
+(repo-wide search finds only the runtime verifier in
+`phoenix-runtime/src/update_core/mod.rs`), and the winget manifest still carries
+`InstallerSha256: REPLACE_WITH_RELEASE_SHA256`. Nothing addresses the split
+binary homes or the unsigned release.
+
 #### Packaging verdict
 
 The packaging path itself is correct (reader-path staging, manifest, no overwrite), and
@@ -629,11 +693,11 @@ single home, not the package format.
 
 ## Blockers
 
-1. **PRA-01** - API authentication disabled in the live config; auth-off grants every caller `local_operator` (loopback is the only control).
-2. **PRA-02** - Datastore down and unsupervised; `/api/ready` 503; crash-loop branch retries forever instead of terminating.
-3. **PRA-03** - No verified logical backup/restore; remote `--activate` refused; no scheduled backup or runbook.
-4. **PRA-04** - Three binary homes with divergent rollback copies; unsigned release; bootstrap installer verifies no checksum.
-5. **PRA-05** - Silent-hang fix not in the deployed binary; `/api/ready` can still await unbounded goal-engine status; no request timeout layer.
+1. **PRA-01** - API authentication disabled in the live config; auth-off grants every caller `local_operator` (loopback is the only control). *2026-12-11: code hardened (`1d13ce92`); operator configuration pending.*
+2. **PRA-02** - Datastore down and unsupervised; `/api/ready` 503; crash-loop branch retries forever instead of terminating. *2026-12-11: fixed in source (`51f7edcc`, `98d3001f`, `b9554402`); deploy pending.*
+3. **PRA-03** - No verified logical backup/restore; remote `--activate` refused; no scheduled backup or runbook. *2026-12-11: file-level restore drill verified (`3fb8698b`); scheduled backup and runbook open.*
+4. **PRA-04** - Three binary homes with divergent rollback copies; unsigned release; bootstrap installer verifies no checksum. *2026-12-11: still open.*
+5. **PRA-05** - Silent-hang fix not in the deployed binary; `/api/ready` can still await unbounded goal-engine status; no request timeout layer. *2026-12-11: fixed in source (`c4429abf`, `24ecfdd7`, `c689e3c2`, `9201fd66`, `f647cf91`); deploy pending.*
 
 ---
 
