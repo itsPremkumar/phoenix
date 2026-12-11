@@ -835,7 +835,7 @@ impl SurrealProactiveCandidateRepository {
                 receipt.lease_until = None;
                 receipt.lease_token = None;
                 receipt.updated_at = now.clone();
-                transaction.query("UPDATE $id CONTENT $record;")
+                transaction.query("UPDATE $id CONTENT $record WHERE owner_id = $record.owner_id;")
                     .bind(("id", value(receipt.id.clone())))
                     .bind(("record", value(receipt)))
                     .await.map_err(|error| SurrealError::Query(error.to_string()))?
@@ -1806,7 +1806,7 @@ impl SurrealProactiveCandidateRepository {
         record: CandidateRecord,
     ) -> SurrealResult<CandidateRecord> {
         let mut response = transaction
-            .query("UPDATE $id CONTENT $record RETURN AFTER;")
+            .query("UPDATE $id CONTENT $record WHERE owner_id = $record.owner_id RETURN AFTER;")
             .bind(("id", value(record.id.clone())))
             .bind(("record", value(record)))
             .await

@@ -288,29 +288,44 @@ impl CompanyProjectGraphStore {
             .await?;
 
         let count = cold.len();
-        for row in cold {
-            let archive_id = record_id("memory_item_archive", &row.record_id);
-            self.engine
-                .execute_with(
-                    "UPSERT $id CONTENT { \
-                        record_id: $record_id, \
-                        owner_id: $owner, \
-                        scope: $scope, \
-                        content: $content, \
-                        embedding: $emb, \
-                        archived_at: time::now() \
-                     };",
-                    vec![
-                        ("id", value(archive_id)),
-                        ("record_id", value(row.record_id)),
-                        ("owner", value(owner_id.to_string())),
-                        ("scope", value(row.scope)),
-                        ("content", value(row.content)),
-                        ("emb", crate::engine::optional(row.embedding)),
-                    ],
-                )
-                .await?;
+        if cold.is_empty() {
+            return Ok(0);
         }
+        // One statement for the whole batch instead of one round trip per row.
+        #[derive(Serialize, SurrealValue)]
+        struct ArchiveSeed {
+            record_id: String,
+            scope: String,
+            content: String,
+            embedding: Option<Vec<f32>>,
+        }
+        let rows: Vec<ArchiveSeed> = cold
+            .into_iter()
+            .map(|row| ArchiveSeed {
+                record_id: row.record_id,
+                scope: row.scope,
+                content: row.content,
+                embedding: row.embedding,
+            })
+            .collect();
+        self.engine
+            .execute_with(
+                "FOR $row IN $rows { \
+                     UPSERT type::record('memory_item_archive', $row.record_id) CONTENT { \
+                         record_id: $row.record_id, \
+                         owner_id: $owner, \
+                         scope: $row.scope, \
+                         content: $row.content, \
+                         embedding: $row.embedding, \
+                         archived_at: time::now() \
+                     }; \
+                 };",
+                vec![
+                    ("rows", value(rows)),
+                    ("owner", value(owner_id.to_string())),
+                ],
+            )
+            .await?;
         Ok(count)
     }
 

@@ -5,7 +5,7 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     str::FromStr,
     sync::Arc,
 };
@@ -921,7 +921,7 @@ impl SwarmRepository for SurrealSwarmRepository {
         let reason_owned = reason.map(str::to_owned);
         let payload = serde_json::json!({}).to_string();
         self.core.engine().execute_with(
-            "BEGIN TRANSACTION; LET $updated = UPDATE $swarm SET state = $next, updated_at = time::now(), event_seq = event_seq + 1, ended_at = IF $terminal THEN time::now() ELSE ended_at END, terminal_reason = IF $terminal THEN $reason ELSE terminal_reason END WHERE owner_id = $owner AND state = $from RETURN AFTER; IF array::len($updated) = 0 { THROW 'swarm state changed concurrently'; }; CREATE type::record('workforce_event', $event) CONTENT { record_id: $event, owner_id: $owner, entity_kind: 'swarm', entity_id: $id, seq: $updated[0].event_seq, kind: 'swarm.state_changed', from_state: $from, to_state: $next, actor: $actor, message: $reason, payload: $payload, created_at: time::now() }; COMMIT TRANSACTION; SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner LIMIT 1;",
+            "BEGIN TRANSACTION; LET $updated = UPDATE $swarm SET state = $next, updated_at = time::now(), event_seq = event_seq + 1, ended_at = IF $terminal THEN time::now() ELSE ended_at END, terminal_reason = IF $terminal THEN $reason ELSE terminal_reason END WHERE owner_id = $owner AND state = $from RETURN AFTER; IF array::len($updated) = 0 { THROW 'swarm state changed concurrently'; }; CREATE type::record('workforce_event', $event) CONTENT { record_id: $event, owner_id: $owner, entity_kind: 'swarm', entity_id: $id, seq: $updated[0].event_seq, kind: 'swarm.state_changed', from_state: $from, to_state: $next, actor: $actor, message: $reason, payload: $payload, created_at: time::now() }; SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner LIMIT 1; COMMIT TRANSACTION;",
             vec![
                 ("swarm", value(swarm)), ("id", value(id.to_owned())),
                 ("owner", value(self.owner_id.clone())), ("from", value(from.as_str().to_owned())),
