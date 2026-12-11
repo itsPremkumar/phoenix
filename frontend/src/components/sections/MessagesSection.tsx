@@ -139,9 +139,10 @@ export function MessagesSection(props: {
           side="left"
           title="Conversations"
         >
-          {/* The master column's copy hides itself while this sheet is open,
-              so the inbox is mounted visibly exactly once. */}
-          <ConversationList model={model} />
+          {/* `inSheet` marks this as the visible copy: the master column's
+              copy yields while the sheet is open, so the inbox is mounted
+              visibly exactly once. */}
+          <ConversationList model={model} inSheet />
         </Sheet>
       </div>
       {/* A failed read is announced, not only painted: the reason arrives

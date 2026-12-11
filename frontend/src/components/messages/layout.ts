@@ -67,3 +67,21 @@ export function layoutFlags(layout: MessagesLayout): MessagesLayoutFlags {
     needsBack: layout === "single" || layout === "list-sheet",
   };
 }
+
+/**
+ * Whether one mounted inbox copy should render.
+ *
+ * At 768-1023 the inbox is a sheet over the conversation: the sheet holds the
+ * visible copy and the MasterDetail column behind it must yield, or the list
+ * would be mounted twice with duplicate ids. `inSheet` is what tells the two
+ * copies apart - both read the same model, so the flag cannot be derived from
+ * it.
+ */
+export function inboxCopyVisible(input: {
+  inSheet: boolean;
+  listIsSheet: boolean;
+  listSheetOpen: boolean;
+}): boolean {
+  if (input.inSheet) return true;
+  return !(input.listIsSheet && input.listSheetOpen);
+}

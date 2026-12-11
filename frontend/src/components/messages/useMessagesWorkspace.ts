@@ -114,6 +114,7 @@ import {
 import { resolvePresence } from "./roster";
 import {
   isEditableFocus,
+  isPlainArrow,
   resolveShortcut,
   stepConversation,
   type ShortcutAction,
@@ -2220,6 +2221,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * instead of dead.
    */
   const onConvKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Alt+Arrow is the workspace's previous/next chord and Ctrl/Cmd+Arrow
+    // belongs to the platform: only a bare arrow moves roving focus, or the
+    // same keypress would both move focus and open a conversation.
+    if (!isPlainArrow(e)) return;
     if (
       e.key !== "ArrowDown" &&
       e.key !== "ArrowUp" &&
@@ -2278,6 +2283,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       searchActive: false,
       railSheetOpen: false,
       composerHasText: false,
+      mentionPaletteOpen: false,
     },
     run: () => undefined,
   });
@@ -2286,6 +2292,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       searchActive,
       railSheetOpen: showDetails && !railWide,
       composerHasText: draft.trim().length > 0,
+      mentionPaletteOpen: mentionRows.length > 0,
     },
     run: (action) => {
       switch (action) {

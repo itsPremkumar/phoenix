@@ -444,6 +444,78 @@ test("every new transition is motion-safe with a reduce opt-out", () => {
   assert.match(HELP, /motion-reduce:transition-none/);
 });
 
+/* -- fix round 1: the reviewed findings ----------------------------------- */
+
+test("the inbox sheet renders its own copy of the list (Critical 1)", () => {
+  // Both copies used to return null on the same model, so the sheet opened
+  // empty. The master column yields; the sheet copy does not.
+  assert.equal(
+    layout.inboxCopyVisible({ inSheet: true, listIsSheet: true, listSheetOpen: true }),
+    true,
+    "the sheet's copy must render while the sheet is open",
+  );
+  assert.equal(
+    layout.inboxCopyVisible({ inSheet: false, listIsSheet: true, listSheetOpen: true }),
+    false,
+    "the master column yields to the sheet",
+  );
+  assert.equal(
+    layout.inboxCopyVisible({ inSheet: false, listIsSheet: true, listSheetOpen: false }),
+    true,
+  );
+  assert.equal(
+    layout.inboxCopyVisible({ inSheet: false, listIsSheet: false, listSheetOpen: true }),
+    true,
+    "the flag is meaningless outside the list-sheet layout",
+  );
+  // The wiring: the sheet passes the flag, and the pinned master call stays.
+  assert.match(
+    LIST,
+    /inboxCopyVisible\(\{ inSheet, listIsSheet, listSheetOpen \}\)/,
+  );
+  assert.match(SECTION, /<ConversationList model=\{model\} inSheet \/>/);
+  assert.match(SECTION, /list=\{<ConversationList model=\{model\} \/>\}/);
+});
+
+test("Escape in the mention palette keeps the draft (Important 2)", () => {
+  assert.equal(
+    keymap.resolveShortcut(
+      { key: "Escape" },
+      {
+        ...NO_CONTEXT,
+        inEditable: true,
+        composerHasText: true,
+        mentionPaletteOpen: true,
+      },
+    ),
+    null,
+    "the palette's own Escape handler owns the key, so nothing clears the draft",
+  );
+  // Without the palette the same key still clears the draft.
+  assert.equal(
+    keymap.resolveShortcut(
+      { key: "Escape" },
+      { ...NO_CONTEXT, inEditable: true, composerHasText: true },
+    ),
+    "clear-composer",
+  );
+  assert.match(HOOK, /mentionPaletteOpen: mentionRows\.length > 0/);
+});
+
+test("Alt+Arrow does not also move roving focus (Important 3)", () => {
+  assert.equal(keymap.isPlainArrow({ altKey: true }), false);
+  assert.equal(keymap.isPlainArrow({ ctrlKey: true }), false);
+  assert.equal(keymap.isPlainArrow({ metaKey: true }), false);
+  assert.equal(keymap.isPlainArrow({}), true);
+  assert.equal(keymap.isPlainArrow({ altKey: false, ctrlKey: false }), true);
+  assert.match(HOOK, /if \(!isPlainArrow\(e\)\) return;/);
+});
+
+test("the active palette option is scrolled into view (Important 4)", () => {
+  assert.match(SWITCHER, /getElementById\(optionId\(active\)\)/);
+  assert.match(SWITCHER, /scrollIntoView\(\{ block: "nearest" \}\)/);
+});
+
 /* -- 7. house rules ------------------------------------------------------- */
 
 /** Blank out comments before class-name and banned-construct scanning. */

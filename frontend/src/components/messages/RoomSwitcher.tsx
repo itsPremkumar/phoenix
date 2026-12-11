@@ -61,6 +61,15 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     return () => cancelAnimationFrame(frame);
   }, [switcherOpen]);
 
+  // Keep the active option in view: with more rooms than fit in the listbox,
+  // ArrowDown must not move an invisible selection.
+  useEffect(() => {
+    if (!switcherOpen || !active) return;
+    document
+      .getElementById(optionId(active))
+      ?.scrollIntoView({ block: "nearest" });
+  }, [switcherOpen, active]);
+
   const choose = (entry: PaletteEntry) => {
     openConversation(entry.conv);
     setSwitcherOpen(false);

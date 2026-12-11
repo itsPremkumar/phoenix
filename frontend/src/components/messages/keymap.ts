@@ -56,6 +56,8 @@ export interface ShortcutContext {
   railSheetOpen: boolean;
   /** The composer holds a draft worth clearing. */
   composerHasText: boolean;
+  /** The composer's @ mention palette is open: Escape dismisses it only. */
+  mentionPaletteOpen: boolean;
 }
 
 /**
@@ -105,6 +107,9 @@ export function resolveShortcut(
   }
 
   if (key === "Escape") {
+    // The @ palette is the topmost surface when it is open: its own handler
+    // dismisses it, and the draft it was tagging must survive.
+    if (context.mentionPaletteOpen) return null;
     if (context.searchActive) return "close-search";
     if (context.railSheetOpen) return "close-context-rail";
     if (context.composerHasText) return "clear-composer";
@@ -124,6 +129,22 @@ export function resolveShortcut(
     if (key === "?") return "show-shortcut-help";
   }
   return null;
+}
+
+/**
+ * A bare arrow: no modifier that belongs to the workspace's own chords.
+ *
+ * The conversation list's roving focus and the Alt+Arrow navigation are two
+ * different jobs on the same key, so the roving handler asks this first.
+ */
+export function isPlainArrow(event: {
+  altKey?: boolean | undefined;
+  ctrlKey?: boolean | undefined;
+  metaKey?: boolean | undefined;
+}): boolean {
+  return (
+    event.altKey !== true && event.ctrlKey !== true && event.metaKey !== true
+  );
 }
 
 /**

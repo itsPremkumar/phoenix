@@ -21,6 +21,7 @@ import { createGroup as createCompanyGroup } from "@/lib/company";
 import { createRoom, createRoomFromTemplate, moveGroup } from "@/lib/comm";
 import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";
 import { visibleTreeNodes } from "@/lib/groups-tree";
+import { inboxCopyVisible } from "./layout";
 import { errMsg } from "@/lib/http";
 import { hiddenSummary, sectionConversations, unreadLabel } from "@/lib/messages-view";
 import { Avatar } from "./Avatar";
@@ -100,7 +101,14 @@ const GROUP_TAB_CLASS = `text-xs font-bold uppercase tracking-wider px-2 py-1 ro
 const GROUP_VIEWS_PANEL_ID = "messages-groups-panel";
 const groupTabId = (key: GroupsTab) => `messages-groups-tab-${key}`;
 
-export function ConversationList({ model }: { model: MessagesModel }) {
+export function ConversationList({
+  model,
+  inSheet = false,
+}: {
+  model: MessagesModel;
+  /** This copy is the one inside the 768-1023 inbox sheet. */
+  inSheet?: boolean;
+}) {
   const {
     activeConvId,
     allConvs,
@@ -192,10 +200,10 @@ export function ConversationList({ model }: { model: MessagesModel }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [moreFilters, setMoreFilters] = useState(false);
 
-  // At 768-1023 the inbox lives in the left sheet while it is open. This copy
-  // is the MasterDetail column behind it: rendering both would duplicate the
-  // list's ids under the visible one, so the column yields to the sheet.
-  if (listIsSheet && listSheetOpen) return null;
+  // At 768-1023 the inbox lives in the left sheet while it is open. The
+  // MasterDetail copy behind it yields so the list is not mounted twice; the
+  // sheet's own copy (`inSheet`) is the visible one.
+  if (!inboxCopyVisible({ inSheet, listIsSheet, listSheetOpen })) return null;
 
   // The kind partition is the shared one (`sectionConversations`), never a
   // second `c.kind === "group"` beside it. `convs` drives the controls and the
