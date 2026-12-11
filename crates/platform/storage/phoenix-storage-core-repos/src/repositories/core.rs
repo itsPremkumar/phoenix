@@ -677,6 +677,8 @@ struct TaskAttempt {
 #[derive(Deserialize, SurrealValue)]
 struct TaskRunId {
     run_id: String,
+    attempt: i64,
+    created_at: Datetime,
 }
 
 fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
@@ -877,24 +879,73 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// One bounded keyset page of a task's run links ordered by the run id.
+    ///
+    /// `(in, out)` is unique on `task_run`, so the `out` keyset cannot skip or
+    /// repeat a link.
+    async fn list_task_run_links_page(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<(Vec<TaskRunId>, Option<String>)> {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement = String::from(
+            "SELECT out.record_id AS run_id, attempt, created_at FROM task_run \
+             WHERE owner_id = $owner AND in = $task",
+        );
+        let mut bindings = vec![
+            ("task", value(Self::id("task", task_record_id))),
+            ("owner", value(owner_id)),
+            ("limit", value(fetch as i64)),
+        ];
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND out > $cursor");
+            bindings.push(("cursor", value(RecordId::new("run", cursor.to_owned()))));
+        }
+        statement.push_str(" ORDER BY out ASC LIMIT $limit;");
+        let mut rows: Vec<TaskRunId> = self.engine.query_with(&statement, bindings).await?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.run_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
     pub async fn list_task_run_ids_for_owner(
         &self,
         task_record_id: &str,
         owner_id: &str,
     ) -> SurrealResult<Vec<String>> {
-        let mut links: Vec<TaskRunId> = self
-            .engine
-            .query_with(
-                "SELECT out.record_id AS run_id FROM task_run \
-                 WHERE owner_id = $owner AND in = $task \
-                 ORDER BY attempt DESC, created_at ASC;",
-                vec![
-                    ("task", value(Self::id("task", task_record_id))),
-                    ("owner", value(owner_id)),
-                ],
-            )
-            .await?;
-        Ok(links.drain(..).map(|link| link.run_id).collect())
+        let mut links = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .list_task_run_links_page(
+                    task_record_id,
+                    owner_id,
+                    cursor.as_deref(),
+                    Self::CORE_LIST_PAGE_SIZE,
+                )
+                .await?;
+            links.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        links.sort_by(|a, b| {
+            b.attempt
+                .cmp(&a.attempt)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.run_id.cmp(&b.run_id))
+        });
+        Ok(links.into_iter().map(|link| link.run_id).collect())
     }
 
     pub async fn list_task_events_for_owner(
@@ -1788,6 +1839,28 @@ impl SurrealCoreStore {
         .await
     }
 
+    /// Opaque keyset cursor: the ordering tuple `(created_at, record_id)` of the
+    /// last row of a page, joined by a unit separator that cannot appear in a
+    /// record id or an RFC 3339 timestamp.
+    const CURSOR_SEPARATOR: char = '\u{1f}';
+
+    /// Rows per keyset page when a list method drains its whole result.
+    const CORE_LIST_PAGE_SIZE: usize = 500;
+
+    fn page_cursor(created_at: &Datetime, record_id: &str) -> String {
+        format!("{created_at}{}{record_id}", Self::CURSOR_SEPARATOR)
+    }
+
+    fn parse_page_cursor(raw: &str) -> SurrealResult<(Datetime, String)> {
+        let (created_at, record_id) = raw
+            .split_once(Self::CURSOR_SEPARATOR)
+            .ok_or_else(|| SurrealError::Record("invalid page cursor".to_owned()))?;
+        let created_at = created_at.parse::<Datetime>().map_err(|error| {
+            SurrealError::Record(format!("invalid page cursor timestamp: {error}"))
+        })?;
+        Ok((created_at, record_id.to_owned()))
+    }
+
     pub async fn list_threads(
         &self,
         owner_id: &str,
@@ -1802,22 +1875,63 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// One keyset page of threads, newest first.
+    ///
+    /// Same ordering tuple as the historical query, but the cursor makes each
+    /// statement bounded instead of scanning with `START`.
+    pub async fn list_threads_keyset(
+        &self,
+        owner_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<Vec<ThreadRecord>> {
+        let limit = limit.clamp(1, 500);
+        let mut statement = String::from("SELECT * FROM thread WHERE owner_id = $owner");
+        let mut bindings = vec![("owner", value(owner_id)), ("limit", value(limit as i64))];
+        if let Some(cursor) = cursor {
+            let (created_at, record_id) = Self::parse_page_cursor(cursor)?;
+            // Same ordering tuple as ORDER BY: strictly after the cursor row.
+            statement.push_str(
+                " AND (created_at < $cursor_created OR \
+                 (created_at = $cursor_created AND record_id < $cursor_id))",
+            );
+            bindings.push(("cursor_created", value(created_at)));
+            bindings.push(("cursor_id", value(record_id)));
+        }
+        statement.push_str(" ORDER BY created_at DESC, record_id DESC LIMIT $limit;");
+        self.engine.query_with(&statement, bindings).await
+    }
+
     pub async fn list_threads_page(
         &self,
         owner_id: &str,
         offset: usize,
         limit: usize,
     ) -> SurrealResult<Vec<ThreadRecord>> {
-        self.engine
-            .query_with(
-                "SELECT * FROM thread WHERE owner_id = $owner ORDER BY created_at DESC, id DESC LIMIT $limit START $offset;",
-                vec![
-                    ("owner", value(owner_id)),
-                    ("limit", value(limit.clamp(1, 500) as i64)),
-                    ("offset", value(offset.min(i64::MAX as usize) as i64)),
-                ],
-            )
-            .await
+        let limit = limit.clamp(1, 500);
+        let mut skip = offset;
+        let mut collected = Vec::with_capacity(limit);
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = self
+                .list_threads_keyset(owner_id, cursor.as_deref(), limit)
+                .await?;
+            let exhausted = page.len() < limit;
+            for row in page {
+                cursor = Some(Self::page_cursor(&row.created_at, &row.record_id));
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                if collected.len() == limit {
+                    return Ok(collected);
+                }
+                collected.push(row);
+            }
+            if exhausted || collected.len() == limit {
+                return Ok(collected);
+            }
+        }
     }
 
     pub async fn delete_thread(&self, record_id: &str) -> SurrealResult<()> {
@@ -3322,15 +3436,68 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// One bounded keyset page of a goal's tasks ordered by `record_id`.
+    async fn list_tasks_for_goal_owner_page(
+        &self,
+        goal_id: &str,
+        owner_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<(Vec<TaskRecord>, Option<String>)> {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement =
+            String::from("SELECT * FROM task WHERE goal_id = $goal AND owner_id = $owner");
+        let mut bindings = vec![
+            ("goal", value(Self::id("goal", goal_id))),
+            ("owner", value(owner_id)),
+            ("limit", value(fetch as i64)),
+        ];
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows: Vec<TaskRecord> = self.engine.query_with(&statement, bindings).await?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
     pub async fn list_tasks_for_goal_owner(
         &self,
         goal_id: &str,
         owner_id: &str,
     ) -> SurrealResult<Vec<TaskRecord>> {
-        self.engine.query_with(
-            "SELECT * FROM task WHERE goal_id = $goal AND owner_id = $owner ORDER BY priority DESC, created_at ASC;",
-            vec![("goal", value(Self::id("goal", goal_id))), ("owner", value(owner_id))],
-        ).await
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .list_tasks_for_goal_owner_page(
+                    goal_id,
+                    owner_id,
+                    cursor.as_deref(),
+                    Self::CORE_LIST_PAGE_SIZE,
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
+        Ok(rows)
     }
 
     pub async fn list_tasks_for_owner_state(
@@ -4092,20 +4259,64 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// One bounded keyset page of a task's dependencies ordered by `record_id`.
+    async fn task_dependencies_for_owner_page(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<(Vec<TaskRecord>, Option<String>)> {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement = String::from(
+            "SELECT * FROM task WHERE owner_id = $owner \
+             AND id IN (SELECT VALUE out FROM task_dep WHERE in = $task)",
+        );
+        let mut bindings = vec![
+            ("task", value(Self::id("task", task_record_id))),
+            ("owner", value(owner_id)),
+            ("limit", value(fetch as i64)),
+        ];
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows: Vec<TaskRecord> = self.engine.query_with(&statement, bindings).await?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
     pub async fn task_dependencies_for_owner(
         &self,
         task_record_id: &str,
         owner_id: &str,
     ) -> SurrealResult<Vec<TaskRecord>> {
-        self.engine
-            .query_with(
-                "SELECT * FROM $task->task_dep->task WHERE owner_id = $owner;",
-                vec![
-                    ("task", value(Self::id("task", task_record_id))),
-                    ("owner", value(owner_id)),
-                ],
-            )
-            .await
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .task_dependencies_for_owner_page(
+                    task_record_id,
+                    owner_id,
+                    cursor.as_deref(),
+                    Self::CORE_LIST_PAGE_SIZE,
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        Ok(rows)
     }
 
     pub async fn completed_task_dependency_results_for_owner(
@@ -4129,15 +4340,44 @@ impl SurrealCoreStore {
         goal_record_id: &str,
         owner_id: &str,
     ) -> SurrealResult<Vec<TaskDependencyEdgeRecord>> {
-        self.engine
-            .query_with(
-                "SELECT in AS task, out AS dependency FROM task_dep WHERE in.goal_id = $goal AND out.goal_id = $goal AND in.owner_id = $owner;",
-                vec![
-                    ("goal", value(Self::id("goal", goal_record_id))),
-                    ("owner", value(owner_id)),
-                ],
-            )
-            .await
+        let mut rows = Vec::new();
+        let mut cursor: Option<(String, String)> = None;
+        loop {
+            let mut statement = String::from(
+                "SELECT in AS task, out AS dependency FROM task_dep \
+                 WHERE in.goal_id = $goal AND out.goal_id = $goal AND in.owner_id = $owner",
+            );
+            let mut bindings = vec![
+                ("goal", value(Self::id("goal", goal_record_id))),
+                ("owner", value(owner_id)),
+                ("limit", value((Self::CORE_LIST_PAGE_SIZE + 1) as i64)),
+            ];
+            if let Some((task, dependency)) = &cursor {
+                statement.push_str(" AND (in > $c_in OR (in = $c_in AND out > $c_out))");
+                bindings.push(("c_in", value(RecordId::new("task", task.clone()))));
+                bindings.push(("c_out", value(RecordId::new("task", dependency.clone()))));
+            }
+            statement.push_str(" ORDER BY in ASC, out ASC LIMIT $limit;");
+            let mut page: Vec<TaskDependencyEdgeRecord> =
+                self.engine.query_with(&statement, bindings).await?;
+            let next = if page.len() > Self::CORE_LIST_PAGE_SIZE {
+                page.truncate(Self::CORE_LIST_PAGE_SIZE);
+                page.last().map(|row| {
+                    (
+                        crate::repositories::common::record_key_from_id(&row.task),
+                        crate::repositories::common::record_key_from_id(&row.dependency),
+                    )
+                })
+            } else {
+                None
+            };
+            rows.extend(page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        Ok(rows)
     }
 
     pub async fn list_goal_task_routes_for_owner(
@@ -4145,15 +4385,37 @@ impl SurrealCoreStore {
         goal_record_id: &str,
         owner_id: &str,
     ) -> SurrealResult<Vec<TaskRouteRecord>> {
-        self.engine
-            .query_with(
-                "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal;",
-                vec![
-                    ("goal", value(Self::id("goal", goal_record_id))),
-                    ("owner", value(owner_id)),
-                ],
-            )
-            .await
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut statement = String::from(
+                "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal",
+            );
+            let mut bindings = vec![
+                ("goal", value(Self::id("goal", goal_record_id))),
+                ("owner", value(owner_id)),
+                ("limit", value((Self::CORE_LIST_PAGE_SIZE + 1) as i64)),
+            ];
+            if let Some(cursor) = &cursor {
+                statement.push_str(" AND record_id > $cursor");
+                bindings.push(("cursor", value(cursor.clone())));
+            }
+            statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+            let mut page: Vec<TaskRouteRecord> =
+                self.engine.query_with(&statement, bindings).await?;
+            let next = if page.len() > Self::CORE_LIST_PAGE_SIZE {
+                page.truncate(Self::CORE_LIST_PAGE_SIZE);
+                page.last().map(|row| row.record_id.clone())
+            } else {
+                None
+            };
+            rows.extend(page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        Ok(rows)
     }
 
     pub async fn task_dependents(&self, task_id: &str) -> SurrealResult<Vec<TaskRecord>> {
@@ -5310,15 +5572,42 @@ impl SurrealCoreStore {
         owner_id: &str,
     ) -> SurrealResult<Vec<GoalLoopRecord>> {
         let thread_id = Self::id("thread", thread_record_id);
-        self.engine
-            .query_with(
-                "SELECT * FROM goal_loop WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at DESC;",
-                vec![
-                    ("thread", value(thread_id)),
-                    ("owner", value(owner_id)),
-                ],
-            )
-            .await
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut statement = String::from(
+                "SELECT * FROM goal_loop WHERE thread_id = $thread AND owner_id = $owner",
+            );
+            let mut bindings = vec![
+                ("thread", value(thread_id.clone())),
+                ("owner", value(owner_id)),
+                ("limit", value((Self::CORE_LIST_PAGE_SIZE + 1) as i64)),
+            ];
+            if let Some(cursor) = &cursor {
+                statement.push_str(" AND record_id > $cursor");
+                bindings.push(("cursor", value(cursor.clone())));
+            }
+            statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+            let mut page: Vec<GoalLoopRecord> =
+                self.engine.query_with(&statement, bindings).await?;
+            let next = if page.len() > Self::CORE_LIST_PAGE_SIZE {
+                page.truncate(Self::CORE_LIST_PAGE_SIZE);
+                page.last().map(|row| row.record_id.clone())
+            } else {
+                None
+            };
+            rows.extend(page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.record_id.cmp(&a.record_id))
+        });
+        Ok(rows)
     }
 
     pub async fn record_goal_turn_for_owner(
@@ -5423,15 +5712,42 @@ impl SurrealCoreStore {
         owner_id: &str,
     ) -> SurrealResult<Vec<GoalLoopTurnRecord>> {
         let goal_id = Self::id("goal_loop", goal_record_id);
-        self.engine
-            .query_with(
-                "SELECT * FROM goal_loop_turn WHERE goal_loop_id = $goal AND owner_id = $owner ORDER BY turn ASC;",
-                vec![
-                    ("goal", value(goal_id)),
-                    ("owner", value(owner_id)),
-                ],
-            )
-            .await
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut statement = String::from(
+                "SELECT * FROM goal_loop_turn WHERE goal_loop_id = $goal AND owner_id = $owner",
+            );
+            let mut bindings = vec![
+                ("goal", value(goal_id.clone())),
+                ("owner", value(owner_id)),
+                ("limit", value((Self::CORE_LIST_PAGE_SIZE + 1) as i64)),
+            ];
+            if let Some(cursor) = &cursor {
+                statement.push_str(" AND record_id > $cursor");
+                bindings.push(("cursor", value(cursor.clone())));
+            }
+            statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+            let mut page: Vec<GoalLoopTurnRecord> =
+                self.engine.query_with(&statement, bindings).await?;
+            let next = if page.len() > Self::CORE_LIST_PAGE_SIZE {
+                page.truncate(Self::CORE_LIST_PAGE_SIZE);
+                page.last().map(|row| row.record_id.clone())
+            } else {
+                None
+            };
+            rows.extend(page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.turn
+                .cmp(&b.turn)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
+        Ok(rows)
     }
 
     async fn upsert<T>(&self, id: RecordId, body: T) -> SurrealResult<()>
@@ -5457,6 +5773,314 @@ impl SurrealCoreStore {
     {
         let records: Vec<T> = self.engine.query_with(statement, params).await?;
         Ok(records.into_iter().next())
+    }
+}
+
+#[cfg(test)]
+mod paged_list_tests {
+    use super::*;
+
+    fn thread(id: &str, owner: &str, second: usize) -> ThreadRecord {
+        ThreadRecord {
+            id: RecordId::new("thread", id),
+            record_id: id.into(),
+            owner_id: owner.into(),
+            title: None,
+            workspace: None,
+            mode: String::new(),
+            session_name: None,
+            forked_from: None,
+            forked_at_message_id: None,
+            created_at: format!("2026-01-01T00:00:{second:02}Z")
+                .parse()
+                .expect("valid datetime"),
+            updated_at: Datetime::now(),
+            history_seq: 0,
+        }
+    }
+
+    /// Task 10: the offset page used `START`, which still scans the prefix.
+    /// The keyset page must walk 120 threads once each in exactly three pages,
+    /// and the offset API keeps its historical slice semantics.
+    #[tokio::test]
+    async fn thread_list_is_paged_and_walks_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let store = SurrealCoreStore::new(engine);
+        for n in 0..120 {
+            store
+                .create_thread(&thread(&format!("thread-{n:03}"), "owner-a", n % 60))
+                .await
+                .expect("thread persists");
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let page = store
+                .list_threads_keyset("owner-a", cursor.as_deref(), 50)
+                .await
+                .expect("page loads");
+            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
+            assert!(pages < 10, "the cursor must advance");
+            pages += 1;
+            let short = page.len() < 50;
+            if let Some(last) = page.last() {
+                cursor = Some(SurrealCoreStore::page_cursor(
+                    &last.created_at,
+                    &last.record_id,
+                ));
+            }
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            if short {
+                break;
+            }
+        }
+        assert_eq!(
+            pages, 3,
+            "120 threads at 50 per page is exactly three pages"
+        );
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no thread is returned by two pages");
+
+        // The offset callers keep their slice: rows 60..110 of the same order.
+        let slice = store
+            .list_threads_page("owner-a", 60, 50)
+            .await
+            .expect("offset page loads");
+        assert_eq!(slice.len(), 50);
+        assert_eq!(
+            slice
+                .iter()
+                .map(|row| row.record_id.clone())
+                .collect::<Vec<_>>(),
+            seen[60..110].to_vec()
+        );
+    }
+
+    fn goal(id: &str) -> GoalRecord {
+        GoalRecord {
+            id: RecordId::new("goal", id),
+            record_id: id.into(),
+            owner_id: "owner-a".into(),
+            title: format!("goal {id}"),
+            description: None,
+            state: "active".into(),
+            plan: None,
+            completed_at: None,
+            budget: None,
+            result: None,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+        }
+    }
+
+    fn run(id: &str) -> RunRecord {
+        RunRecord {
+            id: RecordId::new("run", id),
+            record_id: id.into(),
+            owner_id: "owner-a".into(),
+            thread_id: None,
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: None,
+            state: "running".into(),
+            input: None,
+            output: None,
+            error: None,
+            failure_class: None,
+            model: None,
+            created_at: Datetime::now(),
+            updated_at: None,
+            started_at: Datetime::now(),
+            ended_at: None,
+            finished_at: None,
+            steps: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            cancel_requested: false,
+            checkpoint: None,
+        }
+    }
+
+    fn task(id: &str, goal: &str, priority: i64, second: usize) -> TaskRecord {
+        TaskRecord {
+            id: RecordId::new("task", id),
+            record_id: id.into(),
+            owner_id: "owner-a".into(),
+            goal_id: Some(RecordId::new("goal", goal)),
+            parent_id: None,
+            title: format!("task {id}"),
+            description: None,
+            state: "pending".into(),
+            role: None,
+            priority,
+            acceptance: None,
+            lease_owner: None,
+            lease_expires: None,
+            attempt: 0,
+            max_attempts: 3,
+            model: None,
+            result: None,
+            error: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            assigned_bot: None,
+            cancel_requested: false,
+            owner_agent: None,
+            board_id: "board-1".into(),
+            column_id: "column-1".into(),
+            project_id: None,
+            project_name: None,
+            company_id: None,
+            blocked_reason: None,
+            evidence: None,
+            deadline: None,
+            progress: None,
+            payload: None,
+            created_at: format!("2026-01-01T00:00:{second:02}Z")
+                .parse()
+                .expect("valid datetime"),
+            updated_at: Datetime::now(),
+        }
+    }
+
+    /// Task 10: the goal-task, run-link and dependency lists used to select
+    /// their whole family in one statement. Six tasks at a two-row page size
+    /// must take three pages, every row once.
+    #[tokio::test]
+    async fn task_repository_lists_are_paged_and_walk_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let store = SurrealCoreStore::new(engine);
+        let goal_id = "goal-page";
+        store
+            .create_goal(&goal(goal_id))
+            .await
+            .expect("goal persists");
+        for n in 0..6 {
+            store
+                .create_task(&task(&format!("task-{n:03}"), goal_id, n as i64, n))
+                .await
+                .expect("task persists");
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = store
+                .list_tasks_for_goal_owner_page(goal_id, "owner-a", cursor.as_deref(), 2)
+                .await
+                .expect("task page loads");
+            assert!(page.len() <= 2, "task page {pages} exceeded the limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "6 tasks at 2 per page is three pages");
+        assert_eq!(seen.len(), 6);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 6, "no task is returned by two pages");
+        let ordered = store
+            .list_tasks_for_goal_owner(goal_id, "owner-a")
+            .await
+            .expect("task list drains");
+        assert_eq!(ordered.len(), 6);
+        assert!(
+            ordered
+                .windows(2)
+                .all(|pair| pair[0].priority >= pair[1].priority),
+            "the public priority order is preserved"
+        );
+
+        for n in 1..6 {
+            store
+                .add_task_dependency("task-000", &format!("task-{n:03}"))
+                .await
+                .expect("dependency persists");
+        }
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = store
+                .task_dependencies_for_owner_page("task-000", "owner-a", cursor.as_deref(), 2)
+                .await
+                .expect("dependency page loads");
+            assert!(
+                page.len() <= 2,
+                "dependency page {pages} exceeded the limit"
+            );
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "5 dependencies at 2 per page is three pages");
+        assert_eq!(seen.len(), 5);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 5, "no dependency is returned by two pages");
+
+        for n in 0..5 {
+            store
+                .start_run(&run(&format!("run-{n:03}")))
+                .await
+                .expect("run persists");
+            store
+                .engine()
+                .execute_with(
+                    "RELATE $task->task_run->$run SET owner_id = 'owner-a', \
+                     attempt = $attempt, created_at = time::now();",
+                    vec![
+                        ("task", value(SurrealCoreStore::id("task", "task-000"))),
+                        (
+                            "run",
+                            value(SurrealCoreStore::id("run", &format!("run-{n:03}"))),
+                        ),
+                        ("attempt", value(n as i64)),
+                    ],
+                )
+                .await
+                .expect("run link persists");
+        }
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = store
+                .list_task_run_links_page("task-000", "owner-a", cursor.as_deref(), 2)
+                .await
+                .expect("run link page loads");
+            assert!(page.len() <= 2, "run link page {pages} exceeded the limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.run_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "5 run links at 2 per page is three pages");
+        assert_eq!(seen.len(), 5);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 5, "no run link is returned by two pages");
+        assert_eq!(
+            store
+                .list_task_run_ids_for_owner("task-000", "owner-a")
+                .await
+                .expect("run ids drain")
+                .len(),
+            5
+        );
     }
 }
 

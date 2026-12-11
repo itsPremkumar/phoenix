@@ -257,6 +257,106 @@ impl SurrealEvolutionRepository {
             .map_err(Self::storage)?;
         Ok(())
     }
+
+    /// Rows per keyset page when a detail list drains its whole result.
+    const DETAIL_PAGE_SIZE: usize = 500;
+
+    /// One bounded keyset page of a detail query ordered by `record_id`.
+    ///
+    /// `base` is a complete SELECT with its WHERE clause; the cursor and the
+    /// LIMIT are appended, so no statement ever reads the whole experiment.
+    async fn detail_page<T>(
+        &self,
+        base: &str,
+        bindings: &[crate::engine::Param],
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<T>, Option<String>)>
+    where
+        T: SurrealValue + PageKey,
+    {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement = String::from(base);
+        let mut page_bindings = bindings.to_vec();
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            page_bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT ");
+        statement.push_str(&fetch.to_string());
+        statement.push(';');
+        let mut page: Vec<T> = self
+            .engine
+            .query_with(&statement, page_bindings)
+            .await
+            .map_err(Self::storage)?;
+        let next = if page.len() > limit {
+            page.truncate(limit);
+            page.last().map(|row| row.page_key().to_owned())
+        } else {
+            None
+        };
+        Ok((page, next))
+    }
+
+    /// Drain every row of a detail query through `record_id` keyset pages.
+    ///
+    /// Callers re-sort the drained rows to their public order.
+    async fn drain_detail_pages<T>(
+        &self,
+        base: &str,
+        bindings: Vec<crate::engine::Param>,
+    ) -> Result<Vec<T>>
+    where
+        T: SurrealValue + PageKey,
+    {
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .detail_page(base, &bindings, cursor.as_deref(), Self::DETAIL_PAGE_SIZE)
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        Ok(rows)
+    }
+}
+
+/// A detail row ordered by its string `record_id` keyset.
+trait PageKey {
+    fn page_key(&self) -> &str;
+}
+
+impl PageKey for Candidate {
+    fn page_key(&self) -> &str {
+        &self.record_id
+    }
+}
+impl PageKey for Evaluation {
+    fn page_key(&self) -> &str {
+        &self.record_id
+    }
+}
+impl PageKey for Example {
+    fn page_key(&self) -> &str {
+        &self.record_id
+    }
+}
+impl PageKey for Version {
+    fn page_key(&self) -> &str {
+        &self.record_id
+    }
+}
+impl PageKey for Decision {
+    fn page_key(&self) -> &str {
+        &self.record_id
+    }
 }
 
 #[async_trait]
@@ -379,7 +479,18 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_candidates(&self, exp: &str) -> Result<Vec<EvolutionCandidateRow>> {
-        let rows:Vec<Candidate>=self.engine.query_with("SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY iteration ASC, created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        let mut rows: Vec<Candidate> = self
+            .drain_detail_pages(
+                "SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+                vec![("id", value(exp.to_owned())), ("owner", self.owner())],
+            )
+            .await?;
+        rows.sort_by(|a, b| {
+            a.iteration
+                .cmp(&b.iteration)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn set_evolution_candidate_state(
@@ -445,7 +556,17 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_evaluations(&self, exp: &str) -> Result<Vec<EvolutionEvaluationRow>> {
-        let rows:Vec<Evaluation>=self.engine.query_with("SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        let mut rows: Vec<Evaluation> = self
+            .drain_detail_pages(
+                "SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+                vec![("id", value(exp.to_owned())), ("owner", self.owner())],
+            )
+            .await?;
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_examples(
@@ -487,13 +608,11 @@ impl EvolutionRepository for SurrealEvolutionRepository {
     }
     async fn list_evolution_examples(&self, exp: &str) -> Result<Vec<EvolutionExampleRow>> {
         let rows: Vec<Example> = self
-            .engine
-            .query_with(
-                "SELECT * FROM evolution_example WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY record_id ASC;",
+            .drain_detail_pages(
+                "SELECT * FROM evolution_example WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
                 vec![("id", value(exp.to_owned())), ("owner", self.owner())],
             )
-            .await
-            .map_err(Self::storage)?;
+            .await?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_traces(
@@ -591,7 +710,17 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         kind: &str,
         name: &str,
     ) -> Result<Vec<EvolutionVersionRow>> {
-        let rows:Vec<Version>=self.engine.query_with("SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name ORDER BY version ASC;",vec![("owner",self.owner()),("kind",value(kind.to_owned())),("name",value(name.to_owned()))]).await.map_err(Self::storage)?;
+        let mut rows: Vec<Version> = self
+            .drain_detail_pages(
+                "SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name",
+                vec![
+                    ("owner", self.owner()),
+                    ("kind", value(kind.to_owned())),
+                    ("name", value(name.to_owned())),
+                ],
+            )
+            .await?;
+        rows.sort_by_key(|row| row.version);
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn set_evolution_live_version(
@@ -649,7 +778,217 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_decisions(&self, exp: &str) -> Result<Vec<EvolutionDecisionRow>> {
-        let rows:Vec<Decision>=self.engine.query_with("SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        let mut rows: Vec<Decision> = self
+            .drain_detail_pages(
+                "SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+                vec![("id", value(exp.to_owned())), ("owner", self.owner())],
+            )
+            .await?;
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(Into::into).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEEDED: usize = 120;
+    const PAGE: usize = 50;
+
+    /// Walk a detail query at a 50-row page size and prove the pages partition
+    /// the seeded rows: exactly three pages, every key exactly once.
+    async fn walk<T>(
+        repository: &SurrealEvolutionRepository,
+        base: &str,
+        bindings: Vec<crate::engine::Param>,
+    ) where
+        T: SurrealValue + PageKey,
+    {
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = repository
+                .detail_page::<T>(base, &bindings, cursor.as_deref(), PAGE)
+                .await
+                .expect("page loads");
+            assert!(page.len() <= PAGE, "page {pages} exceeded the limit");
+            pages += 1;
+            seen.extend(page.iter().map(|row| row.page_key().to_owned()));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "{SEEDED} rows at {PAGE} per page is three pages");
+        assert_eq!(seen.len(), SEEDED);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), SEEDED, "no row is returned by two pages");
+    }
+
+    /// Task 10: the five evolution detail lists used to read a whole experiment
+    /// in one SELECT. Each now drains bounded record_id keyset pages.
+    #[tokio::test]
+    async fn evolution_detail_lists_are_paged_and_walk_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let repository = SurrealEvolutionRepository::new(engine);
+        let exp = "exp-page";
+        repository
+            .create_evolution_experiment(exp, "skill", "target", "{}", None, None)
+            .await
+            .expect("experiment persists");
+        for n in 0..SEEDED {
+            repository
+                .insert_evolution_candidate(
+                    &format!("cand-{n:03}"),
+                    exp,
+                    n as i64,
+                    "skill",
+                    "target",
+                    "body",
+                    None,
+                    "proposed",
+                    None,
+                    None,
+                    "{}",
+                    None,
+                    None,
+                )
+                .await
+                .expect("candidate persists");
+            repository
+                .insert_evolution_evaluation(
+                    &format!("eval-{n:03}"),
+                    exp,
+                    None,
+                    "dataset",
+                    "train",
+                    1,
+                    0.5,
+                    "{}",
+                    None,
+                )
+                .await
+                .expect("evaluation persists");
+            repository
+                .insert_evolution_decision(
+                    &format!("decision-{n:03}"),
+                    exp,
+                    None,
+                    "accept",
+                    None,
+                    None,
+                )
+                .await
+                .expect("decision persists");
+            repository
+                .push_evolution_version(
+                    &format!("version-{n:03}"),
+                    "skill",
+                    "versioned",
+                    "body",
+                    None,
+                    None,
+                )
+                .await
+                .expect("version persists");
+        }
+        let examples: Vec<(String, String, String, String, String)> = (0..SEEDED)
+            .map(|n| {
+                (
+                    format!("example-{n:03}"),
+                    "train".to_owned(),
+                    "source".to_owned(),
+                    "input".to_owned(),
+                    "expected".to_owned(),
+                )
+            })
+            .collect();
+        repository
+            .insert_evolution_examples(exp, "dataset", &examples)
+            .await
+            .expect("examples persist");
+
+        let owner = repository.owner();
+        walk::<Candidate>(
+            &repository,
+            "SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+            vec![("id", value(exp.to_owned())), ("owner", owner.clone())],
+        )
+        .await;
+        walk::<Evaluation>(
+            &repository,
+            "SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+            vec![("id", value(exp.to_owned())), ("owner", owner.clone())],
+        )
+        .await;
+        walk::<Example>(
+            &repository,
+            "SELECT * FROM evolution_example WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+            vec![("id", value(exp.to_owned())), ("owner", owner.clone())],
+        )
+        .await;
+        walk::<Version>(
+            &repository,
+            "SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name",
+            vec![
+                ("owner", owner.clone()),
+                ("kind", value("skill".to_owned())),
+                ("name", value("versioned".to_owned())),
+            ],
+        )
+        .await;
+        walk::<Decision>(
+            &repository,
+            "SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner)",
+            vec![("id", value(exp.to_owned())), ("owner", owner)],
+        )
+        .await;
+
+        assert_eq!(
+            repository
+                .list_evolution_candidates(exp)
+                .await
+                .expect("candidates list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            repository
+                .list_evolution_evaluations(exp)
+                .await
+                .expect("evaluations list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            repository
+                .list_evolution_examples(exp)
+                .await
+                .expect("examples list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            repository
+                .list_evolution_versions("skill", "versioned")
+                .await
+                .expect("versions list")
+                .len(),
+            SEEDED
+        );
+        assert_eq!(
+            repository
+                .list_evolution_decisions(exp)
+                .await
+                .expect("decisions list")
+                .len(),
+            SEEDED
+        );
     }
 }
