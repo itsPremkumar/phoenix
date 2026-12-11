@@ -1197,8 +1197,9 @@ export function ConversationList({
                   )
                 ) : null}
                 {/* The lens above re-lists the groups, so only group rows are
-                    dropped here: Direct threads, the folded A2A slice and the
-                    attention trays' DM rows stay reachable beside it. */}
+                    dropped here: Direct threads, the folded agent-only
+                    slice and the attention trays' DM rows stay reachable
+                    beside it. */}
                 {orderedSections(
                   groupsTab === "all"
                     ? inboxBuckets

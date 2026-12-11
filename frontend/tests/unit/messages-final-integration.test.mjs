@@ -9,8 +9,8 @@
 // 3. Tree-lens selection: the GROUPS tree closes the inbox sheet it was picked
 //    from at 768-1023.
 // 4. A2A is one set: the folded section files a thread with the same proof the
-//    header badge uses, while the A2A chip keeps its documented meaning (the
-//    whole direct mailbox).
+//    header badge uses and is named exactly ("Agent-only threads"), while the
+//    A2A chip keeps its documented meaning (the whole direct mailbox).
 //
 // The pure rules are driven for real by transpiling the shipped source; the
 // JSX wiring is pinned from the modules, the same contract style the other
@@ -46,6 +46,7 @@ const COMPOSER = moduleSource("MessageComposer.tsx");
 const LIST = moduleSource("ConversationList.tsx");
 const INBOX = moduleSource("inbox.ts");
 const ROOM_HEADER = moduleSource("room-header.ts");
+const COMPOSER_RULES = moduleSource("composer.ts");
 
 /* -- load the shipped pure modules ---------------------------------------- */
 
@@ -169,11 +170,12 @@ const inboxItem = (messages, over = {}) => ({
 });
 
 /** The one section an item was filed under. */
-const sectionKeyFor = (item) => {
+const sectionFor = (item) => {
   const sections = inbox.inboxSections([item], ME);
-  const found = sections.find((section) => section.rows.includes(item));
-  return found?.key ?? null;
+  return sections.find((section) => section.rows.includes(item)) ?? null;
 };
+
+const sectionKeyFor = (item) => sectionFor(item)?.key ?? null;
 
 const headerBadgeFor = (messages, over = {}) =>
   headerRules.roomHeaderContract({
@@ -222,6 +224,12 @@ test("the A2A section files by the same proof as the header badge", () => {
   );
   assert.equal(headerBadgeFor([{ sender: "ada", to: undefined }]), "direct");
 
+  // The section is named for exactly what it proves. "A2A" belongs to the
+  // chip (the whole direct mailbox); a strict subset must not borrow it.
+  const proven = sectionFor(inboxItem([{ sender: "ada", to: "bob" }]));
+  assert.equal(proven?.label, "Agent-only threads");
+  assert.doesNotMatch(proven?.label ?? "", /A2A/);
+
   // A Phoenix Link thread is external, not A2A, in both places.
   const link = inboxItem([{ sender: "remote", to: "bob" }], {
     id: "link:remote",
@@ -235,11 +243,32 @@ test("the A2A section files by the same proof as the header badge", () => {
   );
 });
 
+test("the folded section holds only the proven agent-only subset", () => {
+  const rows =
+    inbox
+      .inboxSections(
+        [
+          inboxItem([{ sender: "ada", to: "bob" }], { id: "dm:proven" }),
+          inboxItem([{ sender: "ada", to: undefined }], {
+            id: "dm:unreported",
+          }),
+          inboxItem([{ sender: "ada", to: ME }], { id: "dm:to-me" }),
+          inboxItem([{ sender: ME, to: "bob" }], { id: "dm:from-me" }),
+          inboxItem([], { id: "dm:empty" }),
+        ],
+        ME,
+      )
+      .find((section) => section.key === "agent-conversations")
+      ?.rows.map((row) => row.id) ?? [];
+  assert.deepEqual(rows, ["dm:proven"]);
+});
+
 test("the A2A chip still means the whole direct mailbox", () => {
   const rows = [
-    inboxItem([{ sender: "ada", to: "bob" }]),
-    inboxItem([{ sender: "ada", to: ME }]),
-    inboxItem([{ sender: ME, to: "ada" }]),
+    inboxItem([{ sender: "ada", to: "bob" }], { id: "dm:agent-agent" }),
+    inboxItem([{ sender: "ada", to: ME }], { id: "dm:to-me" }),
+    inboxItem([{ sender: ME, to: "ada" }], { id: "dm:from-me" }),
+    inboxItem([{ sender: "ada", to: undefined }], { id: "dm:unreported" }),
     inboxItem([], { id: "link:remote", origin: "phoenix-link" }),
   ];
   for (const row of rows) {
@@ -254,6 +283,12 @@ test("the A2A chip still means the whole direct mailbox", () => {
     true,
     "even a thread with no loaded messages is in the direct mailbox",
   );
+
+  // The chip's breadth and the section's proof are different sets, on purpose:
+  // an unreported recipient is under A2A but not in "Agent-only threads".
+  const unreported = inboxItem([{ sender: "ada", to: undefined }]);
+  assert.equal(inbox.matchesInboxFilter(unreported, "a2a", ME), true);
+  assert.equal(sectionKeyFor(unreported), "direct");
 });
 
 /* -- 5. house rules ------------------------------------------------------- */
@@ -298,6 +333,8 @@ const TOUCHED = [
   ["MessageComposer.tsx", COMPOSER],
   ["ConversationList.tsx", LIST],
   ["inbox.ts", INBOX],
+  ["room-header.ts", ROOM_HEADER],
+  ["composer.ts", COMPOSER_RULES],
 ];
 
 test("the fix wave adds no suppressed or unsafe construct", () => {

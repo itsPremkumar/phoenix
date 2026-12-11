@@ -8,7 +8,9 @@
 //
 // The vocabulary is the workspace's own:
 //
-// - **A2A** is every direct thread - agent↔agent and agent→you alike.
+// - **A2A** is the chip's name for the whole direct mailbox - agent↔agent and
+//   agent→you alike. The folded **Agent-only threads** section is the strict
+//   subset that PROVES you are not a participant; it never borrows the word.
 // - **A→U** is the same mailbox narrowed to mail an agent addressed to you.
 // - **Attention** is one priority list: approval > input > failure > running >
 //   unread. A row reports the first kind it can prove, and an unread count the
@@ -395,7 +397,7 @@ const SECTION_LABELS: Record<InboxSectionKey, string> = {
   "needs-you": "Needs you",
   unread: "Unread",
   direct: "Direct",
-  "agent-conversations": "Agent conversations (A2A)",
+  "agent-conversations": "Agent-only threads",
   "group-rooms": "Group rooms",
   projects: "Projects",
   companies: "Companies",
@@ -405,7 +407,10 @@ export interface InboxSection<T extends InboxItem = InboxItem> {
   key: InboxSectionKey;
   label: string;
   rows: T[];
-  /** True for the A2A slice: it starts folded and is opened by its disclosure. */
+  /**
+   * True for the agent-only slice: it starts folded and is opened by its
+   * disclosure.
+   */
   collapsible: boolean;
   defaultOpen: boolean;
 }
@@ -437,11 +442,11 @@ function isAgentOnly(item: InboxItem, me: string): boolean {
  *
  * First match wins, so a conversation is listed once: the attention trays
  * first, then the direct family (operator-involving threads under Direct, the
- * agent↔agent slice under the folded A2A section), then rooms by their company
- * and project binding. A company-owned room is filed under Companies and a
- * plain project room under Projects, so both sections are reachable and agree
- * with their scope chips. Every section is returned with its own rows; callers
- * drop the empty ones with `orderedSections`.
+ * proven agent-only slice under its folded section), then rooms by their
+ * company and project binding. A company-owned room is filed under Companies
+ * and a plain project room under Projects, so both sections are reachable and
+ * agree with their scope chips. Every section is returned with its own rows;
+ * callers drop the empty ones with `orderedSections`.
  */
 export function inboxSections<T extends InboxItem>(
   items: readonly T[],
@@ -503,8 +508,9 @@ export function orderedSections<T extends InboxItem>(
  *
  * The lens (tree / working now) re-lists the groups, so keeping the group
  * rows in the sections below it would list a room twice. Only group rows are
- * removed: a Direct thread, the folded A2A slice and the attention trays that
- * hold DM rows stay reachable beside the lens instead of vanishing with it.
+ * removed: a Direct thread, the folded agent-only slice and the attention
+ * trays that hold DM rows stay reachable beside the lens instead of vanishing
+ * with it.
  */
 export function withoutGroupRows<T extends InboxItem>(
   sections: readonly InboxSection<T>[],
@@ -515,7 +521,7 @@ export function withoutGroupRows<T extends InboxItem>(
   }));
 }
 
-/** Is a section open? The A2A slice's own default is folded. */
+/** Is a section open? The agent-only slice's own default is folded. */
 export function sectionIsOpen(
   section: InboxSection,
   toggled: Readonly<Record<string, boolean>>,

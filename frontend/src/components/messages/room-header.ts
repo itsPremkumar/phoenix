@@ -4,8 +4,10 @@
 // external conversation, so the words it shows are derived here instead of
 // being spelled out per branch in JSX. The vocabulary is the workspace's own:
 //
-// - **A2A** is every direct thread; an agent↔agent thread you only observe is
-//   the one where no loaded message involves you.
+// - **A2A** is the workspace's name for the whole direct mailbox, but this
+//   header claims it only for a thread that PROVES you are not a participant
+//   (an agent↔agent thread you observe). The inbox files that same proof under
+//   its folded "Agent-only threads" section, never under the A2A chip.
 // - **A→U** is the same mailbox narrowed to mail an agent addressed to you.
 // - A direct thread you wrote in is still `direct` - a reply, not an audience.
 //

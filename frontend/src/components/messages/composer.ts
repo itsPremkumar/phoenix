@@ -2,9 +2,9 @@
 // lives. Pure, so the test can drive the lists and the observe-only state
 // without mounting React.
 //
-// The rule the composer must never break: in an A2A room you are not a
-// participant of, watching must not look like speaking. The state below is the
-// one answer both the input and its notice read.
+// The rule the composer must never break: in a room where the header proves
+// you are not a participant, watching must not look like speaking. The state
+// below is the one answer both the input and its notice read.
 
 import { directFlow } from "./room-header";
 
