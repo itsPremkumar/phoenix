@@ -4,17 +4,16 @@
 
 import type * as React from "react";
 import { Users } from "lucide-react";
-import { senderColor } from "@/lib/comm";
-import { initials } from "./shared";
+import { resolveIdentity } from "./identity";
 
 /**
  * The one avatar mark this surface renders.
  *
- * The tint is `senderColor` — the same hash the sender names already use — so a
- * bot is the same colour in the list, the header and the roster. A room has no
- * sender name to hash, so it keeps one fixed tint and a people glyph: invented
- * initials like "PA" for `project-atlas` would read as an agent's name, which
- * is a claim about the roster that no read made.
+ * Every identity signal - the name, a picture or glyph, whether this is a room -
+ * goes through `resolveIdentity`, so the tint and the initials are the same in
+ * the list, the header and the roster. A room keeps one fixed tint and a people
+ * glyph: invented initials like "PA" for `project-atlas` would read as an
+ * agent's name, which is a claim about the roster that no read made.
  */
 export function Avatar(props: {
   name: string;
@@ -30,7 +29,12 @@ export function Avatar(props: {
     md: "size-8 text-xs",
     lg: "size-10 text-[12px]",
   }[props.size ?? "md"];
-  const avatar = props.avatar ?? "";
+  const identity = resolveIdentity({
+    name: props.name,
+    avatar: props.avatar ?? null,
+    group: props.group ?? false,
+  });
+  const avatar = identity.avatar ?? "";
   // A picture is either a real image URL or a glyph; the two are drawn on
   // different grounds. Painting an emoji on the saturated sender colour makes
   // it muddy, so a glyph sits on a neutral surface instead.
@@ -42,9 +46,7 @@ export function Avatar(props: {
     ? "transparent"
     : avatar
       ? "bg-muted"
-      : props.group
-        ? "#5566ff"
-        : senderColor(props.name);
+      : identity.accent;
   return (
     <span className={`relative inline-flex shrink-0 ${props.className ?? ""}`}>
       <span
@@ -52,7 +54,7 @@ export function Avatar(props: {
         style={
           background.startsWith("bg-") ? undefined : { backgroundColor: background }
         }
-        title={props.title}
+        title={props.title ?? identity.handle}
         aria-hidden="true"
       >
         {avatar ? (
@@ -65,10 +67,10 @@ export function Avatar(props: {
           ) : (
             <span className="leading-none">{avatar}</span>
           )
-        ) : props.group ? (
+        ) : identity.group ? (
           <Users className="size-4" />
         ) : (
-          initials(props.name)
+          identity.initials
         )}
       </span>
       {props.children}

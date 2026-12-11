@@ -14,7 +14,7 @@
 //   unread. A row reports the first kind it can prove, and an unread count the
 //   server did not report is `null` - never `0`, which would claim "read".
 
-import { isInboundToUser } from "@/lib/messages-view";
+import { isInboundToUser, unreadLabel } from "@/lib/messages-view";
 
 /* ---------------- the two chip rows ---------------- */
 
@@ -116,7 +116,15 @@ const FAILURE_KINDS: readonly string[] = [
 const INPUT_ACTIVITY: readonly string[] = ["blocked"];
 const FAILURE_ACTIVITY: readonly string[] = ["crashed", "unresponsive"];
 const RUNNING_ACTIVITY: readonly string[] = ["working"];
-/** Presence words that mean a member is here and working, not merely enrolled. */
+/**
+ * Presence words that mean a member is here and working, not merely enrolled.
+ *
+ * This module may only depend on `@/lib/messages-view` (its suite enforces
+ * that), so the working predicate is stated here in the same two words the
+ * roster's presence resolver treats as working. A rendered dot reads
+ * `resolvePresence`; this list only decides whether to raise the running
+ * attention kind.
+ */
 const RUNNING_PRESENCE: readonly string[] = ["busy", "online"];
 
 /** One message as the attention model reads it. */
@@ -152,6 +160,78 @@ export interface InboxItem {
   activity?: readonly string[] | null;
   /** Measured member presence states, or `null` when the roster was not read. */
   presence?: readonly (string | null)[] | null;
+}
+
+/* ---------------- one unread fact ---------------- */
+
+/**
+ * One unread count as every surface should read it.
+ *
+ * `count` is the measured number or `null` when it was not reported. `null` is
+ * not `0`: 0 says the conversation was read, `null` says nobody measured it,
+ * and the two must never collapse into one another.
+ */
+export interface UnreadFact {
+  /** The measured count, or `null` when it was not reported. */
+  count: number | null;
+  /** True only for a measured positive count. */
+  hasUnread: boolean;
+  /** The attention kind the count contributes, if any. */
+  attention: AttentionKind | null;
+  /** That kind's one label, from `ATTENTION_LABELS`. */
+  attentionLabel: string | null;
+  /** The pill's text: `null` for a measured zero, `–` for unreported, else the capped count. */
+  pillLabel: string | null;
+  /** A full sentence for a title or an accessible name. */
+  label: string;
+}
+
+/**
+ * The one unread derivation.
+ *
+ * `reported: false` is the `Conv.unreadReported` pair: the row carries a number
+ * but the read never measured it, so it is treated exactly like `null`. A
+ * negative count (which no server should send) is clamped rather than rendered.
+ */
+export function resolveUnread(input: {
+  count: number | null | undefined;
+  /** `false` when the conversation never measured its count. */
+  reported?: boolean;
+}): UnreadFact {
+  const measured =
+    input.reported === false ||
+    input.count === null ||
+    input.count === undefined
+      ? null
+      : Math.max(0, Math.floor(input.count));
+  if (measured === null) {
+    return {
+      count: null,
+      hasUnread: false,
+      attention: null,
+      attentionLabel: null,
+      pillLabel: "–",
+      label: "Unread count not reported",
+    };
+  }
+  if (measured === 0) {
+    return {
+      count: 0,
+      hasUnread: false,
+      attention: null,
+      attentionLabel: null,
+      pillLabel: null,
+      label: "No unread messages",
+    };
+  }
+  return {
+    count: measured,
+    hasUnread: true,
+    attention: "unread",
+    attentionLabel: ATTENTION_LABELS.unread,
+    pillLabel: unreadLabel(measured),
+    label: `${measured} unread message${measured === 1 ? "" : "s"}`,
+  };
 }
 
 function lastLive(messages: readonly InboxMessage[]): InboxMessage | null {
@@ -207,7 +287,8 @@ export function attentionOf(item: InboxItem, me: string): AttentionKind | null {
   }
   // A count the server did not report is null: it is neither "0 unread" nor
   // evidence of unread, so it can only stay out of the claim.
-  if (item.unread !== null && item.unread > 0) signals.add("unread");
+  const unread = resolveUnread({ count: item.unread });
+  if (unread.attention) signals.add(unread.attention);
   return ATTENTION_ORDER.find((kind) => signals.has(kind)) ?? null;
 }
 
@@ -269,7 +350,7 @@ export function matchesInboxFilter(
       return kind === "approval" || kind === "input" || kind === "failure";
     }
     case "unread":
-      return item.unread !== null && item.unread > 0;
+      return resolveUnread({ count: item.unread }).hasUnread;
     case "a2a":
       return item.kind === "dm";
     case "a2u":

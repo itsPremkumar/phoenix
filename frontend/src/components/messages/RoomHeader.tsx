@@ -25,6 +25,7 @@ import { OPERATOR } from "@/lib/comm";
 import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";
 import { membershipHeadline } from "@/lib/groups-tree";
 import { Avatar } from "./Avatar";
+import { resolveIdentity } from "./identity";
 import { ATTENTION_LABELS, type AttentionKind } from "./inbox";
 import { busySummary } from "./roster";
 import { roomHeaderContract } from "./room-header";
@@ -77,10 +78,26 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
   // The shell mounts this header only for an open conversation.
   if (!sel) return null;
 
+  // The header's own identity, from the same resolver the inbox row and the
+  // rail member read: a room's mark and an agent's mark never disagree.
+  const titleIdentity = resolveIdentity({
+    name: activeTitle,
+    displayName:
+      sel.kind === "group"
+        ? undefined
+        : (activePresence.find((entry) => entry.name === sel.peer)
+            ?.displayName ?? undefined),
+    avatar:
+      sel.kind === "group"
+        ? groupAvatarEmoji(sel.name)
+        : (avatarByName[activeTitle] ?? null),
+    group: sel.kind === "group",
+  });
+
   const contract = roomHeaderContract({
     kind: sel.kind,
     name: sel.kind === "group" ? sel.name : undefined,
-    peer: sel.kind === "group" ? undefined : sel.peer,
+    peer: sel.kind === "group" ? undefined : titleIdentity.displayName,
     messages: roomMsgList,
     me: OPERATOR,
     memberCount: activeMembers.length,
@@ -110,16 +127,14 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
           <ArrowLeft className="size-4" aria-hidden="true" />
         </button>
         <Avatar
-          name={activeTitle}
-          avatar={
-            sel.kind === "group"
-              ? groupAvatarEmoji(sel.name)
-              : (avatarByName[activeTitle] ?? null)
-          }
+          name={titleIdentity.key}
+          avatar={titleIdentity.avatar}
           title={
-            sel.kind === "group" ? GROUP_AVATAR_GENERATED_TITLE : undefined
+            sel.kind === "group"
+              ? GROUP_AVATAR_GENERATED_TITLE
+              : titleIdentity.handle
           }
-          group={sel.kind === "group"}
+          group={titleIdentity.group}
           size="lg"
         />
         <div className="flex-1 min-w-0">

@@ -14,7 +14,6 @@ import {
   addRoomMember,
   removeRoomMember,
   setMemberExcluded,
-  senderColor,
   type MemberPresence,
 } from "@/lib/comm";
 import { acceptsSubgroups, buildTree, membershipHeadline } from "@/lib/groups-tree";
@@ -30,7 +29,8 @@ import {
 } from "@/components/ui";
 import { MemberRow } from "./MemberRow";
 import { SubgroupList } from "./SubgroupList";
-import { presenceDotClass } from "./roster";
+import { presenceDotClass, resolvePresence } from "./roster";
+import { resolveIdentity } from "./identity";
 import { railReadState } from "./context-rail";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -82,7 +82,7 @@ export function MembersPanel(props: {
   /** Human label for a member row; always says something the server supports. */
   const stateLabel = (entry: MemberPresence) => {
     if (!entry.state) return "state not reported";
-    return entry.detail || entry.state;
+    return entry.detail || resolvePresence(entry.state).label;
   };
 
   return (
@@ -309,35 +309,38 @@ export function MembersPanel(props: {
           <p className="text-xs font-bold text-muted-foreground">
             EXCLUDED ({activeBuckets.excluded.length})
           </p>
-          {activeBuckets.excluded.map((name) => (
-            <div
-              key={`exc-${name}`}
-              className="flex items-center gap-2 text-xs px-1.5 py-1 opacity-70"
-            >
-              <span
-                className="size-2 rounded-full shrink-0 bg-muted-foreground/30"
-                aria-hidden="true"
-              />
-              <span
-                className="flex-1 truncate font-semibold"
-                style={{ color: senderColor(name) }}
+          {activeBuckets.excluded.map((name) => {
+            const identity = resolveIdentity({ name });
+            return (
+              <div
+                key={`exc-${name}`}
+                className="flex items-center gap-2 text-xs px-1.5 py-1 opacity-70"
               >
-                {name}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!roomName) return;
-                  void setMemberExcluded(roomName, name, false)
-                    .then(() => loadMembers(roomName))
-                    .catch((e: unknown) => setError(errMsg(e)));
-                }}
-                className="text-xs text-primary hover:underline shrink-0"
-              >
-                Include again
-              </button>
-            </div>
-          ))}
+                <span
+                  className="size-2 rounded-full shrink-0 bg-muted-foreground/30"
+                  aria-hidden="true"
+                />
+                <span
+                  className="flex-1 truncate font-semibold"
+                  style={{ color: identity.accent }}
+                >
+                  {identity.displayName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!roomName) return;
+                    void setMemberExcluded(roomName, name, false)
+                      .then(() => loadMembers(roomName))
+                      .catch((e: unknown) => setError(errMsg(e)));
+                  }}
+                  className="text-xs text-primary hover:underline shrink-0"
+                >
+                  Include again
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 

@@ -23,7 +23,8 @@ import { visibleTreeNodes } from "@/lib/groups-tree";
 import { errMsg } from "@/lib/http";
 import { hiddenSummary, sectionConversations, unreadLabel } from "@/lib/messages-view";
 import { Avatar } from "./Avatar";
-import { presenceDotClass } from "./roster";
+import { resolveIdentity } from "./identity";
+import { presenceDotClass, resolvePresence } from "./roster";
 import {
   ATTENTION_LABELS,
   INBOX_FILTERS,
@@ -32,6 +33,7 @@ import {
   SCOPE_LABELS,
   inboxEmptyState,
   orderedSections,
+  resolveUnread,
   sectionBodyId,
   sectionHeadingId,
   sectionIsOpen,
@@ -536,6 +538,12 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     const isActive = activeConvId !== null && c.id === activeConvId;
     // The one attention model, read - never re-derived for the row.
     const attention = attentionByConv[c.id] ?? null;
+    // The one unread fact: a count nobody measured stays unreported, and the
+    // row's weight, pill and accessible name all read this answer.
+    const unread = resolveUnread({
+      count: c.unread,
+      reported: c.unreadReported !== false,
+    });
     return (
       <button
         key={c.id}
@@ -585,7 +593,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
         <span className="flex-1 min-w-0">
           <span className="flex items-center gap-1.5">
             <span
-              className={`text-xs truncate flex-1 ${c.unread > 0 ? "font-bold" : "font-semibold"}`}
+              className={`text-xs truncate flex-1 ${unread.hasUnread ? "font-bold" : "font-semibold"}`}
             >
               {c.title}
             </span>
@@ -602,31 +610,31 @@ export function ConversationList({ model }: { model: MessagesModel }) {
               </span>
             )}
             <span
-              className={`text-xs shrink-0 tabular-nums ${c.unread > 0 ? "text-primary font-semibold" : "text-muted-foreground"}`}
+              className={`text-xs shrink-0 tabular-nums ${unread.hasUnread ? "text-primary font-semibold" : "text-muted-foreground"}`}
             >
               {fmtTime(c.lastAt)}
             </span>
           </span>
           <span className="flex items-center gap-1.5 mt-0.5">
             <span
-              className={`text-xs truncate flex-1 ${c.unread > 0 ? "text-foreground/90" : "text-muted-foreground"}`}
+              className={`text-xs truncate flex-1 ${unread.hasUnread ? "text-foreground/90" : "text-muted-foreground"}`}
             >
               {c.subtitle} — {c.lastText || "…"}
             </span>
-            {c.unreadReported === false ? (
+            {unread.count === null ? (
               // Not measured is not zero: an unread room history says so
               // instead of claiming the room has been read.
               <span
                 className="text-xs font-semibold text-muted-foreground rounded-full border border-border/70 min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0"
-                title="Unread count not reported"
-                aria-label={`Unread count not reported in ${c.title}`}
+                title={unread.label}
+                aria-label={`${unread.label} in ${c.title}`}
               >
-                –
+                {unread.pillLabel}
               </span>
-            ) : c.unread > 0 ? (
+            ) : unread.hasUnread ? (
               <span
                 className="text-xs font-bold bg-primary text-primary-foreground rounded-full min-w-5 h-5 inline-flex items-center justify-center px-1 shrink-0 tabular-nums"
-                aria-label={`${c.unread} unread message${c.unread === 1 ? "" : "s"} in ${c.title}`}
+                aria-label={`${unread.label} in ${c.title}`}
               >
                 {unreadLabel(c.unread)}
               </span>
@@ -644,17 +652,29 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 const read =
                   list !== undefined && !membersError[c.title.slice(2)];
                 const entry = list?.find((x) => x.name === m);
+                // The same identity and presence answer the header and the
+                // rail render for this agent.
+                const identity = resolveIdentity({
+                  name: m,
+                  displayName: entry?.displayName,
+                  avatar: avatarByName[m] ?? null,
+                });
+                const presence = resolvePresence(entry?.state ?? null);
                 return (
                   <span
                     key={m}
                     className="relative"
                     title={
                       read
-                        ? `${entry?.displayName || m} — ${entry?.state ?? "state not reported"}`
-                        : `${m} — presence not read`
+                        ? `${identity.displayName} — ${entry?.state ? presence.label : "state not reported"}`
+                        : `${identity.displayName} — presence not read`
                     }
                   >
-                    <Avatar name={m} avatar={avatarByName[m] ?? null} size="sm" />
+                    <Avatar
+                      name={identity.key}
+                      avatar={identity.avatar}
+                      size="sm"
+                    />
                     <span
                       className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-background ${
                         read

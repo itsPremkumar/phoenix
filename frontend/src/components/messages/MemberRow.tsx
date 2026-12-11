@@ -2,8 +2,9 @@
 
 // One member row in the details roster.
 
-import { OPERATOR, senderColor, type PresenceState } from "@/lib/comm";
+import { OPERATOR, type PresenceState } from "@/lib/comm";
 import { Avatar } from "./Avatar";
+import { resolveIdentity } from "./identity";
 
 /** One member row in the roster: avatar, dot, name, optional role, and its state. */
 export function MemberRow(props: {
@@ -19,14 +20,22 @@ export function MemberRow(props: {
   avatars?: Record<string, string> | undefined;
 }) {
   const mine = props.name === OPERATOR;
+  // One identity for the mark, the name and the tint: the same answer the
+  // inbox row and the room header render for this agent.
+  const identity = resolveIdentity({
+    name: props.name,
+    displayName: props.displayName,
+    avatar: props.avatars?.[props.name] ?? null,
+  });
   return (
     <div
       className={`flex items-center gap-2.5 text-xs rounded-lg px-1.5 py-1.5 hover:bg-muted/40 transition-colors dur-fast ${props.muted ? "opacity-80" : ""}`}
       title={props.title}
     >
       <Avatar
-        name={props.name}
-        avatar={props.avatars?.[props.name] ?? null}
+        name={identity.key}
+        avatar={identity.avatar}
+        title={identity.handle}
         size="sm"
       >
         <span
@@ -37,9 +46,9 @@ export function MemberRow(props: {
       <span className="min-w-0 flex-1">
         <span
           className="font-semibold truncate block"
-          style={{ color: mine ? undefined : senderColor(props.name) }}
+          style={{ color: mine ? undefined : identity.accent }}
         >
-          {mine ? "You (operator)" : props.displayName || props.name}
+          {mine ? "You (operator)" : identity.displayName}
         </span>
         {props.role && (
           <span className="text-xs text-muted-foreground truncate block">

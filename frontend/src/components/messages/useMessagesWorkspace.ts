@@ -103,6 +103,7 @@ import {
   inboxSections,
   matchesInboxFilter,
   matchesScope,
+  resolveUnread,
   INBOX_FILTERS,
   INBOX_SCOPES,
   type AttentionKind,
@@ -110,6 +111,7 @@ import {
   type InboxItem,
   type InboxScope,
 } from "./inbox";
+import { resolvePresence } from "./roster";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
 /**
@@ -1213,7 +1215,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       kind: c.kind,
       origin: c.origin ?? "local",
       messages,
-      unread: c.unreadReported === false ? null : c.unread,
+      unread: resolveUnread({
+        count: c.unread,
+        reported: c.unreadReported !== false,
+      }).count,
       projectId: c.projectId ?? null,
       companyId: c.companyId ?? null,
       scopeState: c.scopeState ?? null,
@@ -1321,7 +1326,12 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
     if (f === "direct" && c.kind !== "dm") return false;
     if (f === "external" && c.origin !== "phoenix-link") return false;
-    if (f === "unread" && c.unread === 0) return false;
+    if (
+      f === "unread" &&
+      !resolveUnread({ count: c.unread, reported: c.unreadReported !== false })
+        .hasUnread
+    )
+      return false;
     if (f === "a2u") {
       // The A→U direction only. A mailbox holds what its agent sent to you
       // *and* what it sent to other agents, so this asks the loaded rows who
@@ -1441,13 +1451,19 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   /** room name -> measured unread, for the tree rows; an unopened room carries no badge. */
   const unreadByRoom: Record<string, number> = {};
   for (const c of allConvs) {
-    if (c.kind === "group") unreadByRoom[c.title.slice(2)] = c.unread;
+    if (c.kind !== "group") continue;
+    const unread = resolveUnread({
+      count: c.unread,
+      reported: c.unreadReported !== false,
+    });
+    // An unreported count is absent from the map, not a measured zero.
+    if (unread.count !== null) unreadByRoom[c.title.slice(2)] = unread.count;
   }
   /** room name -> measured busy count (working now), or absent when presence was never read. */
   const busyByRoom: Record<string, number> = {};
   for (const [name, list] of Object.entries(membersByRoom)) {
     busyByRoom[name] = list.filter(
-      (m) => m.state === "busy" || m.state === "online",
+      (m) => resolvePresence(m.state).working,
     ).length;
   }
   /**
@@ -1614,6 +1630,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * room, so the two participants are the whole roster — stated, not inferred
    * from a failed read.
    */
+  // The direct counterpart's one roster entry and presence answer, shared by
+  // every field the DM's two-member roster states.
+  const peerRoster =
+    sel && sel.kind !== "group"
+      ? roster.find((r) => r.name === sel.peer)
+      : undefined;
+  const peerPresence = resolvePresence(peerRoster?.status);
   const activePresence: MemberPresence[] = sel
     ? sel.kind === "group"
       ? (membersByRoom[sel.name] ?? [])
@@ -1629,14 +1652,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
           },
           {
             name: sel.peer,
-            state:
-              roster.find((r) => r.name === sel.peer)?.status === "busy"
-                ? "busy"
-                : "unknown",
+            state: peerPresence.state,
             source: "agent_roster",
             activityAt: null,
-            detail: roster.find((r) => r.name === sel.peer)?.status ?? "",
-            role: roster.find((r) => r.name === sel.peer)?.role ?? null,
+            detail: peerRoster?.status ?? "",
+            role: peerRoster?.role ?? null,
             displayName: null,
           },
         ]
@@ -1731,7 +1751,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     const room = convId.slice("group:".length);
     if (membersByRoom[room] === undefined || membersError[room]) return 0;
     return membersByRoom[room].filter(
-      (m) => m.state === "busy" || m.state === "online",
+      (m) => resolvePresence(m.state).working,
     ).length;
   };
 
