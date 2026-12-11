@@ -12,11 +12,23 @@ use tracing::{debug, error, warn};
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
 
-/// How long opening a LIVE SELECT may take before the subscription is
-/// reported as failed instead of awaited forever. A wedged datastore
-/// connection must surface as an error the supervisor can restart from,
-/// not as a silent hang with no log line past this point.
-const LIVE_SELECT_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bounded reconnect policy for a live stream that ends unexpectedly (the
+/// datastore restarted, the connection reset, or the subscription was killed
+/// server-side). Without it a dropped stream silently stops delivering events.
+/// Attempt counts and backoff bounds come from `ConnectionTuning`.
+
+/// Exponential backoff for live-stream reconnects, capped so a long outage
+/// settles at one retry per few seconds instead of hammering the datastore.
+/// The bounds come from the typed connection tuning, shared with the
+/// connection-open retry policy.
+fn reconnect_delay(attempt: u32, tuning: &crate::config::ConnectionTuning) -> Duration {
+    let exponent = attempt.saturating_sub(1).min(6);
+    let millis = tuning
+        .connect_retry_base_ms
+        .saturating_mul(1u64 << exponent)
+        .min(tuning.connect_retry_max_ms);
+    Duration::from_millis(millis)
+}
 
 /// Sticky termination signal shared by a live stream's producer task and
 /// every consumer forwarding from it. The first reason recorded wins.
@@ -84,6 +96,100 @@ async fn await_live_open<T, E: std::fmt::Display>(
             "timed out after {timeout:?} opening live select on `{table}`"
         ))),
     }
+}
+
+/// The notification stream of one LIVE SELECT opened through `query`, so the
+/// subscription id is available for an explicit `KILL`.
+type LiveStream = surrealdb::method::QueryStream<surrealdb::Notification<SdkValue>>;
+
+/// One server-side LIVE SELECT registration.
+///
+/// `Drop` cannot await, so it spawns the `KILL` on a short task instead of
+/// leaving the subscription registered (and costing every later write) until
+/// the connection closes. The SDK stream's own teardown remains a backstop.
+struct LiveQueryGuard {
+    db: surrealdb::Surreal<surrealdb::engine::any::Any>,
+    uuid: surrealdb::types::Uuid,
+}
+
+impl Drop for LiveQueryGuard {
+    fn drop(&mut self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            // No runtime left to send KILL from; the session teardown that
+            // accompanies runtime shutdown removes the subscription.
+            return;
+        };
+        let db = self.db.clone();
+        let uuid = self.uuid;
+        runtime.spawn(async move {
+            let result = db
+                .query("KILL $uuid;")
+                .bind(("uuid", surrealdb::types::Value::Uuid(uuid)))
+                .await;
+            match result {
+                Ok(response) => {
+                    if let Err(error) = response.check() {
+                        debug!(%uuid, %error, "the live query was already gone when KILL ran");
+                    }
+                }
+                Err(error) => {
+                    debug!(%uuid, %error, "cannot send KILL for a dropped live query");
+                }
+            }
+        });
+    }
+}
+
+/// Table names are interpolated into `LIVE SELECT * FROM <table>`, so only a
+/// plain identifier is accepted; anything else is refused instead of escaped.
+fn live_table_identifier(table: &str) -> SurrealResult<&str> {
+    if table.is_empty()
+        || table.len() > 128
+        || !table
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(SurrealError::Query(format!(
+            "`{table}` is not a valid live-select table identifier"
+        )));
+    }
+    Ok(table)
+}
+
+/// Open one LIVE SELECT and keep its subscription id beside the stream.
+async fn open_live_query(
+    engine: &SurrealEngine,
+    table: &str,
+) -> SurrealResult<(LiveQueryGuard, LiveStream)> {
+    let table = live_table_identifier(table)?;
+    let db = engine.db().clone();
+    let mut response = db
+        .query(format!("LIVE SELECT * FROM {table};"))
+        .await
+        .map_err(|error| {
+            SurrealError::Query(format!("cannot open live select on `{table}`: {error}"))
+        })?
+        .check()
+        .map_err(|error| {
+            SurrealError::Query(format!("cannot open live select on `{table}`: {error}"))
+        })?;
+    let id: surrealdb::types::Value = response.take(0).map_err(|error| {
+        SurrealError::Query(format!("cannot read the live select id on `{table}`: {error}"))
+    })?;
+    let uuid = match id {
+        surrealdb::types::Value::Uuid(uuid) => uuid,
+        _ => {
+            return Err(SurrealError::Query(format!(
+                "live select on `{table}` did not return a subscription id"
+            )))
+        }
+    };
+    let stream = response
+        .stream::<surrealdb::Notification<SdkValue>>(0)
+        .map_err(|error| {
+            SurrealError::Query(format!("cannot stream the live select on `{table}`: {error}"))
+        })?;
+    Ok((LiveQueryGuard { db, uuid }, stream))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,10 +262,13 @@ pub struct LiveSubscription {
     pub events: mpsc::Receiver<LiveRecordEvent>,
     task: JoinHandle<()>,
     termination: Arc<LiveTermination>,
+    live_query_id: Arc<std::sync::Mutex<Option<surrealdb::types::Uuid>>>,
 }
 
 impl Drop for LiveSubscription {
     fn drop(&mut self) {
+        // Aborting the producer drops its `LiveQueryGuard`, which spawns the
+        // server-side KILL (Drop cannot await).
         self.task.abort();
     }
 }
@@ -168,6 +277,12 @@ impl LiveSubscription {
     /// Whether the producer task has exited (normally, on error, or by abort).
     pub fn is_finished(&self) -> bool {
         self.task.is_finished()
+    }
+
+    /// The current server-side LIVE SELECT id, when a subscription is open.
+    /// Diagnostic and test surface: it changes when the stream reconnects.
+    pub fn live_query_id(&self) -> Option<surrealdb::types::Uuid> {
+        self.live_query_id.lock().ok().and_then(|slot| *slot)
     }
 
     /// Whether the underlying stream terminated abnormally (error, killed,
@@ -188,6 +303,7 @@ pub struct SharedTableLiveHub {
     sender: broadcast::Sender<LiveRecordEvent>,
     task: JoinHandle<()>,
     termination: Arc<LiveTermination>,
+    live_query_id: Arc<std::sync::Mutex<Option<surrealdb::types::Uuid>>>,
 }
 
 impl Drop for SharedTableLiveHub {
@@ -236,55 +352,113 @@ impl SharedTableLiveHub {
         channel_capacity: usize,
     ) -> SurrealResult<Self> {
         let table = table.into();
-        let table_ref = table.as_str();
-        let mut notifications: surrealdb::Stream<Vec<SdkValue>> =
-            await_live_open(table_ref, LIVE_SELECT_OPEN_TIMEOUT, async move {
-                engine.db().select(table_ref).live().await
-            })
-            .await?;
+        let table_for_task = table.clone();
+        let tuning = engine.connection_tuning();
+        let engine = engine.clone();
 
         let (sender, _) = broadcast::channel(channel_capacity.max(16));
         let tx = sender.clone();
-        let table_name = table.clone();
         let termination = Arc::new(LiveTermination::new());
         let termination_task = termination.clone();
+        let live_query_id = Arc::new(std::sync::Mutex::new(None));
+        let live_query_id_task = live_query_id.clone();
 
         let task = tokio::spawn(async move {
-            let mut exit_reason: Option<String> = None;
-            while let Some(item) = notifications.next().await {
-                match item {
-                    Ok(notification) => {
-                        let action = match notification.action {
-                            Action::Create => LiveAction::Create,
-                            Action::Update => LiveAction::Update,
-                            Action::Delete => LiveAction::Delete,
-                            Action::Killed => {
-                                exit_reason =
-                                    Some("live select stream killed by the datastore".to_string());
-                                break;
-                            }
-                            _ => continue,
-                        };
-                        let record = notification.data.into_json_value();
-                        let _ = tx.send(LiveRecordEvent {
-                            table: table_name.clone(),
-                            action,
-                            record,
-                        });
+            let mut attempt: u32 = 0;
+            loop {
+                let opened = await_live_open(
+                    &table_for_task,
+                    Duration::from_millis(tuning.live_open_timeout_ms),
+                    open_live_query(&engine, &table_for_task),
+                )
+                .await;
+                let (guard, mut notifications) = match opened {
+                    Ok(opened) => {
+                        opened
                     }
                     Err(error) => {
-                        exit_reason = Some(format!("live select stream error: {error}"));
-                        break;
+                        attempt += 1;
+                        if attempt >= tuning.live_reconnect_attempts {
+                            let reason = format!(
+                                "live select on `{table_for_task}` could not be re-opened \
+                                 after {attempt} attempt(s): {error}"
+                            );
+                            error!(
+                                table = %table_for_task,
+                                reason = %reason,
+                                "shared live hub upstream terminated; subscribers will be released"
+                            );
+                            termination_task.terminate(reason);
+                            return;
+                        }
+                        warn!(
+                            table = %table_for_task,
+                            attempt,
+                            retry_in_ms = reconnect_delay(attempt, &tuning).as_millis() as u64,
+                            error = %error,
+                            "shared live hub reconnect failed; retrying"
+                        );
+                        tokio::time::sleep(reconnect_delay(attempt, &tuning)).await;
+                        continue;
+                    }
+                };
+                if let Ok(mut slot) = live_query_id_task.lock() {
+                    *slot = Some(guard.uuid);
+                }
+                let mut exit_reason: Option<String> = None;
+                while let Some(item) = notifications.next().await {
+                    match item {
+                        Ok(notification) => {
+                            attempt = 0;
+                            let action = match notification.action {
+                                Action::Create => LiveAction::Create,
+                                Action::Update => LiveAction::Update,
+                                Action::Delete => LiveAction::Delete,
+                                Action::Killed => {
+                                    exit_reason = Some(
+                                        "live select stream killed by the datastore".to_string(),
+                                    );
+                                    break;
+                                }
+                                _ => continue,
+                            };
+                            let record = notification.data.into_json_value();
+                            let _ = tx.send(LiveRecordEvent {
+                                table: table_for_task.clone(),
+                                action,
+                                record,
+                            });
+                        }
+                        Err(error) => {
+                            exit_reason = Some(format!("live select stream error: {error}"));
+                            break;
+                        }
                     }
                 }
+                drop(guard);
+                attempt += 1;
+                if attempt >= tuning.live_reconnect_attempts {
+                    let reason = format!(
+                        "live select on `{table_for_task}` ended and could not reconnect: {}",
+                        exit_reason.unwrap_or_else(|| "stream ended".to_string())
+                    );
+                    error!(
+                        table = %table_for_task,
+                        reason = %reason,
+                        "shared live hub upstream terminated; subscribers will be released"
+                    );
+                    termination_task.terminate(reason);
+                    return;
+                }
+                warn!(
+                    table = %table_for_task,
+                    attempt,
+                    retry_in_ms = reconnect_delay(attempt, &tuning).as_millis() as u64,
+                    reason = %exit_reason.unwrap_or_else(|| "stream ended".to_string()),
+                    "shared live hub stream ended; reconnecting"
+                );
+                tokio::time::sleep(reconnect_delay(attempt, &tuning)).await;
             }
-            let reason = exit_reason.unwrap_or_else(|| "live select stream ended".to_string());
-            error!(
-                table = %table_name,
-                reason = %reason,
-                "shared live hub upstream terminated; subscribers will be released"
-            );
-            termination_task.terminate(reason);
         });
 
         Ok(Self {
@@ -292,6 +466,7 @@ impl SharedTableLiveHub {
             sender,
             task,
             termination,
+            live_query_id,
         })
     }
 
@@ -314,6 +489,12 @@ impl SharedTableLiveHub {
         self.termination.is_terminated()
     }
 
+    /// The current server-side LIVE SELECT id, when a subscription is open.
+    /// Diagnostic and test surface: it changes when the stream reconnects.
+    pub fn live_query_id(&self) -> Option<surrealdb::types::Uuid> {
+        self.live_query_id.lock().ok().and_then(|slot| *slot)
+    }
+
     /// The recorded cause when `is_terminated` is true.
     pub fn terminal_error(&self) -> Option<String> {
         self.termination.terminal_error()
@@ -327,68 +508,148 @@ pub async fn subscribe_table_live(
     buffer: usize,
 ) -> SurrealResult<LiveSubscription> {
     let table = table.into();
-    let table_ref = table.as_str();
-    let mut notifications: surrealdb::Stream<Vec<SdkValue>> =
-        await_live_open(table_ref, LIVE_SELECT_OPEN_TIMEOUT, async move {
-            engine.db().select(table_ref).live().await
-        })
-        .await?;
+    let table_for_task = table.clone();
+    let tuning = engine.connection_tuning();
+        let engine = engine.clone();
 
     let (tx, events) = mpsc::channel(buffer.max(16));
-    let table_name = table.clone();
     let termination = Arc::new(LiveTermination::new());
     let termination_task = termination.clone();
+    let live_query_id = Arc::new(std::sync::Mutex::new(None));
+    let live_query_id_task = live_query_id.clone();
+
+    // The first subscription is opened eagerly so a caller gets the error
+    // instead of a silently dead channel; later reconnects happen in the task.
+    let (first_guard, mut notifications) = await_live_open(
+        &table_for_task,
+        Duration::from_millis(tuning.live_open_timeout_ms),
+        open_live_query(&engine, &table_for_task),
+    )
+    .await?;
+    if let Ok(mut slot) = live_query_id_task.lock() {
+        *slot = Some(first_guard.uuid);
+    }
 
     let task = tokio::spawn(async move {
-        let mut exit_reason: Option<String> = None;
-        let mut consumer_closed = false;
-        while let Some(item) = notifications.next().await {
-            match item {
-                Ok(notification) => {
-                    let action = match notification.action {
-                        Action::Create => LiveAction::Create,
-                        Action::Update => LiveAction::Update,
-                        Action::Delete => LiveAction::Delete,
-                        Action::Killed => {
-                            exit_reason =
-                                Some("live select stream killed by the datastore".to_string());
+        let mut current = Some((first_guard, notifications));
+        let mut attempt: u32 = 0;
+        loop {
+            let (guard, stream) = match current.take() {
+                Some(opened) => opened,
+                None => {
+                    let opened = await_live_open(
+                        &table_for_task,
+                        Duration::from_millis(tuning.live_open_timeout_ms),
+                        open_live_query(&engine, &table_for_task),
+                    )
+                    .await;
+                    match opened {
+                        Ok(opened) => {
+                            if let Ok(mut slot) = live_query_id_task.lock() {
+                                *slot = Some(opened.0.uuid);
+                            }
+                            opened
+                        }
+                        Err(error) => {
+                            attempt += 1;
+                            if attempt >= tuning.live_reconnect_attempts {
+                                let reason = format!(
+                                    "live subscription for `{table_for_task}` could not be \
+                                     re-opened after {attempt} attempt(s): {error}"
+                                );
+                                error!(
+                                    table = %table_for_task,
+                                    reason = %reason,
+                                    "live subscription terminated; event channel will close"
+                                );
+                                termination_task.terminate(reason);
+                                return;
+                            }
+                            warn!(
+                                table = %table_for_task,
+                                attempt,
+                                retry_in_ms = reconnect_delay(attempt, &tuning).as_millis() as u64,
+                                error = %error,
+                                "live subscription reconnect failed; retrying"
+                            );
+                            tokio::time::sleep(reconnect_delay(attempt, &tuning)).await;
+                            continue;
+                        }
+                    }
+                }
+            };
+            notifications = stream;
+
+            let mut exit_reason: Option<String> = None;
+            let mut consumer_closed = false;
+            while let Some(item) = notifications.next().await {
+                match item {
+                    Ok(notification) => {
+                        attempt = 0;
+                        let action = match notification.action {
+                            Action::Create => LiveAction::Create,
+                            Action::Update => LiveAction::Update,
+                            Action::Delete => LiveAction::Delete,
+                            Action::Killed => {
+                                exit_reason =
+                                    Some("live select stream killed by the datastore".to_string());
+                                break;
+                            }
+                            _ => continue,
+                        };
+                        let record = notification.data.into_json_value();
+                        if !filter.matches(&record) {
+                            continue;
+                        }
+                        if tx
+                            .send(LiveRecordEvent {
+                                table: table_for_task.clone(),
+                                action,
+                                record,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            consumer_closed = true;
                             break;
                         }
-                        _ => continue,
-                    };
-                    let record = notification.data.into_json_value();
-                    if !filter.matches(&record) {
-                        continue;
                     }
-                    if tx
-                        .send(LiveRecordEvent {
-                            table: table_name.clone(),
-                            action,
-                            record,
-                        })
-                        .await
-                        .is_err()
-                    {
-                        consumer_closed = true;
+                    Err(error) => {
+                        exit_reason = Some(format!("live select stream error: {error}"));
                         break;
                     }
                 }
-                Err(error) => {
-                    exit_reason = Some(format!("live select stream error: {error}"));
-                    break;
-                }
             }
-        }
-        if consumer_closed {
-            debug!(table = %table_name, "live subscription closed by consumer");
-        } else {
-            let reason = exit_reason.unwrap_or_else(|| "live select stream ended".to_string());
-            error!(
-                table = %table_name,
-                reason = %reason,
-                "live subscription terminated; event channel will close"
+            drop(guard);
+            if consumer_closed {
+                debug!(table = %table_for_task, "live subscription closed by consumer");
+                return;
+            }
+            if tx.is_closed() {
+                return;
+            }
+            attempt += 1;
+            if attempt >= tuning.live_reconnect_attempts {
+                let reason = format!(
+                    "live subscription for `{table_for_task}` ended and could not reconnect: {}",
+                    exit_reason.unwrap_or_else(|| "stream ended".to_string())
+                );
+                error!(
+                    table = %table_for_task,
+                    reason = %reason,
+                    "live subscription terminated; event channel will close"
+                );
+                termination_task.terminate(reason);
+                return;
+            }
+            warn!(
+                table = %table_for_task,
+                attempt,
+                retry_in_ms = reconnect_delay(attempt, &tuning).as_millis() as u64,
+                reason = %exit_reason.unwrap_or_else(|| "stream ended".to_string()),
+                "live subscription stream ended; reconnecting"
             );
-            termination_task.terminate(reason);
+            tokio::time::sleep(reconnect_delay(attempt, &tuning)).await;
         }
     });
 
@@ -397,6 +658,7 @@ pub async fn subscribe_table_live(
         events,
         task,
         termination,
+        live_query_id,
     })
 }
 
@@ -469,6 +731,117 @@ mod tests {
                 "unexpected error: {error}"
             ),
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_subscription_kills_the_live_query() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let sub = subscribe_table_live(
+            &engine,
+            "project_handoff",
+            LiveScopeFilter::for_owner("alice"),
+            32,
+        )
+        .await
+        .unwrap();
+        let uuid = sub
+            .live_query_id()
+            .expect("an open subscription has a server-side id");
+
+        drop(sub);
+        // The KILL is spawned from Drop, so give the task time to run. A
+        // still-registered subscription makes the probe below succeed.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let error = engine
+            .execute_with(
+                "KILL $uuid;",
+                vec![("uuid", surrealdb::types::Value::Uuid(uuid))],
+            )
+            .await
+            .expect_err("a dropped subscription must no longer be registered server-side");
+        assert!(
+            error.to_string().to_ascii_uppercase().contains("KILL"),
+            "unexpected probe error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_killed_live_stream_reconnects_with_backoff() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let mut sub = subscribe_table_live(
+            &engine,
+            "project_handoff",
+            LiveScopeFilter::for_owner("alice"),
+            32,
+        )
+        .await
+        .unwrap();
+        let first = sub
+            .live_query_id()
+            .expect("an open subscription has a server-side id");
+        engine
+            .execute_with(
+                "KILL $uuid;",
+                vec![("uuid", surrealdb::types::Value::Uuid(first))],
+            )
+            .await
+            .expect("the test kills the first subscription");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        let mut reconnected = None;
+        while tokio::time::Instant::now() < deadline {
+            match sub.live_query_id() {
+                Some(current) if current != first => {
+                    reconnected = Some(current);
+                    break;
+                }
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        let second = reconnected.expect("the killed live stream did not reconnect");
+        assert_ne!(second, first, "reconnect opens a new subscription");
+
+        engine
+            .execute_with(
+                "CREATE project_handoff:h_after SET record_id = 'h_after', owner_id = 'alice', \
+                 project_id = project:p1, from_agent = 'bot1', to_agent = 'bot2', \
+                 summary = 'after reconnect', context = '{}', state = 'offered', \
+                 created_at = time::now();",
+                vec![],
+            )
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(3), sub.events.recv())
+            .await
+            .expect("timed out waiting for an event after reconnect")
+            .expect("live channel closed");
+        assert_eq!(
+            event.record.get("record_id").and_then(|value| value.as_str()),
+            Some("h_after")
+        );
+    }
+
+    #[test]
+    fn reconnect_delay_is_exponential_and_bounded() {
+        let tuning = crate::config::ConnectionTuning::default();
+        assert_eq!(reconnect_delay(0, &tuning), reconnect_delay(1, &tuning));
+        assert_eq!(
+            reconnect_delay(1, &tuning),
+            Duration::from_millis(tuning.connect_retry_base_ms)
+        );
+        assert!(reconnect_delay(2, &tuning) > reconnect_delay(1, &tuning));
+        assert!(reconnect_delay(3, &tuning) > reconnect_delay(2, &tuning));
+        for attempt in 0..=64 {
+            assert!(
+                reconnect_delay(attempt, &tuning)
+                    <= Duration::from_millis(tuning.connect_retry_max_ms)
+            );
+        }
+        assert_eq!(
+            reconnect_delay(64, &tuning),
+            Duration::from_millis(tuning.connect_retry_max_ms)
+        );
     }
 
     #[tokio::test]

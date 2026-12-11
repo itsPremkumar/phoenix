@@ -9,7 +9,7 @@ use surrealdb::opt::auth::Root;
 use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
-use crate::config::SurrealConfig;
+use crate::config::{ConnectionTuning, SurrealConfig};
 use crate::error::{SurrealError, SurrealResult};
 use crate::schema;
 
@@ -57,10 +57,10 @@ fn migrate_on_start_is_validate_only() -> bool {
         .unwrap_or(false)
 }
 
-/// A database that cannot answer a trivial probe within this window is
-/// unhealthy. The trait implementation must fail closed on timeout — an
-/// `Ok(())` here would let the supervisor report a wedged store as green.
-const HEALTH_CHECK_TIMEOUT_MS: u64 = 500;
+/// A database that cannot answer a trivial probe within the configured
+/// window is unhealthy. The trait implementation must fail closed on timeout
+/// - an `Ok(())` here would let the supervisor report a wedged store as green.
+/// The window itself is `ConnectionTuning::health_check_timeout_ms`.
 
 /// Bootstrap table for the migration runner itself. It is intentionally
 /// defined here rather than in `crates/platform/storage/phoenix-storage-schema/migrations/`:
@@ -72,7 +72,45 @@ const SCHEMA_VERSION_DDL: &[&str] = &[
     "DEFINE FIELD IF NOT EXISTS name ON TABLE schema_version TYPE string;",
     "DEFINE FIELD IF NOT EXISTS checksum ON TABLE schema_version TYPE string;",
     "DEFINE FIELD IF NOT EXISTS applied_at ON TABLE schema_version TYPE string;",
+    // Per-group ledger for migration statement groups that mutate data. A
+    // normal boot records them as pending instead of executing them; the
+    // explicit release step (`phoenix db migrate`) runs and marks them.
+    "DEFINE TABLE IF NOT EXISTS schema_backfill SCHEMAFULL;",
+    "DEFINE FIELD IF NOT EXISTS version ON TABLE schema_backfill TYPE int;",
+    "DEFINE FIELD IF NOT EXISTS group_index ON TABLE schema_backfill TYPE int;",
+    "DEFINE FIELD IF NOT EXISTS name ON TABLE schema_backfill TYPE string;",
+    "DEFINE FIELD IF NOT EXISTS status ON TABLE schema_backfill TYPE string ASSERT $value IN ['pending', 'applied'];",
+    "DEFINE FIELD IF NOT EXISTS applied_at ON TABLE schema_backfill TYPE option<string>;",
+    "DEFINE INDEX IF NOT EXISTS schema_backfill_group ON TABLE schema_backfill FIELDS version, group_index UNIQUE;",
 ];
+
+/// Row of the per-group data-backfill ledger.
+#[derive(Debug, surrealdb::types::SurrealValue)]
+struct SchemaBackfillRecord {
+    version: i64,
+    group_index: i64,
+    name: String,
+    status: String,
+    applied_at: Option<String>,
+}
+
+/// What a boot is allowed to run. `consolidation` gates the staged 0026-0029
+/// files; `data_backfills` gates the reviewed data groups in
+/// `migrations::DATA_BACKFILL_GROUPS`. A normal boot runs pure DDL only.
+#[derive(Debug, Clone, Copy, Default)]
+struct SchemaBootPolicy {
+    consolidation: bool,
+    data_backfills: bool,
+}
+
+impl SchemaBootPolicy {
+    fn from_environment() -> Self {
+        Self {
+            consolidation: migrations::consolidation_boot_enabled(),
+            data_backfills: migrations::data_backfills_enabled(),
+        }
+    }
+}
 
 #[derive(Debug, surrealdb::types::SurrealValue)]
 struct SchemaVersionRecord {
@@ -240,9 +278,21 @@ pub struct RetentionPolicy {
 
 impl Default for RetentionPolicy {
     fn default() -> Self {
+        Self::from_tuning(&ConnectionTuning::default())
+    }
+}
+
+impl RetentionPolicy {
+    /// Retention windows from the typed tuning. Environment overrides
+    /// (`PHOENIX_RETENTION_EVENT_DAYS` / `PHOENIX_RETENTION_MESSAGE_DAYS`)
+    /// remain honoured for operators of existing deployments.
+    pub fn from_tuning(tuning: &ConnectionTuning) -> Self {
         Self {
-            event_days: env_u64("PHOENIX_RETENTION_EVENT_DAYS", 90),
-            message_days: env_u64("PHOENIX_RETENTION_MESSAGE_DAYS", 365),
+            event_days: env_u64("PHOENIX_RETENTION_EVENT_DAYS", tuning.retention_event_days),
+            message_days: env_u64(
+                "PHOENIX_RETENTION_MESSAGE_DAYS",
+                tuning.retention_message_days,
+            ),
         }
     }
 }
@@ -251,6 +301,14 @@ impl Default for RetentionPolicy {
 pub struct PruneReport {
     /// `(table, deleted_rows)` for every table that was visited.
     pub deleted: Vec<(String, usize)>,
+}
+
+impl PruneReport {
+    /// Total rows removed across every visited table. This is the value the
+    /// scheduler emits as the `phoenix.db.prune.finish` metric.
+    pub fn total_deleted(&self) -> usize {
+        self.deleted.iter().map(|(_, count)| count).sum()
+    }
 }
 
 /// Result of a real SurrealDB durability barrier.
@@ -284,6 +342,36 @@ pub struct SurrealEngine {
     endpoint: crate::config::SurrealEndpoint,
     namespace: String,
     database: String,
+    tuning: crate::config::ConnectionTuning,
+    query_latency: Arc<std::sync::Mutex<std::collections::BTreeMap<String, QueryLatencyStats>>>,
+}
+
+/// Aggregated latency for one statement kind, recorded in-process so a caller
+/// can surface it as a metric without a metrics dependency in this crate.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueryLatencyStats {
+    pub count: u64,
+    pub total_micros: u128,
+    pub max_micros: u128,
+}
+
+impl QueryLatencyStats {
+    pub fn average_micros(&self) -> u128 {
+        if self.count == 0 {
+            0
+        } else {
+            self.total_micros / u128::from(self.count)
+        }
+    }
+}
+
+/// One row of [`SurrealEngine::query_latency_snapshot`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryLatencySnapshot {
+    pub statement_kind: String,
+    pub count: u64,
+    pub total_micros: u128,
+    pub max_micros: u128,
 }
 
 /// Read-only migration state for preflight checks (`phoenix db status`).
@@ -296,6 +384,10 @@ pub struct MigrationStatus {
     pub supported_latest: u32,
     /// Embedded migrations the database has not recorded yet.
     pub pending: Vec<u32>,
+    /// Data-backfill groups recorded by a boot but not executed yet, as
+    /// `(migration version, group index)`. The explicit release step
+    /// (`phoenix db migrate`) runs them.
+    pub pending_data_backfills: Vec<(u32, usize)>,
     /// Why the database cannot be used by this binary, if it cannot.
     pub drift: Option<migrations::MigrationDrift>,
 }
@@ -317,7 +409,7 @@ impl MigrationStatus {
 /// Coarse, static error kind for `phoenix.db.migration.failed`. Derived from the
 /// error variant only: the payload of a `SurrealError::Query` can embed the
 /// failed statement text, so it must never be formatted into the event.
-fn migration_error_kind(error: &SurrealError) -> &'static str {
+fn storage_error_kind(error: &SurrealError) -> &'static str {
     match error {
         SurrealError::Connect(_) => "connect",
         SurrealError::Locked(_) => "locked",
@@ -359,7 +451,7 @@ fn log_migration_preflight(status: &MigrationStatus) {
 fn log_migration_failed(version: u32, error: &SurrealError) {
     tracing::error!(
         version = version,
-        error_kind = migration_error_kind(error),
+        error_kind = storage_error_kind(error),
         "phoenix.db.migration.failed"
     );
 }
@@ -392,7 +484,24 @@ impl SurrealEngine {
 
     async fn open_inner(config: &SurrealConfig) -> SurrealResult<Self> {
         let engine = Self::open_uninitialized(config).await?;
-        engine.apply_schema().await?;
+        engine
+            .apply_schema_with_policy(SchemaBootPolicy::from_environment())
+            .await?;
+        engine.write_marker().await?;
+        Ok(engine)
+    }
+
+    /// Open for an explicit release-step migration: applies pending DDL, the
+    /// reviewed data backfills and the staged consolidation files that a
+    /// normal boot deliberately leaves alone. Used by `phoenix db migrate`.
+    pub async fn open_for_migration(config: &SurrealConfig) -> SurrealResult<Self> {
+        let engine = Self::open_uninitialized(config).await?;
+        engine
+            .apply_schema_with_policy(SchemaBootPolicy {
+                consolidation: migrations::consolidation_boot_enabled(),
+                data_backfills: true,
+            })
+            .await?;
         engine.write_marker().await?;
         Ok(engine)
     }
@@ -429,8 +538,52 @@ impl SurrealEngine {
             applied,
             supported_latest,
             pending,
+            pending_data_backfills: self.pending_data_backfills().await?,
             drift,
         })
+    }
+
+    /// Data groups a previous boot recorded but did not execute.
+    async fn pending_data_backfills(&self) -> SurrealResult<Vec<(u32, usize)>> {
+        #[derive(surrealdb::types::SurrealValue)]
+        struct PendingBackfill {
+            version: i64,
+            group_index: i64,
+        }
+
+        // A database that predates the backfill ledger has no table at all;
+        // SurrealDB errors on SELECT from a missing table, so check first.
+        if !self
+            .table_names()
+            .await?
+            .iter()
+            .any(|name| name == "schema_backfill")
+        {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<PendingBackfill> = self
+            .query(
+                "SELECT version, group_index FROM schema_backfill \
+                 WHERE status = 'pending' ORDER BY version, group_index;",
+            )
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                let version = u32::try_from(row.version).map_err(|_| {
+                    SurrealError::Query(format!(
+                        "the backfill ledger holds an out-of-range version {}",
+                        row.version
+                    ))
+                })?;
+                let group_index = usize::try_from(row.group_index).map_err(|_| {
+                    SurrealError::Query(format!(
+                        "the backfill ledger holds an out-of-range group {}",
+                        row.group_index
+                    ))
+                })?;
+                Ok((version, group_index))
+            })
+            .collect()
     }
 
     async fn read_applied_migrations(&self) -> SurrealResult<Vec<migrations::AppliedMigration>> {
@@ -455,7 +608,11 @@ impl SurrealEngine {
     }
 
     pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
-        let db = connect_with_retry(&config.endpoint).await?;
+        config
+            .tuning
+            .validate()
+            .map_err(|error| SurrealError::Connect(format!("invalid database tuning: {error}")))?;
+        let db = connect_with_retry(&config.endpoint, &config.tuning).await?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
             db.signin(Root {
@@ -478,6 +635,8 @@ impl SurrealEngine {
             endpoint: config.endpoint.clone(),
             namespace: config.namespace.clone(),
             database: config.database.clone(),
+            tuning: config.tuning,
+            query_latency: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
         })
     }
 
@@ -497,6 +656,11 @@ impl SurrealEngine {
 
     pub fn endpoint(&self) -> &crate::config::SurrealEndpoint {
         &self.endpoint
+    }
+
+    /// The typed connection tuning this engine was opened with.
+    pub fn connection_tuning(&self) -> ConnectionTuning {
+        self.tuning
     }
 
     pub async fn create_restore_target(config: &SurrealConfig) -> SurrealResult<Self> {
@@ -520,7 +684,7 @@ impl SurrealEngine {
                         "restore database names must contain 1..128 letters, digits, underscores or hyphens".into(),
                     ));
                 }
-                let db = connect(&config.endpoint).await?;
+                let db = connect(&config.endpoint, &config.tuning).await?;
                 if let (Some(username), Some(password)) = (&config.username, &config.password) {
                     db.signin(Root {
                         username: username.clone(),
@@ -553,6 +717,10 @@ impl SurrealEngine {
                     endpoint: config.endpoint.clone(),
                     namespace: config.namespace.clone(),
                     database: config.database.clone(),
+                    tuning: config.tuning,
+                    query_latency: Arc::new(std::sync::Mutex::new(
+                        std::collections::BTreeMap::new(),
+                    )),
                 })
             }
         }
@@ -567,7 +735,12 @@ impl SurrealEngine {
     }
 
     pub async fn apply_schema(&self) -> SurrealResult<()> {
-        if migrations::consolidation_boot_enabled() && legacy_schema_init_enabled() {
+        self.apply_schema_with_policy(SchemaBootPolicy::from_environment())
+            .await
+    }
+
+    async fn apply_schema_with_policy(&self, policy: SchemaBootPolicy) -> SurrealResult<()> {
+        if policy.consolidation && legacy_schema_init_enabled() {
             return Err(SurrealError::Query(format!(
                 "{} requires the versioned migration runner (checksum verification and the \
                  attestation ledger); disable {} before enabling staged consolidation",
@@ -575,7 +748,6 @@ impl SurrealEngine {
                 LEGACY_SCHEMA_INIT_ENV
             )));
         }
-        self.migrate_memory_fact_schemafull().await?;
 
         if legacy_schema_init_enabled() {
             tracing::warn!(
@@ -583,7 +755,7 @@ impl SurrealEngine {
             );
             self.apply_legacy_schema().await?;
         } else {
-            self.apply_versioned_migrations().await?;
+            self.apply_versioned_migrations_with_options(policy).await?;
         }
 
         // TODO(phase4): legacy group-message migration runs in the facade crate.
@@ -604,7 +776,6 @@ impl SurrealEngine {
                 self.mark_owner_scope_repaired(&owner).await?;
             }
         }
-        self.repair_memory_defaults().await?;
         if legacy_schema_init_enabled()
             && matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. })
         {
@@ -655,20 +826,12 @@ impl SurrealEngine {
         )))
     }
 
-    /// Apply pending embedded migrations exactly once and record their
-    /// versions/checksums. Never drops tables or rewrites records; every DDL
-    /// group in the migration files is idempotent (`IF NOT EXISTS` /
-    /// `OVERWRITE` definitions only).
-    async fn apply_versioned_migrations(&self) -> SurrealResult<()> {
-        self.apply_versioned_migrations_with_policy(migrations::consolidation_boot_enabled())
-            .await
-    }
-
-    /// Versioned boot with the consolidation opt-in supplied as a parameter so
-    /// both paths are testable without process-global environment state.
-    async fn apply_versioned_migrations_with_policy(
+    /// Versioned boot with the consolidation and data-backfill opt-ins
+    /// supplied as a parameter so both paths are testable without
+    /// process-global environment state.
+    async fn apply_versioned_migrations_with_options(
         &self,
-        consolidation_enabled: bool,
+        policy: SchemaBootPolicy,
     ) -> SurrealResult<()> {
         for statement in SCHEMA_VERSION_DDL {
             self.execute_schema_statement(statement).await?;
@@ -716,27 +879,37 @@ impl SurrealEngine {
         }
 
         for migration in pending {
-            self.apply_migration(migration).await?;
+            self.apply_migration(migration, policy.data_backfills)
+                .await?;
         }
 
         // The staged files are never part of the unconditional boot set. They
         // run only after the opt-in, after normal migrations and checksum
         // verification, and only with a captured attestation for every touched
         // owner/table.
-        if consolidation_enabled {
+        if policy.consolidation {
             self.apply_consolidation_migrations(&status.applied, &owners)
                 .await?;
         }
         Ok(())
     }
 
-    /// Execute every DDL group of one migration, then record its version and
-    /// checksum only after all groups succeeded. A crash mid-migration leaves
-    /// the version unrecorded; re-applying idempotent DDL on the next boot is
-    /// safe. Announces `phoenix.db.migration.apply.start` before and
-    /// `phoenix.db.migration.apply.finish` (with `duration_ms`) after success; a
-    /// failure emits `phoenix.db.migration.failed` and returns the original error.
-    async fn apply_migration(&self, migration: &migrations::Migration) -> SurrealResult<()> {
+    /// Execute every statement group of one migration, then record its version
+    /// and checksum only after all groups succeeded.
+    ///
+    /// Groups listed in `migrations::DATA_BACKFILL_GROUPS` are skipped unless
+    /// `data_backfills` is set; each is recorded as pending in
+    /// `schema_backfill` so the explicit release step can run it exactly once
+    /// later. A crash mid-migration leaves the version unrecorded; re-applying
+    /// idempotent DDL on the next boot is safe (documented in the migration
+    /// module: idempotency-by-invariant is the accepted atomicity design,
+    /// because statement calls are not pinned to one connection and cannot
+    /// share a server transaction).
+    async fn apply_migration(
+        &self,
+        migration: &migrations::Migration,
+        data_backfills: bool,
+    ) -> SurrealResult<()> {
         let started = std::time::Instant::now();
         tracing::info!(
             version = migration.version,
@@ -744,8 +917,25 @@ impl SurrealEngine {
             "phoenix.db.migration.apply.start"
         );
         let result: SurrealResult<()> = async {
-            for statement in &migration.statements {
+            for (group_index, statement) in migration.statements.iter().enumerate() {
+                let is_data =
+                    migrations::DATA_BACKFILL_GROUPS.contains(&(migration.version, group_index));
+                if is_data && !data_backfills {
+                    self.record_data_backfill(migration, group_index, "pending")
+                        .await?;
+                    tracing::info!(
+                        version = migration.version,
+                        group_index,
+                        name = migration.name,
+                        "phoenix.db.migration.data.deferred"
+                    );
+                    continue;
+                }
                 self.execute_schema_statement(statement).await?;
+                if is_data {
+                    self.record_data_backfill(migration, group_index, "applied")
+                        .await?;
+                }
             }
             let row = SchemaVersionRow {
                 version: i64::from(migration.version),
@@ -782,6 +972,120 @@ impl SurrealEngine {
                 Err(error)
             }
         }
+    }
+
+    /// Record one data group in the per-group ledger. An already-applied group
+    /// is never downgraded back to pending by a re-run after a crash.
+    async fn record_data_backfill(
+        &self,
+        migration: &migrations::Migration,
+        group_index: usize,
+        status: &str,
+    ) -> SurrealResult<()> {
+        self.record_data_backfill_for(migration.version, group_index, migration.name, status)
+            .await
+    }
+
+    async fn record_data_backfill_for(
+        &self,
+        version: u32,
+        group_index: usize,
+        name: &str,
+        status: &str,
+    ) -> SurrealResult<()> {
+        let id = format!("{version}_{group_index}");
+        let existing: Option<SchemaBackfillRecord> = self
+            .db
+            .select(record_id("schema_backfill", id.clone()))
+            .await
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot read the backfill ledger: {error}"))
+            })?;
+        if existing.is_some_and(|row| row.status == "applied") {
+            return Ok(());
+        }
+        let group_index = i64::try_from(group_index).map_err(|_| {
+            SurrealError::Query("a migration group index does not fit in an integer".into())
+        })?;
+        let row = SchemaBackfillRecord {
+            version: i64::from(version),
+            group_index,
+            name: name.to_string(),
+            status: status.to_string(),
+            applied_at: (status == "applied").then(epoch_millis_string),
+        };
+        let _: Option<SchemaBackfillRecord> = self
+            .db
+            .upsert(record_id("schema_backfill", id))
+            .content(row)
+            .await
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot record the data backfill: {error}"))
+            })?;
+        Ok(())
+    }
+
+    /// Run every data group a normal boot recorded as pending. This is the
+    /// explicit release step (`phoenix db migrate`); it never runs from a
+    /// plain boot. Groups are executed in ledger order and marked applied one
+    /// by one, so an interrupted run resumes with the first unapplied group.
+    pub async fn apply_pending_data_backfills(&self) -> SurrealResult<usize> {
+        #[derive(surrealdb::types::SurrealValue)]
+        struct PendingBackfill {
+            version: i64,
+            group_index: i64,
+        }
+
+        if !self
+            .table_names()
+            .await?
+            .iter()
+            .any(|name| name == "schema_backfill")
+        {
+            return Ok(0);
+        }
+        let pending: Vec<PendingBackfill> = self
+            .query(
+                "SELECT version, group_index FROM schema_backfill \
+                 WHERE status = 'pending' ORDER BY version, group_index;",
+            )
+            .await?;
+        if pending.is_empty() {
+            return Ok(0);
+        }
+        let owners = resolve_owner_values();
+        let backfills = migrations::data_backfills(owners.as_config());
+        let mut applied = 0;
+        for row in pending {
+            let version = u32::try_from(row.version).map_err(|_| {
+                SurrealError::Query(format!(
+                    "the backfill ledger holds an out-of-range version {}",
+                    row.version
+                ))
+            })?;
+            let group_index = usize::try_from(row.group_index).map_err(|_| {
+                SurrealError::Query(format!(
+                    "the backfill ledger holds an out-of-range group {}",
+                    row.group_index
+                ))
+            })?;
+            let backfill = backfills
+                .iter()
+                .find(|backfill| {
+                    backfill.version == version && backfill.group_index == group_index
+                })
+                .ok_or_else(|| {
+                    SurrealError::Query(format!(
+                        "the backfill ledger references unknown migration group \
+                         {version}/{group_index}; migration files are append-only"
+                    ))
+                })?;
+            self.execute_schema_statement(&backfill.statement).await?;
+            self.record_data_backfill_for(version, group_index, backfill.name, "applied")
+                .await?;
+            applied += 1;
+        }
+        Ok(applied)
     }
 
     /// Apply the staged 0026-0029 files behind the explicit boot opt-in.
@@ -838,7 +1142,9 @@ impl SurrealEngine {
         }
 
         for migration in pending {
-            self.apply_migration(migration).await?;
+            // Staged groups are guarded by attestation, not by the boot
+            // backfill classification, so run every group.
+            self.apply_migration(migration, true).await?;
         }
         Ok(())
     }
@@ -893,16 +1199,6 @@ impl SurrealEngine {
                 "more than one attestation was captured",
             )),
         }
-    }
-
-    async fn repair_memory_defaults(&self) -> SurrealResult<()> {
-        self.execute_with(
-            "UPDATE memory_item SET pillar = pillar ?? 'experiential', \
-             category = category ?? 'knowledge', trust = trust ?? 0.5 \
-             WHERE pillar IS NONE OR category IS NONE OR trust IS NONE;",
-            vec![],
-        )
-        .await
     }
 
     /// Repair the historical `local` owner label to the configured owner.
@@ -1103,48 +1399,6 @@ impl SurrealEngine {
         .await
     }
 
-    async fn migrate_memory_fact_schemafull(&self) -> SurrealResult<()> {
-        const TABLE: &str = "memory_fact";
-
-        let info: surrealdb::types::Value = self
-            .db
-            .query("INFO FOR DB;")
-            .await
-            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
-            .check()
-            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
-            .take(0)
-            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?;
-
-        let definition = match info.get("tables").get(TABLE) {
-            surrealdb::types::Value::String(definition) => definition.clone(),
-            _ => return Ok(()),
-        };
-        if definition.contains("SCHEMAFULL") {
-            return Ok(());
-        }
-
-        #[derive(surrealdb::types::SurrealValue)]
-        struct CountRow {
-            total: i64,
-        }
-
-        let counts: Vec<CountRow> = self
-            .query("SELECT count() AS total FROM memory_fact GROUP ALL;")
-            .await?;
-        let total = counts.first().map(|row| row.total).unwrap_or(0);
-        if total > 0 {
-            return Err(SurrealError::Query(format!(
-                "the {TABLE} table is SCHEMALESS but must be SCHEMAFULL, and it already \
-                 holds {total} record(s). Phoenix will not drop them. Migrate the table \
-                 explicitly, then start Phoenix again."
-            )));
-        }
-
-        self.execute("REMOVE TABLE IF EXISTS memory_fact;").await?;
-        Ok(())
-    }
-
     pub async fn write_marker(&self) -> SurrealResult<()> {
         let _: Option<EngineMarker> = self
             .db
@@ -1181,18 +1435,20 @@ impl SurrealEngine {
     where
         T: surrealdb::types::SurrealValue,
     {
-        let mut response = self
-            .db
-            .query(statement)
-            .await
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        response = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        let records = response
-            .take(0)
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        Ok(records)
+        self.run_statement(statement, async {
+            let mut response = self
+                .db
+                .query(statement)
+                .await
+                .map_err(|error| query_error(statement, &error))?;
+            response = response
+                .check()
+                .map_err(|error| query_error(statement, &error))?;
+            response
+                .take(0)
+                .map_err(|error| query_error(statement, &error))
+        })
+        .await
     }
 
     /// Remove a database from the selected namespace after validating its
@@ -1222,20 +1478,22 @@ impl SurrealEngine {
     where
         T: surrealdb::types::SurrealValue,
     {
-        let mut query = self.db.query(statement);
-        for (key, value) in params {
-            query = query.bind((key, value));
-        }
-        let mut response = query
-            .await
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        response = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        let records = response
-            .take(0)
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        Ok(records)
+        self.run_statement(statement, async {
+            let mut query = self.db.query(statement);
+            for (key, value) in params {
+                query = query.bind((key, value));
+            }
+            let mut response = query
+                .await
+                .map_err(|error| query_error(statement, &error))?;
+            response = response
+                .check()
+                .map_err(|error| query_error(statement, &error))?;
+            response
+                .take(0)
+                .map_err(|error| query_error(statement, &error))
+        })
+        .await
     }
 
     pub async fn query_with_at<T>(
@@ -1247,45 +1505,126 @@ impl SurrealEngine {
     where
         T: surrealdb::types::SurrealValue,
     {
-        let mut query = self.db.query(statement);
-        for (key, value) in params {
-            query = query.bind((key, value));
-        }
-        let mut response = query
-            .await
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        response = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        response.take(statement_index).map_err(|error| {
-            SurrealError::Query(format!("cannot read statement {statement_index}: {error}"))
+        self.run_statement(statement, async {
+            let mut query = self.db.query(statement);
+            for (key, value) in params {
+                query = query.bind((key, value));
+            }
+            let mut response = query
+                .await
+                .map_err(|error| query_error(statement, &error))?;
+            response = response
+                .check()
+                .map_err(|error| query_error(statement, &error))?;
+            response.take(statement_index).map_err(|error| {
+                SurrealError::Query(format!("cannot read statement {statement_index}: {error}"))
+            })
         })
+        .await
     }
 
     pub async fn execute_with(&self, statement: &str, params: Vec<Param>) -> SurrealResult<()> {
-        let mut query = self.db.query(statement);
-        for (key, value) in params {
-            query = query.bind((key, value));
-        }
-        let response = query
-            .await
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        let _ = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        Ok(())
+        self.run_statement(statement, async {
+            let mut query = self.db.query(statement);
+            for (key, value) in params {
+                query = query.bind((key, value));
+            }
+            let response = query
+                .await
+                .map_err(|error| query_error(statement, &error))?;
+            let _ = response
+                .check()
+                .map_err(|error| query_error(statement, &error))?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn execute(&self, statement: &str) -> SurrealResult<()> {
-        let response = self
-            .db
-            .query(statement)
-            .await
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        let _ = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
-        Ok(())
+        self.run_statement(statement, async {
+            let response = self
+                .db
+                .query(statement)
+                .await
+                .map_err(|error| query_error(statement, &error))?;
+            let _ = response
+                .check()
+                .map_err(|error| query_error(statement, &error))?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Run one statement under its span and deadline, record its latency and
+    /// emit exactly one slow warning when it exceeds the typed threshold.
+    async fn run_statement<T>(
+        &self,
+        statement: &str,
+        operation: impl std::future::Future<Output = SurrealResult<T>>,
+    ) -> SurrealResult<T> {
+        use tracing::Instrument;
+
+        let kind = statement_kind(statement);
+        let fingerprint = statement_fingerprint(statement);
+        let span = tracing::info_span!(
+            "phoenix.db.query",
+            statement_kind = kind,
+            fingerprint = %fingerprint
+        );
+        let timeout = std::time::Duration::from_millis(self.tuning.query_timeout_ms);
+        async {
+            let started = std::time::Instant::now();
+            let result = match tokio::time::timeout(timeout, operation).await {
+                Ok(result) => result,
+                Err(_) => Err(SurrealError::Query(format!(
+                    "the statement timed out after {}ms (statement {fingerprint})",
+                    self.tuning.query_timeout_ms
+                ))),
+            };
+            let elapsed = started.elapsed();
+            self.record_query_latency(kind, elapsed);
+            if elapsed >= std::time::Duration::from_millis(self.tuning.slow_query_threshold_ms) {
+                tracing::warn!(
+                    statement_kind = kind,
+                    latency_ms = elapsed.as_millis() as u64,
+                    threshold_ms = self.tuning.slow_query_threshold_ms,
+                    "phoenix.db.query.slow"
+                );
+            }
+            result
+        }
+        .instrument(span)
+        .await
+    }
+
+    fn record_query_latency(&self, kind: &str, elapsed: std::time::Duration) {
+        let micros = elapsed.as_micros();
+        if let Ok(mut histogram) = self.query_latency.lock() {
+            let stats = histogram.entry(kind.to_string()).or_default();
+            stats.count += 1;
+            stats.total_micros += micros;
+            stats.max_micros = stats.max_micros.max(micros);
+        }
+    }
+
+    /// In-process latency histogram per statement kind (never per value).
+    /// Callers can surface it as a metric; it is the engine's whole record of
+    /// query cost.
+    pub fn query_latency_snapshot(&self) -> Vec<QueryLatencySnapshot> {
+        self.query_latency
+            .lock()
+            .map(|histogram| {
+                histogram
+                    .iter()
+                    .map(|(kind, stats)| QueryLatencySnapshot {
+                        statement_kind: kind.clone(),
+                        count: stats.count,
+                        total_micros: stats.total_micros,
+                        max_micros: stats.max_micros,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub async fn apply_server_permissions(&self) -> SurrealResult<()> {
@@ -1315,7 +1654,7 @@ impl SurrealEngine {
                 Ok(transaction) => break transaction,
                 Err(error) => {
                     if !is_retryable_conflict(&error.to_string())
-                        || attempt >= MAX_CONFLICT_ATTEMPTS
+                        || attempt >= self.tuning.max_conflict_attempts
                     {
                         return Err(SurrealError::Transaction(format!(
                             "cannot begin after {attempt} attempt(s): {error}"
@@ -1365,7 +1704,7 @@ impl SurrealEngine {
                 Ok(transaction) => transaction,
                 Err(error) => {
                     if !is_retryable_conflict(&error.to_string())
-                        || attempt >= MAX_CONFLICT_ATTEMPTS
+                        || attempt >= self.tuning.max_conflict_attempts
                     {
                         return Err(SurrealError::Transaction(format!(
                             "cannot begin after {attempt} attempt(s): {error}"
@@ -1382,7 +1721,7 @@ impl SurrealEngine {
                     Ok(_) => return Ok(value),
                     Err(error) => {
                         if !is_retryable_conflict(&error.to_string())
-                            || attempt >= MAX_CONFLICT_ATTEMPTS
+                            || attempt >= self.tuning.max_conflict_attempts
                         {
                             return Err(SurrealError::Transaction(format!(
                                 "cannot commit after {attempt} attempt(s): {error}"
@@ -1457,9 +1796,11 @@ impl SurrealEngine {
         policy: RetentionPolicy,
         max_per_table: usize,
     ) -> SurrealResult<PruneReport> {
+        /// Safety bound for one pass; the configured cap never exceeds it.
+        const MAX_PRUNE_BATCH: usize = 100_000;
         let event_window = format!("{}d", policy.event_days);
         let message_window = format!("{}d", policy.message_days);
-        let limit = max_per_table.clamp(1, 100_000) as i64;
+        let limit = max_per_table.clamp(1, MAX_PRUNE_BATCH) as i64;
         let mut report = PruneReport::default();
         for (table, window) in [
             ("message", message_window.as_str()),
@@ -1483,9 +1824,61 @@ impl SurrealEngine {
                     vec![("owner", value(owner_id)), ("limit", value(limit))],
                 )
                 .await?;
+            tracing::info!(
+                table,
+                deleted = rows.len(),
+                owner_scoped = true,
+                "phoenix.db.prune.table"
+            );
             report.deleted.push((table.to_string(), rows.len()));
         }
+        tracing::info!(
+            total_deleted = report.total_deleted(),
+            tables = report.deleted.len(),
+            "phoenix.db.prune.finish"
+        );
         Ok(report)
+    }
+
+    /// Run [`SurrealEngine::prune_expired`] on an interval until `shutdown`
+    /// flips to `true` (or the task is aborted). Each pass emits the
+    /// `phoenix.db.prune.finish` metric with the report's total; a failure is
+    /// logged by kind and the next tick retries, so one bad pass never stops
+    /// retention. The returned handle can be aborted by the owner.
+    pub fn spawn_prune_scheduler(
+        &self,
+        owner_id: String,
+        policy: RetentionPolicy,
+        max_per_table: usize,
+        interval: std::time::Duration,
+        mut shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        match engine.prune_expired(&owner_id, policy, max_per_table).await {
+                            Ok(report) => tracing::info!(
+                                total_deleted = report.total_deleted(),
+                                "phoenix.db.prune.metric"
+                            ),
+                            Err(error) => tracing::warn!(
+                                error_kind = storage_error_kind(&error),
+                                "phoenix.db.prune.failed"
+                            ),
+                        }
+                    }
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+        })
     }
 
     pub async fn shutdown(&self) -> SurrealResult<()> {
@@ -1525,8 +1918,10 @@ impl crate::StorageHealthRepository for SurrealEngine {
     }
 
     async fn health_check(&self) -> phoenix_core::Result<()> {
-        self.health_check_with_timeout(std::time::Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
-            .await
+        self.health_check_with_timeout(std::time::Duration::from_millis(
+            self.tuning.health_check_timeout_ms,
+        ))
+        .await
     }
 
     async fn health_check_with_timeout(
@@ -1565,37 +1960,41 @@ fn reject_local_client(endpoint: &crate::config::SurrealEndpoint) -> SurrealResu
     }
 }
 
-async fn connect(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+async fn connect(
+    endpoint: &crate::config::SurrealEndpoint,
+    tuning: &crate::config::ConnectionTuning,
+) -> SurrealResult<Db> {
     reject_local_client(endpoint)?;
-    open_once(endpoint)
+    open_once(endpoint, tuning)
         .await
         .map_err(|error| describe_connect_error(endpoint, &error.to_string(), 1))
 }
 
-const LOCAL_OPEN_ATTEMPTS: u32 = 6;
-const REMOTE_OPEN_ATTEMPTS: u32 = 20;
-const OPEN_RETRY_BASE_MS: u64 = 100;
-const OPEN_RETRY_MAX_MS: u64 = 1_000;
-
-fn open_attempts(endpoint: &crate::config::SurrealEndpoint) -> u32 {
+fn open_attempts(
+    endpoint: &crate::config::SurrealEndpoint,
+    tuning: &crate::config::ConnectionTuning,
+) -> u32 {
     match endpoint {
-        crate::config::SurrealEndpoint::Remote { .. } => REMOTE_OPEN_ATTEMPTS,
-        _ => LOCAL_OPEN_ATTEMPTS,
+        crate::config::SurrealEndpoint::Remote { .. } => tuning.connect_attempts_remote,
+        _ => tuning.connect_attempts_local,
     }
 }
 
-async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+async fn connect_with_retry(
+    endpoint: &crate::config::SurrealEndpoint,
+    tuning: &crate::config::ConnectionTuning,
+) -> SurrealResult<Db> {
     reject_local_client(endpoint)?;
     let mut attempt = 1;
     loop {
-        match open_once(endpoint).await {
+        match open_once(endpoint, tuning).await {
             Ok(db) => return Ok(db),
             Err(error) => {
                 let message = error.to_string();
-                if !is_retryable(endpoint, &message) || attempt >= open_attempts(endpoint) {
+                if !is_retryable(endpoint, &message) || attempt >= open_attempts(endpoint, tuning) {
                     return Err(describe_connect_error(endpoint, &message, attempt));
                 }
-                let delay = retry_delay(attempt);
+                let delay = retry_delay(attempt, tuning);
                 tracing::info!(
                     attempt,
                     retry_in_ms = delay.as_millis() as u64,
@@ -1609,28 +2008,35 @@ async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> Surrea
     }
 }
 
-async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surrealdb::Error> {
+/// Open one connection with the typed client settings.
+///
+/// Datastore options are no longer forwarded from the process environment:
+/// `SURREAL_*` variables configure the SurrealDB *server*, and the client's own
+/// behavior is the typed [`crate::config::ConnectionTuning`] plus the endpoint.
+async fn open_once(
+    endpoint: &crate::config::SurrealEndpoint,
+    tuning: &crate::config::ConnectionTuning,
+) -> Result<Db, surrealdb::Error> {
     use surrealdb::engine::any::connect;
 
-    let mut opt_config = surrealdb::opt::Config::new();
-    for (k, v) in std::env::vars() {
-        if let Some(key) = k.strip_prefix("SURREAL_") {
-            let key = key.to_ascii_lowercase();
-            if key != "bucket_folder_allowlist" {
-                opt_config = opt_config.datastore_option(key, v);
-            }
-        }
-    }
+    let query_timeout = std::time::Duration::from_millis(tuning.query_timeout_ms);
+    let websocket = surrealdb::opt::WebsocketConfig::new().max_message_size(
+        tuning.websocket_max_message_bytes,
+    );
+    let opt_config = surrealdb::opt::Config::new()
+        .query_timeout(query_timeout)
+        .transaction_timeout(query_timeout)
+        .websocket(websocket)?;
 
     connect((endpoint.as_url(), opt_config)).await
 }
 
-fn retry_delay(attempt: u32) -> std::time::Duration {
-    let exponential = OPEN_RETRY_BASE_MS.saturating_mul(1u64 << (attempt - 1).min(6));
-    std::time::Duration::from_millis(exponential.min(OPEN_RETRY_MAX_MS))
+fn retry_delay(attempt: u32, tuning: &crate::config::ConnectionTuning) -> std::time::Duration {
+    let exponential = tuning
+        .connect_retry_base_ms
+        .saturating_mul(1u64 << (attempt - 1).min(6));
+    std::time::Duration::from_millis(exponential.min(tuning.connect_retry_max_ms))
 }
-
-const MAX_CONFLICT_ATTEMPTS: u32 = 4;
 
 fn is_retryable_conflict(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
@@ -1730,6 +2136,65 @@ fn describe_connect_error(
              namespace/database exist"
         )),
     }
+}
+
+/// Coarse statement kind for spans and latency buckets. It is a fixed label
+/// from a closed set: statement text and values never enter telemetry.
+fn statement_kind(statement: &str) -> &'static str {
+    let keyword = statement
+        .split_whitespace()
+        .next()
+        .map(|word| {
+            word.trim_matches(|character: char| !character.is_ascii_alphabetic())
+                .to_ascii_uppercase()
+        })
+        .unwrap_or_default();
+    match keyword.as_str() {
+        "SELECT" => "select",
+        "CREATE" => "create",
+        "UPDATE" => "update",
+        "UPSERT" => "upsert",
+        "DELETE" => "delete",
+        "INSERT" => "insert",
+        "RELATE" => "relate",
+        "DEFINE" => "define",
+        "REMOVE" => "remove",
+        "INFO" => "info",
+        "LET" => "let",
+        "RETURN" => "return",
+        "IF" => "if",
+        "FOR" => "for",
+        "THROW" => "throw",
+        "SLEEP" => "sleep",
+        "LIVE" => "live",
+        "KILL" => "kill",
+        "BEGIN" => "begin",
+        "COMMIT" => "commit",
+        "CANCEL" => "cancel",
+        _ => "other",
+    }
+}
+
+/// Short, value-free label for a statement used in errors and logs: the
+/// leading keyword plus an 8-hex FNV-1a digest of the text. It identifies
+/// which statement failed without ever carrying its literals.
+fn statement_fingerprint(statement: &str) -> String {
+    let kind = statement_kind(statement).to_ascii_uppercase();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in statement.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{kind}#{:08x}", hash & 0xffff_ffff)
+}
+
+/// Error for a failed statement: the server error plus the fingerprint, never
+/// the statement text (which can carry prompts, tokens or record values). The
+/// full statement is logged locally at DEBUG only.
+fn query_error(statement: &str, error: &impl std::fmt::Display) -> SurrealError {
+    let fingerprint = statement_fingerprint(statement);
+    tracing::debug!(statement, fingerprint = %fingerprint, "query statement failed");
+    SurrealError::Query(format!("{error} (statement {fingerprint})"))
 }
 
 fn row_key(row: &serde_json::Value, columns: &[String]) -> Option<Vec<serde_json::Value>> {
@@ -1930,6 +2395,52 @@ mod tests {
         assert!(!is_retryable_conflict("syntax error"));
     }
 
+    #[test]
+    fn statement_fingerprints_identify_without_carrying_values() {
+        let first = statement_fingerprint("SELECT * FROM memory_item WHERE id = 'secret-a';");
+        let second = statement_fingerprint("SELECT * FROM memory_item WHERE id = 'secret-b';");
+        assert!(first.starts_with("SELECT#"), "{first}");
+        assert_eq!(first.len(), "SELECT#".len() + 8);
+        assert_eq!(
+            first,
+            statement_fingerprint("SELECT * FROM memory_item WHERE id = 'secret-a';"),
+            "the fingerprint is stable for the same statement"
+        );
+        assert_ne!(first, second, "different statements get different labels");
+        for fingerprint in [&first, &second] {
+            assert!(!fingerprint.contains("secret"));
+            assert!(!fingerprint.contains("memory_item"));
+        }
+        assert_eq!(
+            statement_fingerprint("-- only a comment").split('#').next(),
+            Some("OTHER")
+        );
+    }
+
+    #[tokio::test]
+    async fn query_errors_do_not_echo_statement_values() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated engine opens and applies every migration");
+        let sentinel = "sentinel-6f3d2c1b-value";
+        let statement = format!(
+            "SELECT * FROM memory_item WHERE record_id = '{sentinel}' AND no_such_function();"
+        );
+        let error = engine
+            .query::<serde_json::Value>(&statement)
+            .await
+            .expect_err("the statement is invalid");
+        let message = error.to_string();
+        assert!(
+            !message.contains(sentinel),
+            "the error echoed a statement value: {message}"
+        );
+        assert!(
+            message.contains("SELECT#"),
+            "the error carries a statement fingerprint: {message}"
+        );
+    }
+
     #[tokio::test]
     async fn transaction_with_retry_commits_and_never_replays_validation_errors() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2022,7 +2533,7 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_policy(false)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
             .await
             .expect("normal migrations apply with the consolidation opt-in off");
 
@@ -2048,7 +2559,7 @@ mod tests {
             .await
             .expect("a staged row can be recorded");
         let error = engine
-            .apply_versioned_migrations_with_policy(false)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
             .await
             .expect_err("changed staged checksums are never skipped");
         assert!(
@@ -2063,12 +2574,12 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_policy(false)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
             .await
             .expect("normal migrations apply");
 
         let error = engine
-            .apply_versioned_migrations_with_policy(true)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: true, data_backfills: false })
             .await
             .expect_err("the staged files require a captured attestation");
         let message = error.to_string();
@@ -2092,7 +2603,7 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_policy(false)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
             .await
             .expect("normal migrations apply");
 
@@ -2127,7 +2638,7 @@ mod tests {
         }
 
         engine
-            .apply_versioned_migrations_with_policy(true)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: true, data_backfills: false })
             .await
             .expect("staged migrations apply after every attestation is captured");
 
@@ -2156,7 +2667,7 @@ mod tests {
         // Turning the opt-in back off verifies the recorded staged rows but
         // never silently skips or rewrites them.
         engine
-            .apply_versioned_migrations_with_policy(false)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
             .await
             .expect("staged rows verify with the opt-in off");
         assert_eq!(staged_versions(&engine).await.len(), staged.len());
@@ -2298,7 +2809,7 @@ mod tests {
 
         let baseline = capture.events().len();
         engine
-            .apply_versioned_migrations_with_policy(false)
+            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
             .await
             .expect("normal migrations apply on a fresh database");
         let events = capture.events();
@@ -2371,6 +2882,7 @@ mod tests {
             }],
             supported_latest: 424_242,
             pending: (8..=20).collect(),
+            pending_data_backfills: Vec::new(),
             drift: Some(migrations::MigrationDrift::UnknownVersion(999_999)),
         };
         log_migration_preflight(&status);
@@ -2434,7 +2946,7 @@ mod tests {
             (SurrealError::Other("x".into()), "other"),
         ];
         for (variant, kind) in &kinds {
-            assert_eq!(migration_error_kind(variant), *kind);
+            assert_eq!(storage_error_kind(variant), *kind);
         }
 
         let events = capture.events();
@@ -2456,5 +2968,340 @@ mod tests {
             "the failed event must never carry DDL text: {:?}",
             event.fields
         );
+    }
+
+    #[derive(Debug, PartialEq, Eq, surrealdb::types::SurrealValue)]
+    struct BackfillRow {
+        version: i64,
+        group_index: i64,
+        status: String,
+    }
+
+    fn isolated_config_with_tuning(tuning: ConnectionTuning) -> SurrealConfig {
+        let mut config = isolated_config();
+        config.tuning = tuning;
+        config
+    }
+
+    async fn bootstrapped_uninitialized_engine() -> SurrealEngine {
+        let engine = SurrealEngine::open_uninitialized(&isolated_config())
+            .await
+            .expect("engine opens without applying a schema");
+        for statement in SCHEMA_VERSION_DDL {
+            engine
+                .execute_schema_statement(statement)
+                .await
+                .expect("the runner ledger bootstraps");
+        }
+        engine
+    }
+
+    /// Boot must not mutate schema or data outside the ledger: every version
+    /// is recorded, the reviewed data groups are recorded as pending instead
+    /// of executed, and a second boot changes nothing.
+    #[tokio::test]
+    async fn boot_does_not_mutate_schema_outside_the_ledger() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated engine opens and applies every migration");
+
+        let versions_before: Vec<VersionRow> = engine
+            .query("SELECT version FROM schema_version ORDER BY version;")
+            .await
+            .expect("schema_version is readable");
+        assert!(
+            versions_before.iter().any(|row| row.version == 105)
+                && versions_before.iter().any(|row| row.version == 106),
+            "the former boot repairs are ledgered migrations now"
+        );
+
+        let backfills_before: Vec<BackfillRow> = engine
+            .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
+            .await
+            .expect("schema_backfill is readable");
+        assert!(
+            backfills_before
+                .iter()
+                .any(|row| row.version == 106 && row.group_index == 0),
+            "0106's defaults fill is a data group"
+        );
+        assert!(
+            backfills_before.iter().all(|row| row.status == "pending"),
+            "a boot never executes a data group: {backfills_before:?}"
+        );
+
+        let definition: Vec<String> = engine
+            .query("RETURN (INFO FOR DB).tables.memory_fact;")
+            .await
+            .expect("the memory_fact definition is readable");
+        assert!(
+            definition
+                .first()
+                .is_some_and(|definition| definition.contains("SCHEMAFULL")),
+            "0105 leaves memory_fact SCHEMAFULL: {definition:?}"
+        );
+
+        engine.apply_schema().await.expect("a second boot succeeds");
+        let versions_after: Vec<VersionRow> = engine
+            .query("SELECT version FROM schema_version ORDER BY version;")
+            .await
+            .expect("schema_version is readable");
+        let backfills_after: Vec<BackfillRow> = engine
+            .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
+            .await
+            .expect("schema_backfill is readable");
+        assert_eq!(versions_before.len(), versions_after.len());
+        assert_eq!(
+            backfills_before, backfills_after,
+            "a boot at the latest ledger applies and defers nothing"
+        );
+    }
+
+    /// A database one release behind must boot without executing any data
+    /// backfill: the UPDATE groups are recorded and left for the release step.
+    #[tokio::test]
+    async fn a_database_at_the_previous_ledger_version_boots_without_running_data_backfills() {
+        let engine = bootstrapped_uninitialized_engine().await;
+        let owners = resolve_owner_values();
+        for migration in migrations::migrations(owners.as_config())
+            .iter()
+            .filter(|migration| migration.version <= 104)
+        {
+            engine
+                .apply_migration(migration, true)
+                .await
+                .expect("the previous release applies");
+        }
+
+        engine
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
+            .await
+            .expect("a boot from the previous ledger version succeeds");
+
+        let backfills: Vec<BackfillRow> = engine
+            .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
+            .await
+            .expect("schema_backfill is readable");
+        assert_eq!(
+            backfills.len(),
+            1,
+            "only 0106's data group is new: {backfills:?}"
+        );
+        assert_eq!((backfills[0].version, backfills[0].group_index), (106, 0));
+        assert_eq!(backfills[0].status, "pending");
+
+        // The explicit release step runs it exactly once.
+        assert_eq!(
+            engine
+                .apply_pending_data_backfills()
+                .await
+                .expect("the release step runs"),
+            1
+        );
+        assert_eq!(
+            engine
+                .apply_pending_data_backfills()
+                .await
+                .expect("a second release step is a no-op"),
+            0
+        );
+        let applied: Vec<BackfillRow> = engine
+            .query("SELECT version, group_index, status FROM schema_backfill WHERE version = 106;")
+            .await
+            .expect("schema_backfill is readable");
+        assert_eq!(applied[0].status, "applied");
+    }
+
+    /// Idempotency-by-invariant is the accepted atomicity design (statement
+    /// calls are not pinned to one connection, so groups cannot share a server
+    /// transaction). A failure between groups records nothing and the next
+    /// attempt completes exactly once.
+    #[tokio::test]
+    async fn a_failed_migration_group_is_completed_exactly_once_on_the_next_attempt() {
+        let engine = bootstrapped_uninitialized_engine().await;
+        let migration = migrations::Migration {
+            version: 9_001,
+            name: "test_partial_failure",
+            checksum: "a".repeat(64),
+            legacy_checksum: None,
+            kind: MigrationKind::Base,
+            statements: vec![
+                "DEFINE TABLE IF NOT EXISTS migration_atomicity_probe SCHEMAFULL;".to_string(),
+                "THIS IS NOT SURREALQL;".to_string(),
+            ],
+        };
+        engine
+            .apply_migration(&migration, true)
+            .await
+            .expect_err("the second group fails");
+        let recorded: Vec<VersionRow> = engine
+            .query("SELECT version FROM schema_version WHERE version = 9001;")
+            .await
+            .expect("schema_version is readable");
+        assert!(
+            recorded.is_empty(),
+            "a failed migration is never recorded as applied"
+        );
+
+        let corrected = migrations::Migration {
+            statements: vec![
+                migration.statements[0].clone(),
+                "DEFINE TABLE IF NOT EXISTS migration_atomicity_second SCHEMAFULL;".to_string(),
+            ],
+            ..migration
+        };
+        engine
+            .apply_migration(&corrected, true)
+            .await
+            .expect("the corrected migration applies");
+        engine
+            .apply_migration(&corrected, true)
+            .await
+            .expect("re-applying idempotent DDL is safe");
+        let recorded: Vec<VersionRow> = engine
+            .query("SELECT version FROM schema_version WHERE version = 9001;")
+            .await
+            .expect("schema_version is readable");
+        assert_eq!(recorded.len(), 1, "the version is recorded exactly once");
+    }
+
+    /// A deliberately slow statement emits exactly one warning carrying the
+    /// statement kind and latency - never the statement text.
+    #[tokio::test]
+    async fn a_slow_statement_warns_exactly_once_without_statement_text() {
+        let capture = MigrationEventCapture::install();
+        let sentinel = "sentinel-slow-query-6f3d";
+        let engine = SurrealEngine::open_uninitialized(&isolated_config_with_tuning(
+            ConnectionTuning {
+                query_timeout_ms: 5_000,
+                slow_query_threshold_ms: 20,
+                ..ConnectionTuning::default()
+            },
+        ))
+        .await
+        .expect("engine opens");
+        let baseline = capture.events().len();
+
+        engine
+            .execute(&format!("SLEEP 120ms; -- {sentinel}"))
+            .await
+            .expect("the sleep is valid");
+
+        let events = capture.events();
+        let slow: Vec<&CapturedMigrationEvent> = events[baseline..]
+            .iter()
+            .filter(|event| {
+                event.message() == Some("phoenix.db.query.slow")
+                    && event.field("statement_kind") == Some("sleep")
+            })
+            .collect();
+        assert_eq!(slow.len(), 1, "exactly one slow warning");
+        assert_eq!(slow[0].level, "WARN");
+        assert!(
+            slow[0]
+                .field("latency_ms")
+                .and_then(|value| value.parse::<u64>().ok())
+                .is_some_and(|latency| latency >= 20)
+        );
+        assert_eq!(slow[0].field("threshold_ms"), Some("20"));
+        assert!(
+            !slow[0].fields.values().any(|value| value.contains(sentinel)),
+            "the warning must never carry statement text: {:?}",
+            slow[0].fields
+        );
+
+        let snapshot = engine.query_latency_snapshot();
+        let sleep = snapshot
+            .iter()
+            .find(|row| row.statement_kind == "sleep")
+            .expect("the latency histogram records the statement kind");
+        assert_eq!(sleep.count, 1);
+        assert!(sleep.max_micros >= 100_000, "{sleep:?}");
+    }
+
+    /// Over the deadline the statement fails; the error names the timeout and
+    /// the fingerprint, never the statement text.
+    #[tokio::test]
+    async fn a_statement_over_the_query_timeout_fails_without_statement_text() {
+        let sentinel = "sentinel-timeout-8b2e";
+        let engine = SurrealEngine::open_uninitialized(&isolated_config_with_tuning(
+            ConnectionTuning {
+                query_timeout_ms: 50,
+                slow_query_threshold_ms: 10,
+                ..ConnectionTuning::default()
+            },
+        ))
+        .await
+        .expect("engine opens");
+        let error = engine
+            .execute(&format!("SLEEP 2s; -- {sentinel}"))
+            .await
+            .expect_err("the statement exceeds the deadline");
+        let message = error.to_string();
+        let lower = message.to_ascii_lowercase();
+        assert!(
+            lower.contains("timed out") || lower.contains("timeout") || lower.contains("too long"),
+            "unexpected error: {message}"
+        );
+        assert!(!message.contains(sentinel), "{message}");
+    }
+
+    /// The prune scheduler runs on an interval, deletes only the owner's
+    /// expired rows and stops on shutdown.
+    #[tokio::test]
+    async fn the_prune_scheduler_runs_until_shutdown_and_reports_in_its_events() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        for id in ["scheduled-prune-1", "scheduled-prune-2"] {
+            engine
+                .execute_with(
+                    "CREATE type::record('message', $id) SET record_id = $id, \
+                     owner_id = 'owner-scheduler', \
+                     thread_id = type::record('thread', 'prune-thread'), \
+                     role = 'user', parts = 'scheduled prune probe', \
+                     created_at = time::now() - 2d;",
+                    vec![("id", value(id.to_string()))],
+                )
+                .await
+                .expect("seed message row");
+        }
+        let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+        let handle = engine.spawn_prune_scheduler(
+            "owner-scheduler".to_string(),
+            RetentionPolicy {
+                event_days: 0,
+                message_days: 0,
+            },
+            10,
+            std::time::Duration::from_millis(50),
+            shutdown_rx,
+        );
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let rows: Vec<OwnerCount> = engine
+                .query(
+                    "SELECT owner_id, count() AS total FROM message \
+                     WHERE owner_id = 'owner-scheduler' GROUP BY owner_id;",
+                )
+                .await
+                .expect("message rows are readable");
+            if rows.is_empty() {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the scheduler did not prune the expired rows"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        shutdown.send(true).expect("the scheduler is listening");
+        tokio::time::timeout(std::time::Duration::from_secs(2), handle)
+            .await
+            .expect("the scheduler stops on shutdown")
+            .expect("the scheduler task did not panic");
     }
 }

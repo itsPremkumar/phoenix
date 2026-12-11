@@ -27,7 +27,7 @@ pub async fn run(args: DbArgs) -> Result<i32> {
 fn status_exit_code(status: &MigrationStatus) -> i32 {
     if status.drift.is_some() {
         EXIT_INCOMPATIBLE
-    } else if status.pending.is_empty() {
+    } else if status.pending.is_empty() && status.pending_data_backfills.is_empty() {
         EXIT_OK
     } else {
         EXIT_MIGRATION_REQUIRED
@@ -42,20 +42,33 @@ fn print_status(endpoint: &str, status: &MigrationStatus) {
         status.database_latest()
     );
     println!("binary:    supports through version {}", status.supported_latest);
-    if status.pending.is_empty() {
+    if status.pending.is_empty() && status.pending_data_backfills.is_empty() {
         println!("pending:   none");
     } else {
-        let versions = status
-            .pending
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        println!("pending:   {versions}");
+        if !status.pending.is_empty() {
+            let versions = status
+                .pending
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!("pending:   {versions}");
+        }
+        if !status.pending_data_backfills.is_empty() {
+            let groups = status
+                .pending_data_backfills
+                .iter()
+                .map(|(version, group)| format!("{version}/{group}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!("backfills: {groups} (run `phoenix db migrate`)");
+        }
     }
     match &status.drift {
         Some(drift) => eprintln!("incompatible: {drift}"),
-        None if status.pending.is_empty() => println!("state:     up to date"),
+        None if status.pending.is_empty() && status.pending_data_backfills.is_empty() => {
+            println!("state:     up to date")
+        }
         None => println!("state:     migrations pending; run `phoenix db migrate --backup <dir>`"),
     }
 }
@@ -89,7 +102,7 @@ async fn migrate(
         );
         return Ok(EXIT_INCOMPATIBLE);
     }
-    if before.pending.is_empty() {
+    if before.pending.is_empty() && before.pending_data_backfills.is_empty() {
         println!("nothing to migrate; the schema is up to date");
         return Ok(EXIT_OK);
     }
@@ -117,10 +130,18 @@ async fn migrate(
         }
     }
     drop(inspection);
-    // The same runner the server uses at startup: verify, then apply pending.
-    let engine = SurrealEngine::open(surreal)
+    // The same runner the server uses at startup, plus the data backfills a
+    // normal boot deliberately leaves for this explicit release step.
+    let engine = SurrealEngine::open_for_migration(surreal)
         .await
         .map_err(anyhow::Error::from)?;
+    let backfills = engine
+        .apply_pending_data_backfills()
+        .await
+        .map_err(anyhow::Error::from)?;
+    if backfills > 0 {
+        println!("{backfills} data backfill group(s) applied");
+    }
     let after = engine.migration_status().await.map_err(anyhow::Error::from)?;
     println!("migrations applied; database is at version {}", after.database_latest());
     Ok(EXIT_OK)
@@ -148,6 +169,7 @@ mod tests {
             applied,
             supported_latest: 101,
             pending,
+            pending_data_backfills: Vec::new(),
             drift,
         }
     }
@@ -166,6 +188,18 @@ mod tests {
             vec![101],
             None,
         );
+        assert_eq!(status_exit_code(&status), EXIT_MIGRATION_REQUIRED);
+    }
+
+    #[test]
+    fn pending_data_backfills_ask_for_an_explicit_migrate() {
+        let mut status = status(
+            vec![applied(106, "0106_memory_item_defaults")],
+            Vec::new(),
+            None,
+        );
+        assert_eq!(status_exit_code(&status), EXIT_OK);
+        status.pending_data_backfills = vec![(106, 0)];
         assert_eq!(status_exit_code(&status), EXIT_MIGRATION_REQUIRED);
     }
 

@@ -124,6 +124,7 @@ fn remote_loopback_surreal_persists_across_server_restart() {
                     database: "smoke_db".into(),
                     username: None,
                     password: None,
+                    tuning: Default::default(),
                 };
                 let repos1 = SurrealRepositories::open(&cfg1, LOCAL_OWNER_SCOPE)
                     .await
@@ -157,6 +158,7 @@ fn remote_loopback_surreal_persists_across_server_restart() {
                     database: "smoke_db".into(),
                     username: None,
                     password: None,
+                    tuning: Default::default(),
                 };
                 let repos2 = SurrealRepositories::open(&cfg2, LOCAL_OWNER_SCOPE)
                     .await

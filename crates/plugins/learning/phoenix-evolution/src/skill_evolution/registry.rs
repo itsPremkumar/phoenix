@@ -140,6 +140,7 @@ impl EvolutionRegistry {
                 database: "phoenix".into(),
                 username: None,
                 password: None,
+                tuning: Default::default(),
             };
             SurrealRepositories::open(&cfg, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await

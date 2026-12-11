@@ -886,6 +886,7 @@ mod tests {
             database: "test".to_string(),
             username: std::env::var("PHOENIX_SURREAL_USERNAME").ok(),
             password: std::env::var("PHOENIX_SURREAL_PASSWORD").ok(),
+            tuning: Default::default(),
         }
     }
 

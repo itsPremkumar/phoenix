@@ -246,6 +246,7 @@ impl Store {
                     database: "phoenix".into(),
                     username: None,
                     password: None,
+                    tuning: Default::default(),
                 };
                 crate::SurrealRepositories::open(&cfg, crate::LOCAL_OWNER_SCOPE)
                     .await

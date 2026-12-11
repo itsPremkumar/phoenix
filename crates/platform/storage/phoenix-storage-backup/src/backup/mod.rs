@@ -709,6 +709,7 @@ async fn verify_staged_store(
         database: expected.database.clone(),
         username: None,
         password: None,
+        tuning: Default::default(),
     };
     let engine = SurrealEngine::open_for_verification(&config).await.map_err(|error| {
         SurrealError::Backup(format!(
@@ -880,6 +881,7 @@ mod tests {
             database: "phoenix".to_string(),
             username: None,
             password: None,
+            tuning: Default::default(),
         }
     }
 
@@ -1080,6 +1082,7 @@ mod tests {
             database: "phoenix".to_string(),
             username: None,
             password: None,
+            tuning: Default::default(),
         };
         assert!(restore_backup(&directory, &config)
             .await
@@ -1330,6 +1333,7 @@ mod tests {
             database: "phoenix".to_string(),
             username: None,
             password: None,
+            tuning: Default::default(),
         };
         let directory = fixture(
             &target_manifest("phoenix", "phoenix", &crate::engine::configured_owner()),
@@ -1349,6 +1353,7 @@ mod tests {
             database: "phoenix".to_string(),
             username: None,
             password: None,
+            tuning: Default::default(),
         };
         let error = restore_backup_and_activate(&directory, &remote, &active)
             .await
