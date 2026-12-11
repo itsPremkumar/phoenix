@@ -139,7 +139,7 @@ exec "$here/phoenix" serve
 `;
 
 /** This is build evidence, never a certificate of runtime or complete feature parity. */
-export function packageProduction({ root = ROOT, profile = "debug", frontendDist, outputRoot = join(root, "target", "production"), platform = process.platform, inspect = inspectRepository, toolVersions = null }) {
+export function packageProduction({ root = ROOT, profile = "debug", frontendDist, outputRoot = join(root, "target", "production"), platform = process.platform, inspect = inspectRepository, toolVersions = null, targetDir = process.env.CARGO_TARGET_DIR || process.env.PHOENIX_TARGET_DIR || join(root, "target") }) {
   if (!["debug", "release"].includes(profile)) throw new Error("Profile must be debug or release");
   const artifact = verificationFrontendArtifact(root, frontendDist);
   const before = inspect(root);
@@ -147,7 +147,7 @@ export function packageProduction({ root = ROOT, profile = "debug", frontendDist
   if (artifact.sourceFingerprint !== before.verification_input_fingerprint) throw new Error("Source inputs changed since the frontend build; rebuild a fresh dedicated artifact");
   if (typeof before.source_state?.head !== "string" || !before.source_state.head) throw new Error("A source revision is required for build provenance");
   const binaryName = platform === "win32" ? "phoenix.exe" : "phoenix";
-  const binary = join(root, "target", profile, binaryName);
+  const binary = join(targetDir, profile, binaryName);
   refuseLinks(binary);
   if (!existsSync(binary) || !lstatSync(binary).isFile()) throw new Error(`Build the actual ${binaryName} executable for profile ${profile} before packaging`);
   refuseLinks(outputRoot);

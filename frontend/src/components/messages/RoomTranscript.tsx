@@ -15,16 +15,23 @@ import {
   Smile,
   Trash2,
 } from "lucide-react";
-import { OPERATOR, REACTION_EMOJI, kindTone, senderColor } from "@/lib/comm";
+import { OPERATOR, REACTION_EMOJI, kindTone, senderColor, type ChatMsg, type RoomPoll } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
-import { groupMessageRuns } from "@/lib/messages-view";
+import { groupMessageRuns, type MessageRun } from "@/lib/messages-view";
 import { absoluteStamp } from "@/lib/time";
 import { Btn, EmptyState, ErrorBox } from "@/components/ui";
 import { Avatar } from "./Avatar";
 import { BubbleAction } from "./shared";
+import { PollCard } from "./PollCard";
+import { interleavePollRuns } from "./poll-card";
 import { targetIsOpen } from "./search";
 import type { MessagesModel } from "./useMessagesWorkspace";
+
+/** One transcript row: a grouped run of messages, or a poll card. */
+type TranscriptItem =
+  | { kind: "run"; key: string; run: MessageRun<ChatMsg> }
+  | { kind: "poll"; key: string; poll: RoomPoll };
 
 export function RoomTranscript({ model }: { model: MessagesModel }) {
   const {
@@ -35,21 +42,26 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     bottomRef,
     busyMsg,
     clearJumpTarget,
+    closeRoomPoll,
     copied,
     dayLabel,
     editing,
     fmtTime,
     jumpTarget,
+    loadPolls,
     loading,
     onCopy,
     onReact,
     onSaveEdit,
     onTranscriptScroll,
     openRoom,
+    polls,
+    pollsError,
     quoted,
     reactingTo,
     roomRead,
     roomReadError,
+    roomSearch,
     rooms,
     savingEdit,
     sel,
@@ -61,6 +73,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     setReactingTo,
     setReplyTo,
     transcriptRef,
+    voteRoomPoll,
   } = model;
 
   // ── Search-hit jump ──
@@ -125,6 +138,25 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // The shell mounts this transcript only for an open conversation.
   if (!sel) return null;
 
+  // Polls are room entities, not messages: they are merged into the flow by
+  // their own timestamp, and hidden while a transcript search narrows it.
+  const pollRoom = sel.kind === "group" ? sel.name : null;
+  const showPolls = pollRoom !== null && !roomSearch.trim();
+  const pollCards = showPolls ? polls : [];
+  // The no-poll path is the original grouping untouched; with polls, each
+  // message segment between them is grouped by the same run rule, so a poll
+  // visibly breaks the run it lands in.
+  const timeline: TranscriptItem[] =
+    pollCards.length === 0
+      ? groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map((run, index) => ({
+          kind: "run",
+          key: `run-${index}`,
+          run,
+        }))
+      : interleavePollRuns(activeMsgs, pollCards, (rows) =>
+          groupMessageRuns(rows, (m) => dayLabel(m.at)),
+        );
+
   let lastDay = "";
 
   return (
@@ -153,6 +185,12 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                 onScroll={onTranscriptScroll}
                 className="flex-1 overflow-y-auto px-4 sm:px-8 py-4 space-y-1.5"
               >
+                {pollRoom && pollsError && showPolls && (
+                  <ErrorBox
+                    message={`Polls could not be read: ${pollsError}`}
+                    onRetry={() => void loadPolls(pollRoom)}
+                  />
+                )}
                 {/* Three states. `activeMsgs` is `[]` for a FAILED read and
                     for a genuinely quiet room, so the empty state is gated on
                     the read having succeeded — otherwise a down Gateway or a
@@ -173,7 +211,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                       Reading {sel.name}…
                     </p>
                   </div>
-                ) : activeMsgs.length === 0 ? (
+                ) : timeline.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <EmptyState
                       title="No messages yet"
@@ -186,15 +224,28 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                      breaks on author, on day, and on a deleted row (a
                      tombstone renders as its own italic line, so sharing a
                      header with the message above it would imply the two were
-                     written together). */
-                  groupMessageRuns(activeMsgs, (m) => dayLabel(m.at)).map(
-                    (run, ri) => {
-                      const showDay = Boolean(run.day) && run.day !== lastDay;
-                      if (showDay) lastDay = run.day;
+                     written together). A poll between two rows breaks the run
+                     for the same reason: it is a different thing on screen. */
+                  timeline.map((item, ti) => {
+                    if (item.kind === "poll") {
                       return (
-                        <React.Fragment
-                          key={`run-${ri}-${run.items[0]?.id ?? ri}`}
-                        >
+                        <PollCard
+                          key={item.key}
+                          poll={item.poll}
+                          onVote={(choice) =>
+                            voteRoomPoll(item.poll.id, choice)
+                          }
+                          onClose={() => closeRoomPoll(item.poll.id)}
+                        />
+                      );
+                    }
+                    const run = item.run;
+                    const showDay = Boolean(run.day) && run.day !== lastDay;
+                    if (showDay) lastDay = run.day;
+                    return (
+                      <React.Fragment
+                        key={`run-${ti}-${run.items[0]?.id ?? ti}`}
+                      >
                           {showDay && (
                             <div className="flex justify-center py-2.5">
                               <span className="text-xs font-semibold px-3 py-1 rounded-full bg-muted/70 border border-border/50 text-muted-foreground">
@@ -721,8 +772,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                           </div>
                         </React.Fragment>
                       );
-                    },
-                  )
+                  })
                 )}
                 <div ref={bottomRef} />
               </div>

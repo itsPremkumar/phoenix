@@ -76,7 +76,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/departments", get(bot_departments))
         .route("/api/bots/events", get(bot_events))
         .route("/api/bots/health/overview", get(bot_health_overview))
-        .route("/api/bots/roster", get(bot_roster))
         .route(
             "/api/bots/{bot_id}/routines/due",
             get(bot_routines_due),
@@ -1630,48 +1629,6 @@ pub struct BotEventsFilterQuery {
     pub event_type: Option<String>,
     #[serde(default)]
     pub target: Option<String>,
-}
-
-async fn bot_roster(State(state): State<AppState>) -> Response {
-    let bots = state
-        .store
-        .list_bots(None, None, 1000)
-        .await
-        .unwrap_or_default();
-    let mut rows = Vec::with_capacity(bots.len());
-    for bot in &bots {
-        let last = state
-            .store
-            .bot_inbox(&bot.id, false, 1)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .next()
-            .map(|message| {
-                json!({
-                    "from": message.from_bot,
-                    "snippet": message.content.chars().take(160).collect::<String>(),
-                    "at": message.created_at,
-                })
-            });
-        let unread = state
-            .store
-            .bot_inbox_unread_count(&bot.id)
-            .await
-            .unwrap_or(0);
-        rows.push(json!({
-            "id": bot.id,
-            "name": bot.name,
-            "display_name": bot.display_name,
-            "role": bot.role,
-            "department": bot.department,
-            "state": bot.state,
-            "last_heartbeat_at": bot.last_heartbeat_at,
-            "last_message": last,
-            "unread": unread,
-        }));
-    }
-    Json(json!({ "bots": rows, "count": rows.len() })).into_response()
 }
 
 async fn bot_events(

@@ -5,11 +5,13 @@
 //
 // Moved out of the old details pane. The metadata read is the shared group
 // tree read, so its failure is named here with a Retry instead of rendering
-// "not reported" as if nothing existed.
+// "not reported" as if nothing existed. A bound project or company is a real
+// link (or the section's own open handler), never a name-shaped string.
 
 import { useState } from "react";
 import { deleteRoom } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
+import { companyViewUrl, projectViewUrl } from "@/lib/workspace-view";
 import { GroupProfilePanel } from "@/components/sections/GroupProfilePanel";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import {
@@ -81,6 +83,41 @@ export function DetailsPane(props: {
   const createdLabel =
     created && !Number.isNaN(created.getTime()) ? created.toLocaleString() : null;
 
+  // A binding is a link, not a name-shaped string: the project opens through
+  // the section handler when it has one (so the hub can take over), otherwise
+  // through the workspace's own deep link; the company always has a view URL.
+  const projectValue = project ? (
+    props.onOpenProjectDetails ? (
+      <button
+        type="button"
+        onClick={() => props.onOpenProjectDetails?.(project.id)}
+        className="font-semibold text-primary hover:underline"
+        title={`Open project ${project.name}`}
+      >
+        {project.name}
+      </button>
+    ) : (
+      <a
+        href={projectViewUrl(project.id)}
+        className="font-semibold text-primary hover:underline"
+      >
+        {project.name}
+      </a>
+    )
+  ) : (
+    (roomNode?.project_id ?? null)
+  );
+  const companyValue = company ? (
+    <a
+      href={companyViewUrl(company.company_id)}
+      className="font-semibold text-primary hover:underline"
+    >
+      {company.name}
+    </a>
+  ) : (
+    (project?.company_id ?? null)
+  );
+
   const onDeleteRoom = async () => {
     if (!isGroup) return;
     try {
@@ -96,6 +133,10 @@ export function DetailsPane(props: {
     <div className="space-y-3">
       <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-1">
         <p className="text-xs font-bold">Room details</p>
+        <DetailRow
+          label="Room"
+          value={sel.kind === "group" ? `# ${sel.name}` : sel.peer}
+        />
         <DetailRow label="Room id" value={roomId} mono />
         <DetailRow label="Kind" value={kindLabel} />
         <DetailRow
@@ -137,14 +178,8 @@ export function DetailsPane(props: {
             <>
               <DetailRow label="Created" value={createdLabel} />
               <DetailRow label="Lifecycle" value={roomNode?.scope.state ?? null} />
-              <DetailRow
-                label="Project"
-                value={project ? project.name : (roomNode?.project_id ?? null)}
-              />
-              <DetailRow
-                label="Company"
-                value={company ? company.name : (project?.company_id ?? null)}
-              />
+              <DetailRow label="Project" value={projectValue} />
+              <DetailRow label="Company" value={companyValue} />
             </>
           )}
         </section>
@@ -176,25 +211,36 @@ export function DetailsPane(props: {
           />
         ) : (
           <ul className="space-y-1">
-            {events.slice(0, 6).map((e) => (
-              <li
-                key={String(
-                  e.event_id ??
-                    e.id ??
-                    `${e.event_type ?? e.type}-${e.at ?? e.summary}`,
-                )}
-                className="rounded-lg bg-muted/40 px-2 py-1.5"
-              >
-                <p className="text-xs font-semibold">
-                  {String(e.event_type ?? e.type ?? "event")}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {String(
-                    e.summary ?? e.description ?? "no summary was reported",
-                  ).slice(0, 100)}
-                </p>
-              </li>
-            ))}
+            {events.slice(0, 6).map((e) => {
+              const eventType = String(e.event_type ?? e.type ?? "event");
+              // A delivery/org event without a stamp is said as such - an
+              // empty time would read as "just now".
+              const stamp = String(e.at ?? e.created_at ?? e.timestamp ?? "");
+              const summary = String(
+                e.summary ?? e.description ?? "no summary was reported",
+              ).slice(0, 100);
+              return (
+                <li
+                  key={String(
+                    e.event_id ??
+                      e.id ??
+                      `${e.event_type ?? e.type}-${e.at ?? e.summary}`,
+                  )}
+                  data-org-event
+                  className="rounded-lg bg-muted/40 px-2 py-1.5"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="min-w-0 truncate text-xs font-semibold">
+                      {eventType}
+                    </p>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {stamp || "time not reported"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{summary}</p>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

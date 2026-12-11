@@ -1,7 +1,9 @@
 # Phoenix: one Rust service serving Vite assets and /api. Context: repository root.
 # This image is a build artifact, not complete runtime/security certification.
-ARG BUN_VERSION=1.4.4
-ARG RUST_VERSION=1.99.1
+# No defaults: config/versions.json is the only pin. CI, docker-compose and
+# powershell/runtime/container-engine.ps1 pass both args from that file.
+ARG BUN_VERSION
+ARG RUST_VERSION
 
 FROM oven/bun:${BUN_VERSION}-alpine AS frontend
 WORKDIR /src/frontend
@@ -23,6 +25,7 @@ ENV CARGO_BUILD_JOBS=1
 RUN cargo +${RUST_VERSION} build --release --locked -p phoenix-cli --bin phoenix -j 1
 
 FROM debian:bookworm-slim AS runtime
+ARG PHOENIX_PORT
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates libssl3 && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin phoenix \
@@ -38,7 +41,7 @@ USER phoenix
 WORKDIR /var/lib/phoenix
 # Checks native runtime libraries at image-build time; no provider/database is contacted.
 RUN phoenix --version
-EXPOSE 8181
+EXPOSE ${PHOENIX_PORT}
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD phoenix service health || exit 1
 STOPSIGNAL SIGTERM

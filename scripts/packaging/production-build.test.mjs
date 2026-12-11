@@ -66,8 +66,10 @@ test("the production image entrypoint builds the current workspace and actual CL
 
 test("package manager and container frontend build use the same frozen dependency policy", () => {
   const pkg = JSON.parse(read("frontend/package.json"));
-  assert.equal(pkg.packageManager, "bun@1.4.4");
+  const versions = JSON.parse(read("config/versions.json"));
+  assert.equal(pkg.packageManager, `bun@${versions.bun}`);
   assert.ok(pkg.scripts.verify.includes("bun run test:phoenix"), "the nested relay suite must not be omitted");
+  assert.match(read("frontend/Dockerfile"), /FROM oven\/bun:\$\{BUN_VERSION\}-alpine/);
   assert.match(read("deploy/Dockerfile.production"), /oven\/bun:\$\{BUN_VERSION\}-alpine/);
   assert.match(read("deploy/Dockerfile.production"), /COPY frontend\/package\.json frontend\/bun\.lock/);
   assert.match(read("deploy/Dockerfile.production"), /WORKDIR \/src\/frontend/);

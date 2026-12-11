@@ -1,6 +1,6 @@
 # Phoenix
 
-> Phoenix is a free, open-source, self-hosted AI agent platform written in Rust. It runs long-lived autonomous AI agents on your own machine — with durable memory in an external SurrealDB database, 90 plugin crates (tools, memory, agents, MCP, scheduling), a fleet of persona bots, and a web UI, CLI/TUI and local HTTP API. You bring your own model-provider key; the shipped catalog covers 8,875 models from 232 providers. MIT licensed. Under active development toward production readiness — see the generated status roll-up for current gates.
+> Phoenix is a free, open-source, self-hosted AI agent platform written in Rust. It runs long-lived autonomous AI agents on your own machine — with durable memory in an external SurrealDB database, a plugin-first architecture (90 plugin crates for tools, memory, agents, MCP and scheduling, composed by a generic host + plugin SDK), a proactive engine (watch rules, briefs, approval-gated actions, scheduled jobs and automations), a fleet of persona bots, and a web UI, CLI/TUI and local HTTP API. You bring your own model-provider key; the shipped catalog covers 8,875 models from 232 providers. MIT licensed. Under active development toward production readiness — see the generated status roll-up for current gates.
 
 Phoenix is for developers, power users and small teams who want an always-on AI assistant/workspace on their own infrastructure instead of a hosted chatbot. Every listener binds to 127.0.0.1 by default. SurrealDB (pinned 4.0.1, over ws://) is the only durable store; nothing is embedded in-process.
 

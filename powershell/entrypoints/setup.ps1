@@ -158,10 +158,9 @@ Require-Tool "cargo" "Install Rust via: winget install Rustlang.Rustup"
 if (-not $SkipFrontend -and -not $NoBuild) {
     Require-Tool "node" "Install Node.js 24+ via: winget install OpenJS.NodeJS.LTS"
     Require-Tool "bun" "Install the pinned Bun version from https://bun.sh/docs/installation"
-    $frontendPackage = Get-Content -Raw (Join-Path $repoRoot 'frontend/package.json') | ConvertFrom-Json
     $actualBun = (& bun --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $actualBun -ne $frontendPackage.engines.bun) {
-        throw "Use Bun $($frontendPackage.engines.bun) for this frontend; found '$actualBun'."
+    if ($LASTEXITCODE -ne 0 -or $actualBun -ne $script:BunVersion) {
+        throw "Use Bun $script:BunVersion (config/versions.json) for this frontend; found '$actualBun'."
     }
 }
 if ($SkipFrontend -or $NoBuild) {

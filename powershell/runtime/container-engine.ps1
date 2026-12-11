@@ -32,6 +32,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $Root 'powershell/shared/Phoenix.Config.ps1')
 $ComposePath = Join-Path $Root $ComposeFile
 $DockerfilePath = Join-Path $Root $Dockerfile
 
@@ -111,7 +112,7 @@ switch ($Action) {
         if (-not (Test-Path -LiteralPath $DockerfilePath)) { throw "Missing $DockerfilePath" }
         Push-Location $Root
         try {
-            docker --context $context build --pull -f $Dockerfile -t $Tag .
+            docker --context $context build --pull -f $Dockerfile -t $Tag --build-arg "BUN_VERSION=$script:BunVersion" --build-arg "RUST_VERSION=$script:RustVersion" --build-arg "PHOENIX_PORT=$script:PhoenixPort" .
             if ($LASTEXITCODE -ne 0) { throw "Image build failed on $Engine." }
         }
         finally { Pop-Location }
@@ -125,12 +126,17 @@ switch ($Action) {
             throw 'Set PHOENIX_API_KEY before starting Phoenix (the Compose file requires it).'
         }
         Push-Location $Root
+        $previousBun = $env:BUN_VERSION; $previousRust = $env:RUST_VERSION; $previousPort = $env:PHOENIX_PORT
+        $env:BUN_VERSION = $script:BunVersion; $env:RUST_VERSION = $script:RustVersion; $env:PHOENIX_PORT = [string]$script:PhoenixPort
         try {
             docker --context $context compose -f $ComposeFile up -d
             if ($LASTEXITCODE -ne 0) { throw "docker compose up failed on $Engine." }
             docker --context $context compose -f $ComposeFile ps
         }
-        finally { Pop-Location }
+        finally {
+            $env:BUN_VERSION = $previousBun; $env:RUST_VERSION = $previousRust; $env:PHOENIX_PORT = $previousPort
+            Pop-Location
+        }
     }
 
     'down' {

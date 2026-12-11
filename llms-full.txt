@@ -33,6 +33,17 @@ FACTS
   generated docs/STATUS.md roll-up is the only current truth for verified
   items and open release gates.
 
+PLUGIN-FIRST + PROACTIVE
+Phoenix is plugin-first: every feature (agents, models, tools, memory,
+scheduling, integrations) is one of 90 linked plugin crates composed by a
+generic host through the plugin host (phoenix-plugins) and plugin SDK
+(phoenix-plugin-sdk); hosts contain no feature-specific provider logic.
+Proactive work runs in the background: the proactive engine turns signals
+into judgment, watch rules and briefs with approval-gated actions; the
+superagent adds autopilot with a cost ledger and decision reuse; the
+scheduler provides durable scheduled jobs (at-most-once dispatch), canonical
+IANA-timezone cron and an automations engine.
+
 QUICKSTART
 Windows: git clone https://github.com/itsPremkumar/phoenix, cd phoenix,
 ./powershell/entrypoints/setup.ps1 — then add your provider key to .env

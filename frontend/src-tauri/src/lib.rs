@@ -20,9 +20,9 @@ use std::time::Duration;
 use std::{fs, io};
 
 use tauri::{
-    Manager,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager,
 };
 
 // Last-resort fallbacks only: the runtime host/port come from
@@ -57,10 +57,29 @@ fn runtime_endpoint_paths() -> Vec<PathBuf> {
     paths
 }
 
+fn runtime_endpoint_value(key: &str) -> Option<serde_json::Value> {
+    for path in runtime_endpoint_paths() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(entry) = value.get(key) {
+                    return Some(entry.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn runtime_host() -> String {
-    std::env::var("PHOENIX_HOST")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
+    if let Ok(value) = std::env::var("PHOENIX_HOST") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return value.to_string();
+        }
+    }
+    runtime_endpoint_value("host")
+        .and_then(|entry| entry.as_str().map(str::to_string))
+        .filter(|host| !host.trim().is_empty())
         .unwrap_or_else(|| RUNTIME_HOST_FALLBACK.to_string())
 }
 
@@ -72,15 +91,9 @@ fn runtime_port() -> u16 {
             }
         }
     }
-    for path in runtime_endpoint_paths() {
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(port) = value.get("phoenix").and_then(|entry| entry.as_u64()) {
-                    if (1..=65535).contains(&port) {
-                        return port as u16;
-                    }
-                }
-            }
+    if let Some(port) = runtime_endpoint_value("phoenix").and_then(|entry| entry.as_u64()) {
+        if (1..=65535).contains(&port) {
+            return port as u16;
         }
     }
     RUNTIME_PORT_FALLBACK
@@ -307,7 +320,10 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         .ok()
         .map(|d| d.join("dist"))
         .filter(|d| d.is_dir());
-    let resource_installer = app.path().resource_dir().ok()
+    let resource_installer = app
+        .path()
+        .resource_dir()
+        .ok()
         .map(|dir| dir.join("install-surrealdb.ps1"))
         .filter(|path| path.is_file());
 
@@ -556,7 +572,10 @@ pub fn run() {
             )?;
 
             if !spawn_backend(app.handle(), &sidecar_for_setup) {
-                eprintln!("phoenix desktop: the runtime did not come up on {}", runtime_url());
+                eprintln!(
+                    "phoenix desktop: the runtime did not come up on {}",
+                    runtime_url()
+                );
             }
 
             let show = MenuItem::with_id(app, "show", "Open Phoenix", true, None::<&str>)?;

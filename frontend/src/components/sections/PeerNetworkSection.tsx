@@ -420,7 +420,7 @@ export function PeerNetworkSection() {
           <div className="rounded-2xl border border-border/60 bg-card/40 p-3 space-y-3">
             <div className="flex items-center gap-2"><Link2 className="size-4 text-primary" /><h3 className="text-sm font-semibold">Pair a known endpoint</h3></div>
             <p className="text-xs text-muted-foreground">Use a direct Gateway URL, share the remote Phoenix pairing code out of band, then pair. The code is never placed in discovery or the Agent Card.</p>
-            <Field label="Gateway endpoint" hint="For example http://192.168.1.20:8001">
+            <Field label="Gateway endpoint" hint="For example http://host:8001">
               <input className={inputCls} value={pairForm.endpoint} onChange={(event) => setPairForm({ ...pairForm, endpoint: event.target.value })} placeholder="http://host:8001" />
             </Field>
             <Field label="Remote pairing code">

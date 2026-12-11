@@ -203,8 +203,9 @@ mod tests {
     }
 
     /// `config/versions.json` is the source of truth; `rust-toolchain.toml`
-    /// pins that exact version with the target suffix, and Cargo.toml records
-    /// only an MSRV floor that must never exceed the pin.
+    /// pins that exact version with the target suffix, Cargo.toml records
+    /// only an MSRV floor that must never exceed the pin, and the SurrealDB
+    /// workspace dependency must equal the SurrealDB pin.
     #[test]
     fn toolchain_pins_agree() {
         use std::fs;
@@ -234,11 +235,25 @@ mod tests {
             fallback::BUN,
             "Bun fallback drifted from config/versions.json"
         );
+        let node = versions["node"].as_str().expect("versions.json node");
+        assert_eq!(
+            node,
+            fallback::NODE,
+            "Node fallback drifted from config/versions.json"
+        );
         let rust = versions["rust"].as_str().expect("versions.json rust");
         assert_eq!(
             rust,
             fallback::RUST,
             "versions.rs fallback drifted from config/versions.json"
+        );
+        let surrealdb = versions["surrealdb"]
+            .as_str()
+            .expect("versions.json surrealdb");
+        assert_eq!(
+            surrealdb,
+            fallback::SURREALDB,
+            "SurrealDB fallback drifted from config/versions.json"
         );
 
         let toolchain_text = fs::read_to_string(workspace.join("rust-toolchain.toml"))
@@ -271,6 +286,19 @@ mod tests {
         assert!(
             version_tuple(floor).is_some(),
             "MSRV floor must be a version"
+        );
+
+        let surreal_pin = manifest
+            .get("workspace")
+            .and_then(|section| section.get("dependencies"))
+            .and_then(|section| section.get("surrealdb"))
+            .and_then(|entry| entry.get("version"))
+            .and_then(toml::Value::as_str)
+            .expect("workspace.dependencies.surrealdb.version");
+        assert_eq!(
+            surreal_pin,
+            format!("={surrealdb}"),
+            "Cargo.toml surrealdb pin must match config/versions.json"
         );
     }
 

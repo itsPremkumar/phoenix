@@ -111,7 +111,7 @@ export function ContextRail(props: {
           <PollsPanel model={model} />
         </RailPanel>
         <RailPanel id="files" activeTab={activeTab} focusable>
-          <FilesPanel />
+          <FilesPanel model={model} />
         </RailPanel>
         <RailPanel id="details" activeTab={activeTab} focusable>
           <DetailsPane

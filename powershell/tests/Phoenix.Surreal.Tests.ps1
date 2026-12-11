@@ -20,15 +20,18 @@ function Assert-False($Value, $Label) {
 }
 
 # Get-EndpointAuthority strips the scheme and any path.
-Assert-Equal (Get-EndpointAuthority -Endpoint 'ws://127.0.0.1:8000/some/path') '127.0.0.1:8000' "scheme and path stripped"
-Assert-Equal (Get-EndpointAuthority -Endpoint 'http://localhost:8181') 'localhost:8181' "scheme stripped without path"
+$surrealAuthority = "$($script:PhoenixHost):$($script:SurrealPort)"
+$phoenixAuthority = "$($script:PhoenixHost):$($script:PhoenixPort)"
+Assert-Equal (Get-EndpointAuthority -Endpoint "$(Get-SurrealUrl)/some/path") $surrealAuthority "scheme and path stripped"
+Assert-Equal (Get-EndpointAuthority -Endpoint (Get-PhoenixUrl)) $phoenixAuthority "scheme stripped without path"
 
 # Test-LoopbackEndpoint accepts loopback names and rejects a remote host.
+# Hosts are exercised with the configured ports, never a copied port literal.
 # The remote literal is built by concatenation on purpose (see plan step 4).
-Assert-True (Test-LoopbackEndpoint -Endpoint 'ws://127.0.0.1:8000') 'loopback IP is loopback'
-Assert-True (Test-LoopbackEndpoint -Endpoint 'ws://localhost:8000') 'localhost is loopback'
+Assert-True (Test-LoopbackEndpoint -Endpoint "ws://127.0.0.1:$($script:SurrealPort)") 'loopback IP is loopback'
+Assert-True (Test-LoopbackEndpoint -Endpoint "ws://localhost:$($script:SurrealPort)") 'localhost is loopback'
 $remoteHost = '10.' + '0.0.5'
-Assert-False (Test-LoopbackEndpoint -Endpoint "ws://${remoteHost}:8000") 'non-loopback host is not loopback'
+Assert-False (Test-LoopbackEndpoint -Endpoint "ws://${remoteHost}:$($script:SurrealPort)") 'non-loopback host is not loopback'
 
 # Test-PortListening: the live direction is asserted only when the Phoenix
 # port from Get-PhoenixUrl actually answers; the closed-port direction is

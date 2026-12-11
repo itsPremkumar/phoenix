@@ -48,6 +48,7 @@ function Set-Status([string]$text) {
 # generated .endpoints.env (when present), then the historical fallback below
 # for fully offline installs. No port is hardcoded in the launch calls.
 function Get-PhoenixUrl {
+    $launcherDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
     $hostName = '127.0.0.1'
     if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_HOST)) { $hostName = $env:PHOENIX_HOST }
 
@@ -59,10 +60,14 @@ function Get-PhoenixUrl {
     if (-not $port) {
         # .endpoints.env is generated from config/endpoints.json by
         # powershell/build/generate-endpoint-env.ps1 and is gitignored.
-        $launcherDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
         $envCandidates = @(
             (Join-Path (Get-Location) '.endpoints.env'),
-            (Join-Path $launcherDir '.endpoints.env'),
+            (Join-Path $launcherDir '.endpoints.env')
+        )
+        if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_WORKSPACE)) {
+            $envCandidates += (Join-Path $env:PHOENIX_WORKSPACE '.endpoints.env')
+        }
+        $envCandidates += @(
             (Join-Path $env:USERPROFILE 'Videos\phoenix\.endpoints.env'),
             (Join-Path $env:USERPROFILE 'phoenix\.endpoints.env')
         )
@@ -75,6 +80,17 @@ function Get-PhoenixUrl {
                 }
             }
             if ($port) { break }
+        }
+    }
+    if (-not $port -or $port -lt 1 -or $port -gt 65535) {
+        # Read the shared endpoint file when the checkout is available.
+        foreach ($endpointFile in @((Join-Path (Get-Location) 'config\endpoints.json'), (Join-Path $launcherDir 'config\endpoints.json'))) {
+            if (-not (Test-Path $endpointFile)) { continue }
+            $raw = Get-Content -Raw $endpointFile
+            $hostMatch = [regex]::Match($raw, '"host"\s*:\s*"([^"]+)"')
+            if ($hostMatch.Success) { $hostName = $hostMatch.Groups[1].Value }
+            $portMatch = [regex]::Match($raw, '"phoenix"\s*:\s*(\d+)')
+            if ($portMatch.Success) { $port = [int]$portMatch.Groups[1].Value; break }
         }
     }
     if (-not $port -or $port -lt 1 -or $port -gt 65535) {
@@ -100,7 +116,18 @@ try {
         exit 0
     }
 
-    $repo = 'itsPremkumar/phoenix'
+    $exeDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+    # Repository slug: PHOENIX_REPO_SLUG, then config/repo.json beside the
+    # checkout or executable, then the historical fallback for bare installs.
+    $repo = $env:PHOENIX_REPO_SLUG
+    if ([string]::IsNullOrWhiteSpace($repo)) {
+        foreach ($repoFile in @((Join-Path (Get-Location) 'config\repo.json'), (Join-Path $exeDir 'config\repo.json'))) {
+            if (-not (Test-Path $repoFile)) { continue }
+            $repoMatch = [regex]::Match((Get-Content -Raw $repoFile), '"slug"\s*:\s*"([^"]+)"')
+            if ($repoMatch.Success) { $repo = $repoMatch.Groups[1].Value; break }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($repo)) { $repo = 'itsPremkumar/phoenix' }
     $release = $null
     Set-Status 'Checking latest Phoenix release on GitHub...'
     try {
@@ -159,8 +186,11 @@ try {
         exit 0
     }
 
-    $exeDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
-    $localCandidates = @(
+    $localCandidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_WORKSPACE)) {
+        $localCandidates += (Join-Path $env:PHOENIX_WORKSPACE 'powershell\entrypoints\setup.ps1')
+    }
+    $localCandidates += @(
         (Join-Path $exeDir 'powershell\entrypoints\setup.ps1'),
         (Join-Path (Get-Location) 'powershell\entrypoints\setup.ps1'),
         (Join-Path $env:USERPROFILE 'Videos\phoenix\powershell\entrypoints\setup.ps1'),
@@ -230,7 +260,13 @@ fn main() {
                 "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{escaped}', 'Phoenix Downloader', 'OK', 'Error') | Out-Null"
             );
             let mut m = Command::new("powershell");
-            m.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+            m.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ]);
             #[cfg(target_os = "windows")]
             m.creation_flags(CREATE_NO_WINDOW);
             let _ = m.status();

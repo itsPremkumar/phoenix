@@ -22,5 +22,6 @@ pub mod routes {
 
 pub mod workforce;
 pub mod bot_settings;
+pub mod bot_roster;
 pub mod workforce_restart_recovery;
 pub mod company_workforce;

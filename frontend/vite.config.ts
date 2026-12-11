@@ -46,7 +46,7 @@ export default defineConfig(({ command, mode }) => {
   server: {
     host: endpoints.host,
     port: endpoints.dev_ui,
-    strictPort: false,
+    strictPort: true,
     watch: {
       // Playwright writes browser profiles, screenshots and reports into the
       // frontend tree, and tooling drops typecheck logs there too. Watching a

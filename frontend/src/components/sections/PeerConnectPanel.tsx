@@ -440,12 +440,12 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
           <details className="rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2">
             <summary className="cursor-pointer text-[11px] font-semibold">Enter the address and code by hand</summary>
             <div className="mt-2 space-y-2">
-              <Field label="Gateway endpoint" hint="For example http://192.168.1.20:8001">
+              <Field label="Gateway endpoint" hint="For example http://host:8001">
                 <input
                   className={inputCls}
                   value={manualEndpoint}
                   onChange={(event) => setManualEndpoint(event.target.value)}
-                  placeholder="http://192.168.1.20:8001"
+                  placeholder="http://host:8001"
                   spellCheck={false}
                 />
               </Field>

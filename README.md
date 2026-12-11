@@ -32,7 +32,7 @@ durable store.
 |---|---|
 | **Type** | Open-source AI agent platform and AI workspace (personal + team use) |
 | **Runs** | Self-hosted on your machine — Windows, Linux or macOS; loopback-only by default |
-| **Agents** | Long-running agent runtime, a fleet of persona bots, proactive workers and subagent delegation |
+| **Agents** | Long-running agent runtime, persona-bot fleet, proactive engine (watch rules, briefs, approval-gated actions), scheduled jobs/automations and subagent delegation |
 | **Memory** | Durable agent memory in an external SurrealDB database (the only durable store) |
 | **Tools** | Browser, code, web, documents, voice, MCP and 90 plugin crates in total |
 | **Models** | 8,875 models / 232 providers in the shipped catalog (`config/models.toml` + `config/providers.toml`); you pick via `operator.toml` |
@@ -48,11 +48,72 @@ durable store.
 ## Key features
 
 - **Autonomous agent runtime** — long-lived supervised service (`phoenix service`), agent turns from the UI, CLI (`phoenix exec`) or TUI.
-- **Durable memory** — agent memory, brain templates and retrieval backed by SurrealDB over `ws://`; nothing is embedded or in-process.
-- **90 plugin crates** — tools, memory, agents, models, protocols (MCP/A2A/ACP), scheduling and integrations behind one plugin host/SDK.
+- **Plugin-first architecture** — every feature is a plugin crate (90 in total: tools, memory, agents, models, proactive/scheduling, protocols, workspaces, governance, desktop) composed by the host through the plugin host + SDK; the host itself stays generic infrastructure with no provider-specific branches (see [Plugin-first architecture](#plugin-first-architecture)).
+- **Proactive agents** — a proactive engine turns signals into judgment, watch rules and briefs, and only takes **approval-gated actions**; the superagent adds autopilot with a cost ledger and decision reuse, and the scheduler runs durable scheduled jobs and automations (see [Proactive agents, scheduling and automations](#proactive-agents-scheduling-and-automations)).
+- **Durable memory** — dedicated memory crates (brain memory, cognition, Letta memory, retrieval, code graph, graph engine, journal) backed by SurrealDB over `ws://`; nothing is embedded or in-process.
+- **Tools & protocols** — browser, code-mode, unified-exec, apply-patch, filesystem/file-search, documents/office, voice/multimodal, Python, skills and computer tools, plus MCP (client + tasks), A2A, ACP, channels and Phoenix Link.
 - **Multi-provider models** — 8,875 models / 232 providers cataloged; OpenRouter is the default key (`OPENROUTER_API_KEY`), selections change without recompiling.
+- **Workspaces for people + bots** — persona bots, company/workspace, group chat, kanban, messages, projects and a ticket worker in one UI.
+- **Governed, observable execution** — decisions/hooks/evals governance plugins, platform sandbox/security crates, structured tracing with OTLP export (port `4318`).
 - **Web UI + CLI/TUI + HTTP API** — projects, kanban, messaging, bots and company-OS surfaces in the browser at `127.0.0.1:8181`.
 - **Self-hosted by default** — every listener binds to `127.0.0.1` unless you change it; secrets stay in your `.env`.
+
+## Plugin-first architecture
+
+Phoenix is **plugin-first**: every backend feature — agents, models, tools,
+memory, workflows, integrations — is implemented as a plugin crate and exposed
+through the plugin host and plugin SDK. The host only composes, configures,
+authorizes, discovers, activates, supervises and routes plugins; it contains
+no feature-specific business logic and no hard-coded provider branches.
+
+How the pieces fit:
+
+- **Kernel** — `phoenix-plugins` is the lifecycle-managed plugin host (catalog,
+  composition, factory, host, manifest); `phoenix-plugin-sdk` defines the
+  lightweight contracts linked Rust plugins are built against (context, effects,
+  events, manifest, plan, plugin).
+- **Composition** — `phoenix-host-composition` assembles the linked plugin host,
+  tool policy and tool registry from your operator configuration at startup.
+- **90 plugin crates**, by area: agents (`phoenix-agent`, AI providers/types/
+  oauth, context management), delegation (`phoenix-goal-engine`,
+  `phoenix-orchestrator`, `phoenix-subagents`, `phoenix-swarm`, `phoenix-fleet`,
+  `phoenix-workforce`), memory (brain, cognition, Letta, retrieval, codegraph,
+  graph engine, journal), models, proactive + scheduling, protocols
+  (MCP/A2A/ACP/channels), tools (18 crates), work (bots, company, kanban,
+  messages, projects, ticket worker), governance (decisions, hooks, evals),
+  learning (evolution, research), desktop (TUI family) and diagnostics.
+- **Governance** — plugin surfaces are tracked in
+  [`docs/PLUGIN_MIGRATIONS.md`](docs/PLUGIN_MIGRATIONS.md): nothing is removed
+  silently, and CI runs plugin reachability/format/parity gates (see
+  [Verification gates](#verification-gates)).
+
+To extend Phoenix, add an MCP server in configuration
+(`[[tools.mcp_servers]]` in `phoenix.toml`) or build a Rust plugin crate
+against `phoenix-plugin-sdk` and compose it through the host — never by
+adding feature logic to the host.
+
+## Proactive agents, scheduling and automations
+
+Phoenix agents do not only answer when prompted. The proactive system works
+in the background of the always-on service:
+
+- **Proactive engine** (`phoenix-proactive`) — signals go through judgment and
+  watch rules into briefs, and any resulting action is **approval-gated**:
+  the engine proposes, you approve.
+- **Superagent** (`phoenix-superagent`, plus core/integrations crates) —
+  autopilot operation with a cost ledger, decision reuse and delegation,
+  including A2A agent-to-agent surfaces.
+- **Scheduler** (`phoenix-scheduler`) — durable scheduled jobs with
+  at-most-once dispatch and a scheduler loop, plus the cron tool/plugin and
+  the automations engine; cron expressions use the canonical
+  `phoenix-scheduler-cron` engine with IANA time zones.
+- **Delegation** — the goal engine, orchestrator, subagents, swarm and bot
+  fleet break goals into work and route it across agents (see the delegation
+  crates under `crates/plugins/delegation`).
+
+Combined with durable memory and the supervised service, this is what makes
+Phoenix an always-on assistant rather than a chat window: it watches, plans,
+schedules and prepares work — within the approvals and permissions you set.
 
 ## Quickstart (Windows)
 
@@ -216,6 +277,28 @@ Clone the repo, run `./powershell/entrypoints/setup.ps1` on Windows (or
 `bash setup.sh` on Linux/macOS), add your provider key to `.env` and your
 default model to `operator.toml` — see [Quickstart](#quickstart-windows)
 above.
+
+### What does "plugin-first" mean in Phoenix?
+
+Every feature — agents, models, tools, memory, scheduling, integrations —
+is a plugin crate (90 in total) running behind the plugin host/SDK, while
+the CLI/API hosts stay generic composition infrastructure. See
+[Plugin-first architecture](#plugin-first-architecture).
+
+### What can Phoenix agents do on their own, without me prompting?
+
+The proactive engine watches signals, applies watch rules and prepares
+briefs, and the scheduler runs your scheduled jobs and automations — but
+proactive actions are approval-gated, so nothing consequential happens
+without your approval within the permissions you configured.
+
+### Can I extend Phoenix with my own tools or plugins?
+
+Yes. Add MCP servers in configuration (`[[tools.mcp_servers]]` in
+`phoenix.toml`, verified with `phoenix mcp list`), or build a Rust plugin
+crate against `phoenix-plugin-sdk` and compose it through the host.
+Replacing an existing plugin surface requires a migration row (see
+[`docs/PLUGIN_MIGRATIONS.md`](docs/PLUGIN_MIGRATIONS.md)).
 
 ### How can I contribute?
 

@@ -19,6 +19,19 @@ $versionPins = @($versions.node, $versions.bun, $versions.rust, $versions.surrea
 if ($versionPins.Count -lt 4) { throw 'config/versions.json must define node, bun, rust and surrealdb' }
 $versionRegex = '(?<![\d.])(?:' + (($versionPins | ForEach-Object { [regex]::Escape([string]$_) }) -join '|') + ')(?![\d.])'
 
+# install.sh is curl-piped and cannot read the repo file before bootstrapping.
+# Its last-resort host/port defaults must equal the canonical endpoint config.
+$endpoints = Get-Content -LiteralPath (Join-Path $root 'config/endpoints.json') -Raw | ConvertFrom-Json
+$installSh = Get-Content -LiteralPath (Join-Path $root 'install.sh') -Raw
+$installHost = [regex]::Match($installSh, 'PHOENIX_HOST="\$\{PHOENIX_HOST:-([^}]+)\}"')
+$installPort = [regex]::Match($installSh, 'PHOENIX_PORT="\$\{PHOENIX_PORT:-([0-9]+)\}"')
+if (-not $installHost.Success -or $installHost.Groups[1].Value -ne [string]$endpoints.host) {
+  throw 'install.sh PHOENIX_HOST fallback must equal config/endpoints.json host'
+}
+if (-not $installPort.Success -or [int]$installPort.Groups[1].Value -ne [int]$endpoints.phoenix) {
+  throw 'install.sh PHOENIX_PORT fallback must equal config/endpoints.json phoenix'
+}
+
 # HC-17: an entry in Allow is either an exact, reviewed file — never a
 # directory wildcard — or an exact (file, literal) pair. With a pair, a new
 # detected literal in that same file fails CI too. A literal planted anywhere
@@ -79,6 +92,7 @@ $patterns = @(
     @{ File = '^crates/plugins/models/phoenix-model-providers/src/providers/openai\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:3000') },
     @{ File = '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_discovery\.rs$'; Literal = @('0\.0\.0\.0', '0\.0\.0\.0:0') },
     @{ File = '^crates/hosts/phoenix-api-parity-peer-ext/src/peer_network\.rs$'; Literal = @('0\.0\.0\.0') },
+    @{ File = '^powershell/shared/Phoenix\.Surreal\.ps1$'; Literal = @('0\.0\.0\.0') }, # loopback comparison list, never binds
     '^tests/cfg/crates/phoenix-tools/src/url_policy_tests\.rs$', # test fixture
     '^powershell/qa/gates/check-endpoint-drift\.ps1$'
   ) }
@@ -121,9 +135,8 @@ $patterns = @(
     '^rust-toolchain\.toml$', '^frontend/package\.json$', '^frontend/bun\.lock$', # generated lockfile
     '^Cargo\.toml$', # workspace dependency pin; bumped with versions.json by build tooling
     @{ File = '^crates/kernel/phoenix-arch-tests/baselines/g5-surrealdb-versions\.json$'; Literal = @('4\.0\.1') }, # recorded baseline value, not a source pin
-    @{ File = '^deploy/Dockerfile\.production$'; Literal = @('1\.4\.4', '1\.99\.1') }, # ARG defaults mirroring config/versions.json bun/rust
-    @{ File = '^frontend/Dockerfile$'; Literal = @('1\.4\.4') }, # oven/bun image tag mirroring config/versions.json bun
-    '^scripts/production-build\.test\.mjs$', # test fixture
+    @{ File = '^powershell/qa/surrealql-validate-allowlist\.json$'; Literal = @('4\.0\.1') }, # reason text names the pinned parser version
+    '^scripts/packaging/production-build\.test\.mjs$', # test fixture
     '^powershell/qa/gates/check-endpoint-drift\.ps1$'
   ) }
   [pscustomobject]@{ Name = 'repo-slug'; Regex = 'itsPremkumar'; Message = 'hardcoded repository slug; use config/repo.json or github.repository'; Allow = @(

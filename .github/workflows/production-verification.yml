@@ -252,7 +252,16 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Read build inputs from config/versions.json and config/endpoints.json
+        id: versions
+        shell: pwsh
+        run: |
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          $e = Get-Content -Raw config/endpoints.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "bun=$($v.bun)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "rust=$($v.rust)`n")
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "phoenix_port=$($e.phoenix)`n")
       - name: Build the non-root runtime image; do not publish or deploy
         # The image entrypoints live under deploy/ (audit 04); the build
         # context stays the repository root.
-        run: docker build --pull -f deploy/Dockerfile.production -t phoenix:verification .
+        run: docker build --pull --build-arg BUN_VERSION=${{ steps.versions.outputs.bun }} --build-arg RUST_VERSION=${{ steps.versions.outputs.rust }} --build-arg PHOENIX_PORT=${{ steps.versions.outputs.phoenix_port }} -f deploy/Dockerfile.production -t phoenix:verification .

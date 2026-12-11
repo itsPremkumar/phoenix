@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -16,8 +17,18 @@ namespace Phoenix.Desktop
         private const string MutexName = "Local\\PhoenixDesktopApplicationMutex";
         private const string RunRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunRegistryValue = "PhoenixDesktop";
-        private const int DefaultPort = 8181;
-        private const int DevPort = 3000;
+        // Last-resort fallbacks only: InitializeEndpoints reads PHOENIX_HOST /
+        // PHOENIX_PORT, the generated .endpoints.env, then config/endpoints.json
+        // from the checkout or beside the executable.
+        private const int FallbackPort = 8181;
+        private const int FallbackDevPort = 3000;
+        private static string runtimeHost = "127.0.0.1";
+        private static int defaultPort = FallbackPort;
+        private static int devPort = FallbackDevPort;
+        private static string productVersion = "unknown";
+        // Last resort only: the canonical value is [service] startup_grace_seconds
+        // from config/defaults/service.toml, read in InitializeEndpoints.
+        private static int startupGraceSeconds = 120;
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -55,6 +66,7 @@ namespace Phoenix.Desktop
         static void Main(string[] args)
         {
             InitializePaths();
+            InitializeEndpoints();
             Log("PhoenixApp starting. Args: " + string.Join(" ", args));
 
             Application.EnableVisualStyles();
@@ -95,6 +107,95 @@ namespace Phoenix.Desktop
 
             phoenixExePath = ResolvePhoenixExecutable();
             Log("Selected Phoenix executable: " + phoenixExePath);
+        }
+
+        private static void InitializeEndpoints()
+        {
+            runtimeHost = Environment.GetEnvironmentVariable("PHOENIX_HOST");
+            string envPort = Environment.GetEnvironmentVariable("PHOENIX_PORT");
+            bool havePort = TryPort(envPort, ref defaultPort);
+
+            string[] roots = new string[] { Directory.GetCurrentDirectory(), AppDomain.CurrentDomain.BaseDirectory };
+            foreach (string rootDir in roots)
+            {
+                string envFile = Path.Combine(rootDir, ".endpoints.env");
+                if (File.Exists(envFile))
+                {
+                    foreach (string line in File.ReadAllLines(envFile))
+                    {
+                        string trimmed = line.Trim();
+                        if (string.IsNullOrWhiteSpace(runtimeHost) && trimmed.StartsWith("PHOENIX_HOST=", StringComparison.OrdinalIgnoreCase))
+                            runtimeHost = trimmed.Substring("PHOENIX_HOST=".Length).Trim();
+                        if (!havePort && trimmed.StartsWith("PHOENIX_PORT=", StringComparison.OrdinalIgnoreCase))
+                            havePort = TryPort(trimmed.Substring("PHOENIX_PORT=".Length), ref defaultPort);
+                    }
+                }
+
+                string endpointsFile = Path.Combine(rootDir, "config", "endpoints.json");
+                if (File.Exists(endpointsFile))
+                {
+                    string raw = File.ReadAllText(endpointsFile);
+                    if (string.IsNullOrWhiteSpace(runtimeHost))
+                    {
+                        Match hostMatch = Regex.Match(raw, "\"host\"\\s*:\\s*\"([^\"]+)\"");
+                        if (hostMatch.Success) runtimeHost = hostMatch.Groups[1].Value;
+                    }
+                    if (!havePort) defaultPort = JsonPort(raw, "phoenix", defaultPort);
+                    devPort = JsonPort(raw, "dev_ui", devPort);
+                }
+
+                string versionsFile = Path.Combine(rootDir, "config", "versions.json");
+                if (File.Exists(versionsFile))
+                {
+                    Match versionMatch = Regex.Match(File.ReadAllText(versionsFile), "\"phoenix\"\\s*:\\s*\"([^\"]+)\"");
+                    if (versionMatch.Success) productVersion = versionMatch.Groups[1].Value;
+                }
+
+                string serviceDefaults = Path.Combine(rootDir, "config", "defaults", "service.toml");
+                if (File.Exists(serviceDefaults))
+                {
+                    Match graceMatch = Regex.Match(File.ReadAllText(serviceDefaults), "service_startup_grace_seconds\\s*=\\s*([0-9]+)");
+                    int parsedGrace;
+                    if (graceMatch.Success && int.TryParse(graceMatch.Groups[1].Value, out parsedGrace) && parsedGrace > 0)
+                        startupGraceSeconds = parsedGrace;
+                }
+            }
+            string envGrace = Environment.GetEnvironmentVariable("PHOENIX_STARTUP_GRACE_SECONDS");
+            int graceOverride;
+            if (!string.IsNullOrWhiteSpace(envGrace) && int.TryParse(envGrace.Trim(), out graceOverride) && graceOverride > 0)
+                startupGraceSeconds = graceOverride;
+            if (string.IsNullOrWhiteSpace(runtimeHost)) runtimeHost = "127.0.0.1";
+            Log("Endpoints: " + runtimeHost + ":" + defaultPort + " (dev UI " + devPort + ")");
+        }
+
+        private static bool TryPort(string value, ref int port)
+        {
+            int parsed;
+            if (!string.IsNullOrWhiteSpace(value) && int.TryParse(value.Trim(), out parsed) && parsed >= 1 && parsed <= 65535)
+            {
+                port = parsed;
+                return true;
+            }
+            return false;
+        }
+
+        private static int JsonPort(string raw, string key, int fallback)
+        {
+            Match match = Regex.Match(raw, "\"" + key + "\"\\s*:\\s*([0-9]+)");
+            int parsed;
+            if (match.Success && int.TryParse(match.Groups[1].Value, out parsed) && parsed >= 1 && parsed <= 65535) return parsed;
+            return fallback;
+        }
+
+        private static string ResolveBrowserPath()
+        {
+            string overridePath = Environment.GetEnvironmentVariable("PHOENIX_BROWSER");
+            if (!string.IsNullOrWhiteSpace(overridePath)) return overridePath;
+            string edgePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe");
+            if (File.Exists(edgePath)) return edgePath;
+            string chromePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Google\Chrome\Application\chrome.exe");
+            if (File.Exists(chromePath)) return chromePath;
+            return null;
         }
 
         private static string ResolvePhoenixExecutable()
@@ -186,7 +287,7 @@ namespace Phoenix.Desktop
 
         private static void EnsureEngineRunning()
         {
-            if (IsPortOpen(DefaultPort))
+            if (IsPortOpen(defaultPort))
             {
                 return;
             }
@@ -207,11 +308,12 @@ namespace Phoenix.Desktop
                     };
                     Process.Start(psi);
 
-                    // Wait up to 15 seconds for backend to respond
-                    for (int i = 0; i < 30; i++)
+                    // Wait for the configured startup grace, not a private 15s budget.
+                    int attempts = Math.Max(1, startupGraceSeconds * 2);
+                    for (int i = 0; i < attempts; i++)
                     {
                         Thread.Sleep(500);
-                        if (IsPortOpen(DefaultPort))
+                        if (IsPortOpen(defaultPort))
                             break;
                     }
                 }
@@ -224,11 +326,11 @@ namespace Phoenix.Desktop
 
         private static string GetTargetUrl()
         {
-            if (IsPortOpen(DevPort))
+            if (IsPortOpen(devPort))
             {
-                return "http://127.0.0.1:" + DevPort;
+                return "http://" + runtimeHost + ":" + devPort;
             }
-            return "http://127.0.0.1:" + DefaultPort;
+            return "http://" + runtimeHost + ":" + defaultPort;
         }
 
         private static void LaunchAppWindow()
@@ -237,14 +339,7 @@ namespace Phoenix.Desktop
             string profileDir = Path.Combine(appDataDir, "desktop-profile");
             Directory.CreateDirectory(profileDir);
 
-            string edgePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
-            string chromePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
-            string browserExe = null;
-
-            if (File.Exists(edgePath))
-                browserExe = edgePath;
-            else if (File.Exists(chromePath))
-                browserExe = chromePath;
+            string browserExe = ResolveBrowserPath();
 
             if (browserExe != null)
             {
@@ -287,14 +382,14 @@ namespace Phoenix.Desktop
             else
             {
                 // Relaunch the UI window
-                string url = (IsPortOpen(DevPort)) ? "http://127.0.0.1:3000" : "http://127.0.0.1:8181";
+                string url = "http://" + runtimeHost + ":" + (IsPortOpen(devPort) ? devPort : defaultPort);
                 string profileDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "phoenix", "desktop-profile");
-                string edgePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
-                if (File.Exists(edgePath))
+                string browserExe = ResolveBrowserPath();
+                if (browserExe != null)
                 {
                     Process.Start(new ProcessStartInfo
                     {
-                        FileName = edgePath,
+                        FileName = browserExe,
                         Arguments = string.Format("--app=\"{0}\" --window-size=1400,900 --user-data-dir=\"{1}\"", url, profileDir)
                     });
                 }
@@ -422,10 +517,10 @@ namespace Phoenix.Desktop
 
         private static async void CheckHealth()
         {
-            bool up = IsPortOpen(DefaultPort);
+            bool up = IsPortOpen(defaultPort);
             if (up)
             {
-                statusMenuItem.Text = "Status: Online (0.1.0)";
+                statusMenuItem.Text = "Status: Online (" + productVersion + ")";
                 trayIcon.Text = "Phoenix AI Agent - Online";
             }
             else

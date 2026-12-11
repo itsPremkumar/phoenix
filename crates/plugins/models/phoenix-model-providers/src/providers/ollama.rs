@@ -31,7 +31,6 @@ use url::Url;
 pub const OLLAMA_PROVIDER_NAME: &str = "ollama";
 pub const OLLAMA_HOST: &str = "localhost";
 pub const OLLAMA_TIMEOUT: u64 = 600;
-pub const OLLAMA_DEFAULT_PORT: u16 = 11434;
 pub const OLLAMA_DEFAULT_MODEL: &str = "qwen3";
 pub const OLLAMA_KNOWN_MODELS: &[&str] = &[
     OLLAMA_DEFAULT_MODEL,
@@ -358,7 +357,7 @@ pub fn from_declarative_config(
 
     if base_url.port().is_none() && !base_has_scheme && is_localhost {
         base_url
-            .set_port(Some(OLLAMA_DEFAULT_PORT))
+            .set_port(Some(phoenix_config::ports::ollama_port()))
             .map_err(|_| anyhow::anyhow!("Failed to set default port"))?;
     }
 

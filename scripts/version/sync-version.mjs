@@ -120,37 +120,50 @@ export function replaceWingetVersion(text, version) {
   return result;
 }
 
-const TARGETS = [
-  {
-    file: "Cargo.toml",
-    transform: (text, version) =>
-      replaceTomlVersion(text, "workspace.package", version),
-  },
-  {
-    file: "frontend/package.json",
-    transform: (text, version) => replaceJsonVersion(text, version),
-  },
-  {
-    file: "frontend/src-tauri/tauri.conf.json",
-    transform: (text, version) => replaceJsonVersion(text, version),
-  },
-  {
-    file: "frontend/src-tauri/Cargo.toml",
-    transform: (text, version) => replaceTomlVersion(text, "package", version),
-  },
-  {
-    file: "apps/downloader/Cargo.toml",
-    transform: (text, version) => replaceTomlVersion(text, "package", version),
-  },
-  {
-    file: "crates/plugins/scheduling/phoenix-workflow/Cargo.toml",
-    transform: (text, version) => replaceTomlVersion(text, "package", version),
-  },
-  {
-    file: "deploy/winget/itsPremkumar.Phoenix.yaml",
-    transform: replaceWingetVersion,
-  },
-];
+function readPublisher(root) {
+  const path = join(root, "config", "repo.json");
+  const publisher = JSON.parse(
+    readFileSync(path, "utf8").replace(/^\uFEFF/, ""),
+  ).publisher;
+  if (typeof publisher !== "string" || publisher.length === 0) {
+    throw new Error(`${path}: "publisher" must be a non-empty string`);
+  }
+  return publisher;
+}
+
+function targets(root) {
+  return [
+    {
+      file: "Cargo.toml",
+      transform: (text, version) =>
+        replaceTomlVersion(text, "workspace.package", version),
+    },
+    {
+      file: "frontend/package.json",
+      transform: (text, version) => replaceJsonVersion(text, version),
+    },
+    {
+      file: "frontend/src-tauri/tauri.conf.json",
+      transform: (text, version) => replaceJsonVersion(text, version),
+    },
+    {
+      file: "frontend/src-tauri/Cargo.toml",
+      transform: (text, version) => replaceTomlVersion(text, "package", version),
+    },
+    {
+      file: "apps/downloader/Cargo.toml",
+      transform: (text, version) => replaceTomlVersion(text, "package", version),
+    },
+    {
+      file: "crates/plugins/scheduling/phoenix-workflow/Cargo.toml",
+      transform: (text, version) => replaceTomlVersion(text, "package", version),
+    },
+    {
+      file: `deploy/winget/${readPublisher(root)}.Phoenix.yaml`,
+      transform: replaceWingetVersion,
+    },
+  ];
+}
 
 // Exact, reviewed files that legitimately contain the product version for
 // version-comparison tests or prompt copy. Everything else under src/ must use
@@ -180,8 +193,8 @@ function slash(path) {
   return path.split("\\").join("/");
 }
 
-function scanDuplicatePackageVersions(root, version) {
-  const owned = new Set(TARGETS.map((target) => target.file));
+function scanDuplicatePackageVersions(root, version, ownedTargets) {
+  const owned = new Set(ownedTargets.map((target) => target.file));
   const violations = [];
   for (const dirName of ["crates", "apps", "frontend"]) {
     for (const path of walk(join(root, dirName))) {
@@ -260,9 +273,10 @@ function main() {
   const rootIndex = args.indexOf("--root");
   const root = rootIndex >= 0 ? resolve(args[rootIndex + 1]) : DEFAULT_ROOT;
   const version = readProductVersion(root);
+  const targetsForRoot = targets(root);
 
   const drifted = [];
-  for (const target of TARGETS) {
+  for (const target of targetsForRoot) {
     const path = join(root, target.file);
     const text = readFileSync(path, "utf8");
     const expected = target.transform(text, version);
@@ -278,7 +292,7 @@ function main() {
   if (check) {
     const violations = [
       ...drifted,
-      ...scanDuplicatePackageVersions(root, version),
+      ...scanDuplicatePackageVersions(root, version, targetsForRoot),
       ...scanSourceVersions(root, version),
     ];
     if (violations.length > 0) {

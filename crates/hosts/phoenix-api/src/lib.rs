@@ -18,6 +18,7 @@ pub use phoenix_workforce::{self as workforce_plugin, WorkforcePlugin};
 mod approval_tests;
 pub use phoenix_api_kernel::background_jobs;
 mod frontend;
+pub use phoenix_api_company_workforce::bot_roster;
 pub use phoenix_api_company_workforce::bot_settings;
 pub use phoenix_api_company_workforce::workforce;
 pub use phoenix_api_kernel::http_security;
@@ -572,6 +573,7 @@ pub fn router_with_extras(
         .merge(memory_routes)
         .merge(workforce::router())
         .merge(bot_settings::router())
+        .merge(bot_roster::router())
         .layer(auth_middleware.clone());
     tracing::info!(
         elapsed_ms = api_routes_started_at.elapsed().as_millis() as u64,
@@ -9086,7 +9088,7 @@ mod tests {
         let missing = app
             .clone()
             .oneshot(
-                Request::get(format!("/api/bots/{}/settings/chat", bot.name))
+                Request::get(format!("/api/bots/{}/settings/nope", bot.name))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -9146,13 +9148,14 @@ mod tests {
         assert_eq!(updated.status(), StatusCode::OK);
         assert_eq!(wf_json(updated).await["version"], 2);
 
-        // Invalid shape and unknown section are 400.
+        // Invalid value and unknown section: the plugin validates both, and an
+        // unknown section is a 404 (the section name is the resource).
         let bad_shape = app
             .clone()
             .oneshot(wf_request(
                 "PUT",
                 format!("/api/bots/{}/settings/chat", bot.name),
-                json!({"value": {"streaming": "yes"}}),
+                json!({"value": "not-an-object"}),
             ))
             .await
             .unwrap();
@@ -9166,7 +9169,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(bad_section.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_section.status(), StatusCode::NOT_FOUND);
         let bad_version = app
             .clone()
             .oneshot(wf_request(
@@ -9212,6 +9215,123 @@ mod tests {
         assert_eq!(all["sections"].as_object().unwrap().len(), 2);
         assert_eq!(all["sections"]["general"]["display_name"], "Ops 2");
         assert!(all["sections"]["chat"].is_null());
+
+        // The roster adapter serves the plugin contract at the frontend path
+        // and keeps the legacy `bots` projection the old handler returned.
+        let roster = app
+            .clone()
+            .oneshot(
+                Request::get("/api/bots/roster")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(roster.status(), StatusCode::OK);
+        let roster = wf_json(roster).await;
+        assert!(roster["read_at"].is_string());
+        assert!(roster["hidden_count"].is_number());
+        assert!(roster["sections"].is_array());
+        let agents = roster["agents"].as_array().expect("the roster lists agents");
+        assert!(agents
+            .iter()
+            .any(|agent| agent["name"].as_str() == Some(bot.name.as_str())));
+        let legacy = roster["bots"].as_array().expect("the legacy projection is kept");
+        assert!(legacy
+            .iter()
+            .any(|row| row["name"].as_str() == Some(bot.name.as_str())));
+        assert_eq!(roster["count"], json!(legacy.len()));
+
+        // Sections round-trip and a roster patch stores the section.
+        let section = app
+            .clone()
+            .oneshot(wf_request(
+                "POST",
+                "/api/bot-sections",
+                json!({"name": "Team"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(section.status(), StatusCode::OK);
+        let section = wf_json(section).await;
+        let section_id = section["id"].as_str().expect("section id").to_string();
+        assert_eq!(section["name"], "Team");
+
+        let patched = app
+            .clone()
+            .oneshot(wf_request(
+                "PATCH",
+                format!("/api/bots/{}/roster", bot.name),
+                json!({
+                    "section_id": section_id.clone(),
+                    "hidden": true,
+                    "pinned": true,
+                    "sort_order": 3,
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(patched.status(), StatusCode::OK);
+        let patched = wf_json(patched).await;
+        assert_eq!(patched["name"], bot.name);
+        assert_eq!(patched["hidden"], true);
+        assert_eq!(patched["section_id"], section_id);
+
+        let renamed = app
+            .clone()
+            .oneshot(wf_request(
+                "PATCH",
+                format!("/api/bot-sections/{section_id}"),
+                json!({"name": "Crew", "sort_order": 5}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(renamed.status(), StatusCode::OK);
+        assert_eq!(wf_json(renamed).await["name"], "Crew");
+
+        let unknown_agent = app
+            .clone()
+            .oneshot(wf_request(
+                "PATCH",
+                "/api/bots/nope/roster",
+                json!({"hidden": true}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(unknown_agent.status(), StatusCode::NOT_FOUND);
+
+        let missing_section = app
+            .clone()
+            .oneshot(wf_request(
+                "PATCH",
+                "/api/bot-sections/nope",
+                json!({"name": "Nope"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(missing_section.status(), StatusCode::NOT_FOUND);
+
+        let deleted = app
+            .clone()
+            .oneshot(wf_request(
+                "DELETE",
+                format!("/api/bot-sections/{section_id}"),
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+        let sections = app
+            .clone()
+            .oneshot(
+                Request::get("/api/bot-sections")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sections.status(), StatusCode::OK);
+        assert_eq!(wf_json(sections).await, json!([]));
 
         drop(app);
         repositories

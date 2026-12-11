@@ -32,7 +32,7 @@ require_tool cargo "Install Rust: download rustup-init from https://rustup.rs, v
 if [ "$SKIP_FRONTEND" -eq 0 ]; then
   require_tool node "Install Node.js 24+ from https://nodejs.org/"
   require_tool bun "Install the pinned Bun version from https://bun.sh/docs/installation"
-  expected_bun="$(node -p "require('./frontend/package.json').engines.bun")"
+  expected_bun="$(node -p "require('./config/versions.json').bun")"
   actual_bun="$(bun --version)"
   if [ "$actual_bun" != "$expected_bun" ]; then
     printf 'Use Bun %s for this frontend; found %s.\n' "$expected_bun" "$actual_bun" >&2

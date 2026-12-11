@@ -567,7 +567,8 @@ async fn run_startup(
     let bot_repo = Arc::new(
         phoenix_bot::SurrealBotStore::new(repos.bots())
             .with_config(repos.bot_config())
-            .with_messages(repos.agent_messages()),
+            .with_messages(repos.agent_messages())
+            .with_roster(repos.bot_roster()),
     );
     let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
     let msg_repo_for_mentions = messages_repo.clone();
@@ -3218,6 +3219,20 @@ impl EngineRepos {
     fn bot_config(&self) -> Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         match self {
             Self::Surreal(repos) => repos.bot_config.clone(),
+        }
+    }
+
+    /// The roster surface shares the installation's engine; it is scoped to the
+    /// local owner exactly like the bot, settings and message repositories the
+    /// plugin service is built from above.
+    fn bot_roster(&self) -> Arc<dyn phoenix_storage_surrealdb::BotRosterRepository> {
+        match self {
+            Self::Surreal(repos) => Arc::new(
+                phoenix_storage_surrealdb::repositories::bot_roster_repository::SurrealBotRosterRepository::new(
+                    repos.core.clone(),
+                    phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+                ),
+            ),
         }
     }
 

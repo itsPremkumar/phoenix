@@ -8,6 +8,13 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.production
+      args:
+        # No defaults in the Dockerfile: config/versions.json and
+        # config/endpoints.json are the only pins. container-engine.ps1 sets
+        # these from those files before invoking compose.
+        BUN_VERSION: ${BUN_VERSION:?set from config/versions.json}
+        RUST_VERSION: ${RUST_VERSION:?set from config/versions.json}
+        PHOENIX_PORT: ${PHOENIX_PORT:?set from config/endpoints.json}
     image: phoenix:local
     network_mode: host
     init: true
@@ -31,12 +38,6 @@ services:
       - ${PHOENIX_CONTAINER_CONFIG:-./phoenix.production.toml}:/etc/phoenix/phoenix.toml:ro
       - phoenix-state:/var/lib/phoenix
       - ${PHOENIX_WORKSPACE:-./workspace}:/var/lib/phoenix/workspace
-    healthcheck:
-      test: ["CMD", "phoenix", "service", "health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
 
 volumes:
   phoenix-state:

@@ -91,6 +91,15 @@ test("each package has verified assets, the real binary name, launchers and hone
   assert.equal(readFileSync(join(options.root, "target/release/phoenix.exe"), "utf8"), "unit-fixture-binary");
 });
 
+test("packaging honours an explicit Cargo target directory", (t) => {
+  const options = fixture(t);
+  const cargoTarget = join(options.root, "cargo-target");
+  mkdirSync(join(cargoTarget, "release"), { recursive: true });
+  writeFileSync(join(cargoTarget, "release", "phoenix.exe"), "unit-fixture-binary");
+  const result = packageProduction({ ...options, targetDir: cargoTarget });
+  assert.ok(existsSync(join(result.directory, "phoenix.exe")));
+});
+
 test("installer layout is exactly the runtime allowlist and never development material", (t) => {
   const options = fixture(t);
   const result = packageProduction(options);

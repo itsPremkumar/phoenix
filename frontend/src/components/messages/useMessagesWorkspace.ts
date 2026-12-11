@@ -30,6 +30,9 @@ import {
   subscribeRoomEvents,
   setRoomTyping,
   listRoomPolls,
+  createRoomPoll as createRoomPollRequest,
+  voteRoomPoll as voteRoomPollRequest,
+  closeRoomPoll as closeRoomPollRequest,
   listRoomTemplates,
   markRoomMessageRead,
   listRoomMembers,
@@ -84,6 +87,8 @@ import { isInboundToUser } from "@/lib/messages-view";
 import { orgEvents } from "@/lib/teamops";
 import { asList, errMsg, get } from "@/lib/http";
 import { linkBelongsTo, linkCounterparty, linkToChatMsg } from "./link";
+import { createPollActions } from "./poll-actions";
+import { validatePollDraft } from "./poll-card";
 import {
   linkIsUnavailable,
   searchFailureReason,
@@ -297,9 +302,73 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       if (pollsRoom.current === name) setPollsLoading(false);
     }
   };
-  const [pollQuestion, setPollQuestion] = useState("");
-  const [pollOptions, setPollOptions] = useState("");
-  const [pollBusy, setPollBusy] = useState(false);
+
+  /**
+   * The one path a poll mutation takes.
+   *
+   * Both the transcript card and the Polls tab call these actions; the factory
+   * dedupes a poll already in flight, so one vote is one request no matter
+   * which surface (or how many clicks) asked for it.
+   */
+  const pollActions = useMemo(
+    () =>
+      createPollActions({
+        vote: voteRoomPollRequest,
+        close: closeRoomPollRequest,
+      }),
+    [],
+  );
+  /** One creation at a time: the button disables, and this guard is the race. */
+  const pollCreateInFlight = useRef(false);
+  const applyPollUpdate = (updated: RoomPoll) => {
+    setPolls((prev) =>
+      prev.map((row) => (row.id === updated.id ? updated : row)),
+    );
+  };
+
+  /** Create in the open room; rejects with the validation or server reason. */
+  const createRoomPoll = async (
+    question: string,
+    options: string[],
+  ): Promise<RoomPoll> => {
+    if (!sel || sel.kind !== "group") {
+      throw new Error("Polls live in group rooms.");
+    }
+    const draft = validatePollDraft(question, options);
+    if (!draft.ok) throw new Error(draft.reason);
+    if (pollCreateInFlight.current) {
+      throw new Error("A poll is already being created.");
+    }
+    const room = sel.name;
+    pollCreateInFlight.current = true;
+    try {
+      const created = await createRoomPollRequest(
+        room,
+        draft.question,
+        draft.options,
+        OPERATOR,
+      );
+      setPolls((prev) => [
+        created,
+        ...prev.filter((row) => row.id !== created.id),
+      ]);
+      return created;
+    } finally {
+      pollCreateInFlight.current = false;
+    }
+  };
+
+  const voteRoomPoll = async (pollId: string, choice: number): Promise<void> => {
+    if (!sel || sel.kind !== "group") return;
+    const result = await pollActions.vote(sel.name, pollId, choice, OPERATOR);
+    if (result.ran && result.poll) applyPollUpdate(result.poll);
+  };
+
+  const closeRoomPoll = async (pollId: string): Promise<void> => {
+    if (!sel || sel.kind !== "group") return;
+    const result = await pollActions.close(sel.name, pollId, OPERATOR);
+    if (result.ran && result.poll) applyPollUpdate(result.poll);
+  };
   /** Live-stream state for the open room. */
   const [roomLive, setRoomLive] = useState(false);
   const [roomStreamStatus, setRoomStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
@@ -2208,9 +2277,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     openLink,
     openRoom,
     pingTyping,
-    pollBusy,
-    pollOptions,
-    pollQuestion,
+    closeRoomPoll,
+    createRoomPoll,
     polls,
     pollsError,
     pollsLoading,
@@ -2306,9 +2374,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setNewGroupParent,
     setNewGroupProject,
     setNewRemote,
-    setPollBusy,
-    setPollOptions,
-    setPollQuestion,
     setPolls,
     setPostingVerdict,
     setReactingTo,
@@ -2355,6 +2420,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     typingTimer,
     typingWho,
     unreadByRoom,
+    voteRoomPoll,
   };
 }
 
