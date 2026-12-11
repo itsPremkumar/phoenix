@@ -173,6 +173,7 @@ export function ConversationList({
     setFilter,
     setGroupsTab,
     setInboxFilter,
+    setListSheetOpen,
     setMergingRoom,
     setNewDm,
     setNewGroup,
@@ -1177,6 +1178,10 @@ export function ConversationList({
                           }
                           onOpen={(name) => {
                             exitSearch();
+                            // The tree lives inside the inbox sheet at
+                            // 768-1023: picking a room is the end of that
+                            // sheet's job, exactly as a row selection is.
+                            setListSheetOpen(false);
                             openRoom(name);
                           }}
                           onNewSubgroup={(name) => setSubgroupFor(name)}

@@ -7,7 +7,7 @@
 // Wide viewports get the column; below `lg` the same body is a focus-trapped
 // Sheet (Escape closes, focus returns to the toggle that opened it).
 
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Info, X } from "lucide-react";
 import { Sheet } from "@/components/primitives/overlays/Sheet";
 import { cn } from "@/lib/utils";
@@ -32,8 +32,15 @@ export function ContextRail(props: {
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
   const { model } = props;
-  const { avatarByName, railWide, sel, setShowDetails, showDetails } = model;
-  const [activeTab, setActiveTab] = useState<ContextTabId>("members");
+  const {
+    avatarByName,
+    railTab,
+    railWide,
+    sel,
+    setRailTab,
+    setShowDetails,
+    showDetails,
+  } = model;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // The shell mounts the rail only for a conversation; a Phoenix Link thread
@@ -42,7 +49,7 @@ export function ContextRail(props: {
   if (!showDetails) return null;
 
   const onClose = () => setShowDetails(false);
-  const selectedIndex = CONTEXT_RAIL_TABS.findIndex((tab) => tab.id === activeTab);
+  const selectedIndex = CONTEXT_RAIL_TABS.findIndex((tab) => tab.id === railTab);
   // A strip with no selection still needs exactly one tab stop.
   const rovingIndex = selectedIndex === -1 ? 0 : selectedIndex;
 
@@ -52,7 +59,7 @@ export function ContextRail(props: {
     event.preventDefault();
     const tab = CONTEXT_RAIL_TABS[next];
     if (!tab) return;
-    setActiveTab(tab.id);
+    setRailTab(tab.id);
     tabRefs.current[next]?.focus();
   };
 
@@ -66,7 +73,7 @@ export function ContextRail(props: {
         className="flex items-center gap-0.5 border-b border-border/60 bg-card/60 px-2 py-1.5 overflow-x-auto"
       >
         {CONTEXT_RAIL_TABS.map((tab, index) => {
-          const selected = tab.id === activeTab;
+          const selected = tab.id === railTab;
           return (
             <button
               key={tab.id}
@@ -79,7 +86,7 @@ export function ContextRail(props: {
               aria-selected={selected}
               aria-controls={contextPanelId(tab.id)}
               tabIndex={index === rovingIndex ? 0 : -1}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => setRailTab(tab.id)}
               className={cn(
                 "shrink-0 rounded-md px-2 py-1 text-xs font-semibold motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11",
                 FOCUS_RING,
@@ -95,27 +102,27 @@ export function ContextRail(props: {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <RailPanel id="members" activeTab={activeTab} focusable>
+        <RailPanel id="members" activeTab={railTab} focusable>
           <MembersPanel model={model} avatars={avatarByName} />
         </RailPanel>
         <RailPanel
           id="activity"
-          activeTab={activeTab}
+          activeTab={railTab}
           focusable={sel.kind === "group"}
         >
           <ActivityPanel model={model} />
         </RailPanel>
         <RailPanel
           id="polls"
-          activeTab={activeTab}
+          activeTab={railTab}
           focusable={sel.kind === "group"}
         >
           <PollsPanel model={model} />
         </RailPanel>
-        <RailPanel id="files" activeTab={activeTab} focusable>
+        <RailPanel id="files" activeTab={railTab} focusable>
           <FilesPanel model={model} />
         </RailPanel>
-        <RailPanel id="details" activeTab={activeTab} focusable>
+        <RailPanel id="details" activeTab={railTab} focusable>
           <DetailsPane
             model={model}
             avatars={avatarByName}

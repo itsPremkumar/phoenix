@@ -411,15 +411,24 @@ export interface InboxSection<T extends InboxItem = InboxItem> {
 }
 
 /**
- * A direct thread that never involves the operator is an agent↔agent
- * conversation. A thread with no loaded messages is not claimed as one - it
- * stays Direct, where the operator can open it and find out.
+ * A direct thread that PROVES it never involves the operator is an
+ * agent↔agent conversation.
+ *
+ * The proof is the header's (`directFlow` in `room-header.ts`): a known sender
+ * other than you AND a reported recipient other than you. An unreported or
+ * empty recipient is the absence of an answer, not evidence of agent-only mail
+ * - such a thread stays Direct, where the operator can open it and find out.
+ * A thread with no loaded messages is not claimed either.
  */
 function isAgentOnly(item: InboxItem, me: string): boolean {
   if (item.kind !== "dm" || item.origin === "phoenix-link") return false;
   if (item.messages.length === 0) return false;
   return item.messages.every(
-    (message) => message.sender !== me && message.to !== me,
+    (message) =>
+      message.sender !== me &&
+      typeof message.to === "string" &&
+      message.to.length > 0 &&
+      message.to !== me,
   );
 }
 

@@ -84,10 +84,26 @@ export function isEditableFocus(focus: FocusLike | null | undefined): boolean {
 }
 
 /**
+ * Does the focused field own Escape?
+ *
+ * The map claims Escape on the workspace's behalf only when focus is not in a
+ * field, or is in the composer - the one field whose Escape is the
+ * workspace's stack (dismiss the @ palette, then clear the draft). A room
+ * search or an inline editor handles Escape itself; it must dismiss only
+ * itself, never the draft behind it.
+ */
+export function fieldOwnsEscape(
+  inEditable: boolean,
+  composerFocused: boolean,
+): boolean {
+  return inEditable && !composerFocused;
+}
+
+/**
  * The one action a chord means, or null when the map does not claim it.
  *
- * Escape is answered from the context in close order, even inside a field: a
- * draft's Escape belongs to the workspace's stack, not to the input's default.
+ * Escape is answered from the context in close order; the dispatcher decides
+ * first whether the focused field owns it (see `fieldOwnsEscape`).
  */
 export function resolveShortcut(
   event: ShortcutEvent,

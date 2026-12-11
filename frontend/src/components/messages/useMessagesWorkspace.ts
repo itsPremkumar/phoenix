@@ -113,6 +113,7 @@ import {
 } from "./inbox";
 import { resolvePresence } from "./roster";
 import {
+  fieldOwnsEscape,
   isEditableFocus,
   isPlainArrow,
   resolveShortcut,
@@ -121,6 +122,7 @@ import {
   type ShortcutContext,
 } from "./keymap";
 import { layoutFlags, messagesLayout, type MessagesLayout } from "./layout";
+import type { ContextTabId } from "./context-rail";
 import { hasOpenOverlay } from "@/lib/a11y";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
@@ -433,6 +435,15 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    */
   const [railOpenByRoom, setRailOpenByRoom] = useState<Record<string, boolean>>({});
   /**
+   * The rail's selected tab.
+   *
+   * Lifted out of the rail so an entry point can name the tab it wants while
+   * the rail is already open: "Details" must switch to Details, and the member
+   * count must switch to Members, instead of landing on whatever tab was last
+   * shown.
+   */
+  const [railTab, setRailTab] = useState<ContextTabId>("members");
+  /**
    * The viewport's shape, from the one responsive helper.
    *
    * `layout.ts` owns the four widths; this only tracks the width it reads.
@@ -482,8 +493,15 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const showDetails = railRoomKey
     ? (railOpenByRoom[railRoomKey] ?? railWide)
     : false;
-  const setShowDetails = (next: boolean | ((open: boolean) => boolean)) => {
+  const setShowDetails = (
+    next: boolean | ((open: boolean) => boolean),
+    tab?: ContextTabId,
+  ) => {
     if (!railRoomKey) return;
+    // A named tab is the point of the request: it applies whether the rail was
+    // closed or already open, so opening Details from the Members tab switches
+    // instead of doing nothing.
+    if (tab) setRailTab(tab);
     setRailOpenByRoom((prev) => {
       const current = prev[railRoomKey] ?? railWide;
       const open = typeof next === "function" ? next(current) : next;
@@ -2329,9 +2347,21 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       // it must not mount a second overlay.
       if (hasOpenOverlay()) return;
       const focus = document.activeElement;
+      const inEditable = isEditableFocus(
+        focus instanceof HTMLElement ? focus : null,
+      );
+      // Escape belongs to the focused field unless that field is the composer:
+      // the room search and the inline editor dismiss themselves and must not
+      // also clear the draft through this map.
+      if (
+        event.key === "Escape" &&
+        fieldOwnsEscape(inEditable, focus === composerRef.current)
+      ) {
+        return;
+      }
       const action = resolveShortcut(event, {
         ...shortcutRef.current.context,
-        inEditable: isEditableFocus(focus instanceof HTMLElement ? focus : null),
+        inEditable,
       });
       if (!action) return;
       event.preventDefault();
@@ -2475,6 +2505,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     previewRoomName,
     query,
     quoted,
+    railTab,
     railWide,
     reactingTo,
     refreshRoom,
@@ -2575,6 +2606,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setRoomRead,
     setRoomReadError,
     setRooms,
+    setRailTab,
     setRoomSearch,
     setRoomsError,
     setRoomStreamStatus,

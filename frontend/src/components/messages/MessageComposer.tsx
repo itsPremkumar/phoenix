@@ -422,7 +422,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                 role="menuitem"
                 data-attach-action="details"
                 onClick={() => {
-                  setShowDetails(true);
+                  setShowDetails(true, "details");
                   setMenu(null);
                 }}
                 className="w-full flex items-center gap-2 rounded-xl px-2 py-1.5 text-left text-xs hover:bg-muted/60"

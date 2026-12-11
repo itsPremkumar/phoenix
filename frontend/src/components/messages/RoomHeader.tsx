@@ -225,7 +225,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
             details toggle. */}
         <button
           type="button"
-          onClick={() => setShowDetails(true)}
+          onClick={() => setShowDetails(true, "members")}
           className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
           title="Show who is in this group"
           aria-label={`Show the ${activeMembers.length} members of this group`}
@@ -246,7 +246,12 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         </button>
         <button
           type="button"
-          onClick={() => setShowDetails((v) => !v)}
+          onClick={() => {
+            // Opening always lands on Details even when the rail is already
+            // open on another tab; a second press still toggles it closed.
+            if (showDetails) setShowDetails(false);
+            else setShowDetails(true, "details");
+          }}
           className={`p-2 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
           title="Details"
           aria-label="Toggle details"
@@ -275,7 +280,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setShowDetails(true);
+                  setShowDetails(true, "details");
                   setMenuOpen(false);
                 }}
                 className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60"
@@ -306,6 +311,9 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
             onChange={(e) => setRoomSearch(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== "Escape") return;
+              // The field owns Escape while it is open: closing the search
+              // must not also clear the composer draft through the global map.
+              e.stopPropagation();
               setRoomSearch("");
               setSearchOpen(false);
             }}

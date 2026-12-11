@@ -504,8 +504,14 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                                     (e.metaKey || e.ctrlKey)
                                                   )
                                                     onSaveEdit(m.id);
-                                                  if (e.key === "Escape")
+                                                  if (e.key === "Escape") {
+                                                    // The editor owns
+                                                    // Escape: cancelling the
+                                                    // edit must not clear the
+                                                    // composer draft too.
+                                                    e.stopPropagation();
                                                     setEditing(null);
+                                                  }
                                                 }}
                                                 rows={3}
                                                 aria-label="Edit message"
