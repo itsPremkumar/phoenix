@@ -245,6 +245,47 @@ test("the card and the tab vote through the same client exactly once", async () 
   assert.match(HOOK, /createPollActions\(\{/);
 });
 
+test("an action on a poll that is already updating reports busy instead of firing twice", async () => {
+  const { createPollActions } = pollActionsModule;
+  let releaseVote;
+  const gate = new Promise((resolve) => {
+    releaseVote = resolve;
+  });
+  const calls = [];
+  const actions = createPollActions({
+    vote: async (room, pollId, choice, voter) => {
+      calls.push(["vote", room, pollId, choice, voter]);
+      await gate;
+      return null;
+    },
+    close: async (room, pollId, actor) => {
+      calls.push(["close", room, pollId, actor]);
+      return null;
+    },
+  });
+
+  // A close confirmed from the transcript while the tab's vote is in flight:
+  // the two surfaces share one guard, so the second action must not reach the
+  // transport - and it must say why, or the UI closes as if it had worked.
+  const vote = actions.vote("atlas", "poll_1", 0, OPERATOR);
+  const close = await actions.close("atlas", "poll_1", OPERATOR);
+  assert.deepEqual(
+    calls,
+    [["vote", "atlas", "poll_1", 0, OPERATOR]],
+    "the close never reached the transport",
+  );
+  assert.equal(close.ran, false);
+  assert.equal(close.reason, "busy", "the caller is told why nothing happened");
+  assert.equal(actions.isBusy("poll_1"), true);
+
+  releaseVote();
+  await vote;
+  assert.equal(actions.isBusy("poll_1"), false, "the guard clears after settling");
+  // The reason is surfaced, not swallowed: both handlers reject on it, so the
+  // card and the confirm dialog render it inline instead of a silent no-op.
+  assert.match(HOOK, /if \(!result\.ran\)[\s\S]{0,80}throw new Error/);
+});
+
 /* -- 3. the creation sheet ------------------------------------------------ */
 
 test("the creation sheet refuses a blank question or fewer than two options", async () => {

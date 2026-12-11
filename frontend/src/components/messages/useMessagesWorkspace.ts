@@ -358,16 +358,29 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }
   };
 
+  /**
+   * The one sentence for a poll action that lost a race.
+   *
+   * The factory already refuses the second call; swallowing that answer would
+   * let the UI report success for a request that never left, so both handlers
+   * reject with this reason and the card (vote) or confirm dialog (close)
+   * renders it inline.
+   */
+  const POLL_BUSY_REASON =
+    "This poll is still updating. Try again in a moment.";
+
   const voteRoomPoll = async (pollId: string, choice: number): Promise<void> => {
     if (!sel || sel.kind !== "group") return;
     const result = await pollActions.vote(sel.name, pollId, choice, OPERATOR);
-    if (result.ran && result.poll) applyPollUpdate(result.poll);
+    if (!result.ran) throw new Error(POLL_BUSY_REASON);
+    if (result.poll) applyPollUpdate(result.poll);
   };
 
   const closeRoomPoll = async (pollId: string): Promise<void> => {
     if (!sel || sel.kind !== "group") return;
     const result = await pollActions.close(sel.name, pollId, OPERATOR);
-    if (result.ran && result.poll) applyPollUpdate(result.poll);
+    if (!result.ran) throw new Error(POLL_BUSY_REASON);
+    if (result.poll) applyPollUpdate(result.poll);
   };
   /** Live-stream state for the open room. */
   const [roomLive, setRoomLive] = useState(false);

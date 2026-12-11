@@ -24,7 +24,8 @@ export interface PollActionTransport<P> {
 
 export type PollActionResult<P> =
   | { ran: true; poll: P | null }
-  | { ran: false };
+  /** `busy`: the same poll already has a call in flight, so nothing ran. */
+  | { ran: false; reason: "busy" };
 
 export interface PollActions<P> {
   vote: (
@@ -51,7 +52,7 @@ export function createPollActions<P>(
     pollId: string,
     call: () => Promise<P | null>,
   ): Promise<PollActionResult<P>> => {
-    if (inFlight.has(pollId)) return { ran: false };
+    if (inFlight.has(pollId)) return { ran: false, reason: "busy" };
     inFlight.add(pollId);
     try {
       return { ran: true, poll: await call() };
