@@ -11,9 +11,12 @@ import { Pause, Play, RefreshCw } from "lucide-react";
 import { Btn, EmptyState, ErrorBox } from "@/components/ui";
 import { MasterDetail, PageHeader } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Sheet } from "@/components/primitives/overlays/Sheet";
 import { ConversationList } from "@/components/messages/ConversationList";
+import { RoomSwitcher } from "@/components/messages/RoomSwitcher";
 import { RoomView } from "@/components/messages/RoomView";
 import { SearchResults } from "@/components/messages/SearchResults";
+import { ShortcutHelp } from "@/components/messages/ShortcutHelp";
 import { useMessagesWorkspace } from "@/components/messages/useMessagesWorkspace";
 
 export function MessagesSection(props: {
@@ -46,6 +49,8 @@ export function MessagesSection(props: {
   const {
     deletingMsg,
     error,
+    listIsSheet,
+    listSheetOpen,
     live,
     load,
     mergingRoom,
@@ -54,10 +59,13 @@ export function MessagesSection(props: {
     searchActive,
     sel,
     setDeletingMsg,
+    setListSheetOpen,
     setLive,
     setMergingRoom,
     totalUnread,
   } = model;
+
+  const listSheet = listIsSheet && listSheetOpen;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -77,6 +85,7 @@ export function MessagesSection(props: {
           }
           actions={
             <>
+              <ShortcutHelp model={model} />
               <Btn
                 variant="ghost"
                 onClick={() => setLive((v) => !v)}
@@ -92,7 +101,7 @@ export function MessagesSection(props: {
               <button
                 type="button"
                 onClick={() => load()}
-                className="p-2 rounded-lg text-agent-ink-secondary transition-colors dur-fast hover:bg-agent-surface-raised hover:text-agent-ink-primary"
+                className="p-2 rounded-lg text-agent-ink-secondary motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-agent-surface-raised hover:text-agent-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                 title="Refresh"
                 aria-label="Refresh conversations"
               >
@@ -121,12 +130,28 @@ export function MessagesSection(props: {
             </div>
           }
         />
+        {/* 768-1023: the inbox slides in from the left. The Sheet traps focus
+            and returns it to the header control that opened it; its close
+            button is the way out besides the backdrop and Escape. */}
+        <Sheet
+          open={listSheet}
+          onClose={() => setListSheetOpen(false)}
+          side="left"
+          title="Conversations"
+        >
+          {/* The master column's copy hides itself while this sheet is open,
+              so the inbox is mounted visibly exactly once. */}
+          <ConversationList model={model} />
+        </Sheet>
       </div>
+      {/* A failed read is announced, not only painted: the reason arrives
+          asynchronously and a screen reader must hear it. */}
       {error && (
-        <div className="shrink-0 p-2">
+        <div className="shrink-0 p-2" role="alert" aria-live="assertive">
           <ErrorBox message={error} onRetry={() => load()} />
         </div>
       )}
+      <RoomSwitcher model={model} />
       <ConfirmDialog
         open={mergingRoom !== null}
         onCancel={() => setMergingRoom(null)}

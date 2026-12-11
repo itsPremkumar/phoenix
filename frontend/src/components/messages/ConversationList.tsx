@@ -4,6 +4,7 @@
 // lenses and every row, filed into attention-ordered sections.
 
 import { useState } from "react";
+import type { ReactNode } from "react";
 import {
   ChevronDown,
   AtSign,
@@ -23,6 +24,7 @@ import { visibleTreeNodes } from "@/lib/groups-tree";
 import { errMsg } from "@/lib/http";
 import { hiddenSummary, sectionConversations, unreadLabel } from "@/lib/messages-view";
 import { Avatar } from "./Avatar";
+import { FOCUS_RING } from "./shared";
 import { resolveIdentity } from "./identity";
 import { presenceDotClass, resolvePresence } from "./roster";
 import {
@@ -40,7 +42,7 @@ import {
   withoutGroupRows,
   type AttentionKind,
 } from "./inbox";
-import type { Conv, Filter } from "./types";
+import type { Conv, Filter, GroupsTab } from "./types";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /**
@@ -81,6 +83,23 @@ const ATTENTION_DOTS: Record<AttentionKind, string> = {
   unread: "bg-primary",
 };
 
+/**
+ * One chip's shape: a 44px touch target on coarse pointers, a visible focus
+ * ring, and motion that yields to the reduced-motion preference.
+ */
+const CHIP_CLASS = `shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 motion-safe:transition-colors motion-reduce:transition-none dur-fast ${FOCUS_RING} [@media(pointer:coarse)]:min-h-11`;
+
+/** One conversation row - the same shape in every lens. */
+const ROW_CLASS =
+  "relative w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 motion-safe:transition-colors motion-reduce:transition-none dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11";
+
+/** One GROUPS lens tab. */
+const GROUP_TAB_CLASS = `text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md motion-safe:transition-colors motion-reduce:transition-none dur-fast ${FOCUS_RING} [@media(pointer:coarse)]:min-h-11`;
+
+/** The GROUPS tablist's one panel (the lens and the sections below it). */
+const GROUP_VIEWS_PANEL_ID = "messages-groups-panel";
+const groupTabId = (key: GroupsTab) => `messages-groups-tab-${key}`;
+
 export function ConversationList({ model }: { model: MessagesModel }) {
   const {
     activeConvId,
@@ -110,6 +129,8 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     inboxBuckets,
     inboxFilter,
     inboxFilterCounts,
+    listIsSheet,
+    listSheetOpen,
     live,
     load,
     loading,
@@ -123,8 +144,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
     onConvKeyDown,
     onCreateSubgroup,
     onSearchKeyDown,
-    openDm,
-    openLink,
+    openConversation,
     openRoom,
     props,
     roomMsgs,
@@ -172,6 +192,11 @@ export function ConversationList({ model }: { model: MessagesModel }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [moreFilters, setMoreFilters] = useState(false);
 
+  // At 768-1023 the inbox lives in the left sheet while it is open. This copy
+  // is the MasterDetail column behind it: rendering both would duplicate the
+  // list's ids under the visible one, so the column yields to the sheet.
+  if (listIsSheet && listSheetOpen) return null;
+
   // The kind partition is the shared one (`sectionConversations`), never a
   // second `c.kind === "group"` beside it. `convs` drives the controls and the
   // scoped rows drive the tree lens, so a scope that hides groups also hides
@@ -218,7 +243,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
         type="button"
         onClick={() => setShowNewGroup((v) => !v)}
         aria-expanded={showNewGroup}
-        className="w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 transition-colors dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60"
+        className="w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11"
       >
         {/* The same group glyph every group row wears — creation is a row of
             this list, not a toolbar button parked above it. */}
@@ -242,7 +267,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
             ? `Add a group inside ${sel.name}`
             : "Open a group first"
         }
-        className="w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 transition-colors dur-fast hover:bg-muted/40 disabled:opacity-50 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60"
+        className="w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-muted/40 disabled:opacity-50 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11"
       >
         <span className="size-10 shrink-0 rounded-full bg-muted text-muted-foreground inline-flex items-center justify-center">
           <FolderPlus className="size-4" aria-hidden="true" />
@@ -464,9 +489,11 @@ export function ConversationList({ model }: { model: MessagesModel }) {
           key={t.key}
           type="button"
           role="tab"
+          id={groupTabId(t.key)}
+          aria-controls={GROUP_VIEWS_PANEL_ID}
           aria-selected={groupsTab === t.key}
           onClick={() => setGroupsTab(t.key)}
-          className={`text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md transition-colors dur-fast ${
+          className={`${GROUP_TAB_CLASS} ${
             groupsTab === t.key
               ? "bg-primary text-primary-foreground"
               : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -549,19 +576,9 @@ export function ConversationList({ model }: { model: MessagesModel }) {
         key={c.id}
         type="button"
         data-conv-row
-        onClick={() => {
-          // Opening a conversation is leaving the search that narrowed the
-          // list: with the query gone the body shows the room that was picked.
-          exitSearch();
-          if (c.origin === "phoenix-link") {
-            openLink(c.remoteName ?? c.title.replace(/^↗\s*/, ""));
-            return;
-          }
-          if (c.kind === "group") openRoom(c.title.slice(2));
-          else openDm(c.title, dms.find((d) => d.id === c.id)?.messages || []);
-        }}
+        onClick={() => openConversation(c)}
         aria-current={isActive ? "true" : undefined}
-        className={`relative w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 transition-colors dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${isActive ? "bg-primary/[0.07]" : "hover:bg-muted/40"}`}
+        className={`${ROW_CLASS} ${isActive ? "bg-primary/[0.07]" : "hover:bg-muted/40"}`}
       >
         {isActive && (
           <span
@@ -699,7 +716,10 @@ export function ConversationList({ model }: { model: MessagesModel }) {
   };
 
   return (
-            <div className="flex min-h-0 flex-1 flex-col bg-agent-surface-panel/40">
+            <nav
+              aria-label="Rooms and threads"
+              className="flex min-h-0 flex-1 flex-col bg-agent-surface-panel/40"
+            >
               <div className="p-3 space-y-2 border-b border-border/60">
                 <div className="relative">
               <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -743,7 +763,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                     type="button"
                     onClick={() => setScope(s)}
                     aria-pressed={active}
-                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                    className={`${CHIP_CLASS} ${
                       active
                         ? "bg-primary text-primary-foreground elev-1"
                         : count === 0
@@ -775,7 +795,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                     type="button"
                     onClick={() => setInboxFilter(f)}
                     aria-pressed={active}
-                    className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                    className={`${CHIP_CLASS} ${
                       active
                         ? "bg-primary text-primary-foreground elev-1"
                         : count === 0
@@ -800,7 +820,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 onClick={() => setMoreFilters((value) => !value)}
                 aria-expanded={moreFilters}
                 aria-controls="messages-more-filters"
-                className="shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors dur-fast"
+                className={`${CHIP_CLASS} text-muted-foreground hover:text-foreground hover:bg-muted/60`}
               >
                 More
               </button>
@@ -833,7 +853,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                       type="button"
                       onClick={() => setFilter(f)}
                       aria-pressed={active}
-                      className={`shrink-0 text-xs px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors dur-fast ${
+                      className={`${CHIP_CLASS} ${
                         active
                           ? "bg-primary text-primary-foreground elev-1"
                           : count === 0
@@ -949,7 +969,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 type="button"
                 onClick={startDm}
                 disabled={!newDm.trim() || !props.threadId}
-                className="size-9 shrink-0 rounded-xl bg-muted/60 border border-border/70 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 transition-colors dur-fast"
+                className={`size-9 shrink-0 rounded-xl bg-muted/60 border border-border/70 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
                 title={
                   props.threadId
                     ? "Open a direct chat with this agent"
@@ -981,7 +1001,7 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                 <button
                   type="button"
                   onClick={() => props.onOpenExternal?.()}
-                  className="text-xs px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors dur-fast"
+                  className={`text-xs px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
                   title="Open the External Phoenix view"
                 >
                   Open External Phoenix →
@@ -1112,6 +1132,10 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                     </div>
                   ) : null,
                 )}
+                <GroupViewsPanel
+                  shown={kindSections.some((section) => section.key === "groups")}
+                  labelledBy={groupTabId(groupsTab)}
+                >
                 {groupsTab !== "all" && scopedGroupRows.length > 0 ? (
                   groupsTab === "working" ? (
                     renderWorkingTab(scopedGroupRows)
@@ -1182,10 +1206,10 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                               onClick={() => setFolded((prev) => ({ ...prev, [section.key]: !sectionIsOpen(section, folded) }))}
                               aria-expanded={sectionIsOpen(section, folded)}
                               aria-controls={sectionBodyId(section.key)}
-                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors dur-fast"
+                              className={`inline-flex items-center gap-1 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
                             >
                               <ChevronDown
-                                className={`size-3 transition-transform ${sectionIsOpen(section, folded) ? "" : "-rotate-90"}`}
+                                className={`size-3 motion-safe:transition-transform motion-reduce:transition-none ${sectionIsOpen(section, folded) ? "" : "-rotate-90"}`}
                                 aria-hidden="true"
                               />
                               {section.label}
@@ -1214,9 +1238,34 @@ export function ConversationList({ model }: { model: MessagesModel }) {
                       )}
                     </section>
                   ))}
+                </GroupViewsPanel>
               </>
             )}
           </div>
-            </div>
+            </nav>
+  );
+}
+
+/**
+ * The GROUPS tablist's panel.
+ *
+ * The tablist only exists when the inbox holds group rows, so the wrapper is a
+ * real `tabpanel` exactly then; otherwise the content renders untouched (a
+ * panel labelled by a tab that was never drawn would be a dangling reference).
+ */
+function GroupViewsPanel(props: {
+  shown: boolean;
+  labelledBy: string;
+  children: ReactNode;
+}) {
+  if (!props.shown) return <>{props.children}</>;
+  return (
+    <div
+      role="tabpanel"
+      id={GROUP_VIEWS_PANEL_ID}
+      aria-labelledby={props.labelledBy}
+    >
+      {props.children}
+    </div>
   );
 }

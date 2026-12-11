@@ -18,6 +18,7 @@ import {
   nextTabIndex,
   type ContextTabId,
 } from "./context-rail";
+import { FOCUS_RING } from "./shared";
 import { MembersPanel } from "./MembersPanel";
 import { ActivityPanel } from "./ActivityPanel";
 import { PollsPanel } from "./PollsPanel";
@@ -80,7 +81,8 @@ export function ContextRail(props: {
               tabIndex={index === rovingIndex ? 0 : -1}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "shrink-0 rounded-md px-2 py-1 text-xs font-semibold transition-colors dur-fast",
+                "shrink-0 rounded-md px-2 py-1 text-xs font-semibold motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11",
+                FOCUS_RING,
                 selected
                   ? "bg-card text-foreground shadow-sm"
                   : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -143,7 +145,7 @@ export function ContextRail(props: {
         <button
           type="button"
           onClick={onClose}
-          className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground"
+          className={`p-1.5 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
           aria-label="Collapse details"
         >
           <X className="size-4" aria-hidden="true" />

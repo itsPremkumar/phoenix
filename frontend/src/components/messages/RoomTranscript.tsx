@@ -138,6 +138,11 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // The shell mounts this transcript only for an open conversation.
   if (!sel) return null;
 
+  // The newest message, for the polite live region below. The transcript is a
+  // scrolling region, not a live one: announcing the whole log on every change
+  // would bury the one new line, so only this sentence is updated.
+  const latestMessage = activeMsgs.at(-1);
+
   // Polls are room entities, not messages: they are merged into the flow by
   // their own timestamp, and hidden while a transcript search narrows it.
   const pollRoom = sel.kind === "group" ? sel.name : null;
@@ -161,6 +166,17 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
 
   return (
     <>
+      <p
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-message-live
+      >
+        {latestMessage
+          ? `New message from ${latestMessage.sender}: ${latestMessage.content}`
+          : ""}
+      </p>
       {jumpMiss && (
         <div
           role="status"
@@ -541,7 +557,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                                     disabled={busy}
                                                     title={who.join(", ")}
                                                     aria-label={`${emoji} reacted by ${who.join(", ")}`}
-                                                    className={`text-xs px-2 py-0.5 rounded-full border transition-colors dur-fast disabled:opacity-50 ${
+                                                    className={`text-xs px-2 py-0.5 rounded-full border motion-safe:transition-colors motion-reduce:transition-none dur-fast disabled:opacity-50 ${
                                                       who.includes(OPERATOR)
                                                         ? "border-primary/60 bg-primary/15"
                                                         : "border-border/60 bg-muted/40 hover:bg-muted"
@@ -621,7 +637,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                             pointer devices, always present for keyboard
                                             and touch so the control is reachable. */}
                                           {!m.deleted && (
-                                            <div className="flex items-center gap-0.5 absolute -top-3 right-2 rounded-full border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 transition-opacity">
+                                            <div className="flex items-center gap-0.5 absolute -top-3 right-2 rounded-full border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
                                               <BubbleAction
                                                 title="Reply"
                                                 onClick={() => setReplyTo(m)}

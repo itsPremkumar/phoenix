@@ -25,6 +25,7 @@ import { OPERATOR } from "@/lib/comm";
 import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";
 import { membershipHeadline } from "@/lib/groups-tree";
 import { Avatar } from "./Avatar";
+import { FOCUS_RING } from "./shared";
 import { resolveIdentity } from "./identity";
 import { ATTENTION_LABELS, type AttentionKind } from "./inbox";
 import { busySummary } from "./roster";
@@ -61,11 +62,13 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
     activeTitle,
     avatarByName,
     crumbs,
+    listIsSheet,
     openRoom,
     props,
     roomMsgList,
     roomSearch,
     sel,
+    setListSheetOpen,
     setRoomSearch,
     setSel,
     setShowDetails,
@@ -120,9 +123,15 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
       <header className="shrink-0 px-4 py-2.5 border-b border-border/60 bg-card/60 backdrop-blur flex items-center gap-3">
         <button
           type="button"
-          onClick={() => setSel(null)}
-          className="lg:hidden p-1.5 rounded-lg hover:bg-muted"
-          aria-label="Back to chats"
+          onClick={() => {
+            // At 768-1023 the inbox is a sheet: open it instead of dropping
+            // the conversation. Below 768 one pane is all there is, so back
+            // returns to the list.
+            if (listIsSheet) setListSheetOpen(true);
+            else setSel(null);
+          }}
+          className={`lg:hidden p-1.5 rounded-lg hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
+          aria-label={listIsSheet ? "Open the conversation list" : "Back to chats"}
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
         </button>
@@ -176,7 +185,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
                     type="button"
                     data-room-chip={chip.kind}
                     onClick={() => props.onOpenProjectDetails?.(chip.id)}
-                    className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted transition-colors dur-fast"
+                    className={`inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
                     title={`Open project ${chip.name}`}
                   >
                     <FolderKanban className="size-3" aria-hidden="true" />
@@ -217,7 +226,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         <button
           type="button"
           onClick={() => setShowDetails(true)}
-          className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 transition-colors dur-fast"
+          className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
           title="Show who is in this group"
           aria-label={`Show the ${activeMembers.length} members of this group`}
         >
@@ -228,7 +237,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         <button
           type="button"
           onClick={() => setSearchOpen((open) => !open)}
-          className="p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors dur-fast"
+          className={`p-2 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
           title="Search this conversation"
           aria-label="Search this conversation"
           aria-expanded={searchOpen}
@@ -238,7 +247,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         <button
           type="button"
           onClick={() => setShowDetails((v) => !v)}
-          className="p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors dur-fast"
+          className={`p-2 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
           title="Details"
           aria-label="Toggle details"
           aria-expanded={showDetails}
@@ -249,7 +258,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
           <button
             type="button"
             onClick={() => setMenuOpen((open) => !open)}
-            className="p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors dur-fast"
+            className={`p-2 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
             title="More room actions"
             aria-label="More room actions"
             aria-expanded={menuOpen}

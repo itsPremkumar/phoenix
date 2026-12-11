@@ -39,8 +39,11 @@ import { errMsg } from "@/lib/http";
 import { countMentionTokens } from "@/lib/agent-mentions";
 import { Btn, inputCls } from "@/components/ui";
 import { composerState } from "./composer";
-import { initials } from "./shared";
+import { FOCUS_RING, initials } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
+
+/** One icon control in the composer's core row: 44px on touch, visible focus. */
+const COMPOSER_ACTION = `p-2.5 rounded-xl text-muted-foreground hover:bg-muted/60 hover:text-foreground shrink-0 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`;
 
 export function MessageComposer({ model }: { model: MessagesModel }) {
   const {
@@ -49,6 +52,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     activeProject,
     activeTitle,
     chooseMention,
+    composerRef,
     draft,
     forwarding,
     forwardingBusy,
@@ -248,7 +252,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
             inside a single focus-ring card, so the keyboard focus state is the
             whole control rather than adjacent boxes. The @ palette opens above
             it, anchored to the card. */}
-        <div className="relative rounded-2xl border border-border/70 bg-card elev-1 transition-colors dur-fast focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20">
+        <div className="relative rounded-2xl border border-border/70 bg-card elev-1 motion-safe:transition-colors motion-reduce:transition-none dur-fast focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20">
           {mentionRows.length > 0 && (
             <div
               id="messages-mention-palette"
@@ -287,7 +291,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                           chooseMention(row);
                         }}
                         onMouseEnter={() => setMentionIndex(index)}
-                        className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-left transition-colors dur-fast ${
+                        className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-left motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${
                           index === activeMention
                             ? "bg-primary/10"
                             : "hover:bg-muted/60"
@@ -354,7 +358,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               onClick={() =>
                 setMenu(menu === "overflow" ? null : "overflow")
               }
-              className="p-1 rounded-lg hover:bg-muted text-muted-foreground transition-colors dur-fast"
+              className={`p-1 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
               title="More composer tools"
               aria-label="More composer tools"
               aria-expanded={menu === "overflow"}
@@ -569,6 +573,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
           {/* The core row, exactly: message, @ mention, attach, send. */}
           <div data-composer-row="core" className="flex items-end gap-1 p-1.5">
             <input
+              ref={composerRef}
               data-composer-action="message"
               value={draft}
               onChange={(e) => {
@@ -596,13 +601,13 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                   ? `messages-mention-option-${activeMention}`
                   : undefined
               }
-              className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground/70"
+              className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground/70 [@media(pointer:coarse)]:min-h-11"
             />
             <button
               type="button"
               data-composer-action="mention"
               onClick={insertMention}
-              className="p-2.5 rounded-xl text-muted-foreground hover:bg-muted/60 hover:text-foreground shrink-0 transition-colors dur-fast"
+              className={COMPOSER_ACTION}
               title="Mention an agent"
               aria-label="Mention an agent"
             >
@@ -612,7 +617,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               type="button"
               data-composer-action="attach"
               onClick={() => setMenu(menu === "attach" ? null : "attach")}
-              className="p-2.5 rounded-xl text-muted-foreground hover:bg-muted/60 hover:text-foreground shrink-0 transition-colors dur-fast"
+              className={COMPOSER_ACTION}
               title="Attach context"
               aria-label="Attach context"
               aria-expanded={menu === "attach"}
@@ -624,7 +629,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               data-composer-action="send"
               onClick={send}
               disabled={!draft.trim() || sending}
-              className="size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 transition-opacity dur-fast"
+              className={`size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 motion-safe:transition-opacity motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
               title={
                 composer.observeOnly ? "Send - joins the room" : "Send"
               }

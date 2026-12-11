@@ -112,6 +112,15 @@ import {
   type InboxScope,
 } from "./inbox";
 import { resolvePresence } from "./roster";
+import {
+  isEditableFocus,
+  resolveShortcut,
+  stepConversation,
+  type ShortcutAction,
+  type ShortcutContext,
+} from "./keymap";
+import { layoutFlags, messagesLayout, type MessagesLayout } from "./layout";
+import { hasOpenOverlay } from "@/lib/a11y";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
 /**
@@ -416,28 +425,51 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   /**
    * Whether the context rail is open, remembered per room for this mount.
    *
-   * The rail is a column at `lg`+ and a sheet below it, so a room's first visit
-   * defaults to open on a wide viewport and closed on a narrow one. Once the
-   * operator toggles it, that choice sticks for THAT room while this state
-   * lives; there is deliberately no persistence beyond it.
+   * The rail is a third column only at 1280+ and a sheet below it, so a room's
+   * first visit defaults to open on a wide viewport and closed on a narrow
+   * one. Once the operator toggles it, that choice sticks for THAT room while
+   * this state lives; there is deliberately no persistence beyond it.
    */
   const [railOpenByRoom, setRailOpenByRoom] = useState<Record<string, boolean>>({});
-  /** Whether the viewport is wide enough for the rail to be a column. */
-  const [railWide, setRailWide] = useState(true);
+  /**
+   * The viewport's shape, from the one responsive helper.
+   *
+   * `layout.ts` owns the four widths; this only tracks the width it reads.
+   * `railWide` stays the rail's own branch flag and is true only in the
+   * three-column layout, so 1024-1279 gets the rail as a right sheet while the
+   * 1024 query keeps deciding the inbox/conversation split it always did.
+   */
+  const [layout, setLayout] = useState<MessagesLayout>("three-column");
   useEffect(() => {
-    // Below `lg` the rail is a sheet, so landing on the section with it open
-    // would cover the conversation the operator never asked to hide. This runs
-    // after hydration, so server and client markup stay identical.
+    // Runs after hydration, so server and client markup stay identical.
+    const apply = () => setLayout(messagesLayout(window.innerWidth));
     if (typeof window.matchMedia !== "function") {
-      setRailWide(window.innerWidth >= 1024);
+      apply();
       return;
     }
-    const query = window.matchMedia("(min-width: 1024px)");
-    const apply = () => setRailWide(query.matches);
+    const queries = [
+      window.matchMedia("(min-width: 768px)"),
+      window.matchMedia("(min-width: 1024px)"),
+      window.matchMedia("(min-width: 1280px)"),
+    ];
     apply();
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
+    for (const query of queries) query.addEventListener("change", apply);
+    return () => {
+      for (const query of queries) query.removeEventListener("change", apply);
+    };
   }, []);
+  const { listIsSheet } = layoutFlags(layout);
+  const railWide = layout === "three-column";
+  /** The inbox as a left sheet (768-1023), opened from the header's back control. */
+  const [listSheetOpen, setListSheetOpen] = useState(false);
+  // A sheet has no meaning once the inbox is a column again.
+  useEffect(() => {
+    if (!listIsSheet) setListSheetOpen(false);
+  }, [listIsSheet]);
+  /** The Ctrl/Cmd+K room switcher. */
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  /** The `?` keyboard map. */
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /** The room a rail toggle addresses; every conversation gets its own entry. */
   const railRoomKey = sel
     ? sel.kind === "group"
@@ -515,6 +547,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * that actually decided what is on screen.
    */
   const convListRef = useRef<HTMLDivElement>(null);
+  /** The composer's message field, focused by the `/` chord. */
+  const composerRef = useRef<HTMLInputElement>(null);
 
   /**
    * Profile pictures, read from `/bots` — NOT from the thread roster.
@@ -1041,6 +1075,30 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         },
       );
     }
+  };
+
+  /**
+   * Open one inbox row.
+   *
+   * The one path the conversation row, the room switcher and the
+   * Alt+Arrow chords all take, so a room opens the same way however it was
+   * chosen. Leaving search is part of opening: the query narrowed the list,
+   * and the conversation it led to is what should be on screen.
+   */
+  const openConversation = (conv: Conv) => {
+    exitSearch();
+    // At 768-1023 the inbox is a sheet over the conversation: picking a row
+    // is the end of that sheet's job.
+    setListSheetOpen(false);
+    if (conv.origin === "phoenix-link") {
+      openLink(conv.remoteName ?? conv.title.replace(/^↗\s*/, ""));
+      return;
+    }
+    if (conv.kind === "group") {
+      void openRoom(conv.title.slice(2));
+      return;
+    }
+    openDm(conv.title, dms.find((d) => d.id === conv.id)?.messages ?? []);
   };
 
   /**
@@ -2191,6 +2249,90 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
               : rows[rows.length - 1];
     target?.focus();
   };
+
+  /** Open the conversation `delta` steps from the open one, in list order. */
+  const stepOpenConversation = (delta: 1 | -1) => {
+    const targetId = stepConversation(
+      scopedConvs.map((c) => c.id),
+      activeConvId,
+      delta,
+    );
+    if (!targetId) return;
+    const target = allConvs.find((c) => c.id === targetId);
+    if (target) openConversation(target);
+  };
+
+  /**
+   * The one keyboard dispatcher.
+   *
+   * `resolveShortcut` decides the action from the context; the switch below is
+   * the only place an action becomes a call. The ref carries the latest
+   * handlers so the window listener is installed once instead of being
+   * re-subscribed on every keystroke.
+   */
+  const shortcutRef = useRef<{
+    context: Omit<ShortcutContext, "inEditable">;
+    run: (action: ShortcutAction) => void;
+  }>({
+    context: {
+      searchActive: false,
+      railSheetOpen: false,
+      composerHasText: false,
+    },
+    run: () => undefined,
+  });
+  shortcutRef.current = {
+    context: {
+      searchActive,
+      railSheetOpen: showDetails && !railWide,
+      composerHasText: draft.trim().length > 0,
+    },
+    run: (action) => {
+      switch (action) {
+        case "open-room-switcher":
+          setSwitcherOpen(true);
+          break;
+        case "focus-composer":
+          composerRef.current?.focus();
+          break;
+        case "previous-conversation":
+          stepOpenConversation(-1);
+          break;
+        case "next-conversation":
+          stepOpenConversation(1);
+          break;
+        case "close-search":
+          exitSearch();
+          break;
+        case "close-context-rail":
+          setShowDetails(false);
+          break;
+        case "clear-composer":
+          setDraft("");
+          break;
+        case "show-shortcut-help":
+          setShortcutsOpen((open) => !open);
+          break;
+      }
+    },
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A modal owns the keyboard: its trap handles Escape, and a chord behind
+      // it must not mount a second overlay.
+      if (hasOpenOverlay()) return;
+      const focus = document.activeElement;
+      const action = resolveShortcut(event, {
+        ...shortcutRef.current.context,
+        inEditable: isEditableFocus(focus instanceof HTMLElement ? focus : null),
+      });
+      if (!action) return;
+      event.preventDefault();
+      shortcutRef.current.run(action);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   return {
     props,
     activeAttention,
@@ -2227,6 +2369,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     chooseMention,
     clearJumpTarget,
     collapsed,
+    composerRef,
     convListRef,
     convs,
     copied,
@@ -2262,6 +2405,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     jumpTarget,
     kind,
     lastMsgId,
+    layout,
+    listIsSheet,
+    listSheetOpen,
     linkContacts,
     linkContactsError,
     linkError,
@@ -2306,6 +2452,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     onSaveEdit,
     onSearchKeyDown,
     onTranscriptScroll,
+    openConversation,
     openDm,
     openLink,
     openRoom,
@@ -2347,6 +2494,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     search,
     searchActive,
     searchError,
+    setListSheetOpen,
+    setShortcutsOpen,
+    setSwitcherOpen,
+    shortcutsOpen,
+    switcherOpen,
     searchHits,
     searchUnreadRooms,
     sections,

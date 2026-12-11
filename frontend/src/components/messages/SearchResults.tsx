@@ -15,7 +15,7 @@ import type { MessagesModel } from "./useMessagesWorkspace";
 
 /** One hit row's shared chrome: full-width button, hairline divider. */
 const HIT_ROW =
-  "w-full text-left px-3 py-2.5 border-b border-border/40 transition-colors dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60";
+  "w-full text-left px-3 py-2.5 border-b border-border/40 motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11";
 
 /** A group heading: the group's name and its measured count. */
 const GROUP_HEADING =
@@ -119,7 +119,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
             <SkeletonList rows={6} />
           </div>
         ) : state === "error" ? (
-          <div className="p-3">
+          <div className="p-3" role="alert">
             <ErrorBox
               message={`Search could not read every source. ${searchError ?? "No reason was given."}`}
               onRetry={() => load()}
@@ -131,7 +131,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                 them rather than hiding what was read or claiming a clean
                 result. */}
             {searchError && (
-              <div className="p-3">
+              <div className="p-3" role="alert">
                 <ErrorBox
                   message={`Some sources could not be searched. ${searchError}`}
                   onRetry={() => load()}
