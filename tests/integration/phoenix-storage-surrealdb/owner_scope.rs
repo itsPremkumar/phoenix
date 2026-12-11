@@ -22,7 +22,7 @@ async fn a_row_written_under_the_legacy_label_moves_to_the_canonical_scope() {
         "the thread is visible to the owner that wrote it"
     );
 
-    repositories.engine.repair_owner_scope().await.unwrap();
+    repositories.engine.repair_owner_scope(LOCAL_OWNER_SCOPE).await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     assert!(
@@ -55,7 +55,7 @@ async fn a_row_owned_by_a_real_principal_keeps_its_owner() {
         .await
         .unwrap();
 
-    repositories.engine.repair_owner_scope().await.unwrap();
+    repositories.engine.repair_owner_scope(LOCAL_OWNER_SCOPE).await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     assert!(
@@ -88,8 +88,8 @@ async fn the_repair_is_idempotent() {
         .await
         .unwrap();
 
-    repositories.engine.repair_owner_scope().await.unwrap();
-    repositories.engine.repair_owner_scope().await.unwrap();
+    repositories.engine.repair_owner_scope(LOCAL_OWNER_SCOPE).await.unwrap();
+    repositories.engine.repair_owner_scope(LOCAL_OWNER_SCOPE).await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     assert_eq!(
@@ -134,7 +134,7 @@ async fn a_duplicate_under_two_labels_keeps_the_newer_row() {
             .unwrap();
     }
 
-    repositories.engine.repair_owner_scope().await.unwrap();
+    repositories.engine.repair_owner_scope(LOCAL_OWNER_SCOPE).await.unwrap();
 
     let rows: Vec<serde_json::Value> = engine
         .query_with(
