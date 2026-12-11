@@ -13,6 +13,9 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::SurrealEngine;
 
+/// Rows per keyset page when a group list drains its whole result.
+const GROUP_DOC_PAGE_SIZE: usize = 500;
+
 #[derive(Debug, Clone, SurrealValue)]
 struct GroupRecord {
     id: RecordId,
@@ -236,15 +239,123 @@ impl SurrealGroupGraphRepository {
         rows.into_iter().next().map(Self::decode).transpose()
     }
 
+    /// One bounded keyset page of group documents for a domain/filter.
+    async fn docs_page(
+        &self,
+        domain: &str,
+        filter: &str,
+        extra: &[crate::engine::Param],
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<GroupDocument>, Option<String>)> {
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement =
+            format!("SELECT * FROM phoenix_group_document WHERE domain = $domain AND {filter}");
+        let mut bindings = vec![
+            ("domain", crate::engine::value(domain.to_owned())),
+            ("limit", crate::engine::value(fetch as i64)),
+        ];
+        bindings.extend_from_slice(extra);
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            bindings.push(("cursor", crate::engine::value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows: Vec<GroupDocument> = self
+            .engine
+            .query_with(&statement, bindings)
+            .await
+            .map_err(Self::storage)?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
+    /// Drain a document query and restore its historical `(created_at, record_id)`
+    /// ordering before decoding.
+    async fn docs_all(
+        &self,
+        domain: &str,
+        filter: &str,
+        extra: &[crate::engine::Param],
+    ) -> Result<Vec<GroupDocument>> {
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .docs_page(
+                    domain,
+                    filter,
+                    extra,
+                    cursor.as_deref(),
+                    GROUP_DOC_PAGE_SIZE,
+                )
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
+        Ok(rows)
+    }
+
+    /// One bounded keyset page of project groups ordered by `record_id`.
+    async fn groups_by_project_page(
+        &self,
+        project_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<GroupRecord>, Option<String>)> {
+        let limit = limit.clamp(1, 500);
+        let fetch = limit.saturating_add(1);
+        let mut statement = String::from("SELECT * FROM phoenix_group WHERE project_id = $project");
+        let mut bindings = vec![
+            ("project", crate::engine::value(project_id.to_owned())),
+            ("limit", crate::engine::value(fetch as i64)),
+        ];
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            bindings.push(("cursor", crate::engine::value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(&statement, bindings)
+            .await
+            .map_err(Self::storage)?;
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
     async fn list_docs<T: serde::de::DeserializeOwned>(
         &self,
         domain: &str,
         group_id: &str,
     ) -> Result<Vec<T>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = $domain AND group_id = $group ORDER BY created_at ASC, record_id ASC;",
-            vec![("domain", crate::engine::value(domain.to_owned())), ("group", crate::engine::value(group_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows = self
+            .docs_all(
+                domain,
+                "group_id = $group",
+                &[("group", crate::engine::value(group_id.to_owned()))],
+            )
+            .await?;
         rows.into_iter().map(Self::decode).collect()
     }
 
@@ -253,10 +364,13 @@ impl SurrealGroupGraphRepository {
         domain: &str,
         key1: &str,
     ) -> Result<Vec<T>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = $domain AND key1 = $key ORDER BY created_at ASC, record_id ASC;",
-            vec![("domain", crate::engine::value(domain.to_owned())), ("key", crate::engine::value(key1.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows = self
+            .docs_all(
+                domain,
+                "key1 = $key",
+                &[("key", crate::engine::value(key1.to_owned()))],
+            )
+            .await?;
         rows.into_iter().map(Self::decode).collect()
     }
 
@@ -630,14 +744,23 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn list_groups_by_project(&self, project_id: &str) -> Result<Vec<GroupRow>> {
-        let rows: Vec<GroupRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM phoenix_group WHERE project_id = $project ORDER BY created_at ASC;",
-                vec![("project", crate::engine::value(project_id.to_owned()))],
-            )
-            .await
-            .map_err(Self::storage)?;
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .groups_by_project_page(project_id, cursor.as_deref(), GROUP_DOC_PAGE_SIZE)
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
@@ -1042,10 +1165,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn group_message_reactions(&self, message_id: &str) -> Result<Vec<(String, String)>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = 'reaction' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
-            vec![("message", crate::engine::value(message_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows = self
+            .docs_all(
+                "reaction",
+                "key1 = $message",
+                &[("message", crate::engine::value(message_id.to_owned()))],
+            )
+            .await?;
         rows.into_iter()
             .map(|row| {
                 let data: serde_json::Value =
@@ -1081,10 +1207,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn group_message_readers(&self, message_id: &str) -> Result<Vec<String>> {
-        let rows: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = 'read' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
-            vec![("message", crate::engine::value(message_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows = self
+            .docs_all(
+                "read",
+                "key1 = $message",
+                &[("message", crate::engine::value(message_id.to_owned()))],
+            )
+            .await?;
         rows.into_iter()
             .map(|row| {
                 let data: serde_json::Value =
@@ -1534,10 +1663,50 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn list_group_parents(&self, group_id: &str) -> Result<Vec<GroupParentRow>> {
-        let records: Vec<ParentRecord> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_parent WHERE group_id = $group ORDER BY kind ASC, created_at ASC, parent_id ASC;",
-            vec![("group", crate::engine::value(group_id.trim().to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let mut records = Vec::new();
+        let mut cursor: Option<(String, String, String)> = None;
+        loop {
+            let mut statement =
+                String::from("SELECT * FROM phoenix_group_parent WHERE group_id = $group");
+            let mut bindings = vec![
+                ("group", crate::engine::value(group_id.trim().to_owned())),
+                (
+                    "limit",
+                    crate::engine::value((GROUP_DOC_PAGE_SIZE + 1) as i64),
+                ),
+            ];
+            if let Some((kind, created_at, parent_id)) = &cursor {
+                statement.push_str(
+                    " AND (kind > $c_kind OR (kind = $c_kind AND (created_at > $c_created OR (created_at = $c_created AND parent_id > $c_parent))))",
+                );
+                bindings.push(("c_kind", crate::engine::value(kind.clone())));
+                bindings.push(("c_created", crate::engine::value(created_at.clone())));
+                bindings.push(("c_parent", crate::engine::value(parent_id.clone())));
+            }
+            statement.push_str(" ORDER BY kind ASC, created_at ASC, parent_id ASC LIMIT $limit;");
+            let mut page: Vec<ParentRecord> = self
+                .engine
+                .query_with(&statement, bindings)
+                .await
+                .map_err(Self::storage)?;
+            let next = if page.len() > GROUP_DOC_PAGE_SIZE {
+                page.truncate(GROUP_DOC_PAGE_SIZE);
+                page.last().map(|row| {
+                    (
+                        row.kind.clone(),
+                        row.created_at.clone(),
+                        row.parent_id.clone(),
+                    )
+                })
+            } else {
+                None
+            };
+            records.extend(page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
         Ok(records
             .into_iter()
             .map(|row| GroupParentRow {
@@ -1569,17 +1738,48 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn list_group_relays(&self, message_id: &str) -> Result<Vec<GroupRelayRow>> {
-        let records: Vec<RelayRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM phoenix_group_relay WHERE message_id = $message ORDER BY hops ASC;",
-                vec![(
+        let mut records = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut statement =
+                String::from("SELECT * FROM phoenix_group_relay WHERE message_id = $message");
+            let mut bindings = vec![
+                (
                     "message",
                     crate::engine::value(message_id.trim().to_owned()),
-                )],
-            )
-            .await
-            .map_err(Self::storage)?;
+                ),
+                (
+                    "limit",
+                    crate::engine::value((GROUP_DOC_PAGE_SIZE + 1) as i64),
+                ),
+            ];
+            if let Some(cursor) = &cursor {
+                statement.push_str(" AND record_id > $cursor");
+                bindings.push(("cursor", crate::engine::value(cursor.clone())));
+            }
+            statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+            let mut page: Vec<RelayRecord> = self
+                .engine
+                .query_with(&statement, bindings)
+                .await
+                .map_err(Self::storage)?;
+            let next = if page.len() > GROUP_DOC_PAGE_SIZE {
+                page.truncate(GROUP_DOC_PAGE_SIZE);
+                page.last().map(|row| row.record_id.clone())
+            } else {
+                None
+            };
+            records.extend(page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        records.sort_by(|a, b| {
+            a.hops
+                .cmp(&b.hops)
+                .then_with(|| a.record_id.cmp(&b.record_id))
+        });
         Ok(records
             .into_iter()
             .map(|row| GroupRelayRow {
@@ -1954,5 +2154,113 @@ mod tests {
             .await
             .unwrap();
         assert!(global.is_some());
+    }
+
+    /// Task 10: group list reads used to select whole families in one
+    /// statement. 120 rows at page size 50 must take exactly three bounded
+    /// pages, every row once.
+    #[tokio::test]
+    async fn group_lists_are_paged_and_walk_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        for n in 0..120 {
+            let id = format!("group-{n:03}");
+            let row = GroupRecord {
+                id: RecordId::new("phoenix_group", id.as_str()),
+                record_id: id.clone(),
+                name: format!("group-{n:03}"),
+                parent_id: None,
+                project_id: Some("project-page".into()),
+                description: None,
+                state: "active".into(),
+                policy: "{}".into(),
+                owner_id: Some("owner-a".into()),
+                created_at: format!("2026-01-01T00:00:{:02}Z", n % 60),
+                updated_at: None,
+                archived_at: None,
+            };
+            let _: Option<GroupRecord> = engine
+                .db()
+                .create(RecordId::new("phoenix_group", id.as_str()))
+                .content(row)
+                .await
+                .unwrap();
+            repository
+                .insert_group_rule(&GroupRuleRow {
+                    id: format!("rule-{n:03}"),
+                    group_id: "group-000".into(),
+                    kind: "kind".into(),
+                    pattern: "pattern".into(),
+                    action: "action".into(),
+                    enabled: true,
+                    created_at: format!("2026-01-01T00:00:{:02}Z", n % 60),
+                })
+                .await
+                .unwrap();
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = repository
+                .groups_by_project_page("project-page", cursor.as_deref(), 50)
+                .await
+                .unwrap();
+            assert!(page.len() <= 50, "group page {pages} exceeded the limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "120 groups at 50 per page is three pages");
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no group is returned by two pages");
+        assert_eq!(
+            repository
+                .list_groups_by_project("project-page")
+                .await
+                .unwrap()
+                .len(),
+            120
+        );
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = repository
+                .docs_page(
+                    "rule",
+                    "group_id = $group",
+                    &[("group", crate::engine::value("group-000".to_owned()))],
+                    cursor.as_deref(),
+                    50,
+                )
+                .await
+                .unwrap();
+            assert!(page.len() <= 50, "rule page {pages} exceeded the limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "120 rules at 50 per page is three pages");
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no rule is returned by two pages");
+        assert_eq!(
+            repository
+                .list_group_rules("group-000")
+                .await
+                .unwrap()
+                .len(),
+            120
+        );
     }
 }
