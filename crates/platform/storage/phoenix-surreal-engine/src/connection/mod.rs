@@ -58,7 +58,7 @@ fn migrate_on_start_is_validate_only() -> bool {
 }
 
 /// A database that cannot answer a trivial probe within this window is
-/// unhealthy. The trait implementation must fail closed on timeout — an
+/// unhealthy. The trait implementation must fail closed on timeout â€” an
 /// `Ok(())` here would let the supervisor report a wedged store as green.
 const HEALTH_CHECK_TIMEOUT_MS: u64 = 500;
 
@@ -284,6 +284,10 @@ pub struct SurrealEngine {
     endpoint: crate::config::SurrealEndpoint,
     namespace: String,
     database: String,
+    /// Logical transaction operations started through this handle. Shared by
+    /// clones so a test (or metric) can prove a batched path opens one
+    /// transaction instead of one per row.
+    transactions_started: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Read-only migration state for preflight checks (`phoenix db status`).
@@ -354,7 +358,7 @@ fn log_migration_preflight(status: &MigrationStatus) {
 }
 
 /// Emit a failed migration apply (`phoenix.db.migration.failed`). Carries only the
-/// version and the static error kind — never the error payload or DDL. The
+/// version and the static error kind â€” never the error payload or DDL. The
 /// original error is still returned to the caller unchanged.
 fn log_migration_failed(version: u32, error: &SurrealError) {
     tracing::error!(
@@ -478,6 +482,7 @@ impl SurrealEngine {
             endpoint: config.endpoint.clone(),
             namespace: config.namespace.clone(),
             database: config.database.clone(),
+            transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
 
@@ -493,6 +498,14 @@ impl SurrealEngine {
 
     pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    /// Logical transaction operations started through this handle (shared by
+    /// clones). Used by tests to prove a batched path opens one transaction for
+    /// N rows instead of N transactions.
+    pub fn transactions_started(&self) -> u64 {
+        self.transactions_started
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn endpoint(&self) -> &crate::config::SurrealEndpoint {
@@ -553,6 +566,7 @@ impl SurrealEngine {
                     endpoint: config.endpoint.clone(),
                     namespace: config.namespace.clone(),
                     database: config.database.clone(),
+                    transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 })
             }
         }
@@ -1303,6 +1317,8 @@ impl SurrealEngine {
             Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
         >,
     {
+        self.transactions_started
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let client: Db = (*self.db).clone();
         // `body` is FnOnce, so it runs exactly once. Bounded retry with jitter
         // covers `begin` conflicts only; `commit` consumes the transaction and
@@ -1358,6 +1374,8 @@ impl SurrealEngine {
                 Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
             > + Send,
     {
+        self.transactions_started
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let client: Db = (*self.db).clone();
         let mut attempt = 1;
         loop {
@@ -1406,7 +1424,7 @@ impl SurrealEngine {
     /// engine owns the WAL. This operation writes a monotonically increasing
     /// checkpoint record inside a committed SurrealQL transaction, which
     /// forces all earlier writes in this session to be committed and leaves
-    /// an auditable barrier. Callers must describe it accurately — it does
+    /// an auditable barrier. Callers must describe it accurately â€” it does
     /// not truncate a WAL file.
     pub async fn checkpoint(&self) -> SurrealResult<CheckpointReport> {
         let id = surrealdb::types::RecordId::new("engine_checkpoint", "last");
@@ -2421,7 +2439,7 @@ mod tests {
         let error = SurrealError::Query(format!("schema statement failed: {ddl}"));
         log_migration_failed(424_242, &error);
 
-        // The kind is derived from the error variant only — static strings,
+        // The kind is derived from the error variant only â€” static strings,
         // never from the error payload, which can embed statement text.
         let kinds = [
             (SurrealError::Connect("x".into()), "connect"),

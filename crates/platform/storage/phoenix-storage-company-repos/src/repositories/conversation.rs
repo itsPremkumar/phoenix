@@ -573,13 +573,10 @@ impl ConversationRepository for SurrealConversationRepository {
             updated_at: now,
             history_seq: 0,
         };
-        self.core
-            .create_thread(&fork)
-            .await
-            .map_err(Self::storage_error)?;
-
-        for (index, message) in messages.into_iter().enumerate() {
-            let copied = MessageRecord {
+        let copied: Vec<MessageRecord> = messages
+            .into_iter()
+            .enumerate()
+            .map(|(index, message)| MessageRecord {
                 id: RecordId::new("message", format!("{}-m{index}", new_id)),
                 record_id: format!("{}-m{index}", new_id),
                 owner_id: self.owner_id.clone(),
@@ -591,32 +588,20 @@ impl ConversationRepository for SurrealConversationRepository {
                 tool_call_id: message.tool_call_id,
                 tool_calls: message.tool_calls,
                 created_at: message.created_at,
-            };
-            let appended = self
-                .core
-                .append_message_for_owner(&copied, &self.owner_id)
-                .await
-                .map_err(Self::storage_error);
-            match appended {
-                Ok(true) => {}
-                Ok(false) => {
-                    let _ = self
-                        .core
-                        .delete_thread_for_owner(&new_id.to_string(), &self.owner_id)
-                        .await;
-                    return Err(PhoenixError::NotFound {
-                        entity: "thread",
-                        id: new_id.to_string(),
-                    });
-                }
-                Err(error) => {
-                    let _ = self
-                        .core
-                        .delete_thread_for_owner(&new_id.to_string(), &self.owner_id)
-                        .await;
-                    return Err(error);
-                }
-            }
+            })
+            .collect();
+        // One transaction: origin ownership is verified once, every message is
+        // copied by one statement, and a failure leaves no partial fork.
+        if !self
+            .core
+            .fork_thread_with_messages(&fork, &copied, &self.owner_id)
+            .await
+            .map_err(Self::storage_error)?
+        {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: new_id.to_string(),
+            });
         }
         Ok(true)
     }
@@ -1323,5 +1308,65 @@ impl ConversationRepository for SurrealConversationRepository {
             .await
             .map_err(Self::storage_error)?;
         Ok(rows.into_iter().map(Self::queued_row).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SurrealEngine;
+    use phoenix_core::ThreadId;
+
+    fn message_row(thread: &ThreadId, index: usize) -> MessageRow {
+        MessageRow {
+            id: format!("{thread}-seed-{index}"),
+            thread_id: thread.to_string(),
+            role: "user".into(),
+            parts: format!("{{\"text\":\"message {index}\"}}"),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            run_id: None,
+        }
+    }
+
+    /// Task 11: forking a 100-message thread used to open one transaction (and
+    /// re-read the same thread) per message. The counter is shared by engine
+    /// clones, so a delta of one proves the fork is a single transaction.
+    #[tokio::test]
+    async fn a_hundred_message_fork_runs_in_one_transaction() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let core = SurrealCoreStore::new(engine.clone());
+        let repository = SurrealConversationRepository::new(core, "owner-a");
+        let source = ThreadId::new();
+        let fork = ThreadId::new();
+        repository
+            .create_thread(source, Some("origin"), None)
+            .await
+            .unwrap();
+        for index in 0..100 {
+            repository
+                .insert_message(&message_row(&source, index))
+                .await
+                .unwrap();
+        }
+
+        let before = engine.transactions_started();
+        assert!(repository
+            .fork_thread(source, fork, Some("fork"), None)
+            .await
+            .unwrap());
+        let after = engine.transactions_started();
+        assert_eq!(
+            after - before,
+            1,
+            "a 100-message fork must be one transaction, not one per message"
+        );
+        let copied = repository.list_messages(fork, 500).await.unwrap();
+        assert_eq!(copied.len(), 100, "every message is copied exactly once");
+        assert!(copied
+            .iter()
+            .all(|message| message.thread_id == fork.to_string()));
     }
 }
