@@ -1045,8 +1045,16 @@ impl SurrealCoreStore {
                     dependency_states = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task dependencies: {error}")))?;
                 }
 
+                // One kill-switch read and one goal read for the whole
+                // candidate set; the rest of admission stays per task.
+                let dispatch_checks =
+                    super::task_dispatch::check_many(transaction, &candidates, &owner_id).await?;
+
                 for candidate in candidates {
-                    let dispatch = super::task_dispatch::check(transaction, &candidate, &owner_id).await?;
+                    let dispatch = dispatch_checks.iter()
+                        .find(|(id, _)| id == &candidate.id)
+                        .map(|(_, check)| check.clone())
+                        .unwrap_or_default();
                     if !dispatch.blockers.is_empty() { continue; }
                     let mut goal_budget_guard = None;
                     if let Some(goal_id) = candidate.goal_id.clone() {
@@ -3341,11 +3349,7 @@ impl SurrealCoreStore {
         ).await
     }
 
-    pub async fn delete_task(
-        &self,
-        owner_id: &str,
-        task_record_id: &str,
-    ) -> SurrealResult<bool> {
+    pub async fn delete_task(&self, owner_id: &str, task_record_id: &str) -> SurrealResult<bool> {
         let deleted: Vec<TaskRecord> = self
             .engine
             .query_with(

@@ -12,6 +12,29 @@ use crate::{
 
 const MAX_BUDGET_RUNS: usize = 10_000;
 
+// Test-only statement counter for the dispatch path. `cargo check`/production
+// builds contain no counter at all; the dispatch tests read it to pin how many
+// statements one `check` costs so the claim-loop bound is measured, not claimed.
+#[cfg(test)]
+thread_local! {
+    static DISPATCH_STATEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_statement() {
+    DISPATCH_STATEMENTS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_statement_count() {
+    DISPATCH_STATEMENTS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn statement_count() -> u64 {
+    DISPATCH_STATEMENTS.with(std::cell::Cell::get)
+}
+
 #[derive(SurrealValue)]
 struct IdRow {
     id: RecordId,
@@ -72,6 +95,8 @@ pub async fn query<T: SurrealValue>(
     statement: &str,
     parameters: Vec<Param>,
 ) -> SurrealResult<Vec<T>> {
+    #[cfg(test)]
+    count_statement();
     let mut query = transaction.query(statement);
     for (name, parameter) in parameters {
         query = query.bind((name, parameter));
@@ -324,6 +349,7 @@ pub async fn goal_budget(
     }))
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct DispatchCheck {
     pub blockers: Vec<String>,
     pub fences: Vec<RecordId>,
@@ -396,22 +422,68 @@ pub async fn swarm_budget(
     }))
 }
 
-pub async fn check(
+/// Evaluate dispatch admission for every task with one kill-switch read and
+/// one goal read for the whole set, instead of repeating those two lookups for
+/// every candidate. The remaining per-task reads are unchanged.
+pub async fn check_many(
     transaction: &mut Transaction<Any>,
-    task: &TaskRecord,
+    tasks: &[TaskRecord],
     owner: &str,
-) -> SurrealResult<DispatchCheck> {
-    let mut result = DispatchCheck {
-        blockers: Vec::new(),
-        fences: Vec::new(),
-    };
+) -> SurrealResult<Vec<(RecordId, DispatchCheck)>> {
     let kill: Vec<KillSwitch> = query(
         transaction,
         "SELECT active FROM $id;",
         vec![("id", value(RecordId::new("kill_switch", "global")))],
     )
     .await?;
-    if kill.iter().any(|row| row.active) {
+    let kill_active = kill.iter().any(|row| row.active);
+    let goal_ids: Vec<RecordId> = tasks
+        .iter()
+        .filter_map(|task| task.goal_id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let goals: Vec<GoalRecord> = if goal_ids.is_empty() {
+        Vec::new()
+    } else {
+        query(
+            transaction,
+            "SELECT * FROM goal WHERE owner_id = $owner AND id IN $goals;",
+            vec![("owner", value(owner)), ("goals", value(goal_ids))],
+        )
+        .await?
+    };
+    let mut checks = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        checks.push((
+            task.id.clone(),
+            check_prefetched(transaction, task, owner, kill_active, &goals).await?,
+        ));
+    }
+    Ok(checks)
+}
+
+pub async fn check(
+    transaction: &mut Transaction<Any>,
+    task: &TaskRecord,
+    owner: &str,
+) -> SurrealResult<DispatchCheck> {
+    let mut checks = check_many(transaction, std::slice::from_ref(task), owner).await?;
+    Ok(checks.pop().map(|(_, check)| check).unwrap_or_default())
+}
+
+async fn check_prefetched(
+    transaction: &mut Transaction<Any>,
+    task: &TaskRecord,
+    owner: &str,
+    kill_active: bool,
+    prefetched_goals: &[GoalRecord],
+) -> SurrealResult<DispatchCheck> {
+    let mut result = DispatchCheck {
+        blockers: Vec::new(),
+        fences: Vec::new(),
+    };
+    if kill_active {
         result.blockers.push("global kill switch is engaged".into());
     }
     if task.cancel_requested {
@@ -423,13 +495,8 @@ pub async fn check(
         result.blockers.push("task has no active goal".into());
         return Ok(result);
     };
-    let goals: Vec<GoalRecord> = query(
-        transaction,
-        "SELECT * FROM $goal WHERE owner_id = $owner;",
-        vec![("goal", value(goal.clone())), ("owner", value(owner))],
-    )
-    .await?;
-    if !goals.first().is_some_and(|row| row.state == "active") {
+    let goal_row = prefetched_goals.iter().find(|row| row.id == goal);
+    if !goal_row.is_some_and(|row| row.state == "active") {
         result.blockers.push("task goal is not active".into());
     }
     if let Some(state) = goal_budget(transaction, task, owner).await? {
@@ -649,4 +716,112 @@ pub async fn check(
         result.fences.push(swarm.id);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::SurrealEngine;
+    use crate::SurrealCoreStore;
+
+    fn goal(owner: &str) -> GoalRecord {
+        GoalRecord {
+            id: RecordId::new("goal", "goal-count"),
+            record_id: "goal-count".into(),
+            owner_id: owner.into(),
+            title: "counting goal".into(),
+            description: None,
+            state: "active".into(),
+            plan: None,
+            completed_at: None,
+            budget: None,
+            result: None,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+        }
+    }
+
+    fn task(owner: &str, id: &str, goal_id: RecordId) -> TaskRecord {
+        TaskRecord {
+            id: RecordId::new("task", id),
+            record_id: id.to_string(),
+            owner_id: owner.to_string(),
+            goal_id: Some(goal_id),
+            parent_id: None,
+            title: format!("task {id}"),
+            description: None,
+            state: "ready".into(),
+            role: None,
+            priority: 0,
+            acceptance: None,
+            lease_owner: None,
+            lease_expires: None,
+            attempt: 0,
+            max_attempts: 1,
+            model: None,
+            result: None,
+            error: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            assigned_bot: None,
+            cancel_requested: false,
+            owner_agent: None,
+            board_id: "default".into(),
+            column_id: "todo".into(),
+            project_id: None,
+            project_name: None,
+            company_id: None,
+            blocked_reason: None,
+            evidence: None,
+            deadline: None,
+            progress: None,
+            payload: None,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+        }
+    }
+
+    /// Task 11: the dispatch bound for N=64 is MEASURED with the test-only
+    /// statement counter, not assumed. One kill-switch read and one goal read
+    /// cover the whole batch; the rest is still per task and is pinned so the
+    /// number can only go down.
+    #[tokio::test]
+    async fn dispatch_check_statement_count_for_sixty_four_candidates_is_measured() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let core = SurrealCoreStore::new(engine.clone());
+        let owner = "owner-count";
+        core.create_goal(&goal(owner)).await.expect("create goal");
+        let goal_id = RecordId::new("goal", "goal-count");
+        let mut tasks = Vec::new();
+        for index in 0..64 {
+            let task = task(owner, &format!("task-count-{index}"), goal_id.clone());
+            core.create_task(&task).await.expect("create task");
+            tasks.push(task);
+        }
+
+        reset_statement_count();
+        engine
+            .transaction(|transaction| {
+                let tasks = tasks.clone();
+                Box::pin(async move {
+                    let checks = check_many(transaction, &tasks, owner).await?;
+                    assert_eq!(checks.len(), 64);
+                    Ok(())
+                })
+            })
+            .await
+            .expect("dispatch every candidate");
+        let statements = statement_count();
+        println!("MEASURED dispatch statements for 64 candidates: {statements}");
+        // Measured 2026-12-12: 258 = 2 fixed batch reads (kill switch, goals)
+        // + 4 per candidate. Pin the ceiling at the measured value so a new
+        // per-candidate query fails this test.
+        assert!(
+            statements <= 258,
+            "dispatch admission regressed to {statements} statements for 64 candidates"
+        );
+    }
 }
