@@ -1,6 +1,6 @@
 use derive_builder::Builder;
 
-use crate::{Embedding, SparseEmbedding, document::Document, util::debug_long_utf8};
+use crate::{document::Document, util::debug_long_utf8, Embedding, SparseEmbedding};
 
 #[derive(Clone, Default, Builder, PartialEq)]
 #[builder(setter(into))]
@@ -65,11 +65,6 @@ impl<STATE: Clone + QueryState> Query<STATE> {
             sparse_embedding: self.sparse_embedding,
             documents: self.documents,
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn history(&self) -> &Vec<TransformationEvent> {
-        &self.transformation_history
     }
 
     pub fn documents(&self) -> &[Document] {
@@ -268,7 +263,7 @@ mod tests {
         let query = Query::<states::Pending>::from("test query");
         assert_eq!(query.original(), "test query");
         assert_eq!(query.current(), "test query");
-        assert_eq!(query.history().len(), 0);
+        assert_eq!(query.transformation_history.len(), 0);
     }
 
     #[test]
@@ -276,8 +271,9 @@ mod tests {
         let mut query = Query::<states::Pending>::from("test query");
         query.transformed_query("new query");
         assert_eq!(query.current(), "new query");
-        assert_eq!(query.history().len(), 1);
-        if let TransformationEvent::Transformed { before, after } = &query.history()[0] {
+        assert_eq!(query.transformation_history.len(), 1);
+        if let TransformationEvent::Transformed { before, after } = &query.transformation_history[0]
+        {
             assert_eq!(before, "test query");
             assert_eq!(after, "new query");
         } else {
@@ -291,12 +287,12 @@ mod tests {
         let documents: Vec<Document> = vec!["doc1".into(), "doc2".into()];
         let query = query.retrieved_documents(documents.clone());
         assert_eq!(query.documents(), &documents);
-        assert_eq!(query.history().len(), 1);
+        assert_eq!(query.transformation_history.len(), 1);
         if let TransformationEvent::Retrieved {
             before,
             after,
             documents: retrieved_docs,
-        } = &query.history()[0]
+        } = &query.transformation_history[0]
         {
             assert_eq!(before, "test query");
             assert_eq!(after, "test query");
@@ -314,10 +310,11 @@ mod tests {
         query.transformed_response("new response");
 
         assert_eq!(query.current(), "new response");
-        assert_eq!(query.history().len(), 2);
+        assert_eq!(query.transformation_history.len(), 2);
         assert_eq!(query.documents(), &documents);
         assert_eq!(query.original, "test query");
-        if let TransformationEvent::Transformed { before, after } = &query.history()[1] {
+        if let TransformationEvent::Transformed { before, after } = &query.transformation_history[1]
+        {
             assert_eq!(before, "test query");
             assert_eq!(after, "new response");
         } else {

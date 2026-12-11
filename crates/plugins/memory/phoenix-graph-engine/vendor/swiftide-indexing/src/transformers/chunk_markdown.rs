@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use derive_builder::Builder;
-use swiftide_core::{ChunkerTransformer, indexing::IndexingStream, indexing::TextNode};
+use swiftide_core::{indexing::IndexingStream, indexing::TextNode, ChunkerTransformer};
 use text_splitter::{Characters, ChunkConfig, MarkdownSplitter};
 
 const DEFAULT_MAX_CHAR_SIZE: usize = 2056;
@@ -44,7 +44,11 @@ impl ChunkMarkdown {
         ChunkMarkdownBuilder::default()
     }
 
-    #[allow(clippy::missing_panics_doc)]
+    /// Creates a chunker that splits markdown into chunks of at most `max_characters`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the chunker configuration is rejected by the builder.
     pub fn from_max_characters(max_characters: usize) -> Self {
         Self::builder()
             .max_characters(max_characters)
@@ -52,7 +56,11 @@ impl ChunkMarkdown {
             .expect("Cannot fail")
     }
 
-    #[allow(clippy::missing_panics_doc)]
+    /// Creates a chunker that only emits chunks within `range`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the chunker configuration is rejected by the builder.
     pub fn from_chunk_range(range: std::ops::Range<usize>) -> Self {
         Self::builder().range(range).build().expect("Cannot fail")
     }
@@ -217,11 +225,9 @@ mod test {
             .await
             .unwrap();
         assert_eq!(child_outputs.len(), outputs.len());
-        assert!(
-            child_outputs
-                .iter()
-                .all(|output| output.parent_id == Some(parent))
-        );
+        assert!(child_outputs
+            .iter()
+            .all(|output| output.parent_id == Some(parent)));
     }
 
     #[test]

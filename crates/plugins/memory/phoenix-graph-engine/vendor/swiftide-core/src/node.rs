@@ -9,7 +9,7 @@ use derive_builder::Builder;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
-use crate::{Embedding, SparseEmbedding, metadata::Metadata};
+use crate::{metadata::Metadata, Embedding, SparseEmbedding};
 
 pub trait Chunk: Clone + Send + Sync + Debug + AsRef<[u8]> + 'static {}
 impl<T> Chunk for T where T: Clone + Send + Sync + Debug + AsRef<[u8]> + 'static {}
@@ -255,10 +255,9 @@ impl EmbeddedField {
     }
 }
 
-#[allow(clippy::from_over_into)]
-impl Into<String> for EmbeddedField {
-    fn into(self) -> String {
-        self.to_string()
+impl From<EmbeddedField> for String {
+    fn from(value: EmbeddedField) -> Self {
+        value.to_string()
     }
 }
 
@@ -389,11 +388,9 @@ mod tests {
         source.parent_id = Some(explicit_parent);
         let children: Vec<_> = source.into_chunks(["one".into(), "two".into()]).collect();
         assert_eq!(children.len(), 2);
-        assert!(
-            children
-                .iter()
-                .all(|child| child.parent_id == Some(explicit_parent))
-        );
+        assert!(children
+            .iter()
+            .all(|child| child.parent_id == Some(explicit_parent)));
     }
 
     #[test]

@@ -2,19 +2,18 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use derive_builder::Builder;
-use swiftide_core::{ChunkerTransformer, indexing::IndexingStream, indexing::TextNode};
+use swiftide_core::{indexing::IndexingStream, indexing::TextNode, ChunkerTransformer};
 use text_splitter::{Characters, ChunkConfig, TextSplitter};
 
 const DEFAULT_MAX_CHAR_SIZE: usize = 2056;
 
-#[derive(Debug, Clone, Builder)]
+#[derive(Clone, Builder)]
 #[builder(setter(strip_option))]
 pub struct ChunkText {
     #[builder(default)]
     concurrency: Option<usize>,
 
     #[builder(default = "DEFAULT_MAX_CHAR_SIZE")]
-    #[allow(dead_code)]
     max_characters: usize,
 
     #[builder(default = "0..DEFAULT_MAX_CHAR_SIZE")]
@@ -22,6 +21,16 @@ pub struct ChunkText {
 
     #[builder(setter(into), default = "self.default_client()")]
     chunker: Arc<TextSplitter<Characters>>,
+}
+
+impl std::fmt::Debug for ChunkText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChunkText")
+            .field("concurrency", &self.concurrency)
+            .field("max_characters", &self.max_characters)
+            .field("range", &self.range)
+            .finish()
+    }
 }
 
 impl Default for ChunkText {
@@ -35,7 +44,11 @@ impl ChunkText {
         ChunkTextBuilder::default()
     }
 
-    #[allow(clippy::missing_panics_doc)]
+    /// Creates a chunker that splits text into chunks of at most `max_characters`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the chunker configuration is rejected by the builder.
     pub fn from_max_characters(max_characters: usize) -> Self {
         Self::builder()
             .max_characters(max_characters)
@@ -43,7 +56,11 @@ impl ChunkText {
             .expect("Cannot fail")
     }
 
-    #[allow(clippy::missing_panics_doc)]
+    /// Creates a chunker that only emits chunks within `range`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the chunker configuration is rejected by the builder.
     pub fn from_chunk_range(range: std::ops::Range<usize>) -> Self {
         Self::builder().range(range).build().expect("Cannot fail")
     }
@@ -172,9 +189,9 @@ mod test {
         use std::collections::HashMap;
 
         use futures_util::stream::TryStreamExt;
+        use swiftide_core::indexing::{EmbedMode, EmbeddedField, Metadata, TextNode};
         use swiftide_core::ChunkerTransformer;
         use swiftide_core::SparseEmbedding;
-        use swiftide_core::indexing::{EmbedMode, EmbeddedField, Metadata, TextNode};
 
         use super::ChunkText;
 

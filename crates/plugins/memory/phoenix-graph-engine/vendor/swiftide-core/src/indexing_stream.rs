@@ -1,5 +1,3 @@
-#![allow(clippy::from_over_into)]
-
 use crate::node::{Chunk, Node};
 use anyhow::Result;
 use futures_util::stream::{self, Stream};
@@ -26,37 +24,37 @@ impl<T: Chunk> Stream for IndexingStream<T> {
     }
 }
 
-impl<T: Chunk> Into<IndexingStream<T>> for Vec<Result<Node<T>>> {
-    fn into(self) -> IndexingStream<T> {
-        IndexingStream::iter(self)
+impl<T: Chunk> From<Vec<Result<Node<T>>>> for IndexingStream<T> {
+    fn from(value: Vec<Result<Node<T>>>) -> Self {
+        IndexingStream::iter(value)
     }
 }
 
-impl<T: Chunk> Into<IndexingStream<T>> for Vec<Node<T>> {
-    fn into(self) -> IndexingStream<T> {
-        IndexingStream::from_nodes(self)
+impl<T: Chunk> From<Vec<Node<T>>> for IndexingStream<T> {
+    fn from(value: Vec<Node<T>>) -> Self {
+        IndexingStream::from_nodes(value)
     }
 }
 
-impl<T: Chunk> Into<IndexingStream<T>> for Result<Vec<Node<T>>> {
-    fn into(self) -> IndexingStream<T> {
-        match self {
+impl<T: Chunk> From<Result<Vec<Node<T>>>> for IndexingStream<T> {
+    fn from(value: Result<Vec<Node<T>>>) -> Self {
+        match value {
             Ok(nodes) => IndexingStream::iter(nodes.into_iter().map(Ok)),
             Err(err) => IndexingStream::iter(vec![Err(err)]),
         }
     }
 }
 
-impl<T: Chunk> Into<IndexingStream<T>> for Pin<Box<dyn Stream<Item = Result<Node<T>>> + Send>> {
-    fn into(self) -> IndexingStream<T> {
-        IndexingStream { inner: self }
+impl<T: Chunk> From<Pin<Box<dyn Stream<Item = Result<Node<T>>> + Send>>> for IndexingStream<T> {
+    fn from(value: Pin<Box<dyn Stream<Item = Result<Node<T>>> + Send>>) -> Self {
+        IndexingStream { inner: value }
     }
 }
 
-impl<T: Chunk> Into<IndexingStream<T>> for Receiver<Result<Node<T>>> {
-    fn into(self) -> IndexingStream<T> {
+impl<T: Chunk> From<Receiver<Result<Node<T>>>> for IndexingStream<T> {
+    fn from(value: Receiver<Result<Node<T>>>) -> Self {
         IndexingStream {
-            inner: tokio_stream::wrappers::ReceiverStream::new(self).boxed(),
+            inner: tokio_stream::wrappers::ReceiverStream::new(value).boxed(),
         }
     }
 }

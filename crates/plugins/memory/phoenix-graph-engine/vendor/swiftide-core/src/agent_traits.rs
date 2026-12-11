@@ -55,9 +55,6 @@ pub trait AgentContext: Send + Sync {
 
     async fn add_message(&self, item: ChatMessage) -> Result<()>;
 
-    #[deprecated(note = "use executor instead")]
-    async fn exec_cmd(&self, cmd: &Command) -> Result<CommandOutput, CommandError>;
-
     fn executor(&self) -> &Arc<dyn ToolExecutor>;
 
     async fn history(&self) -> Result<Vec<ChatMessage>>;
@@ -87,11 +84,6 @@ impl AgentContext for Box<dyn AgentContext> {
 
     async fn add_message(&self, item: ChatMessage) -> Result<()> {
         (**self).add_message(item).await
-    }
-
-    #[allow(deprecated)]
-    async fn exec_cmd(&self, cmd: &Command) -> Result<CommandOutput, CommandError> {
-        (**self).exec_cmd(cmd).await
     }
 
     fn executor(&self) -> &Arc<dyn ToolExecutor> {
@@ -137,11 +129,6 @@ impl AgentContext for Arc<dyn AgentContext> {
         (**self).add_message(item).await
     }
 
-    #[allow(deprecated)]
-    async fn exec_cmd(&self, cmd: &Command) -> Result<CommandOutput, CommandError> {
-        (**self).exec_cmd(cmd).await
-    }
-
     fn executor(&self) -> &Arc<dyn ToolExecutor> {
         (**self).executor()
     }
@@ -185,11 +172,6 @@ impl AgentContext for &dyn AgentContext {
         (**self).add_message(item).await
     }
 
-    #[allow(deprecated)]
-    async fn exec_cmd(&self, cmd: &Command) -> Result<CommandOutput, CommandError> {
-        (**self).exec_cmd(cmd).await
-    }
-
     fn executor(&self) -> &Arc<dyn ToolExecutor> {
         (**self).executor()
     }
@@ -231,12 +213,6 @@ impl AgentContext for () {
 
     async fn add_message(&self, _item: ChatMessage) -> Result<()> {
         Ok(())
-    }
-
-    async fn exec_cmd(&self, _cmd: &Command) -> Result<CommandOutput, CommandError> {
-        Err(CommandError::ExecutorError(anyhow::anyhow!(
-            "Empty agent context does not have a tool executor"
-        )))
     }
 
     fn executor(&self) -> &Arc<dyn ToolExecutor> {

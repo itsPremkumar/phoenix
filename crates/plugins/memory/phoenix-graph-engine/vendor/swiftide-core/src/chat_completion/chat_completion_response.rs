@@ -4,7 +4,7 @@ use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ReasoningItem, ToolCallBuilder, tools::ToolCall};
+use super::{tools::ToolCall, ReasoningItem, ToolCallBuilder};
 
 #[derive(Clone, Builder, Debug, Serialize, Deserialize, PartialEq)]
 #[builder(setter(strip_option, into), build_fn(error = anyhow::Error))]
@@ -42,7 +42,6 @@ impl Default for ChatCompletionResponse {
 }
 
 #[derive(Clone, Default, Builder, Debug, Serialize, Deserialize, PartialEq)]
-#[allow(clippy::struct_field_names)]
 pub struct Usage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,

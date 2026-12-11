@@ -1,13 +1,12 @@
-#![allow(clippy::missing_panics_doc)]
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::ChatCompletionStream;
 use crate::chat_completion::{
-    ChatCompletion, ChatCompletionRequest, ChatCompletionResponse, errors::LanguageModelError,
+    errors::LanguageModelError, ChatCompletion, ChatCompletionRequest, ChatCompletionResponse,
 };
+use crate::ChatCompletionStream;
 use anyhow::Result;
 use pretty_assertions::assert_eq;
 
@@ -67,6 +66,11 @@ impl MockChatCompletion {
         }
     }
 
+    /// Registers an expected completion request and the response it should receive.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the expectations mutex has been poisoned.
     pub fn expect_complete(
         &self,
         request: ChatCompletionRequest<'static>,
