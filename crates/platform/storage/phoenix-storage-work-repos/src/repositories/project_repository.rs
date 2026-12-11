@@ -156,6 +156,47 @@ impl SurrealProjectRepository {
             ))),
         }
     }
+
+    /// One bounded keyset page of domain rows ordered by `record_id`.
+    ///
+    /// `list_domain_rows` drains it and applies the caller-facing ordering, so
+    /// the public order is unchanged while every datastore read is bounded.
+    async fn list_domain_rows_page(
+        &self,
+        kind: &str,
+        project_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<ProjectDomainRecord>, Option<String>)> {
+        let table = Self::domain_table(kind)?;
+        let limit = limit.clamp(1, 500);
+        // One row past the page tells us whether a next page exists.
+        let fetch = limit.saturating_add(1);
+        let mut statement =
+            format!("SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project");
+        let mut bindings = vec![
+            ("owner", value(self.owner_id.clone())),
+            ("project", value(project_id.to_owned())),
+            ("limit", value(fetch as i64)),
+        ];
+        if let Some(cursor) = cursor {
+            statement.push_str(" AND record_id > $cursor");
+            bindings.push(("cursor", value(cursor.to_owned())));
+        }
+        statement.push_str(" ORDER BY record_id ASC LIMIT $limit;");
+        let mut rows = self
+            .engine
+            .query_with::<ProjectDomainRecord>(&statement, bindings)
+            .await
+            .map_err(Self::storage)?;
+        let next_cursor = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.record_id.clone())
+        } else {
+            None
+        };
+        Ok((rows, next_cursor))
+    }
 }
 
 #[async_trait]
@@ -361,27 +402,19 @@ impl ProjectRepository for SurrealProjectRepository {
         if self.get_record(project_id).await?.is_none() {
             return Ok(Vec::new());
         }
-        let table = Self::domain_table(kind)?;
-        let ordering = if kind == "events" {
-            "sequence ASC"
-        } else {
-            "record_id ASC"
-        };
-        let query = format!(
-            "SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project ORDER BY {ordering};"
-        );
-        let rows = self
-            .engine
-            .query_with::<ProjectDomainRecord>(
-                &query,
-                vec![
-                    ("owner", value(self.owner_id.clone())),
-                    ("project", value(project_id)),
-                ],
-            )
-            .await
-            .map_err(Self::storage)?;
-        let mut values = rows
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let (mut page, next) = self
+                .list_domain_rows_page(kind, project_id, cursor.as_deref(), 500)
+                .await?;
+            rows.append(&mut page);
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let mut entries = rows
             .into_iter()
             .map(|row| {
                 let mut value: serde_json::Value = serde_json::from_str(&row.payload)
@@ -389,10 +422,12 @@ impl ProjectRepository for SurrealProjectRepository {
                 if let Some(sequence) = row.sequence {
                     value["seq"] = serde_json::Value::Number(sequence.into());
                 }
-                Ok(value)
+                Ok((row.sequence, value))
             })
             .collect::<Result<Vec<_>>>()?;
-        if kind != "events" {
+        if kind == "events" {
+            entries.sort_by_key(|(sequence, _)| *sequence);
+        } else {
             fn stamp(value: &serde_json::Value) -> &str {
                 value
                     .get("created_at")
@@ -401,9 +436,9 @@ impl ProjectRepository for SurrealProjectRepository {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("")
             }
-            values.sort_by(|a, b| stamp(a).cmp(stamp(b)));
+            entries.sort_by(|a, b| stamp(&a.1).cmp(stamp(&b.1)));
         }
-        Ok(values)
+        Ok(entries.into_iter().map(|(_, value)| value).collect())
     }
 
     async fn put_domain_row(&self, kind: &str, mut row: serde_json::Value) -> Result<()> {
@@ -723,5 +758,67 @@ mod tests {
             .count();
         assert_eq!(winners, 1, "exactly one removal observes the project");
         assert!(first.get_project(&project.id).await.unwrap().is_none());
+    }
+
+    /// Task 10: domain-row reads used to be one unbounded SELECT. 120 rows at
+    /// page size 50 must take exactly three bounded pages, every row once, and
+    /// the public list keeps its created_at ordering after draining them.
+    #[tokio::test]
+    async fn domain_rows_are_paged_and_walk_every_row_once() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealProjectRepository::new(engine, "owner-a");
+        let project = rollback_project("project-page");
+        repository.create_project(&project).await.unwrap();
+        for index in 0..120 {
+            repository
+                .put_domain_row(
+                    "decisions",
+                    serde_json::json!({
+                        "id": format!("decision-{index:03}"),
+                        "project_id": project.id,
+                        "created_at": format!("2026-01-01T00:00:{:02}Z", index % 60),
+                    }),
+                )
+                .await
+                .unwrap();
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = repository
+                .list_domain_rows_page("decisions", &project.id, cursor.as_deref(), 50)
+                .await
+                .unwrap();
+            assert!(page.len() <= 50, "page {pages} exceeded the 50-row limit");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.record_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "120 rows at 50 per page is exactly three pages");
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no row is returned by two pages");
+
+        let values = repository
+            .list_domain_rows("decisions", &project.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            values.len(),
+            120,
+            "the draining list still returns every row"
+        );
+        let stamps: Vec<&str> = values
+            .iter()
+            .filter_map(|value| value.get("created_at").and_then(|stamp| stamp.as_str()))
+            .collect();
+        let mut sorted = stamps.clone();
+        sorted.sort();
+        assert_eq!(stamps, sorted, "the public created_at order is preserved");
     }
 }
