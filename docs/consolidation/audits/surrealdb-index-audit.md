@@ -181,6 +181,127 @@ From `INFO FOR TABLE`:
 Removing indexes is DDL and is out of scope here; listed as cleanup candidates
 for the lane that owns migrations.
 
+## Cleanup pass 0107: index hygiene (2026-12-08)
+
+Method: the full boot migration set (every file the engine applies, staged
+0026-0029 excluded) was replayed into an isolated SurrealDB 4.0.1 test store,
+each candidate table was seeded with 60-180 rows, every query shape below was
+run as `EXPLAIN` with all indexes, then the ten candidate indexes were removed
+and the same probes re-run. A candidate was dropped only when every plan stayed
+index-backed and the longer index took over. Raw plans:
+`.superpowers/sdd/surrealdb-indexes/explain/task7-explain.log` and
+`task7-supplement.log`.
+
+| Dropped index | Table | Probes | Plan before | Plan after |
+|---|---|---|---|---|
+| `run_event_run` (run_id, seq) | run_event | last seq, seq range, owner+kind, run IN | `run_event_run` | `run_event_run_seq_unique` |
+| `context_window_thread_seq` (thread_id, seq) | context_window | last, seq point, full list | `context_window_thread_seq` | `context_window_thread_seq_unique` |
+| `evolution_version_history` (owner, kind, name, version) | evolution_version | list, next version, version point | `evolution_version_history` | `evolution_version_unique` |
+| `audit_event_owner_created` (owner, created_at) | audit_event | owner+created range | `audit_event_owner_created` | `audit_event_owner_recent` |
+| `message_run` (run_id) | message | run transcript, run count bitmap | `message_run` | `message_run_created` |
+| `usage_record_owner_run` (owner, run) | usage_record | run page, run sum | `usage_record_owner_run` | `usage_record_owner_run_created` |
+| `usage_record_owner_created_v2` (owner, created_at) | usage_record | owner aggregate | never chosen (`usage_record_owner_created` served it) | unchanged |
+| `memory_item_owner` (owner_id) | memory_item | owner count, owner select, owner+scope | `memory_item_owner` | `memory_item_fact` (owner-leading) |
+| `recipe_runs_owner` (owner_id) | recipe_runs | owner+state, thread+owner | `recipe_runs_owner` | `recipe_runs_owner_state` |
+| `memory_blackboard_topic` (swarm, topic) | memory_blackboard | topic+key, topic+state, state only, owner+swarm | never chosen (`memory_blackboard_section` / `section_state` / `updated` served them) | unchanged |
+
+Deliberately kept:
+
+- `schema_version_version` - not a duplicate: the record key is a string while
+  `version` is an int, so `WHERE version >= N ORDER BY version` still needs it.
+- `audit_event_owner_recent` (owner, created_at, seq) - the longer index that
+  replaced `audit_event_owner_created`.
+- `memory_blackboard_state` (swarm, state) and `memory_blackboard_updated`
+  (swarm, updated_at) - queries bind no `topic`, so neither
+  `memory_blackboard_section` nor `memory_blackboard_section_state` can serve
+  them; `memory_blackboard_updated` was in fact chosen for the state-only and
+  owner+swarm probes.
+- `proactive_owner_cursor_owner_source` - staged 0028 is not applied; the 0024
+  `proactive_owner_cursor_source_owner` (source, owner) UNIQUE stays.
+
+## Gap-fill pass 0108: missing indexes (2026-12-08)
+
+Method: every `SELECT ... FROM <table> ... WHERE` shape under
+`crates/**/src` was matched against the `DEFINE INDEX` inventory, then each
+candidate was `EXPLAIN`ed against the isolated store with 30-120 seeded rows.
+An index was added only when the plan was a full `TableScan` (or an unbounded
+owner-partition scan whose filter/sort the index removes) and the added index
+is the access path afterwards.
+
+Round-2 re-capture (review fix): the first capture replayed a migrations
+directory that already contained 0108, so its "before" plans were not a true
+0104-only state. The plans below now come from two distinct fresh namespace
+replays: `task8-round2-before-0104.log` (boot set through 0104 only) and
+`task8-round2-after-final.log` (the final boot set: 0104 + 0107 + 0108).
+`task8-medium-supplement.log` holds the follow-up probes for
+scheduled_job/estop/group-name. Both logs live in
+`.superpowers/sdd/surrealdb-indexes/explain/`.
+
+| Table | Query shape | Before | After (0108 index) | Status |
+|---|---|---|---|---|
+| goal | `record_id = $id AND owner_id = $o` | TableScan | `goal_owner_record` | added |
+| goal | `owner_id = $o ORDER BY created_at` | TableScan + Sort | `goal_owner_created` | added |
+| goal | `state = 'active' ORDER BY updated_at` | TableScan + Sort | `goal_state_updated` | added |
+| goal | `state = 'completed' ... ORDER BY completed_at, record_id` | TableScan + Sort | `goal_state_completed` (IndexScan; tie-break sort stays) | added |
+| run | `state IN (...) AND finished_at cursor ORDER BY finished_at, record_id` | TableScan + Sort | `run_state_finished` | added |
+| run | `state NOT IN (...)` | TableScan | - | not indexed: a negated set is not an index access; maintenance sweep |
+| task | stall scan `state IN (...) AND updated_at/lease_expires` | UnionIndexScan `task_state` | - | not indexed: already index-backed, only a post-sort remains |
+| memory_vector | `owner_id = $o AND scope = $s ... ORDER BY updated_at` | TableScan | `memory_vector_owner_scope_updated` | added |
+| memory_vector | `owner_id = $o AND record_id IN [...]` | TableScan | `memory_vector_owner_record` | added |
+| memory_vector | `owner_id = $o AND scope = $s` count | TableScan | IndexCountScan | added |
+| memory_item | `record_id = $id / IN $ids AND owner_id = $o` | IndexScan `memory_item_owner` + Filter (0104-only) | IndexScan `memory_item_fact` + Filter (final: 0107 removed `memory_item_owner`) | not indexed: `record_id` equals the record key; rewrite to `id = type::record('memory_item', $id)` in the repository task |
+| agent_message | `record_id = $id AND owner_id = $o` | IndexScan `agent_message_group` + Filter | `agent_message_owner_record` | added |
+| agent_message | `record_id = $id` (no owner) | TableScan | TableScan | not indexed: record key rewrite, same as above |
+| proactive_candidate | `record_id = $id AND owner_id = $o` | IndexScan `proactive_candidate_dedup` + Filter | `proactive_candidate_owner_record` | added |
+| proactive_candidate | `status = $s AND expires_at > now ORDER BY priority, created_at` | TableScan + Sort | `proactive_candidate_status_priority` | added |
+| phoenix_project | `record_id = $id AND owner_id = $o` | IndexScan `phoenix_project_owner_created` + Filter | `phoenix_project_owner_record` | added |
+| scheduled_run | `status IN (...) AND finished_at cursor` | TableScan + Sort | `scheduled_run_status_finished` | added |
+| scheduled_run | `status = 'running' ORDER BY started_at` | TableScan + Sort | `scheduled_run_status_finished` (status prefix) | added |
+| thread | `owner_id = $o ORDER BY updated_at` | IndexScan + Sort | `thread_owner_updated` | added |
+| run_progress | `owner_id = $o AND background_run_id = $b ORDER BY created_at` | TableScan | `run_progress_owner_background_created` | added |
+| run_recovery | `owner_id = $o AND run_id = $r ORDER BY created_at` | TableScan | `run_recovery_owner_run_created` | added |
+| ambiguous_outcome | `owner_id AND run_id AND resolution ORDER BY created_at` | TableScan | `ambiguous_outcome_owner_run_resolution` | added |
+| memory_proposal | `owner_id = $o ... ORDER BY created_at, proposal_id` | TableScan + Sort | `memory_proposal_owner_created` | added |
+| proactive_signal_inbox | `owner_id = $o AND status = $s ORDER BY updated_at` | BitmapScan + Sort | `proactive_signal_inbox_owner_updated` | added |
+| proactive_signal_inbox | `record_id = $id` (no owner) | TableScan | - | not indexed: record key rewrite |
+| proactive_notification_outbox | `owner_id = $o ORDER BY created_at` | IndexScan + Sort | `proactive_notification_outbox_owner_created` | added |
+| memory_prospective | `state = 'pending' AND due_at <= now ORDER BY due_at` | TableScan + Sort | `memory_prospective_state_due` | added |
+| memory_belief | `belief_id = $id AND owner_id = $o` | IndexScan + Filter | `memory_belief_owner_belief` | added |
+| memory_working | `owner_id AND scope ORDER BY created_at` | IndexScan + Sort | `memory_working_owner_scope_created` | added |
+| memory_recall_trace | `owner_id AND scope ORDER BY created_at` | IndexScan + Sort + Filter | `memory_recall_trace_owner_scope_created` | added |
+| memory_conflict | `owner_id AND scope AND status ORDER BY created_at` | BitmapScan + Sort | `memory_conflict_owner_scope_created` | added |
+| memory_consolidation | `owner_id AND scope AND status ORDER BY created_at` | IndexScan + Sort | `memory_consolidation_owner_scope_created` | added |
+| graph_document | `owner_id AND workspace ORDER BY updated_at` | IndexScan + Sort | `graph_document_owner_workspace_updated` | added |
+| graph_claim | `owner_id AND workspace AND (subject_id = $id OR object_id = $id) ORDER BY created_at` | IndexScan + Sort | `graph_claim_owner_workspace_created` (sort removed; OR stays a filter) | added |
+| graph_community | `owner_id AND workspace AND level ORDER BY node_count` | `graph_community_level` | - | already covered |
+| session_snapshot | `owner_id AND session_id ORDER BY created_at` | IndexScan + Sort | `session_snapshot_owner_session_created` | added |
+| session_snapshot | `owner_id AND session_id AND current = true` | `session_snapshot_session` | - | already covered |
+| war_room | `owner_id ORDER BY created_at, record_id` | IndexScan `war_room_owner_record` + Sort | - | not added: `(owner, created_at, record_id)` displaces the better `war_room_owner_state` plan for the state query, and the table is small |
+| scheduled_job | `owner_id ORDER BY created_at, record_id` | IndexScan `scheduled_job_owner` + Sort | `scheduled_job_owner_created` | added |
+| scheduled_job | `ORDER BY created_at, record_id` (admin list) | TableScan + Sort | `scheduled_job_created` | added |
+| phoenix_company_document | `owner_id AND company_id` | `phoenix_company_document_owner_company` | - | already covered |
+| phoenix_group | `name = $name` (admin) | `phoenix_group_name` UNIQUE | `phoenix_group_name_lookup` | replaced: name is per-owner |
+| phoenix_group | `name = $name AND owner_id = $o` | IndexScan `phoenix_group_name` + Filter | `phoenix_group_name_lookup` + Filter (the planner does not pick `phoenix_group_owner_name`) | added (uniqueness), plan unchanged |
+| phoenix_group | `owner_id ORDER BY created_at` | TableScan + Sort | `phoenix_group_owner_created` | added |
+| phoenix_group | `parent_id = $p ORDER BY created_at` | TableScan + Sort | `phoenix_group_parent_created` | added |
+| phoenix_group | `project_id = $p ORDER BY created_at` | TableScan + Sort | `phoenix_group_project_created` | added |
+| phoenix_estop | `scope AND state ORDER BY created_at, record_id` | TableScan + Sort | `phoenix_estop_scope_state_created` | added |
+| phoenix_estop | `ORDER BY created_at, record_id` | TableScan + Sort | `phoenix_estop_created_record` | added |
+| kv | `key = $key` | TableScan | - | not indexed: `kv` get/delete already uses the `kv:<key>` record key; rewrite the query in the repository task |
+
+`phoenix_group_name` was globally `UNIQUE`; the request path resolves names
+per owner, so 0108 replaces it with `(owner_id, name) UNIQUE` and keeps a plain
+`name` index for the installation-level admin lookup. The planner still prefers
+the plain `name` index for the `(name, owner)` query (the owner predicate stays a
+filter); the `(owner_id, name) UNIQUE` index enforces the per-owner invariant.
+
+Cross-check: the same round-2 final replay re-ran the 0107 probes. Every row in
+the cleanup table above kept its post-0107 plan (`run_event_run_seq_unique`,
+`context_window_thread_seq_unique`, `evolution_version_unique`,
+`audit_event_owner_recent`, `usage_record_owner_run_created`,
+`recipe_runs_owner_state`), and the `memory_item` lookups now use
+`memory_item_fact` instead of the removed `memory_item_owner`.
+
 ## Proposed append-only migration sketch
 
 Not created. The migration lane owns the real file; the next free number is
