@@ -26,7 +26,12 @@ const read = (relative) =>
 
 const nav = read("../../src/components/NavTabs.tsx");
 const views = read("../../src/lib/workspace-view.ts");
-const chatView = read("../../src/components/ChatView.tsx");
+const chatView = [
+  "../../src/components/chat/WorkspaceSections.tsx",
+  "../../src/components/chat/WorkspaceNavHeader.tsx",
+]
+  .map((path) => read(path))
+  .join("\n");
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
 const inspector = read("../../src/components/sections/ProjectInspectorSection.tsx");
 

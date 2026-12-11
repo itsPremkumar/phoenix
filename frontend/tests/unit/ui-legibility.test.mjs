@@ -1461,6 +1461,7 @@ test("Runs keeps its own honest empty and error states", () => {
 /* ══ 7. The free-catalog dot must follow the server's count ═══════════════ */
 
 const chatViewSource = read("../../src/components/ChatView.tsx");
+const navHeaderSource = read("../../src/components/chat/WorkspaceNavHeader.tsx");
 
 // `freeCatalogTone` moved out of `ChatView.tsx` into `lib/freeCatalogTone.ts`
 // when the provider list became a dropdown: the trigger's dot and the
@@ -1617,12 +1618,12 @@ test("the free-models control has an accessible name and a state-derived dot", (
  * to run to the real closing tag.
  */
 function settingsButton() {
-  const at = chatViewSource.indexOf('onClick={() => setView("settings")}');
+  const at = navHeaderSource.indexOf('onClick={() => setView("settings")}');
   assert.ok(at > 0, "expected the settings button");
-  const open = chatViewSource.lastIndexOf("<button", at);
-  const close = chatViewSource.indexOf("</button>", at);
+  const open = navHeaderSource.lastIndexOf("<button", at);
+  const close = navHeaderSource.indexOf("</button>", at);
   assert.ok(open > 0 && close > at, "could not delimit the settings button");
-  return chatViewSource.slice(open, close + "</button>".length);
+  return navHeaderSource.slice(open, close + "</button>".length);
 }
 
 test("the transcript is bottom-anchored rather than reserving a screenful", () => {
@@ -1644,7 +1645,10 @@ test("the transcript is bottom-anchored rather than reserving a screenful", () =
   assert.ok(at >= 0, "expected the messages viewport");
 
   const classLists = [
-    ...chatViewSource.matchAll(/<div className="([^"]*)"/g),
+    // Attributes may precede `className` on the element (the transcript
+    // scroller carries its companion keep-out first), so match the class
+    // attribute wherever it sits on the tag instead of only right after `<div`.
+    ...chatViewSource.matchAll(/<div[^>]*className="([^"]*)"/g),
   ].map((m) => ({
     at: m.index ?? 0,
     cls: m[1],

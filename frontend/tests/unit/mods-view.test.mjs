@@ -24,7 +24,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
-const chatView = read("../../src/components/ChatView.tsx");
+const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/ModsSection.tsx");
 const client = read("../../src/lib/mods.ts");
 

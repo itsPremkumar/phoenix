@@ -5,7 +5,10 @@ import test from "node:test";
 const read = (path) =>
   readFileSync(new URL(`../../src/components/${path}`, import.meta.url), "utf8");
 
-const chat = read("ChatView.tsx");
+const chat = [
+  read("ChatView.tsx"),
+  read("chat/WorkspaceSections.tsx"),
+].join("\n");
 const company = read("sections/CompanySection.tsx");
 
 test("each company employee links to the canonical bot profile, when present", () => {

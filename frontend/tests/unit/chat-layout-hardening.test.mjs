@@ -30,6 +30,8 @@ const SIDEBAR = "../../src/components/ThreadSidebar.tsx";
 const COMPOSER = "../../src/components/Composer.tsx";
 const MODES = "../../src/components/chat/composer/ComposerModes.tsx";
 const CHAT = "../../src/components/ChatView.tsx";
+const COMPOSER_FOOTER = "../../src/components/chat/ComposerFooter.tsx";
+const INSPECTOR_COLUMN = "../../src/components/chat/ChatInspectorColumn.tsx";
 const SHEET = "../../src/components/primitives/overlays/Sheet.tsx";
 const A11Y = "../../src/lib/a11y.ts";
 const TOP_BAR = "../../src/components/chat-shell/WorkspaceTopBar.tsx";
@@ -85,7 +87,7 @@ test("the chat layout matrix names every breakpoint the spec declares", async ()
     "below 768 the roster rail becomes the bottom navigation",
   );
   assert.match(
-    stripComments(read(CHAT)),
+    stripComments(read(COMPOSER_FOOTER)),
     /max-md:pb-\[calc\(4rem\+env\(safe-area-inset-bottom\)\)\]/,
     "the composer must clear the bottom navigation",
   );
@@ -360,7 +362,7 @@ test("touch targets grow to 44px on coarse pointers", () => {
 // ---------------------------------------------------------------------------
 
 test("every panel and control from C2, C3 and C5 is still reachable", () => {
-  const chat = stripComments(read(CHAT));
+  const chat = stripComments(read(CHAT)) + stripComments(read(COMPOSER_FOOTER)) + stripComments(read(INSPECTOR_COLUMN));
   for (const marker of [
     "<ChatHeader",
     "<ThreadSidebar",
@@ -377,7 +379,7 @@ test("every panel and control from C2, C3 and C5 is still reachable", () => {
   for (const id of ["conversation", "files", "tasks", "knowledge", "agent"]) {
     assert.match(inspector, new RegExp(`id: "${id}"`), `the ${id} inspector tab was lost`);
   }
-  const block = chatInspectorBlock(read(CHAT));
+  const block = chatInspectorBlock(read(CHAT)) + read(INSPECTOR_COLUMN);
   for (const marker of [
     "<ProjectDetailPanel",
     'id="files"',
@@ -400,7 +402,7 @@ test("every panel and control from C2, C3 and C5 is still reachable", () => {
   }
 
   // C5: the swarm preflight and the docked run card still mount in ChatView.
-  assert.match(stripComments(read(CHAT)), /swarmPreflight|<SwarmPreflight/);
+  assert.match(stripComments(read(COMPOSER_FOOTER)), /swarmPreflight|<SwarmPreflight/);
 });
 
 /** The `const chatInspector = ( ... );` element in ChatView. */

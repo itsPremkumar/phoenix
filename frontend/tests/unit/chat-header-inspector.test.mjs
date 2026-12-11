@@ -27,6 +27,7 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 const CHAT = "../../src/components/ChatView.tsx";
 const HEADER = "../../src/components/chat/ChatHeader.tsx";
 const INSPECTOR = "../../src/components/chat/ChatInspector.tsx";
+const INSPECTOR_COLUMN = "../../src/components/chat/ChatInspectorColumn.tsx";
 
 /** Comments quote the anti-patterns they explain; scan only real code. */
 function stripComments(source) {
@@ -73,7 +74,7 @@ test("every panel the old asides rendered is still rendered under a tab", () => 
     assert.match(project, new RegExp(`\\["${id}",`), `project tab ${id} was lost`);
   }
 
-  const block = chatInspectorBlock(read(CHAT));
+  const block = chatInspectorBlock(read(CHAT)) + read(INSPECTOR_COLUMN);
 
   // The project inspector (the old 320px aside) is the Conversation tab. The
   // pinned aside markup is the shell's own keep-out wrapper, so it stays

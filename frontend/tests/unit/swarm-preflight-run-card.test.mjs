@@ -30,7 +30,10 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const chat = read("../../src/components/ChatView.tsx");
+const chat = [
+  read("../../src/components/ChatView.tsx"),
+  read("../../src/components/chat/ComposerFooter.tsx"),
+].join("\n");
 
 /** Collapse whitespace so a reflow cannot fail a source pin. */
 const flat = (source) => source.replace(/\s+/g, " ");

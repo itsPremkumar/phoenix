@@ -35,7 +35,7 @@ function load(file) {
 
 const VIEW_SRC = read("../../src/lib/workspace-view.ts");
 const NAV_SRC = read("../../src/components/NavTabs.tsx");
-const CHAT_SRC = read("../../src/components/ChatView.tsx");
+const CHAT_SRC = read("../../src/components/chat/WorkspaceSections.tsx");
 
 // The exact 43 ids, in registry (formerly NavTabs union) order. Hardcoded on
 // purpose: a registry entry added or dropped silently must fail here even if

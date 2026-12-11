@@ -14,7 +14,7 @@ const read = (relative) =>
 
 const nav = read("../../src/components/NavTabs.tsx");
 const views = read("../../src/lib/workspace-view.ts");
-const chatView = read("../../src/components/ChatView.tsx");
+const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/ExternalAlphaSection.tsx");
 
 /** Wave 7.1: registry entries in lib/workspace-view.ts (see

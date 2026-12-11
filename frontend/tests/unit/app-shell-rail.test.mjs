@@ -21,7 +21,10 @@ const APP_RAIL_SRC = read("../../src/components/shell/AppRail.tsx");
 const COMMAND_PALETTE_SRC = read("../../src/components/shell/CommandPalette.tsx");
 const COMMAND_PALETTE_HOST_SRC = read("../../src/components/shell/CommandPaletteHost.tsx");
 const SHELL_INDEX_SRC = read("../../src/components/shell/index.ts");
-const CHAT_SRC = read("../../src/components/ChatView.tsx");
+const CHAT_SRC = [
+  read("../../src/components/ChatView.tsx"),
+  read("../../src/components/chat/WorkspaceNavHeader.tsx"),
+].join("\n");
 
 function loadWorkspaceView() {
   const source = ts.transpileModule(VIEW_SRC, {

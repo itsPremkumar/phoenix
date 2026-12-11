@@ -20,7 +20,10 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
 const overviewPanel = read("../../src/components/sections/ProjectOverviewPanel.tsx");
 const workforce = read("../../src/components/sections/WorkforceSection.tsx");
-const chatView = read("../../src/components/ChatView.tsx");
+const chatView = [
+  read("../../src/components/ChatView.tsx"),
+  read("../../src/components/chat/WorkspaceSections.tsx"),
+].join("\n");
 
 test("the detail panel is actually rendered inside an expanded project card", () => {
   // A client module nothing imports is dead code. The panel has to be mounted by

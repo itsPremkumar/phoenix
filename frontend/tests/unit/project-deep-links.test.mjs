@@ -30,7 +30,12 @@ function read(rel) {
   return readFileSync(new URL(`../../src/components/${rel}`, import.meta.url), "utf8");
 }
 
-const chat = read("ChatView.tsx");
+const chat = [
+  read("ChatView.tsx"),
+  read("chat/WorkspaceSections.tsx"),
+  read("chat/ComposerFooter.tsx"),
+  read("chat/ChatInspectorColumn.tsx"),
+].join("\n");
 const section = read("sections/ProjectsSection.tsx");
 const sidebar = read("ThreadSidebar.tsx");
 const company = read("sections/CompanySection.tsx");

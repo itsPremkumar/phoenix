@@ -82,7 +82,7 @@ test("the view id is registered in all three required places", () => {
     "utf8",
   );
   const chat = readFileSync(
-    new URL("../../src/components/ChatView.tsx", import.meta.url),
+    new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url),
     "utf8",
   );
   // Wave 7.1: the single registry entry in workspace-view.ts IS the union

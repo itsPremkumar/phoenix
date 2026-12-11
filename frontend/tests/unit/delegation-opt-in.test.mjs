@@ -26,7 +26,10 @@ const { DEFAULT_DELEGATION_MODE } = await import(moduleUrl("delegation-preferenc
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");
 
-const chat = read("../../src/components/ChatView.tsx");
+const chat = [
+  read("../../src/components/ChatView.tsx"),
+  read("../../src/components/chat/ComposerFooter.tsx"),
+].join("\n");
 const composer = read("../../src/components/Composer.tsx");
 // The mode/preset/worker rows moved out of JSX into a projection module when the
 // picker was grouped (see `delegation-mode-view.test.mjs`). These assertions

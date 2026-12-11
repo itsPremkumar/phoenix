@@ -124,7 +124,7 @@ test("the thread renders one badge per recipient receipt", () => {
 test("the peers view is registered once in each of the three required places", () => {
   const nav = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
   const view = lib("workspace-view.ts");
-  const chat = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+  const chat = readFileSync(new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url), "utf8");
   // Wave 7.1: one registry entry in lib/workspace-view.ts is the union
   // member, the tab row NavTabs derives, and the routable id; ChatView
   // renders it through the generic registry branch.

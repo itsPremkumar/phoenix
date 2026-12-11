@@ -822,7 +822,7 @@ test("a failed roster read is disclosed instead of reading as an empty fleet", (
     /loadError && \(/,
     "and renders the failure rather than absorbing it",
   );
-  const chat = read("../../src/components/ChatView.tsx");
+  const chat = read("../../src/components/chat/WorkspaceSections.tsx");
   assert.match(
     chat,
     /loadError=\{botsError\}/,

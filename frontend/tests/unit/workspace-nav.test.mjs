@@ -21,7 +21,7 @@ import ts from "typescript";
 
 const SRC = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
 const VIEW_SRC = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");
-const CHAT_SRC = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const CHAT_SRC = readFileSync(new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url), "utf8");
 
 /** Runtime-load lib/workspace-view.ts the way workspace-url.test.mjs does. */
 function loadViewModule() {

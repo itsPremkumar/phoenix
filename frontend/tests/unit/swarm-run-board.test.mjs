@@ -124,7 +124,10 @@ test("the board's polling follows the Team Ops discipline", () => {
 });
 
 test("ChatView mounts the board pinned to the swarm it dispatched, never reconstructs swarm data from prose", () => {
-  const chatView = read("../../src/components/ChatView.tsx");
+  const chatView = [
+    read("../../src/components/ChatView.tsx"),
+    read("../../src/components/chat/ComposerFooter.tsx"),
+  ].join("\n");
   assert.ok(chatView.includes("from \"@/components/SwarmRunBoard\""), "ChatView imports the board");
   assert.match(
     chatView,

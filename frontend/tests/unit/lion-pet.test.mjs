@@ -13,6 +13,8 @@ const pet = await import(`data:text/javascript;base64,${Buffer.from(outputText).
 const componentSource = readFileSync(new URL("../../src/components/lion-pet/LionPet.tsx", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../../src/components/lion-pet/lion-pet.css", import.meta.url), "utf8");
 const chatSource = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const navHeaderSource = readFileSync(new URL("../../src/components/chat/WorkspaceNavHeader.tsx", import.meta.url), "utf8");
+const inspectorColumnSource = readFileSync(new URL("../../src/components/chat/ChatInspectorColumn.tsx", import.meta.url), "utf8");
 
 test("companion hit area follows its responsive shell size", () => {
   assert.match(styleSource, /\.lion-pet-hit-area\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/s);
@@ -196,7 +198,8 @@ test("global, project, and section navigation headers are companion keep-outs", 
   const contextHeader = readFileSync(new URL("../../src/components/chat-shell/ProjectContextHeader.tsx", import.meta.url), "utf8");
   assert.match(topBar, /<header[^>]*data-lion-pet-keepout/);
   assert.match(contextHeader, /data-shell="project-context"[^>]*data-lion-pet-keepout/);
-  assert.match(chatSource, /\{view !== "chat" && \(\s*<header data-lion-pet-keepout/);
+  assert.match(chatSource, /\{view !== "chat" && \(\s*<WorkspaceNavHeader/);
+  assert.match(navHeaderSource, /<header[^>]*data-lion-pet-keepout/);
 });
 
 test("the companion yields to the transcript so it cannot cover answers", () => {
@@ -206,7 +209,7 @@ test("the companion yields to the transcript so it cannot cover answers", () => 
     "the visible conversation transcript must be measured as a companion keep-out",
   );
   assert.match(
-    chatSource,
+    inspectorColumnSource,
     /<aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">\s*<ProjectDetailPanel/,
     "the project inspector must be measured so it cannot cover project controls",
   );

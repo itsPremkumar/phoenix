@@ -365,10 +365,13 @@ test("an unresolvable model id is reported as fixed, never as a load failure", (
 // or the selection never reaches the run body. These read the real sources, the
 // same way the other client contract tests in this repo do.
 
-const chatView = readFileSync(
-  new URL("../../src/components/ChatView.tsx", import.meta.url),
-  "utf8",
-);
+const chatView = [
+  "../../src/components/ChatView.tsx",
+  "../../src/components/chat/ComposerFooter.tsx",
+  "../../src/components/chat/WorkspaceSections.tsx",
+]
+  .map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
+  .join("\n");
 const composer = readFileSync(
   new URL("../../src/components/Composer.tsx", import.meta.url),
   "utf8",

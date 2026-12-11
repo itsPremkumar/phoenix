@@ -87,7 +87,7 @@ test("the local archive is never destructively swept for 'empty' threads on star
   // Inferring emptiness from an absent local message list destroys real
   // server-side history, so the sweep must not exist at all.
   assert.doesNotMatch(source, /removeEmptyLocalThreads/);
-  const chatView = read("../../src/components/ChatView.tsx");
+  const chatView = read("../../src/components/chat/history-archive.ts");
   assert.doesNotMatch(chatView, /removeEmptyLocalThreads/);
 
   // A thread is hidden only behind a complete empty server page AND a
@@ -158,9 +158,10 @@ test("thread metadata merges field-wise, distinguishing an omitted field from an
 
 test("the whole server history is archived on this computer in bounded background batches", () => {
   const chatView = read("../../src/components/ChatView.tsx");
-  const archive = chatView.slice(
-    chatView.indexOf("async function archiveServerHistory"),
-    chatView.indexOf("export default function ChatView"),
+  const archiveModule = read("../../src/components/chat/history-archive.ts");
+  const archive = archiveModule.slice(
+    archiveModule.indexOf("async function archiveServerHistory"),
+    archiveModule.indexOf("export function startHistoryArchive"),
   );
   assert.match(archive, /for \(const thread of threads\)|for \(let offset = 0; offset < threads\.length/);
   assert.match(archive, /ARCHIVE_BATCH_SIZE/);
@@ -168,8 +169,8 @@ test("the whole server history is archived on this computer in bounded backgroun
   assert.match(archive, /archived partially/);
   assert.match(archive, /await setLocalMessages\(thread\.thread_id, history\.value\)/);
   // The run is fire-and-forget so first paint is not blocked.
-  assert.match(chatView, /void archiveServerHistory\(/);
-  assert.match(chatView, /archiveInFlightRef\.current/);
+  assert.match(archiveModule, /void archiveServerHistory\(/);
+  assert.match(archiveModule, /archiveInFlightRef\.current/);
   // A partial page is surfaced in the opened conversation, not hidden.
   const load = chatView.slice(
     chatView.indexOf("async function loadMessages"),

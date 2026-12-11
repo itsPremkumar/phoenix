@@ -24,9 +24,6 @@ import { SwarmBoard } from "@/components/agent-ui/SwarmBoard";
 import { DelegationGraph } from "@/components/agent-ui/DelegationGraph";
 import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
-import { SwarmRunBoard } from "@/components/SwarmRunBoard";
-import { SwarmPreflight } from "@/components/chat/swarm/SwarmPreflight";
-import { SwarmRunCard } from "@/components/chat/swarm/SwarmRunCard";
 import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
@@ -41,11 +38,8 @@ import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
 import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
-import { NavTabs } from "@/components/NavTabs";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
 import {
-  VIEW_REGISTRY,
-  botDetailUrl,
   workspaceViewFromSearch,
   workspaceViewUrlFor,
   type WorkspaceView,
@@ -84,7 +78,6 @@ import { initialSelectedModel } from "@/lib/model-menu";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
 import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
 import { LION_PET_ENABLED, LionPet, useLionPetActivity } from "@/components/lion-pet";
-import { WorkspaceVitals } from "@/components/WorkspaceVitals";
 import { fetchBots, fetchBotsResult, touchBot } from "@/lib/bots";
 import type { MentionAgent } from "@/lib/agent-mentions";
 import { fetchFeatures, fetchOpsStatus, FeatureFlags } from "@/lib/workspace";
@@ -118,15 +111,13 @@ import {
   updateLocalMessage,
   removeLocalThread,
   setThreadMeta,
-  archiveMarker,
-  markThreadArchived,
   searchLocalMessages,
   storageInfo,
   exportStoreJson,
   importStoreJson,
   type ThreadMeta,
 } from "@/lib/history-store";
-import { uploadFiles, listUploads } from "@/lib/files";
+import { uploadFiles } from "@/lib/files";
 import {
   fetchGoal,
   setGoal,
@@ -141,7 +132,6 @@ import {
 import { listProjects, Project } from "@/lib/projects";
 import type {
   CompanyWorkspaceDestination,
-  CompanyWorkspaceNavigationRequest,
   CompanyWorkspaceOpenRequest,
 } from "@/lib/workspace-api";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
@@ -152,18 +142,27 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ActiveBotPicker } from "@/components/bots/ActiveBotPicker";
 import {
   ChatShellEmptyState,
-  ProjectDetailPanel,
   WorkspaceTopBar,
 } from "@/components/chat-shell/ChatShell";
 import { ChatHeader } from "@/components/chat/ChatHeader";
+import { ChatInspectorColumn } from "@/components/chat/ChatInspectorColumn";
+import { ComposerFooter } from "@/components/chat/ComposerFooter";
 import {
-  ChatInspector,
+  isCompanyPanel,
+  type CompanyPanel,
+  RegistrySection,
+  SectionFallback,
+  WorkspaceSections,
+} from "@/components/chat/WorkspaceSections";
+import { WorkspaceNavHeader } from "@/components/chat/WorkspaceNavHeader";
+import { hideConfirmedEmptyDrafts, startHistoryArchive } from "@/components/chat/history-archive";
+import {
   inspectorSurfaceVisible,
   matchesWideInspectorLayout,
   useWideInspectorLayout,
   type ChatInspectorTab,
 } from "@/components/chat/ChatInspector";
-import { ErrorBox, SkeletonList } from "@/components/ui";
+import { ErrorBox } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
   Shrink,
@@ -174,34 +173,16 @@ import {
   Check,
   FileDown,
   PanelRight,
-  FolderOpen,
-  ChevronRight,
 } from "lucide-react";
 
-// Surfaces that only mount on demand: the bots gallery/drawer, the Ctrl+K
-// palette, the agent workspace sheet and the debug panel. Each is its own
-// chunk now instead of riding in the chat shell's first paint.
-const BotGallery = dynamic(
-  () => import("@/components/bots/BotGallery").then((m) => ({ default: m.BotGallery })),
-  { loading: () => null },
-);
-const AgentsWorkspace = dynamic(
-  () =>
-    import("@/components/agents/shell/AgentsWorkspace").then((m) => ({
-      default: m.AgentsWorkspace,
-    })),
-  { loading: () => null },
-);
+// Surfaces that only mount on demand: the bot drawer and the Ctrl+K palette.
+// Each is its own chunk now instead of riding in the chat shell's first paint.
 const BotDetailPanel = dynamic(
   () => import("@/components/bots/BotDetailPanel").then((m) => ({ default: m.BotDetailPanel })),
   { loading: () => null },
 );
 const OmnisearchModal = dynamic(
   () => import("@/components/chat-shell/OmnisearchModal").then((m) => ({ default: m.OmnisearchModal })),
-  { loading: () => null },
-);
-const WorkspaceSheet = dynamic(
-  () => import("@/components/WorkspaceSheet").then((m) => ({ default: m.WorkspaceSheet })),
   { loading: () => null },
 );
 
@@ -219,236 +200,6 @@ export {
   freeCatalogTone,
   type FreeCatalogTone,
 } from "@/lib/freeCatalogTone";
-
-// Sections load on demand so the first paint stays light. The loaders live
-// in the single view registry (lib/workspace-view.ts, VIEW_REGISTRY); this
-// map derives one dynamic component per registry entry that has a loader.
-// Views whose sections take live props/state keep explicit render branches
-// below and render through RegistrySection with their props; every other
-// view renders through the same helper with no props (see the generic
-// branch at the end of the render chain). The dead CompanyWorkspaceRoute
-// dynamic const that used to sit here was defined but never rendered.
-const SECTION_COMPONENTS: Partial<Record<WorkspaceView, React.ComponentType<any>>> = {};
-for (const entry of VIEW_REGISTRY) {
-  if (entry.load) {
-    SECTION_COMPONENTS[entry.id] = dynamic(entry.load, {
-      loading: () => <SectionFallback />,
-    });
-  }
-}
-
-function RegistrySection(props: { id: WorkspaceView } & Record<string, unknown>) {
-  const { id, ...rest } = props;
-  const Component = SECTION_COMPONENTS[id];
-  return Component ? <Component {...rest} /> : null;
-}
-
-function SectionFallback() {
-  return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 w-full">
-      <div className="max-w-6xl mx-auto">
-        <SkeletonList rows={4} />
-      </div>
-    </div>
-  );
-}
-
-function looksLikeUnsentDraft(thread: Thread): boolean {
-  const title = thread.title.trim().toLowerCase();
-  return title === "new conversation" || title.startsWith("chat with ");
-}
-
-/** Bounded background fan-out: never open one request per thread at once. */
-const ARCHIVE_BATCH_SIZE = 3;
-
-function threadLabel(thread: Thread): string {
-  return thread.title.trim() || thread.thread_id;
-}
-
-/**
- * Hide only server-confirmed empty drafts from the visible list.
- *
- * A thread is hidden ONLY when all three checks succeed: the server returned a
- * complete (non-partial) empty message list AND the server confirmed an empty
- * upload list. A failed read, a partial page, or an unreadable upload list are
- * all treated as "not proven empty", so local history can never be hidden
- * behind a load failure.
- *
- * `knownLocalMessages` lets a caller that already loaded the archive reuse it
- * instead of reading every stored message a second time; when it cannot be
- * supplied the archive is read here.
- */
-async function hideConfirmedEmptyDrafts(
-  threads: Thread[],
-  knownLocalMessages?: Record<string, ChatMessage[]>,
-): Promise<{ visible: Thread[]; notes: string[] }> {
-  const notes: string[] = [];
-  let localMessages: Record<string, ChatMessage[]>;
-  if (knownLocalMessages) {
-    localMessages = knownLocalMessages;
-  } else {
-    try {
-      localMessages = (await loadStore()).messages;
-    } catch {
-      // Inability to inspect the archive is not proof that a thread is empty.
-      // Keep every server row visible rather than risking hidden local history.
-      return { visible: threads, notes: [] };
-    }
-  }
-  const candidates = threads.filter(
-    (thread) =>
-      looksLikeUnsentDraft(thread) &&
-      (localMessages[thread.thread_id]?.length ?? 0) === 0,
-  );
-  const empty = new Set<string>();
-  for (
-    let offset = 0;
-    offset < candidates.length;
-    offset += ARCHIVE_BATCH_SIZE
-  ) {
-    const checks = await Promise.all(
-      candidates
-        .slice(offset, offset + ARCHIVE_BATCH_SIZE)
-        .map(async (thread) => ({
-          thread,
-          history: await fetchThreadHistoryResult(thread.thread_id),
-        })),
-    );
-    for (const { thread, history } of checks) {
-      if (!history.ok) continue;
-      if (history.incomplete) {
-        // A partial page cannot prove the thread is empty.
-        notes.push(
-          `${threadLabel(thread)}: partial history — ${history.incomplete}`,
-        );
-        continue;
-      }
-      if (history.value.length === 0) {
-        try {
-          const uploads = await listUploads(thread.thread_id);
-          if (uploads.length === 0) empty.add(thread.thread_id);
-        } catch (error) {
-          // Failed upload inspection is not proof that the thread is empty.
-          notes.push(
-            `${threadLabel(thread)}: uploads unavailable — ${errMsg(error)}`,
-          );
-        }
-      } else {
-        try {
-          await setLocalMessages(thread.thread_id, history.value);
-        } catch (error) {
-          notes.push(
-            `${threadLabel(thread)}: local write failed — ${errMsg(error)}`,
-          );
-        }
-      }
-    }
-  }
-  return {
-    visible: threads.filter((thread) => !empty.has(thread.thread_id)),
-    notes,
-  };
-}
-
-/**
- * Copy server conversations into the bounded local archive.
- *
- * This runs in the background, in small batches. A server revision already
- * archived at the same `updated_at` is skipped, so a reload does not re-read
- * and re-copy every thread. The store itself applies per-thread, global and
- * TTL/LRU bounds. Partial pages are archived too — they are real history — and
- * the truncation is reported instead of being presented as a complete copy.
- */
-async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
-  const notes: string[] = [];
-  let archived = 0;
-  for (let offset = 0; offset < threads.length; offset += ARCHIVE_BATCH_SIZE) {
-    const batch = threads.slice(offset, offset + ARCHIVE_BATCH_SIZE);
-    const results = await Promise.all(
-      batch.map(async (thread) => {
-        const marker = await archiveMarker(thread.thread_id).catch(() => null);
-        if (marker && marker.updatedAt === thread.updated_at && marker.count > 0) {
-          return { thread, history: null as null, alreadyArchived: true };
-        }
-        return {
-          thread,
-          history: await fetchThreadHistoryResult(thread.thread_id),
-          alreadyArchived: false,
-        };
-      }),
-    );
-    for (const { thread, history, alreadyArchived } of results) {
-      if (alreadyArchived) continue;
-      if (!history || !history.ok) {
-        // Keep the thread visible with whatever local copy exists.
-        notes.push(`${threadLabel(thread)}: ${history?.error ?? "archive marker unavailable"}`);
-        continue;
-      }
-      if (history.incomplete) {
-        notes.push(
-          `${threadLabel(thread)}: archived partially — ${history.incomplete}`,
-        );
-      }
-      if (history.value.length === 0) continue;
-      try {
-        await setLocalMessages(thread.thread_id, history.value);
-        await markThreadArchived(thread.thread_id, thread.updated_at ?? "", history.value.length);
-        archived += 1;
-      } catch (error) {
-        notes.push(
-          `${threadLabel(thread)}: local write failed — ${errMsg(error)}`,
-        );
-      }
-    }
-  }
-  if (notes.length === 0) return [];
-  const shown = notes.slice(0, 2);
-  const extra = notes.length - shown.length;
-  return [
-    `Saved ${archived} conversation${archived === 1 ? "" : "s"} on this computer. ${notes.length} could not be fully saved${
-      extra > 0 ? ` (${extra} more)` : ""
-    }: ${shown.join("; ")}`,
-  ];
-}
-
-/**
- * Kick off the background archive unless one is already walking the same
- * history, and surface its notice only when something needed attention.
- */
-function startHistoryArchive(
-  threads: Thread[],
-  archiveInFlightRef: { current: boolean },
-  flash: (message: string) => void,
-): void {
-  if (archiveInFlightRef.current) return;
-  archiveInFlightRef.current = true;
-  void archiveServerHistory(threads)
-    .then((notices) => {
-      for (const notice of notices) flash(notice);
-    })
-    .catch((error) => console.error("Local history archive failed:", error))
-    .finally(() => {
-      archiveInFlightRef.current = false;
-    });
-}
-
-/** The company panels a `?panel=` deep link may name. */
-const COMPANY_PANELS = [
-  "overview",
-  "workforce",
-  "work",
-  "projects",
-  "groups",
-  "budget",
-  "loop",
-  "approvals",
-] as const;
-
-type CompanyPanel = (typeof COMPANY_PANELS)[number];
-
-function isCompanyPanel(value: string | null): value is CompanyPanel {
-  return value !== null && (COMPANY_PANELS as readonly string[]).includes(value);
-}
 
 export default function ChatView({
   initialView,
@@ -3580,77 +3331,25 @@ export default function ChatView({
   // One inspector, five tabs. Every panel is the exact surface the old header
   // switcher or one of the two right asides rendered - moved, not rebuilt.
   const chatInspector = (
-    <ChatInspector
-      open={inspectorVisible}
-      activeTab={activeContextTab}
-      onTabChange={selectInspectorTab}
-      onClose={closeInspector}
-      panels={{
-        conversation: (
-          <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
-            <ProjectDetailPanel
-              project={activeProject}
-              activeBot={activeBot}
-              projects={projects}
-              onOpenView={(target) => setView(target)}
-              onOpenThread={(id) => openThread(id)}
-              onNewConversationInProject={() => {
-                handleNewChat(activeProjectId);
-              }}
-              onClose={closeInspector}
-              onPickProject={(id) => void handlePickProject(id)}
-              onNewProject={() => setView("projects")}
-              onOpenProjectDetails={openProjectDetails}
-            />
-          </aside>
-        ),
-        files: (
-          <Suspense fallback={<SectionFallback />}>
-            <RegistrySection id="files" threadId={activeThreadId} />
-          </Suspense>
-        ),
-        tasks: (
-          <Suspense fallback={<SectionFallback />}>
-            <RegistrySection
-              id="kanban"
-              bots={bots.map((b) => ({
-                name: b.name,
-                display_name: b.display_name || b.name,
-                avatar: b.avatar,
-              }))}
-              onOpenProjectDetails={openProjectDetails}
-            />
-          </Suspense>
-        ),
-        knowledge: (
-          <Suspense fallback={<SectionFallback />}>
-            <RegistrySection id="memory" />
-          </Suspense>
-        ),
-        agent: (
-          <div className="flex h-full min-h-0 flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-agent-line-subtle px-3 py-2">
-              <span className="text-xs font-semibold text-agent-ink-primary">
-                Agent workspace
-              </span>
-              <button
-                type="button"
-                onClick={() => setView("agents")}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary motion-safe:transition-colors motion-reduce:transition-none"
-              >
-                Open Agents view
-              </button>
-            </div>
-            <div className="min-h-0 flex-1">
-              <WorkspaceSheet
-                content={workspaceContent}
-                live={isLoading}
-                onClose={closeWorkspace}
-              />
-            </div>
-          </div>
-        ),
-      }}
+    <ChatInspectorColumn
+      inspectorVisible={inspectorVisible}
+      activeContextTab={activeContextTab}
+      selectInspectorTab={selectInspectorTab}
+      closeInspector={closeInspector}
+      activeProject={activeProject}
+      activeBot={activeBot}
+      projects={projects}
+      setView={setView}
+      openThread={openThread}
+      activeProjectId={activeProjectId}
+      handleNewChat={handleNewChat}
+      handlePickProject={handlePickProject}
+      openProjectDetails={openProjectDetails}
+      activeThreadId={activeThreadId}
+      bots={bots}
+      workspaceContent={workspaceContent}
+      isLoading={isLoading}
+      closeWorkspace={closeWorkspace}
     />
   );
 
@@ -3764,75 +3463,22 @@ export default function ChatView({
         >
           {/* Workspace navigation for non-chat views */}
           {view !== "chat" && (
-            <header data-lion-pet-keepout="" className="border-b border-border/60 px-3 pt-2 pb-1.5 bg-card/20 shrink-0 space-y-1.5">
-              <div className="overflow-x-auto">
-                {/* Each badge is that tab's own measured count. The Projects tab must
-                  read the project list, not inherit the bot roster: an
-                  installation with 42 bots and 2 projects would otherwise show
-                  "42" next to Projects. */}
-                <NavTabs
-                  view={view}
-                  onChange={handleViewChange}
-                  badge={{ bots: bots.length, projects: projects.length }}
-                />
-              </div>
-
-              {/* Live backend vitals: connectivity, usage and subsystem readiness.
-                Update state moved to `WorkspaceTopBar`, which renders in every
-                view — here it was a second instance of a control the chat view
-                never showed at all. */}
-              <div className="flex items-start justify-between gap-3 flex-wrap">
-                <WorkspaceVitals onOpenVitals={() => setView("vitals")} />
-                <div className="flex items-center gap-1.5 ml-auto">
-                  {/*
-                  Clicking the control now opens the provider list rather than
-                  re-probing on every click, and the refresh moved inside the
-                  panel. Opening a list of what the router currently sees costs
-                  no network call, so the old behaviour — a probe triggered by
-                  someone reading the numbers — is strictly worse: it was slow,
-                  and it mutated the very health state it was reporting. The
-                  dot, the sentence and the per-provider rows behind them all
-                  read the same state via `freeCatalogTone`.
-                */}
-                  <FreeCatalogMenu
-                    providers={freeProviders}
-                    note={freeNote}
-                    tone={freeTone}
-                    refreshing={freeRefreshing}
-                    onRefresh={() => void refreshFreeCatalog()}
-                    error={freeReadError}
-                    selectionMethod={freeSelectionMethod}
-                    disclaimer={freeDisclaimer}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setView("settings")}
-                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted/70 motion-safe:transition-colors motion-reduce:transition-none"
-                    title="Open Settings"
-                    aria-label="Open Settings — model selection, theme and API diagnostics"
-                  >
-                    <Settings className="size-3.5" />
-                    {/*
-                    This control used to collapse to a bare 30px gear below the
-                    `lg` breakpoint, because its only label was behind
-                    `hidden lg:inline` and it carried no `aria-label`. A gear
-                    glyph next to a model name is guesswork, so the word "Settings"
-                    now stays at every width and the selected model is a separate,
-                    explicitly-labelled line underneath.
-                  */}
-                    <span className="whitespace-nowrap">Settings</span>
-                    <span className="sr-only">
-                      {` — selected model: ${selectedModelName}`}
-                    </span>
-                    {selectedModelName ? (
-                      <span className="hidden lg:inline text-muted-foreground/80 font-normal">
-                        · {selectedModelName}
-                      </span>
-                    ) : null}
-                  </button>
-                </div>
-              </div>
-            </header>
+            <WorkspaceNavHeader
+              view={view}
+              handleViewChange={handleViewChange}
+              bots={bots}
+              projects={projects}
+              setView={setView}
+              selectedModelName={selectedModelName}
+              freeProviders={freeProviders}
+              freeNote={freeNote}
+              freeTone={freeTone}
+              freeRefreshing={freeRefreshing}
+              refreshFreeCatalog={refreshFreeCatalog}
+              freeReadError={freeReadError}
+              freeSelectionMethod={freeSelectionMethod}
+              freeDisclaimer={freeDisclaimer}
+            />
           )}
 
           {/* Chat header: identity, project, status and actions. The context
@@ -3995,272 +3641,54 @@ export default function ChatView({
           )}
 
           <ErrorBoundary resetKey={view} label={view}>
-            {view === "overview" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="overview" onOpenView={setView} />
-              </Suspense>
-            ) : view === "bots" ? (
-              <div className="shrink-0 px-4 sm:px-6 pt-3">
-                <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit">
-                    {(["profiles", "ops"] as const).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => setBotsTab(t)}
-                        className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${botsTab === t ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {t === "profiles"
-                          ? `Profiles (${bots.length})`
-                          : "Team ops"}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAgentsWorkspaceMode(!agentsWorkspaceV2)}
-                    className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-border hover:bg-muted"
-                  >
-                    {agentsWorkspaceV2 ? "Classic Bot Mode" : "Agents workspace"}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {view === "bots" && botsTab === "ops" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="bots" bots={bots} onRefreshBots={refreshBots} />
-              </Suspense>
-            ) : view === "bots" ? (
-              agentsWorkspaceV2 ? (
-                <AgentsWorkspace
-                  onSelectAgent={(agent) => openEmployeeBot(agent.name)}
-                  onOpenAgentPage={(agent) => {
-                    window.location.assign(botDetailUrl(agent.name));
-                  }}
-                  onUseClassic={() => setAgentsWorkspaceMode(false)}
-                />
-              ) : (
-                <BotGallery
-                  bots={bots}
-                  activeBotName={activeBot?.name || null}
-                  isLoading={botsLoading}
-                  loadError={botsError}
-                  onSelect={setInspectedBot}
-                  onChat={handleChatWithBot}
-                  onRefresh={refreshBots}
-                />
-              )
-            ) : view === "messages" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="messages"
-                  threadId={activeThreadId}
-                  botNames={bots.map((b) => b.display_name || b.name)}
-                  openRoomRequest={roomOpenRequest}
-                  onOpenRoomRequestHandled={() => setRoomOpenRequest(null)}
-                  onOpenProjectDetails={openProjectDetails}
-                  onOpenExternal={() => handleViewChange("external-alpha")}
-                />
-              </Suspense>
-            ) : view === "kanban" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="kanban"
-                  bots={bots.map((b) => ({
-                    name: b.name,
-                    display_name: b.display_name || b.name,
-                    avatar: b.avatar,
-                  }))}
-                  onOpenProjectDetails={openProjectDetails}
-                  openProjectRequest={projectBoardRequest}
-                  onOpenProjectRequestHandled={() => setProjectBoardRequest(null)}
-                  openAssigneeRequest={boardAssigneeRequest}
-                  onOpenAssigneeRequestHandled={() => setBoardAssigneeRequest(null)}
-                />
-              </Suspense>
-            ) : view === "company" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="company"
-                  onOpenProjectDetails={openProjectDetails}
-                  onOpenProjectBoard={openProjectBoard}
-                  onOpenRoom={openRoomDetail}
-                  onOpenEmployeeBot={openEmployeeBot}
-                  bots={bots}
-                  botsLoading={botsLoading}
-                  botsError={botsError}
-                  onOpenBots={() => setView("bots")}
-                  onOpenCompanyWorkspace={(req: import("@/lib/workspace-api").CompanyWorkspaceNavigationRequest) => {
-                    // The workspace panel's "Open Projects / Board / Messages"
-                    // buttons used to do nothing because no caller supplied this
-                    // callback. Navigate to the owning top-level view, carrying
-                    // the concrete target when the request has one.
-                    if (req.destination === "projects") {
-                      setView("projects", req.projectId ? { project: req.projectId } : {});
-                    } else if (req.destination === "kanban") {
-                      setView("kanban", req.projectId ? { project: req.projectId } : {});
-                    } else {
-                      setView("messages", req.roomName ? { room: req.roomName } : {});
-                    }
-                  }}
-                  openCompanyRequest={companyOpenRequest}
-                  onOpenCompanyRequestHandled={() => setCompanyOpenRequest(null)}
-                />
-              </Suspense>
-            ) : view === "runs" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="runs" threadId={activeThreadId} />
-              </Suspense>
-            ) : view === "run-inspector" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="run-inspector" threadId={activeThreadId} runId={initialRunId} />
-              </Suspense>
-            ) : view === "files" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="files" threadId={activeThreadId} />
-              </Suspense>
-            ) : view === "scheduled" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="scheduled" bots={bots} />
-              </Suspense>
-            ) : view === "subagents" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="subagents" threadId={activeThreadId} />
-              </Suspense>
-            ) : view === "execution-modes" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="execution-modes" onOpenView={(target: any) => setView(target as WorkspaceView)} />
-              </Suspense>
-            ) : view === "projects" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="projects"
-                  onOpenThread={openThread}
-                  threads={threads}
-                  bots={bots.map((b) => ({
-                    name: b.name,
-                    display_name: b.display_name || b.name,
-                  }))}
-                  onOpenLiveProject={(projectId: any) => {
-                    // The Workforce view owns its own project selection and otherwise
-                    // defaults to the FIRST project, so switching views alone would land
-                    // on a different project than the one the user just opened. Select
-                    // it here, then switch.
-                    setFocusedProjectId(projectId);
-                    setView("workforce");
-                  }}
-                  openProjectRequest={projectDetailRequest}
-                  onOpenProjectRequestHandled={() => setProjectDetailRequest(null)}
-                  onOpenRoom={openRoomDetail}
-                  onOpenProjectBoard={openProjectBoard}
-                  onOpenCompany={openCompany}
-                  onThreadsChanged={() => {
-                    void reloadThreads().catch((error) =>
-                      flash(`Could not refresh chat history. ${errMsg(error)}`),
-                    );
-                  }}
-                />
-              </Suspense>
-            ) : view === "dashboard" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="dashboard" onOpenThread={openThread} />
-              </Suspense>
-            ) : view === "agents" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="agents" enabled={features.agentsApi} />
-              </Suspense>
-            ) : view === "team" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="team"
-                  threadId={activeThreadId}
-                  mcpTasksAvailable={features.mcpTasks}
-                />
-              </Suspense>
-            ) : view === "workforce" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="workforce"
-                  bots={bots.map((b) => ({
-                    name: b.name,
-                    display_name: b.display_name || b.name,
-                  }))}
-                  focusedProjectId={focusedProjectId}
-                  onOpenProjectDetails={openProjectDetails}
-                />
-              </Suspense>
-            ) : view === "system" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="system"
-                  threadId={activeThreadId}
-                  browserActive={features.browserControl}
-                />
-              </Suspense>
-            ) : view === "settings" ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id="settings"
-                  initialTab={settingsInitialTab}
-                  currentModel={selectedModel}
-                  onModelChange={(m: any) => {
-                    const previous = { model: selectedModel, effort: reasoningEffort };
-                    setSelectedModel((current) => {
-                      const next = m;
-                      if (next !== current) {
-                        setReasoningEffort((effort) =>
-                          reconcileEffortForModel(
-                            effort,
-                            models.find((x) => x.id === next) ?? null,
-                          ),
-                        );
-                      }
-                      return next;
-                    });
-                    void persistComposerPreference(previous, {
-                      selected_model: m,
-                      reasoning_effort: reasoningEffort === DEFAULT_EFFORT ? null : reasoningEffort,
-                    });
-                  }}
-                  onModelsUpdated={async () => {
-                    const mList = await fetchAvailableModels();
-                    setModels(mList);
-                  }}
-                  onOpenView={(v: any) => setView(v)}
-                />
-              </Suspense>
-              /* Generic registry views: no bespoke branch above (their section
-                 takes no props), so the registry-derived component renders
-                 here. Overview is excluded because its bespoke branch is in
-                 the first chain above — without the guard this chain would
-                 render it a second time, without its onOpenView prop. */
-            ) : view !== "overview" && SECTION_COMPONENTS[view] ? (
-              <Suspense fallback={<SectionFallback />}>
-                <RegistrySection id={view} />
-              </Suspense>
-            ) : (
-              /* Not gated on the view id on purpose.
-               *
-               * This branch also holds the right-hand Project Inspector drawer,
-               * which is workspace-level and must stay reachable from every view,
-               * so the chat-only parts are gated individually below rather than by
-               * closing this whole branch on `view === "chat"`. */
-              /* The BOX is sized by the same four conditions its children are.
-               *
-               * Gating the chat column stopped it *drawing* in a view that had
-               * already rendered its own section — but the row it lives in kept
-               * `flex-1` regardless, so an empty instance still claimed half of
-               * `<main>`. Measured on War Room at a 674px viewport: header 179px,
-               * the section 240px, this branch 200px holding ZERO children, and
-               * the panel it squeezed wanted 1750px of content. The result was a
-               * board scrolled inside a letterbox with a blank block under it that
-               * a reader could not account for.
-               *
-               * `null` in the chain below means "nothing to show", so the row must
-               * not be shown either — a box competing for the screen on the
-               * strength of content it declined to render. All four branches are
-               * restated here rather than derived, because the children are a
-               * ternary chain and React cannot ask it what it returned; adding a
-               * fifth branch means adding it here too, and the empty-panel
-               * regression is loud (a blank block returns) rather than silent.
-               *
-               * The three context panels are skipped inside the chat view: the
-               * inspector owns them there, beside the transcript, and swapping
-               * the chat column out for one of them was the old tab row's
-               * behaviour. Outside chat they keep their old role. */
+            <WorkspaceSections
+              view={view}
+              setView={setView}
+              bots={bots}
+              botsTab={botsTab}
+              setBotsTab={setBotsTab}
+              agentsWorkspaceV2={agentsWorkspaceV2}
+              setAgentsWorkspaceMode={setAgentsWorkspaceMode}
+              refreshBots={refreshBots}
+              openEmployeeBot={openEmployeeBot}
+              activeBot={activeBot}
+              botsLoading={botsLoading}
+              botsError={botsError}
+              setInspectedBot={setInspectedBot}
+              handleChatWithBot={handleChatWithBot}
+              activeThreadId={activeThreadId}
+              roomOpenRequest={roomOpenRequest}
+              setRoomOpenRequest={setRoomOpenRequest}
+              openProjectDetails={openProjectDetails}
+              handleViewChange={handleViewChange}
+              projectBoardRequest={projectBoardRequest}
+              setProjectBoardRequest={setProjectBoardRequest}
+              boardAssigneeRequest={boardAssigneeRequest}
+              setBoardAssigneeRequest={setBoardAssigneeRequest}
+              openProjectBoard={openProjectBoard}
+              openRoomDetail={openRoomDetail}
+              companyOpenRequest={companyOpenRequest}
+              setCompanyOpenRequest={setCompanyOpenRequest}
+              openThread={openThread}
+              threads={threads}
+              setFocusedProjectId={setFocusedProjectId}
+              projectDetailRequest={projectDetailRequest}
+              setProjectDetailRequest={setProjectDetailRequest}
+              openCompany={openCompany}
+              reloadThreads={reloadThreads}
+              flash={flash}
+              initialRunId={initialRunId}
+              features={features}
+              focusedProjectId={focusedProjectId}
+              settingsInitialTab={settingsInitialTab}
+              selectedModel={selectedModel}
+              setSelectedModel={setSelectedModel}
+              setReasoningEffort={setReasoningEffort}
+              reasoningEffort={reasoningEffort}
+              models={models}
+              persistComposerPreference={persistComposerPreference}
+              setModels={setModels}
+              renderChatColumn={() => (
               <div
                 className={
                   activeContextTab === "files" ||
@@ -4799,172 +4227,68 @@ export default function ChatView({
                       </div>
                     )}
 
-                    {/* Composer */}
-                    {/* On an iPhone the home indicator sits over the bottom ~34px, and a
-            fixed `pb-3` put the composer's send button underneath it. The
-            inset is read from the viewport so the bar clears the indicator
-            without padding it on devices that have none. Below `md` the
-            collapsed roster is the bottom navigation, so the composer also
-            clears its 56px bar + inset. */}
-                    <footer className="shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]">
-                      {/* Swarm feedback, docked above the composer. The run card
-                          follows the swarm this chat dispatched and keeps the
-                          full monitor behind a disclosure; the preflight
-                          describes the next send while Swarm is selected. Both
-                          are display only - the dispatch stays in
-                          `buildSwarmSendRequest`. */}
-                      <div className="max-w-4xl mx-auto px-3">
-                        <SwarmRunCard
-                          swarmId={pinnedSwarmId}
-                          boardOpen={swarmBoardOpen}
-                          onToggleBoard={() =>
-                            setOpenSwarmBoardFor((current) =>
-                              current === pinnedSwarmId ? null : pinnedSwarmId,
-                            )
-                          }
-                          onOpenTeamOps={() => handleViewChange("team")}
-                        >
-                          {swarmBoardOpen && (
-                            <SwarmRunBoard swarmId={pinnedSwarmId ?? undefined} onOpenTeamOps={() => handleViewChange("team")} />
-                          )}
-                        </SwarmRunCard>
-                        {swarmModeEnabled && (
-                          <SwarmPreflight
-                            prompt={input}
-                            mode={swarmMode}
-                            concurrency={swarmConcurrency}
-                          />
-                        )}
-                      </div>
-                      {/*
-                        The project this conversation belongs to, with a way out
-                        to the whole of it. It sits at the *bottom*, where the
-                        conversation is being read: the header's project chip
-                        only toggles the inspector beside the transcript, so
-                        from inside a project-scoped chat there was previously no
-                        route to the project's staff, crew, runs or health at
-                        all. The raw id is used when the name could not be
-                        resolved — an unresolved project can still be opened by
-                        id, and hiding the link would be the one case where the
-                        operator most needs it.
-                      */}
-                      {(activeProject || activeProjectId) && (
-                        <div className="flex items-center gap-1.5 flex-wrap pb-2 text-[11px] text-muted-foreground">
-                          <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
-                          <span className="truncate max-w-48" title={activeProjectId ? `Project id: ${activeProjectId}` : undefined}>
-                            {activeProject?.name || activeProjectId}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <button
-                            type="button"
-                            onClick={() => activeProjectId && openProjectDetails(activeProjectId)}
-                            disabled={!activeProjectId}
-                            className="inline-flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                            title="Open this project's staff, crew, runs, memory and health"
-                          >
-                            View full project details <ChevronRight className="size-3" aria-hidden="true" />
-                          </button>
-                        </div>
-                      )}
-                      <Composer
-                        {...(activeBot
-                          ? { botDisplayName: activeBot.display_name || activeBot.name }
-                          : {})}
-                        input={input}
-                        setInput={setInput}
-                        onSubmit={handleSubmit}
-                        onStop={handleStop}
-                        isLoading={isLoading}
-                        delegationMode={delegationMode}
-                        onDelegationModeChange={setDelegationMode}
-                // Arena / dynamic workflow / council own their own runs, so the
-                // picker navigates to the surface that configures them instead
-                // of pretending they are this run's delegation mode.
-                onDelegationEngineChange={(target) => setView(target as WorkspaceView)}
-                        subagentConcurrency={subagentConcurrency}
-                        onSubagentConcurrencyChange={setSubagentConcurrency}
-                        subagentTotal={subagentTotal}
-                        onSubagentTotalChange={setSubagentTotal}
-  swarmModeEnabled={swarmModeEnabled}
-  onSwarmModeEnabledChange={setSwarmModeEnabled}
-  swarmMode={swarmMode}
-  onSwarmModeChange={setSwarmMode}
-  swarmConcurrency={swarmConcurrency}
-  onSwarmConcurrencyChange={setSwarmConcurrency}
-                        models={models}
-                        selectedModel={selectedModel}
-                        onSelectModel={(m) => {
-                          const previous = { model: selectedModel, effort: reasoningEffort };
-                          setSelectedModel((current) => {
-                            if (m !== current) {
-                              setReasoningEffort((effort) =>
-                                reconcileEffortForModel(
-                                  effort,
-                                  models.find((x) => x.id === m) ?? null,
-                                ),
-                              );
-                            }
-                            return m;
-                          });
-                          void persistComposerPreference(previous, {
-                            selected_model: m,
-                            reasoning_effort: reasoningEffort === DEFAULT_EFFORT ? null : reasoningEffort,
-                          });
-                        }}
-                        effort={reasoningEffort}
-                        onEffortChange={(next) => {
-                          const previous = { model: selectedModel, effort: reasoningEffort };
-                          setReasoningEffort(next);
-                          void persistComposerPreference(previous, {
-                            selected_model: selectedModel,
-                            reasoning_effort: next === DEFAULT_EFFORT ? null : next,
-                          });
-                        }}
-                        effortLadder={effortLadder}
-                        effortLabels={effortLabels}
-                        onPolish={handlePolish}
-                        polishing={polishing}
-                        onAttach={handleAttach}
-                        uploading={uploading}
-                        onPasteFiles={(files) => handleAttach(files)}
-                        onDictate={(text) =>
-                          flash("Dictation inserted — review and send.")
-                        }
-                        onVoiceTranscript={handleVoiceTranscript}
-                        voiceConversationEnabled={voiceConversationEnabled}
-                        voiceConversationScopeKey={`${view}:${activeThreadId || "new"}`}
-                        voiceConversationTurnActive={voiceTurnActive}
-                        voiceResumeToken={voiceResumeToken}
-                        onVoiceConversationStateChange={(active) => {
-                          voiceConversationEnabledRef.current = active;
-                          setVoiceConversationEnabled(active);
-                          if (!active) cancelSpeech();
-                        }}
-                        freeNote={freeNote}
-                        freeProviders={freeProviders}
-                        freeReadError={freeReadError}
-                        onRefreshFree={refreshFreeCatalog}
-                        refreshingFree={freeRefreshing}
-                        onOpenModelSettings={() => {
-                          setSettingsInitialTab("models");
-                          setView("settings");
-                        }}
-                        onModelsUpdated={async () => {
-                          const mList = await fetchAvailableModels();
-                          setModels(mList);
-                          flash(
-                            "Models updated with new API key configuration.",
-                          );
-                        }}
-                        slashCommands={slashCommands}
-                        slashCommandsError={slashCommandsError}
-                        mentionAgents={mentionAgents}
-                        mentionAgentsState={mentionAgentsState}
-                        mentionAgentsError={botsError}
-                        activeAgentHandle={activeBot?.name ?? null}
-                        onMentionSwitchAgent={switchAgentFromTag}
-                      />
-                    </footer>
+                    <ComposerFooter
+                      pinnedSwarmId={pinnedSwarmId}
+                      swarmBoardOpen={swarmBoardOpen}
+                      setOpenSwarmBoardFor={setOpenSwarmBoardFor}
+                      handleViewChange={handleViewChange}
+                      swarmModeEnabled={swarmModeEnabled}
+                      input={input}
+                      swarmMode={swarmMode}
+                      swarmConcurrency={swarmConcurrency}
+                      activeProject={activeProject}
+                      activeProjectId={activeProjectId}
+                      openProjectDetails={openProjectDetails}
+                      activeBot={activeBot}
+                      setInput={setInput}
+                      handleSubmit={handleSubmit}
+                      handleStop={handleStop}
+                      isLoading={isLoading}
+                      delegationMode={delegationMode}
+                      setDelegationMode={setDelegationMode}
+                      setView={setView}
+                      subagentConcurrency={subagentConcurrency}
+                      setSubagentConcurrency={setSubagentConcurrency}
+                      subagentTotal={subagentTotal}
+                      setSubagentTotal={setSubagentTotal}
+                      setSwarmModeEnabled={setSwarmModeEnabled}
+                      setSwarmMode={setSwarmMode}
+                      setSwarmConcurrency={setSwarmConcurrency}
+                      models={models}
+                      selectedModel={selectedModel}
+                      setSelectedModel={setSelectedModel}
+                      setReasoningEffort={setReasoningEffort}
+                      reasoningEffort={reasoningEffort}
+                      persistComposerPreference={persistComposerPreference}
+                      effortLadder={effortLadder}
+                      effortLabels={effortLabels}
+                      handlePolish={handlePolish}
+                      polishing={polishing}
+                      handleAttach={handleAttach}
+                      uploading={uploading}
+                      flash={flash}
+                      handleVoiceTranscript={handleVoiceTranscript}
+                      voiceConversationEnabled={voiceConversationEnabled}
+                      view={view}
+                      activeThreadId={activeThreadId}
+                      voiceTurnActive={voiceTurnActive}
+                      voiceResumeToken={voiceResumeToken}
+                      voiceConversationEnabledRef={voiceConversationEnabledRef}
+                      setVoiceConversationEnabled={setVoiceConversationEnabled}
+                      freeNote={freeNote}
+                      freeProviders={freeProviders}
+                      freeReadError={freeReadError}
+                      refreshFreeCatalog={refreshFreeCatalog}
+                      freeRefreshing={freeRefreshing}
+                      setSettingsInitialTab={setSettingsInitialTab}
+                      setModels={setModels}
+                      slashCommands={slashCommands}
+                      slashCommandsError={slashCommandsError}
+                      mentionAgents={mentionAgents}
+                      mentionAgentsState={mentionAgentsState}
+                      botsError={botsError}
+                      switchAgentFromTag={switchAgentFromTag}
+                    />
                   </div>
                 ) : null}
 
@@ -4988,7 +4312,8 @@ export default function ChatView({
                 {view === "chat" && inspectorOpen && (chatInspector)}
                 {view === "chat" && !inspectorOpen && inspectorVisible && (chatInspector)}
               </div>
-            )}
+              )}
+            />
           </ErrorBoundary>
         </main>
       </div>
