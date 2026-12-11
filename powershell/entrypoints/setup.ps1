@@ -264,8 +264,12 @@ if (-not $SkipSurrealDB) {
         }
         Install-SurrealDB -Version $SurrealVersion
         $surrealExe = Resolve-SurrealExe
-        if (-not $surrealExe) {
-            throw "SurrealDB $SurrealVersion was installed but surreal.exe could not be found."
+        # Re-verify the pinned component after installing: the installer can
+        # succeed while a different version stays first on PATH, and the
+        # storage format is not safe to run across versions.
+        if (-not $surrealExe -or -not (Test-SurrealVersion -SurrealExe $surrealExe -Version $SurrealVersion)) {
+            throw ("SurrealDB $SurrealVersion was installed but the pinned component could not be verified. " +
+                   "Run powershell/entrypoints/install-surrealdb.ps1 -Version $SurrealVersion, check $(Get-SurrealComponentRoot), and retry.")
         }
         Write-Ok "SurrealDB $SurrealVersion is installed at $surrealExe"
     }

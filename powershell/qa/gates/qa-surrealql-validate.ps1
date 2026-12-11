@@ -66,13 +66,33 @@ else {
     Write-Host "  NOTE  migrations directory not found: $(Get-RelativePath $Migrations)"
 }
 
+# Every other checked-in *.surql file. rg is preferred because it honours
+# .gitignore; when it is absent, git's tracked+untracked (not ignored) list is
+# the same file set. Having neither tool is a hard failure, never an empty scan
+# that would read as a pass.
 $rgLines = @()
-& rg --files -g '*.surql' $Root 2>&1 | ForEach-Object { $rgLines += $_.ToString() }
-$rgExit = $LASTEXITCODE
-if ($rgExit -gt 1) {
-    Write-Host '  FAIL  rg --files -g ''*.surql'' failed'
-    $rgLines | ForEach-Object { Write-Host $_ }
-    exit 1
+$rg = Get-Command rg -ErrorAction SilentlyContinue
+if ($rg) {
+    & rg --files -g '*.surql' $Root 2>&1 | ForEach-Object { $rgLines += $_.ToString() }
+    $rgExit = $LASTEXITCODE
+    if ($rgExit -gt 1) {
+        Write-Host '  FAIL  rg --files -g ''*.surql'' failed'
+        $rgLines | ForEach-Object { Write-Host $_ }
+        exit 1
+    }
+}
+else {
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) {
+        Write-Host '  FAIL  neither ripgrep (rg) nor git is available to enumerate *.surql files'
+        exit 1
+    }
+    & git -C $Root ls-files -co --exclude-standard -- '*.surql' 2>&1 | ForEach-Object { $rgLines += $_.ToString() }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  FAIL  git ls-files -- ''*.surql'' failed'
+        $rgLines | ForEach-Object { Write-Host $_ }
+        exit 1
+    }
 }
 foreach ($line in $rgLines) {
     $rel = Get-RelativePath $line.Trim()
@@ -118,7 +138,29 @@ if (-not $surrealExe) {
     Write-Host "  FAIL  SurrealDB CLI not found; install the pinned $($script:SurrealVersion) component"
     exit 1
 }
-$prefix = @(Get-SurrealCommandPrefix -SurrealExe $surrealExe)
+try {
+    $prefix = @(Get-SurrealCommandPrefix -SurrealExe $surrealExe)
+}
+catch {
+    Write-Host "  FAIL  $($_.Exception.Message)"
+    exit 1
+}
+
+# Report the CLI that actually runs, not the pin. A different parser can accept
+# or reject files the pinned one does not, so a mismatch is a failure rather
+# than a silently different validation result.
+$resolvedVersionOutput = (& $surrealExe @prefix --version 2>&1 | Out-String).Trim()
+$resolvedVersionExit = $LASTEXITCODE
+$resolvedVersion = if ($resolvedVersionExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($resolvedVersionOutput)) {
+    $resolvedVersionOutput
+}
+else {
+    "unknown (--version exited $resolvedVersionExit)"
+}
+if ($resolvedVersionExit -ne 0 -or $resolvedVersion -notmatch [regex]::Escape($script:SurrealVersion)) {
+    Write-Host "  FAIL  resolved SurrealDB CLI is not the pinned $($script:SurrealVersion): $resolvedVersion ($(Get-RelativePath $surrealExe))"
+    exit 1
+}
 
 $previousPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
@@ -153,7 +195,7 @@ foreach ($result in @($document.files)) {
 }
 
 # ------------------------------------------------------------------ report
-Write-Host "SurrealQL validation (SurrealDB $($script:SurrealVersion), $(Get-RelativePath $surrealExe))"
+Write-Host "SurrealQL validation (SurrealDB $resolvedVersion, pinned $($script:SurrealVersion), $(Get-RelativePath $surrealExe))"
 $validCount = 0
 $legacyCount = 0
 $failures = @()

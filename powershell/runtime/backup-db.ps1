@@ -50,9 +50,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Surreal.ps1')
 
 # An omitted endpoint uses the shared SurrealDB URL from config/endpoints.json.
 if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = Get-SurrealUrl }
+# `surreal export` speaks HTTP; the pinned server rejects an export over the
+# RPC/ws path even though the same export works over http(s).
+$exportEndpoint = ConvertTo-SurrealHttpEndpoint -Endpoint $Endpoint
 
 if ([string]::IsNullOrWhiteSpace($PassFile)) {
   if ($env:APPDATA) {
@@ -62,22 +66,11 @@ if ([string]::IsNullOrWhiteSpace($PassFile)) {
   }
 }
 
-if ([string]::IsNullOrWhiteSpace($Cli)) {
-  if ($env:SURREAL_CLI) {
-    $Cli = $env:SURREAL_CLI
-  } else {
-    $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db"
-    if (Test-Path $dbRoot) {
-      $found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName "surreal-db.exe" } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
-      if ($found) { $Cli = $found }
-    }
-    if (-not $Cli) { $Cli = "surreal" }  # fall back to a binary on PATH
-  }
-}
+# Resolve the pinned component, never the newest directory or whatever is on
+# PATH: exporting from the live store with a different SurrealDB version can
+# silently produce a dump the pinned server cannot read back.
+if ([string]::IsNullOrWhiteSpace($Cli)) { $Cli = $env:SURREAL_CLI }
+$Cli = Assert-SurrealExe -SurrealExe $Cli
 
 if (-not (Test-Path $PassFile)) {
   throw "Password file not found: $PassFile"
@@ -95,9 +88,9 @@ New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $output = Join-Path $targetDir "phoenix-$stamp.surql"
 
-Write-Host "Exporting $Namespace/$Database from $Endpoint to $output"
+Write-Host "Exporting $Namespace/$Database from $exportEndpoint to $output"
 try {
-  & $Cli export --endpoint $Endpoint --namespace $Namespace --database $Database --username $User $output
+  & $Cli export --endpoint $exportEndpoint --namespace $Namespace --database $Database --username $User $output
   if ($LASTEXITCODE -ne 0) { throw "SurrealDB export failed" }
   if (-not (Test-Path $output) -or (Get-Item $output).Length -eq 0) {
     throw "Export produced no data: $output"

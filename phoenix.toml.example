@@ -1074,6 +1074,30 @@ log_max_files = 10
 recovery_interval_seconds = 300
 vacuum_interval_seconds = 3600
 
+# The managed datastore sidecar. When the effective SurrealDB endpoint is
+# loopback, Phoenix supervises the local SurrealDB process through an OS
+# scheduled task, so a dead store is restarted instead of taking the service
+# down with it. `enabled` is tri-state: unset keeps the managed default,
+# `true` requires the explicit program/path/bind below, and `false` never
+# supervises a store.
+# [service.store]
+# enabled = true
+# The SurrealDB executable. Empty resolves the pinned component from
+# config/versions.json.
+# program = "C:/Users/you/.surrealdb/components/db/4.0.1/surreal-db.exe"
+# The data directory the server opens. With the managed default it must
+# already exist; an explicit enabled = true may name a new directory.
+# path = "C:/Users/you/AppData/Roaming/phoenix/surreal-data"
+# The loopback authority the server binds. Defaults to config/endpoints.json.
+# bind = "127.0.0.1:8000"
+# Credentials for the store; env:/file: references are resolved like every
+# other secret, so no literal password belongs in this file.
+# username = "root"
+# password = "env:PHOENIX_SURREAL_PASSWORD"
+# How long a start may take, and how often readiness is probed, in seconds.
+# startup_seconds = 120
+# check_interval_seconds = 15
+
 # Self-evolution: measure a skill, a prompt or a tool description against a fixed dataset
 # and promote a candidate only when it measurably beats the current version.
 # The subsystem is inert until a run is launched. Its bounds are always validated at load

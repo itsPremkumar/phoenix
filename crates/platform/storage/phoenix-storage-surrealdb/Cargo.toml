@@ -14,12 +14,24 @@ name = "backup_restore"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/backup.rs"
 
 [[test]]
+name = "search_features"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/search_features.rs"
+
+[[test]]
+name = "vector_quality"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/vector_quality.rs"
+
+[[test]]
 name = "bot_roster_repository"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/bot_roster_repository.rs"
 
 [[test]]
 name = "storage_facade_regressions"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/storage_facade_regressions.rs"
+
+[[test]]
+name = "permissions"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/permissions.rs"
 
 [dependencies]
 anyhow.workspace = true

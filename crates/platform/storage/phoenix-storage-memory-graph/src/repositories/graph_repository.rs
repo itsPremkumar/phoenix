@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
@@ -520,10 +518,10 @@ impl SurrealGraphRepository {
                     ("polarity", value(row.polarity.clone())),
                     ("chunks", value(row.source_chunk_ids.clone())),
                     ("count", value(row.source_count)),
-                    ("valid_at", optional(row.valid_at.clone())),
-                    ("invalid_at", optional(row.invalid_at.clone())),
-                    ("expired_at", optional(row.expired_at.clone())),
-                    ("created_at", value(row.created_at.clone())),
+                    ("valid_at", optional(row.valid_at)),
+                    ("invalid_at", optional(row.invalid_at)),
+                    ("expired_at", optional(row.expired_at)),
+                    ("created_at", value(row.created_at)),
                 ],
             )
             .await?;
@@ -1094,8 +1092,8 @@ mod tests {
             community_id: None,
             valid_from: None,
             valid_to: None,
-            created_at: now.clone(),
-            updated_at: now.clone(),
+            created_at: now,
+            updated_at: now,
         };
         repository
             .upsert_entity(entity.clone(), None, None)

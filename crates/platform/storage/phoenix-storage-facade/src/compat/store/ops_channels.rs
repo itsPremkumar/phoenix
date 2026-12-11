@@ -2,7 +2,6 @@
 // `super::*` re-exposes the parent's items: Store, parse_key, unavailable,
 // and the core_records/memory_types re-exports that the original file relied on.
 use super::*;
-use crate::*;
 use phoenix_core::PhoenixError;
 use sha2::Digest;
 
@@ -319,7 +318,7 @@ impl Store {
     ) -> phoenix_core::Result<crate::channels::ChannelBinding> {
         self.repositories
             .conversations
-            .get_thread(thread_id.clone())
+            .get_thread(thread_id)
             .await
             .map_err(|error| PhoenixError::Storage(error.to_string()))?
             .ok_or_else(|| PhoenixError::NotFound {

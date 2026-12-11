@@ -3,8 +3,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fixtureConfig, fixtureEnvironment, verificationFrontendArtifact } from "./isolated-runtime.mjs";
+import { fixtureConfig, fixtureEnvironment, surrealCommandPrefix, surrealExecutableCandidates, verificationFrontendArtifact } from "./isolated-runtime.mjs";
 import { recordFrontendArtifact, requireFreshVerificationDirectory } from "./packaging/frontend-artifact.mjs";
+
+test("SurrealDB resolution uses the platform component name and command layout", () => {
+  const linux = surrealExecutableCandidates({ version: "4.0.1", platform: "linux", environment: { HOME: "/home/ci" } });
+  assert.equal(linux.length, 1);
+  assert.match(linux[0], /\.surrealdb[\\/]components[\\/]db[\\/]4\.0\.1[\\/]surreal-db$/);
+  const windows = surrealExecutableCandidates({ version: "4.0.1", platform: "win32",
+    environment: { USERPROFILE: "C:\\Users\\ci", ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\ci\\AppData\\Local" } });
+  assert.match(windows[0], /\.surrealdb[\\/]components[\\/]db[\\/]4\.0\.1[\\/]surreal-db\.exe$/);
+  assert.deepEqual(surrealExecutableCandidates({ version: "4.0.1", platform: "linux", environment: { SURREAL_CLI: "/opt/surreal" } }), ["/opt/surreal"]);
+  assert.deepEqual(surrealCommandPrefix("/usr/bin/surreal-db"), []);
+  assert.deepEqual(surrealCommandPrefix("C:\\bin\\SURREAL-DB.EXE"), []);
+  assert.deepEqual(surrealCommandPrefix("/usr/local/bin/surreal"), ["db"]);
+  assert.deepEqual(surrealCommandPrefix("C:\\bin\\surreal.exe"), ["db"]);
+});
 
 test("fixture discovery requires an existing dedicated verification artifact, never production output", (t) => {
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : tmpdir();

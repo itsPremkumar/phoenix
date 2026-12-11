@@ -330,6 +330,10 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 105, name: "0105_agent_workspace", content: include_str!("../migrations/0105_agent_workspace.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 109, name: "0109_permissions_hardening", content: include_str!("../migrations/0109_permissions_hardening.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -970,13 +974,15 @@ fn sha256_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 223 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 233 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
-    /// additions and the 0105 agent workspace tables) plus one
+    /// additions, the 0105 agent workspace tables, the 0107 index cleanup, the
+    /// 0108 gap fill, the four 0109 permission-hardening groups and the 0111
+    /// search_text redefinition plus backfill) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -986,7 +992,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 223);
+        assert_eq!(migration_statements().len(), 233);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1057,7 +1063,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105])
+                .chain([99, 100, 101, 102, 103, 104, 105, 107, 108, 109, 111])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1089,6 +1095,42 @@ mod tests {
             .iter()
             .any(|group| group.contains("DEFINE TABLE IF NOT EXISTS side_effect")));
         assert!(statements_for_version(u32::MAX).is_empty());
+    }
+
+    #[test]
+    fn search_text_defaults_migration_is_embedded_and_pinned() {
+        // 0111 redefines memory_item.search_text (a missing summary used to be
+        // indexed as the literal token NONE) and backfills the polluted rows.
+        // The checksum pin makes any later edit to the applied file a failure:
+        // a schema change belongs in a new migration, not in this one.
+        let all = migrations(OwnerConfig::defaults());
+        let migration = all
+            .iter()
+            .find(|migration| migration.version == 111)
+            .expect("the search_text defaults migration exists");
+        assert_eq!(migration.name, "0111_search_text_defaults");
+        assert_eq!(migration.statements.len(), 2);
+        assert!(
+            migration.statements[0]
+                .contains("DEFINE FIELD OVERWRITE search_text ON TABLE memory_item"),
+            "{}",
+            migration.statements[0]
+        );
+        assert!(
+            migration.statements[0].contains("summary ?? ''"),
+            "{}",
+            migration.statements[0]
+        );
+        assert!(
+            migration.statements[1].contains("UPDATE memory_item")
+                && migration.statements[1].contains("WHERE search_text CONTAINS 'NONE'"),
+            "{}",
+            migration.statements[1]
+        );
+        assert_eq!(
+            migration.checksum,
+            "ac9dd3da59153f382412e58c326479f57f9639066aed1aeeda6e7125aca2d7b1"
+        );
     }
 
     #[test]
@@ -1132,6 +1174,73 @@ mod tests {
             assert!(
                 all.iter().any(|statement| statement.contains(table)),
                 "migration files are missing table {table}"
+            );
+        }
+    }
+
+    #[test]
+    fn index_cleanup_migration_is_embedded() {
+        // 0107 removes only indexes that an EXPLAIN pass proved redundant (see
+        // task-7-8-report.md): each dropped index was either never chosen or
+        // fully replaced by a longer index with the same leading fields.
+        let all = migrations(OwnerConfig::defaults());
+        let cleanup = all
+            .iter()
+            .find(|migration| migration.version == 107)
+            .expect("0107 index cleanup migration is embedded");
+        assert_eq!(cleanup.name, "0107_index_cleanup");
+        assert_eq!(cleanup.checksum.len(), 64);
+        assert!(cleanup.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let statements = cleanup.statements.join("\n");
+        for index in [
+            "run_event_run",
+            "usage_record_owner_created_v2",
+            "context_window_thread_seq",
+            "evolution_version_history",
+            "audit_event_owner_created",
+            "message_run",
+            "usage_record_owner_run",
+            "memory_item_owner",
+            "recipe_runs_owner",
+            "memory_blackboard_topic",
+        ] {
+            assert!(
+                statements.contains(&format!("REMOVE INDEX IF EXISTS {index} ON")),
+                "0107 is missing the removal of {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn index_gap_fill_migration_is_embedded() {
+        // 0108 adds only indexes that an EXPLAIN pass showed were needed (a
+        // table scan or an unbounded owner-partition scan before the addition).
+        let all = migrations(OwnerConfig::defaults());
+        let gap_fill = all
+            .iter()
+            .find(|migration| migration.version == 108)
+            .expect("0108 index gap fill migration is embedded");
+        assert_eq!(gap_fill.name, "0108_index_gap_fill");
+        assert_eq!(gap_fill.checksum.len(), 64);
+        assert!(gap_fill.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        for statement in &gap_fill.statements {
+            assert!(
+                statement.contains("DEFINE INDEX IF NOT EXISTS")
+                    || statement.contains("REMOVE INDEX IF EXISTS"),
+                "0108 contains a non-idempotent statement: {statement}"
+            );
+        }
+        let statements = gap_fill.statements.join("\n");
+        for index in [
+            "goal_owner_record",
+            "run_state_finished",
+            "memory_vector_owner_record",
+            "scheduled_run_status_finished",
+            "phoenix_group_owner_name",
+        ] {
+            assert!(
+                statements.contains(index),
+                "0108 is missing the proven index {index}"
             );
         }
     }
@@ -1851,5 +1960,261 @@ mod tests {
         }
         assert_eq!(projects.matches(SCOPED_GRANT).count(), defined.len());
         assert!(projects.contains("fn::phoenix::assert_migration_attestation"));
+    }
+
+    /// The permission-hardening migration and its reviewed checksum. Migration
+    /// files are append-only: an intentional change must be a new migration, so
+    /// this pin fails first if 0109 is edited after being applied.
+    const PERMISSIONS_HARDENING_VERSION: u32 = 109;
+    const PERMISSIONS_HARDENING_CHECKSUM: &str =
+        "521a03cad25a4ac547dcd8d468e58fb6094da71131eee8142439ea76dc5b832b";
+    const OWNER_SCOPED_GRANT: &str =
+        "PERMISSIONS FOR select, create, update, delete WHERE owner_id = $auth.owner";
+
+    fn normalize_spaces(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The `DEFINE TABLE` statements of one migration file, normalized to one
+    /// line each. A definition starts a line and ends at its first `;`;
+    /// continuation lines are folded in and comment lines are skipped.
+    fn table_definitions(content: &str) -> Vec<String> {
+        let mut definitions = Vec::new();
+        let mut pending = String::new();
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("--") || trimmed.starts_with("//") {
+                continue;
+            }
+            if pending.is_empty() && !trimmed.starts_with("DEFINE TABLE ") {
+                continue;
+            }
+            if !pending.is_empty() {
+                pending.push(' ');
+            }
+            pending.push_str(trimmed);
+            if let Some(end) = pending.find(';') {
+                definitions.push(normalize_spaces(&pending[..end]));
+                pending.clear();
+            }
+        }
+        assert!(pending.is_empty(), "unterminated DEFINE TABLE statement");
+        definitions
+    }
+
+    /// Table name and options of a normalized `DEFINE TABLE` statement.
+    fn split_table_definition(definition: &str) -> Option<(String, String)> {
+        let rest = definition.strip_prefix("DEFINE TABLE ")?;
+        let rest = rest
+            .strip_prefix("IF NOT EXISTS ")
+            .or_else(|| rest.strip_prefix("OVERWRITE "))
+            .unwrap_or(rest);
+        let mut parts = rest.splitn(2, ' ');
+        let name = parts.next()?.to_string();
+        let options = match parts.next() {
+            Some(options) => options.to_string(),
+            None => String::new(),
+        };
+        Some((name, options))
+    }
+
+    /// Effective table options after applying `contents` in order, with
+    /// SurrealDB's semantics: `IF NOT EXISTS` keeps the first definition until
+    /// an `OVERWRITE` replaces it.
+    fn effective_table_definitions(contents: &[&str]) -> BTreeMap<String, String> {
+        let mut tables = BTreeMap::new();
+        for content in contents {
+            for definition in table_definitions(content) {
+                let Some((name, options)) = split_table_definition(&definition) else {
+                    continue;
+                };
+                if definition.starts_with("DEFINE TABLE IF NOT EXISTS ")
+                    && tables.contains_key(&name)
+                {
+                    continue;
+                }
+                tables.insert(name, options);
+            }
+        }
+        tables
+    }
+
+    fn table_options(definition: &str) -> &str {
+        match definition.find("PERMISSIONS") {
+            Some(index) => definition[..index].trim(),
+            None => definition.trim(),
+        }
+    }
+
+    fn permission_clause(definition: &str) -> Option<&str> {
+        definition
+            .find("PERMISSIONS")
+            .map(|index| definition[index..].trim())
+    }
+
+    #[test]
+    fn permissions_hardening_migration_is_embedded_and_checksummed() {
+        let all = migrations(OwnerConfig::defaults());
+        let hardening = all
+            .iter()
+            .find(|migration| migration.version == PERMISSIONS_HARDENING_VERSION);
+        assert!(hardening.is_some(), "0109 must be embedded");
+        let Some(hardening) = hardening else { return };
+        assert_eq!(hardening.name, "0109_permissions_hardening");
+        assert_eq!(hardening.kind, MigrationKind::Base);
+        assert_eq!(hardening.checksum, PERMISSIONS_HARDENING_CHECKSUM);
+        assert_eq!(hardening.legacy_checksum, None);
+        assert_eq!(hardening.statements.len(), 4);
+        assert!(hardening
+            .statements
+            .iter()
+            .all(|statement| !statement.contains("PERMISSIONS FULL")));
+    }
+
+    /// 0109 is the final permission authority: it restates every table in the
+    /// schema with the reviewed posture, so no table can keep SurrealDB's
+    /// implicit FULL default. It also restores the two changefeeds 0099 changed
+    /// by accident, which is why those two tables are compared to explicit
+    /// pre-0099 values instead of the effective definition.
+    #[test]
+    fn permissions_hardening_restates_every_table_and_closes_the_full_default() {
+        let defaults = OwnerConfig::defaults();
+        let boot = migrations(defaults);
+        let hardening = boot
+            .iter()
+            .find(|migration| migration.version == PERMISSIONS_HARDENING_VERSION);
+        assert!(hardening.is_some(), "0109 must be embedded");
+        let Some(hardening) = hardening else { return };
+
+        // Everything applied before 0109, including the staged 0026 grants:
+        // they define the reviewed posture of the phoenix_project* family.
+        let before: Vec<&str> = MIGRATION_FILES
+            .iter()
+            .filter(|file| file.version != PERMISSIONS_HARDENING_VERSION)
+            .map(|file| file.content)
+            .chain([SERVER_PERMISSIONS_FILE.content])
+            .chain(CONSOLIDATION_MIGRATION_FILES.iter().map(|file| file.content))
+            .collect();
+        let effective_before = effective_table_definitions(&before);
+
+        let definitions = table_definitions(&hardening.statements.join("\n"));
+        // 0109 restates every table that existed when it was authored. Two
+        // kinds of table are legitimately absent from it: migration_attestation
+        // only exists when the staged 0026 runs (and 0026 defines it with
+        // PERMISSIONS NONE), and 0105's agent workspace tables are version 105
+        // but were authored after 0109. Name the reviewed exceptions so the
+        // exact-count guarantee stays, and require an explicit NONE posture
+        // for each: nothing may keep SurrealDB's implicit FULL default.
+        const NOT_RESTATED_BY_0109: [&str; 3] =
+            ["bot_roster", "bot_section", "migration_attestation"];
+        assert_eq!(
+            definitions.len(),
+            effective_before.len() - NOT_RESTATED_BY_0109.len(),
+            "0109 must restate every table except {NOT_RESTATED_BY_0109:?}"
+        );
+        for name in NOT_RESTATED_BY_0109 {
+            assert!(
+                effective_before.contains_key(name),
+                "{name} is listed as a reviewed exception but is not part of the schema"
+            );
+            assert!(
+                !definitions.iter().any(|definition| split_table_definition(definition)
+                    .is_some_and(|(defined, _)| defined == name)),
+                "{name} is a reviewed exception and must not be restated by 0109"
+            );
+            assert_eq!(
+                effective_before
+                    .get(name)
+                    .and_then(|definition| permission_clause(definition)),
+                Some("PERMISSIONS NONE"),
+                "{name} is not restated by 0109 and must carry an explicit NONE posture"
+            );
+        }
+
+        for definition in &definitions {
+            let Some((name, options)) = split_table_definition(definition) else {
+                continue;
+            };
+            assert!(
+                effective_before.contains_key(&name),
+                "{name} is not part of the schema"
+            );
+            let Some(previous) = effective_before.get(&name) else {
+                continue;
+            };
+            let expected_options = match name.as_str() {
+                "memory_item" => "SCHEMAFULL CHANGEFEED 7d",
+                "project" => "SCHEMAFULL CHANGEFEED 30d",
+                _ => table_options(previous),
+            };
+            assert_eq!(
+                table_options(&options),
+                expected_options,
+                "{name} changed an option other than permissions"
+            );
+            let expected_permission = if permission_clause(previous) == Some(OWNER_SCOPED_GRANT) {
+                OWNER_SCOPED_GRANT
+            } else {
+                "PERMISSIONS NONE"
+            };
+            assert_eq!(
+                permission_clause(definition),
+                Some(expected_permission),
+                "{name} has an unreviewed permission posture"
+            );
+        }
+
+        // The real application order: base files, 0099, 0109, then the staged
+        // consolidation files.
+        let hardening_content = MIGRATION_FILES
+            .iter()
+            .find(|file| file.version == PERMISSIONS_HARDENING_VERSION)
+            .map(|file| file.content);
+        assert!(hardening_content.is_some(), "0109 must be embedded");
+        let mut after: Vec<&str> = MIGRATION_FILES
+            .iter()
+            .filter(|file| file.version != PERMISSIONS_HARDENING_VERSION)
+            .map(|file| file.content)
+            .chain([SERVER_PERMISSIONS_FILE.content])
+            .collect();
+        if let Some(content) = hardening_content {
+            after.push(content);
+        }
+        after.extend(CONSOLIDATION_MIGRATION_FILES.iter().map(|file| file.content));
+        let effective_after = effective_table_definitions(&after);
+        let mut owner_scoped = 0;
+        for (name, definition) in &effective_after {
+            let posture = permission_clause(definition);
+            assert!(
+                posture == Some(OWNER_SCOPED_GRANT) || posture == Some("PERMISSIONS NONE"),
+                "{name} has no reviewed posture after 0109: {posture:?}"
+            );
+            if posture == Some(OWNER_SCOPED_GRANT) {
+                owner_scoped += 1;
+            }
+        }
+        assert!(
+            owner_scoped >= 20,
+            "the reviewed owner predicates were reduced to {owner_scoped}"
+        );
+        for table in [
+            "phoenix_peer_pairing",
+            "kv",
+            "auth_user",
+            "auth_session",
+            "personal_access_token",
+            "phoenix_peer_invite",
+            "phoenix_meta",
+            "scope_grant",
+            "brain_file",
+            "brain_proposal",
+            "recipe_runs",
+        ] {
+            assert_eq!(
+                effective_after.get(table).and_then(|definition| permission_clause(definition)),
+                Some("PERMISSIONS NONE"),
+                "{table} must not keep implicit or explicit FULL access"
+            );
+        }
     }
 }

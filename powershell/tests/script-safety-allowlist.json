@@ -171,6 +171,30 @@
     },
     {
       "rule": "silently-continue",
+      "file": "powershell/qa/gates/check-surrealkit.ps1",
+      "text": "$command = Get-Command surrealkit -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; absence cannot hide a failure because the gate fails explicitly when neither the probe nor -SurrealKitExe resolves."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/check-surrealql.ps1",
+      "text": "$npx = Get-Command npx -ErrorAction SilentlyContinue",
+      "reason": "Optional tool/command probe; when npx is absent the formatter check records a failure for every file instead of passing them unvalidated."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/qa-surrealql-validate.ps1",
+      "text": "$rg = Get-Command rg -ErrorAction SilentlyContinue",
+      "reason": "Optional tool probe for the *.surql scan; when rg is absent the script falls back to git ls-files, and having neither is a hard failure."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/qa/gates/qa-surrealql-validate.ps1",
+      "text": "$git = Get-Command git -ErrorAction SilentlyContinue",
+      "reason": "Optional tool probe for the *.surql scan fallback; when git is also absent the script fails closed instead of scanning nothing."
+    },
+    {
+      "rule": "silently-continue",
       "file": "powershell/qa/gates/verify-hardcodes.ps1",
       "text": "$exe = Get-Command phoenix -ErrorAction SilentlyContinue",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
@@ -250,12 +274,6 @@
     {
       "rule": "silently-continue",
       "file": "powershell/runtime/backup-db.ps1",
-      "text": "$found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |",
-      "reason": "Optional SurrealDB CLI discovery with a validated fallback to surreal on PATH."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/runtime/backup-db.ps1",
       "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
       "reason": "Best-effort removal/restore of an environment variable; absence is expected."
     },
@@ -306,12 +324,6 @@
       "file": "powershell/shared/Phoenix.Process.ps1",
       "text": "Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue",
       "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/shared/Phoenix.Surreal.ps1",
-      "text": "$command = Get-Command $name -ErrorAction SilentlyContinue",
-      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
     },
     {
       "rule": "silently-continue",
@@ -390,6 +402,24 @@
       "file": "powershell/tests/Phoenix.Toml.Tests.ps1",
       "text": "Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue",
       "reason": "Best-effort cleanup of a temporary file or fixture."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Test-RestoreDrill.ps1",
+      "text": "Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable around the sql call; absence is expected and the sql exit code is still checked."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Test-RestoreDrill.ps1",
+      "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
+      "reason": "Best-effort removal/restore of an environment variable around the sql call; absence is expected and the sql exit code is still checked."
+    },
+    {
+      "rule": "silently-continue",
+      "file": "powershell/tests/Test-RestoreDrill.ps1",
+      "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
+      "reason": "Best-effort restoration of the saved environment variables in a finally block; cleanup must not mask the real result."
     },
     {
       "rule": "silently-continue",
