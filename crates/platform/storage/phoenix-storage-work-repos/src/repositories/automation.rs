@@ -489,10 +489,10 @@ impl AutomationRepository for SurrealAutomationRepository {
 mod tests {
     use super::*;
 
-    // SQL-shape assertions only. The crate's existing DB tests use
-    // `SurrealEngine::open_in_memory()` (`mem://`), which the repository rules
-    // forbid adding to; these assertions pin the exact predicate and bindings
-    // that keep update/delete inside the repository's owner scope.
+    // SQL-shape assertions only. There is no embedded engine to open, so
+    // these pure checks avoid the external SurrealDB test store; they pin the
+    // exact predicate and bindings that keep update/delete inside the
+    // repository's owner scope.
 
     fn foreign_owner_row() -> AutomationRow {
         AutomationRow {

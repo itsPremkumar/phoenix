@@ -21,7 +21,7 @@ async fn evolution_routes_scope_surreal_records_and_keep_sqlite_empty() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("evolution-api-test")
+    let repositories = SurrealRepositories::open_isolated("evolution-api-test")
         .await
         .unwrap();
     repositories

@@ -3,7 +3,7 @@ use phoenix_storage_surrealdb::runtime::SurrealRepositories;
 
 #[tokio::test]
 async fn bot_configs_and_routines_round_trip_with_owner_isolation() {
-    let repositories = SurrealRepositories::open_in_memory("workforce-owner-a")
+    let repositories = SurrealRepositories::open_isolated("workforce-owner-a")
         .await
         .unwrap();
     let bot = repositories

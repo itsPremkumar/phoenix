@@ -654,7 +654,7 @@ mod tests {
 
     #[tokio::test]
     async fn claims_an_occurrence_once_and_finishes_its_ledger_row() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine);
         let due = job("job-claim", "every", "2026-01-01T09:00:00Z");
         repository.create_scheduled_job(&due).await.unwrap();
@@ -705,7 +705,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_workers_claim_only_one_occurrence() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let first_repository = SurrealScheduledJobRepository::new(engine.clone());
         let second_repository = SurrealScheduledJobRepository::new(engine);
         let due = job("job-concurrent-claim", "every", "2026-01-01T09:00:00Z");
@@ -761,7 +761,7 @@ mod tests {
 
     #[tokio::test]
     async fn manual_trigger_queues_for_worker_and_rejects_in_flight_runs() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine);
         let due = job("job-manual-trigger", "every", "2026-01-01T09:00:00Z");
         repository.create_scheduled_job(&due).await.unwrap();
@@ -809,7 +809,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_claims_are_interrupted_once_and_recovery_respects_owner_scope() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine);
         let stale_owner_a = job("job-stale-a", "every", "2026-01-01T09:00:00Z");
         repository
@@ -896,14 +896,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn interrupted_claim_recovery_survives_surreal_kv_restart() {
-        let directory = tempfile::tempdir().unwrap();
-        let config = crate::SurrealConfig {
-            endpoint: crate::SurrealEndpoint::Local {
-                path: directory.path().join("scheduled-restart-db"),
-            },
-            ..crate::SurrealConfig::default()
-        };
+    async fn interrupted_claim_recovery_survives_a_datastore_restart() {
+        // The pinned client has no embedded engine, so the simulated restart
+        // is a shutdown and reopen of the same isolated external database.
+        let config = phoenix_surreal_engine::SurrealConfig::isolated_for_tests().unwrap();
         let engine = SurrealEngine::open(&config).await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine.clone());
         let due = job("job-restart-interrupted", "once", "2026-01-01T09:00:00Z");
@@ -959,7 +955,7 @@ mod tests {
 
     #[tokio::test]
     async fn paused_jobs_do_not_claim_and_one_shot_jobs_complete_on_claim() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine);
 
         let paused = job("job-paused", "every", "2026-01-01T09:00:00Z");
@@ -995,7 +991,7 @@ mod tests {
 
     #[tokio::test]
     async fn scoped_views_isolate_scheduled_jobs_and_reject_owner_spoofing() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let system = SurrealScheduledJobRepository::new(engine);
         let owner_a = system.scoped_to("owner-a");
         let owner_b = system.scoped_to("owner-b");

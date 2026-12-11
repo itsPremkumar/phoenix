@@ -31,7 +31,7 @@ where
 }
 
 async fn substrate() -> MemorySubstrate {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let store = SurrealMemoryStore::new(engine);
     let substrate = store.substrate();
     substrate.apply_schema().await.unwrap();

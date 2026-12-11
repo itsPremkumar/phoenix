@@ -424,7 +424,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_scoped_reads_and_durable_source_sequences() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens with migration 0024");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine));
@@ -462,7 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_owners_replay_the_same_source_key_without_sharing_sequences() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let event_a = AuditEvent::new(
             AuditKind::AgentRun,
@@ -520,7 +520,7 @@ mod tests {
             created_at: Datetime,
         }
 
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let mut event = AuditEvent::new(
             AuditKind::ToolAction,
@@ -558,7 +558,7 @@ mod tests {
             detail: Option<Value>,
         }
 
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let detail = serde_json::json!({"tool": "search", "hits": 3});
         let event = AuditEvent::new(
@@ -595,7 +595,7 @@ mod tests {
             detail: Option<Value>,
         }
 
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine.clone()));
         let event = AuditEvent::new(
             AuditKind::AgentRun,
@@ -685,7 +685,7 @@ mod tests {
 
     #[tokio::test]
     async fn owner_scoped_replay_still_works_with_detail() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repo = SurrealAuditRepository::new(SurrealCoreStore::new(engine));
         let event = AuditEvent::new(
             AuditKind::ToolAction,

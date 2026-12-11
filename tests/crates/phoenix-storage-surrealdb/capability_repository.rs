@@ -3,7 +3,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn capability_records_profiles_and_compositions_persist_with_stable_identity() {
-    let repositories = SurrealRepositories::open_in_memory("operator")
+    let repositories = SurrealRepositories::open_isolated("operator")
         .await
         .expect("the SurrealDB schema opens");
 

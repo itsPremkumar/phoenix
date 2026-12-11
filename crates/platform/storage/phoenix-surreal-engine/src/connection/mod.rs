@@ -284,6 +284,11 @@ pub struct SurrealEngine {
     endpoint: crate::config::SurrealEndpoint,
     namespace: String,
     database: String,
+    /// Credentials of the configured connection. Kept so the backup transfer
+    /// can authenticate its own short-lived HTTP connection: the pinned
+    /// WebSocket engine does not implement SurrealDB's export/import RPCs.
+    username: Option<String>,
+    password: Option<String>,
 }
 
 /// Read-only migration state for preflight checks (`phoenix db status`).
@@ -455,18 +460,6 @@ impl SurrealEngine {
     }
 
     pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
-        if let crate::config::SurrealEndpoint::Local { path } = &config.endpoint {
-            if let Some(parent) = path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-            {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    SurrealError::Connect(format!(
-                        "cannot create the local datastore parent directory: {error}"
-                    ))
-                })?;
-            }
-        }
         let db = connect_with_retry(&config.endpoint).await?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
@@ -490,15 +483,19 @@ impl SurrealEngine {
             endpoint: config.endpoint.clone(),
             namespace: config.namespace.clone(),
             database: config.database.clone(),
+            username: config.username.clone(),
+            password: config.password.clone(),
         })
     }
 
-    pub async fn open_in_memory() -> SurrealResult<Self> {
-        Self::open(&SurrealConfig {
-            endpoint: crate::config::SurrealEndpoint::Memory,
-            ..SurrealConfig::default()
-        })
-        .await
+    /// Open one isolated database on the external SurrealDB test service
+    /// named by `PHOENIX_TEST_SURREAL_ENDPOINT`.
+    ///
+    /// Fails closed when the variable is unset: the pinned client has no
+    /// embedded storage engine, so there is no in-memory fallback.
+    pub async fn open_isolated() -> SurrealResult<Self> {
+        let config = SurrealConfig::isolated_for_tests().map_err(SurrealError::Connect)?;
+        Self::open(&config).await
     }
 
     pub fn db(&self) -> &Db {
@@ -512,23 +509,12 @@ impl SurrealEngine {
     pub async fn create_restore_target(config: &SurrealConfig) -> SurrealResult<Self> {
         use crate::config::SurrealEndpoint;
         match &config.endpoint {
-            SurrealEndpoint::Memory => Err(SurrealError::Backup(
-                "a restore must target a new persistent datastore".into(),
-            )),
-            SurrealEndpoint::Local { path } => {
-                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(parent).map_err(|error| {
-                        SurrealError::Backup(format!("cannot create restore parent: {error}"))
-                    })?;
-                }
-                std::fs::create_dir(path).map_err(|error| {
-                    SurrealError::Backup(format!(
-                        "restore requires a new, nonexistent directory `{}`: {error}",
-                        path.display()
-                    ))
-                })?;
-                Self::open_uninitialized(config).await
-            }
+            SurrealEndpoint::Local { path } => Err(SurrealError::Backup(format!(
+                "a restore cannot open the local datastore at `{}`: it is served by the \
+                 Phoenix CLI-managed SurrealDB server. Restore into a new database on that \
+                 server's ws:// endpoint instead",
+                path.display()
+            ))),
             SurrealEndpoint::Remote { .. } => {
                 if config.database.is_empty()
                     || config.database.len() > 128
@@ -574,9 +560,66 @@ impl SurrealEngine {
                     endpoint: config.endpoint.clone(),
                     namespace: config.namespace.clone(),
                     database: config.database.clone(),
+                    username: config.username.clone(),
+                    password: config.password.clone(),
                 })
             }
         }
+    }
+
+    /// Export this database to `path` for a backup.
+    ///
+    /// The pinned client's WebSocket engine does not implement SurrealDB's
+    /// export RPC (only HTTP and local engines do), so a remote engine opens a
+    /// short-lived HTTP connection to the same server authority. SurrealDB
+    /// serves both protocols on one port, so no extra configuration is needed.
+    pub async fn export_database(&self, path: &Path) -> SurrealResult<()> {
+        let db = self.backup_connection().await?;
+        db.export(path)
+            .await
+            .map_err(|error| SurrealError::Backup(format!("cannot export the database: {error}")))
+    }
+
+    /// Import a snapshot produced by [`Self::export_database`].
+    pub async fn import_database(&self, path: &Path) -> SurrealResult<()> {
+        let db = self.backup_connection().await?;
+        db.import(path)
+            .await
+            .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))
+    }
+
+    /// A connection that can carry SurrealDB's export/import RPCs.
+    async fn backup_connection(&self) -> SurrealResult<Db> {
+        let crate::config::SurrealEndpoint::Remote { url } = &self.endpoint else {
+            return Err(SurrealError::Backup(
+                "backup requires a remote SurrealDB endpoint; the local datastore is \
+                 served by the Phoenix CLI-managed SurrealDB server"
+                    .into(),
+            ));
+        };
+        let http = http_endpoint(url)?;
+        let db = open_url(&http).await.map_err(|error| {
+            SurrealError::Backup(format!("cannot open the HTTP backup connection: {error}"))
+        })?;
+        if let (Some(username), Some(password)) = (&self.username, &self.password) {
+            db.signin(Root {
+                username: username.clone(),
+                password: password.clone(),
+            })
+            .await
+            .map_err(|error| {
+                SurrealError::Backup(format!(
+                    "cannot sign in to the HTTP backup connection: {error}"
+                ))
+            })?;
+        }
+        db.use_ns(&self.namespace).await.map_err(|error| {
+            SurrealError::Backup(format!("cannot select the backup namespace: {error}"))
+        })?;
+        db.use_db(&self.database).await.map_err(|error| {
+            SurrealError::Backup(format!("cannot select the backup database: {error}"))
+        })?;
+        Ok(db)
     }
 
     pub fn namespace(&self) -> &str {
@@ -864,41 +907,56 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Precondition for a staged data migration. The typed THROW from the
-    /// SurrealDB function is wrapped in a structured error that names the
-    /// version, table and owner, so an unattested capture can never look like
-    /// a successful no-op.
+    /// Precondition for a staged data migration: exactly one `(version,
+    /// table, owner)` capture must exist in `migration_attestation`.
+    ///
+    /// The ledger is queried directly instead of through the helper function
+    /// defined by 0026: the preflight only executes 0026's idempotent ledger
+    /// group (the function lives in a later group), so the check must not
+    /// depend on that function already being defined. A missing or ambiguous
+    /// capture becomes a structured error, never a successful no-op.
     async fn assert_migration_attestation(
         &self,
         version: u32,
         table: &str,
         owner: &str,
     ) -> SurrealResult<()> {
-        const STATEMENT: &str =
-            "RETURN fn::phoenix::assert_migration_attestation($version, $table, $owner);";
-        self.execute_with(
-            STATEMENT,
-            vec![
-                ("version", value(i64::from(version))),
-                ("table", value(table.to_string())),
-                ("owner", value(owner.to_string())),
-            ],
-        )
-        .await
-        .map_err(|error| {
-            let reason = error.to_string();
-            let code = if reason.contains("CONSOLIDATION_ATTESTATION_AMBIGUOUS") {
-                "CONSOLIDATION_ATTESTATION_AMBIGUOUS"
-            } else {
-                "CONSOLIDATION_ATTESTATION_MISSING"
-            };
+        let failure = |code: &str, reason: &str| {
             SurrealError::Query(format!(
                 "consolidation attestation precondition failed: code={code} \
                  version={version} table={table} owner={owner} error={reason}. \
                  Phoenix refuses to apply the staged consolidation migration: capture a full \
                  (rows_before, checksum_before) attestation for every touched table and owner first."
             ))
-        })
+        };
+        let rows: Vec<serde_json::Value> = self
+            .query_with(
+                "SELECT id FROM migration_attestation WHERE version = $version AND \
+                 table_name = $table AND owner_id = $owner;",
+                vec![
+                    ("version", value(i64::from(version))),
+                    ("table", value(table.to_string())),
+                    ("owner", value(owner.to_string())),
+                ],
+            )
+            .await
+            .map_err(|error| {
+                failure(
+                    "CONSOLIDATION_ATTESTATION_MISSING",
+                    &format!("cannot read the attestation ledger: {error}"),
+                )
+            })?;
+        match rows.len() {
+            1 => Ok(()),
+            0 => Err(failure(
+                "CONSOLIDATION_ATTESTATION_MISSING",
+                "no attestation was captured",
+            )),
+            _ => Err(failure(
+                "CONSOLIDATION_ATTESTATION_AMBIGUOUS",
+                "more than one attestation was captured",
+            )),
+        }
     }
 
     async fn repair_memory_defaults(&self) -> SurrealResult<()> {
@@ -1478,8 +1536,10 @@ impl SurrealEngine {
             ("ops_notification", event_window.as_str()),
         ] {
             // `window` is generated from a u64, so it cannot inject SQL.
+            // SurrealDB does not accept LIMIT directly on DELETE, so the
+            // bounded set is selected first and deleted by record id.
             let statement = format!(
-                "DELETE FROM {table} WHERE owner_id = $owner AND created_at < time::now() - {window} LIMIT $limit RETURN BEFORE;"
+                "DELETE (SELECT id FROM {table} WHERE owner_id = $owner AND created_at < time::now() - {window} LIMIT $limit) RETURN BEFORE;"
             );
             let rows: Vec<serde_json::Value> = self
                 .query_with(
@@ -1555,7 +1615,22 @@ struct EngineMarker {
     value: Option<String>,
 }
 
+/// A datastore directory is owned by the Phoenix CLI-managed SurrealDB
+/// server. The client connects to that server over `ws://`; it never opens
+/// the directory itself (the pinned client has no embedded storage engine).
+fn reject_local_client(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<()> {
+    match endpoint {
+        crate::config::SurrealEndpoint::Local { path } => Err(SurrealError::Connect(format!(
+            "the datastore at `{}` is served by the Phoenix CLI-managed SurrealDB server; \
+             connect to its ws:// endpoint instead of opening the directory directly",
+            path.display()
+        ))),
+        crate::config::SurrealEndpoint::Remote { .. } => Ok(()),
+    }
+}
+
 async fn connect(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+    reject_local_client(endpoint)?;
     open_once(endpoint)
         .await
         .map_err(|error| describe_connect_error(endpoint, &error.to_string(), 1))
@@ -1574,6 +1649,7 @@ fn open_attempts(endpoint: &crate::config::SurrealEndpoint) -> u32 {
 }
 
 async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+    reject_local_client(endpoint)?;
     let mut attempt = 1;
     loop {
         match open_once(endpoint).await {
@@ -1598,6 +1674,10 @@ async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> Surrea
 }
 
 async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surrealdb::Error> {
+    open_url(&endpoint.as_url()).await
+}
+
+async fn open_url(url: &str) -> Result<Db, surrealdb::Error> {
     use surrealdb::engine::any::connect;
 
     let mut opt_config = surrealdb::opt::Config::new();
@@ -1610,7 +1690,31 @@ async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surr
         }
     }
 
-    connect((endpoint.as_url(), opt_config)).await
+    connect((url.to_string(), opt_config)).await
+}
+
+/// The HTTP(S) form of a WebSocket SurrealDB endpoint. SurrealDB serves both
+/// protocols on the same authority, and only the HTTP engine implements the
+/// export/import RPCs the backup transfer needs.
+fn http_endpoint(url: &str) -> SurrealResult<String> {
+    let mut parsed = url::Url::parse(url).map_err(|error| {
+        SurrealError::Backup(format!(
+            "the SurrealDB endpoint `{url}` is not a valid URL: {error}"
+        ))
+    })?;
+    let scheme = match parsed.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        other => {
+            return Err(SurrealError::Backup(format!(
+                "backup requires a ws:// or wss:// SurrealDB endpoint, not `{other}://`"
+            )))
+        }
+    };
+    parsed.set_scheme(scheme).map_err(|()| {
+        SurrealError::Backup(format!("cannot map the SurrealDB endpoint `{url}` to HTTP"))
+    })?;
+    Ok(parsed.to_string())
 }
 
 fn retry_delay(attempt: u32) -> std::time::Duration {
@@ -1649,7 +1753,6 @@ fn is_retryable(endpoint: &crate::config::SurrealEndpoint, message: &str) -> boo
     match endpoint {
         crate::config::SurrealEndpoint::Local { .. } => is_lock_contention(message),
         crate::config::SurrealEndpoint::Remote { .. } => is_unreachable(message),
-        crate::config::SurrealEndpoint::Memory => false,
     }
 }
 
@@ -1718,9 +1821,6 @@ fn describe_connect_error(
              `wss://` with `[database.surreal] username` and `password`, and that the \
              namespace/database exist"
         )),
-        SurrealEndpoint::Memory => {
-            SurrealError::Connect(format!("cannot open the in-memory datastore: {error}"))
-        }
     }
 }
 
@@ -1758,6 +1858,19 @@ mod tests {
     }
 
     #[test]
+    fn backup_transfer_maps_the_websocket_endpoint_to_http() {
+        assert_eq!(
+            http_endpoint("ws://127.0.0.1:8000").expect("ws maps to http"),
+            "http://127.0.0.1:8000/"
+        );
+        assert_eq!(
+            http_endpoint("wss://database.example").expect("wss maps to https"),
+            "https://database.example/"
+        );
+        assert!(http_endpoint("surrealkv:///tmp/db").is_err());
+    }
+
+    #[test]
     fn the_engine_has_one_owner_resolver_for_ddl_and_runtime() {
         let resolved = resolve_owner_values();
         assert_eq!(
@@ -1773,9 +1886,9 @@ mod tests {
 
     #[tokio::test]
     async fn checkpoint_writes_a_monotonic_durable_record() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
-            .expect("the in-memory engine opens and applies every migration");
+            .expect("the isolated engine opens and applies every migration");
         let first = engine.checkpoint().await.expect("first checkpoint");
         let second = engine.checkpoint().await.expect("second checkpoint");
         assert_eq!(second.sequence, first.sequence + 1);
@@ -1785,13 +1898,127 @@ mod tests {
 
     #[tokio::test]
     async fn prune_expired_is_owner_scoped_and_bounded() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let report = engine
             .prune_expired("owner-a", RetentionPolicy::default(), 10)
             .await
             .expect("prune succeeds on an empty schema");
         assert_eq!(report.deleted.len(), 8);
         assert!(report.deleted.iter().all(|(_, count)| *count == 0));
+    }
+
+    #[derive(Debug, surrealdb::types::SurrealValue)]
+    struct OwnerCount {
+        owner_id: String,
+        total: i64,
+    }
+
+    #[derive(Debug, surrealdb::types::SurrealValue)]
+    struct Total {
+        total: i64,
+    }
+
+    /// Semantic prune coverage: with real rows, only the requested owner's
+    /// expired rows go, the delete is bounded by `max_per_table`, and fresh
+    /// rows and other owners are untouched.
+    #[tokio::test]
+    async fn prune_expired_deletes_only_the_owners_expired_rows_up_to_the_limit() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        // Two owners with expired rows and one fresh row for owner-a. The age
+        // is a literal SurrealQL expression chosen here, never input.
+        for (id, owner, age) in [
+            ("prune-a-expired-1", "owner-a", "time::now() - 2d"),
+            ("prune-a-expired-2", "owner-a", "time::now() - 2d"),
+            ("prune-a-expired-3", "owner-a", "time::now() - 2d"),
+            ("prune-a-fresh", "owner-a", "time::now() + 1d"),
+            ("prune-b-expired-1", "owner-b", "time::now() - 2d"),
+            ("prune-b-expired-2", "owner-b", "time::now() - 2d"),
+        ] {
+            engine
+                .execute_with(
+                    &format!(
+                        "CREATE type::record('message', $id) SET record_id = $id, \
+                         owner_id = $owner, \
+                         thread_id = type::record('thread', 'prune-thread'), \
+                         role = 'user', parts = 'prune probe', created_at = {age};"
+                    ),
+                    vec![
+                        ("id", value(id.to_string())),
+                        ("owner", value(owner.to_string())),
+                    ],
+                )
+                .await
+                .expect("seed message row");
+        }
+
+        let report = engine
+            .prune_expired(
+                "owner-a",
+                RetentionPolicy {
+                    event_days: 0,
+                    message_days: 0,
+                },
+                2,
+            )
+            .await
+            .expect("prune succeeds on a seeded schema");
+        assert_eq!(report.deleted.len(), 8, "every pruned table is reported");
+        let deleted = |table: &str| {
+            report
+                .deleted
+                .iter()
+                .find(|(name, _)| name == table)
+                .map(|(_, count)| *count)
+        };
+        assert_eq!(
+            deleted("message"),
+            Some(2),
+            "the delete stops at max_per_table and the report counts it"
+        );
+        assert!(
+            report
+                .deleted
+                .iter()
+                .all(|(table, count)| table == "message" || *count == 0),
+            "no other table had rows to prune"
+        );
+
+        let counts: Vec<OwnerCount> = engine
+            .query(
+                "SELECT owner_id, count() AS total FROM message \
+                 GROUP BY owner_id ORDER BY owner_id;",
+            )
+            .await
+            .expect("message rows are readable");
+        let total = |owner: &str| {
+            counts
+                .iter()
+                .find(|row| row.owner_id == owner)
+                .map(|row| row.total)
+        };
+        assert_eq!(
+            total("owner-a"),
+            Some(2),
+            "one expired row (limit) plus the fresh row remain"
+        );
+        assert_eq!(
+            total("owner-b"),
+            Some(2),
+            "another owner's expired rows are untouched"
+        );
+
+        let expired: Vec<Total> = engine
+            .query(
+                "SELECT count() AS total FROM message \
+                 WHERE owner_id = 'owner-a' AND created_at < time::now() GROUP ALL;",
+            )
+            .await
+            .expect("expired rows are countable");
+        assert_eq!(
+            expired.first().map(|row| row.total),
+            Some(1),
+            "exactly the rows beyond the limit remain expired"
+        );
     }
 
     #[test]
@@ -1813,7 +2040,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
 
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
 
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
@@ -1868,11 +2095,9 @@ mod tests {
         );
     }
 
-    fn memory_config() -> SurrealConfig {
-        SurrealConfig {
-            endpoint: crate::config::SurrealEndpoint::Memory,
-            ..SurrealConfig::default()
-        }
+    fn isolated_config() -> SurrealConfig {
+        SurrealConfig::isolated_for_tests()
+            .expect("the isolated external SurrealDB test store is configured")
     }
 
     #[derive(Debug, surrealdb::types::SurrealValue)]
@@ -1881,20 +2106,24 @@ mod tests {
     }
 
     async fn staged_versions(engine: &SurrealEngine) -> Vec<i64> {
+        let staged: std::collections::HashSet<i64> =
+            migrations::consolidation_migrations(OwnerConfig::defaults())
+                .iter()
+                .map(|migration| i64::from(migration.version))
+                .collect();
         engine
-            .query::<VersionRow>(
-                "SELECT version FROM schema_version WHERE version >= 26 ORDER BY version;",
-            )
+            .query::<VersionRow>("SELECT version FROM schema_version ORDER BY version;")
             .await
             .expect("schema_version is readable")
             .into_iter()
             .map(|row| row.version)
+            .filter(|version| staged.contains(version))
             .collect()
     }
 
     #[tokio::test]
     async fn staged_consolidation_migrations_are_not_applied_by_default() {
-        let engine = SurrealEngine::open_uninitialized(&memory_config())
+        let engine = SurrealEngine::open_uninitialized(&isolated_config())
             .await
             .expect("engine opens without applying a schema");
         engine
@@ -1935,7 +2164,7 @@ mod tests {
 
     #[tokio::test]
     async fn staged_consolidation_migrations_abort_without_attestations() {
-        let engine = SurrealEngine::open_uninitialized(&memory_config())
+        let engine = SurrealEngine::open_uninitialized(&isolated_config())
             .await
             .expect("engine opens without applying a schema");
         engine
@@ -1964,7 +2193,7 @@ mod tests {
 
     #[tokio::test]
     async fn staged_consolidation_migrations_apply_after_attestation() {
-        let engine = SurrealEngine::open_uninitialized(&memory_config())
+        let engine = SurrealEngine::open_uninitialized(&isolated_config())
             .await
             .expect("engine opens without applying a schema");
         engine
@@ -2156,19 +2385,15 @@ mod tests {
     #[tokio::test]
     async fn a_pending_migration_is_announced_before_it_is_applied() {
         let capture = MigrationEventCapture::install();
-        let engine = SurrealEngine::open_uninitialized(&memory_config())
+        let engine = SurrealEngine::open_uninitialized(&isolated_config())
             .await
             .expect("engine opens without applying a schema");
 
         // Expected fresh-database preflight values, computed with the same
-        // pure helpers the boot path uses. The memory endpoint is not
-        // remote, so server-permissions migrations are not applicable.
+        // pure helpers the boot path uses. The isolated endpoint is remote,
+        // so server-permissions migrations are applicable too.
         let owners = resolve_owner_values();
-        let expected_pending = migrations::migrations(owners.as_config())
-            .into_iter()
-            .filter(|migration| migration.kind != MigrationKind::ServerPermissions)
-            .count()
-            .to_string();
+        let expected_pending = migrations::migrations(owners.as_config()).len().to_string();
         let expected_binary_latest = migrations::all_embedded_migrations(owners.as_config())
             .iter()
             .map(|migration| migration.version)

@@ -122,7 +122,8 @@ fn remote_loopback_surreal_persists_across_server_restart() {
                     endpoint: SurrealEndpoint::Remote { url: url1 },
                     namespace: "phoenix_smoke".into(),
                     database: "smoke_db".into(),
-                    ..SurrealConfig::default()
+                    username: None,
+                    password: None,
                 };
                 let repos1 = SurrealRepositories::open(&cfg1, LOCAL_OWNER_SCOPE)
                     .await
@@ -154,7 +155,8 @@ fn remote_loopback_surreal_persists_across_server_restart() {
                     endpoint: SurrealEndpoint::Remote { url: url2 },
                     namespace: "phoenix_smoke".into(),
                     database: "smoke_db".into(),
-                    ..SurrealConfig::default()
+                    username: None,
+                    password: None,
                 };
                 let repos2 = SurrealRepositories::open(&cfg2, LOCAL_OWNER_SCOPE)
                     .await

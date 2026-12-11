@@ -5,9 +5,9 @@ use surrealdb::types::{Datetime, RecordId};
 
 #[tokio::test]
 async fn dashboard_aggregates_by_period_and_keeps_owner_scoping() {
-    let repositories = SurrealRepositories::open_in_memory("owner-a")
+    let repositories = SurrealRepositories::open_isolated("owner-a")
         .await
-        .expect("open in-memory SurrealDB");
+        .expect("open isolated SurrealDB");
     let now = Utc::now();
     let thread_id = "dashboard-thread";
     repositories

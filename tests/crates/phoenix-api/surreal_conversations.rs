@@ -36,7 +36,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine.clone());
     let conversations = SurrealConversationRepository::new(core.clone(), "seed");
     let memory = SurrealMemoryStore::new(engine.clone());
@@ -1027,7 +1027,7 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("company-api")
+    let repositories = SurrealRepositories::open_isolated("company-api")
         .await
         .unwrap();
     let project_repository = repositories.projects.clone();
@@ -1508,7 +1508,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let conversations =
         SurrealConversationRepository::new(SurrealCoreStore::new(engine), "local-user");
     let thread_id = phoenix_core::ThreadId::new();
@@ -1745,7 +1745,7 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let tasks = SurrealTaskRepository::new(core.clone(), "local-user");
     let contracts = SurrealGoalContractRepository::new(core, "local-user");
@@ -1998,7 +1998,7 @@ async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let memory = SurrealMemoryStore::new(engine);
     let local = memory.scoped_to("local-user");
     local
@@ -2115,7 +2115,7 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let memory = SurrealMemoryStore::new(SurrealEngine::open_in_memory().await.unwrap());
+    let memory = SurrealMemoryStore::new(SurrealEngine::open_isolated().await.unwrap());
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,
@@ -2252,7 +2252,7 @@ async fn frontend_tool_ledger_route_uses_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let run_repository = SurrealRunRepository::new(core.clone(), "local-user");
     let ledger = SurrealToolLedgerRepository::new(core.clone(), "local-user");

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
@@ -1068,7 +1070,7 @@ mod tests {
 
     #[tokio::test]
     async fn entities_and_relations_round_trip() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let repository = SurrealGraphRepository::from_engine(engine);
         let scope = GraphScope {
             owner_id: "tester".into(),
@@ -1108,5 +1110,164 @@ mod tests {
 
         let stats = repository.stats(&scope).await.expect("stats run");
         assert_eq!(stats.entities, 1);
+    }
+
+    fn chunk_row(chunk_id: &str, scope: &GraphScope, ordinal: i64) -> GraphChunkRow {
+        GraphChunkRow {
+            id: RecordId::new(GRAPH_CHUNK_TABLE, chunk_id.to_string()),
+            chunk_id: chunk_id.to_string(),
+            owner_id: scope.owner_id.clone(),
+            workspace: scope.workspace.clone(),
+            document_id: "parity-document".into(),
+            ordinal,
+            text: format!("chunk {chunk_id}"),
+            token_estimate: 3,
+            content_hash: format!("hash-{chunk_id}"),
+            created_at: Datetime::now(),
+        }
+    }
+
+    fn entity_row(entity_id: &str, scope: &GraphScope) -> GraphEntityRow {
+        GraphEntityRow {
+            id: RecordId::new(GRAPH_ENTITY_TABLE, entity_id.to_string()),
+            entity_id: entity_id.to_string(),
+            owner_id: scope.owner_id.clone(),
+            workspace: scope.workspace.clone(),
+            name: entity_id.to_string(),
+            normalized_name: entity_id.to_ascii_lowercase(),
+            entity_type: "concept".into(),
+            description: String::new(),
+            source_chunk_ids: Vec::new(),
+            source_count: 0,
+            degree: 0,
+            pagerank: 0.0,
+            community_id: None,
+            valid_from: None,
+            valid_to: None,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+        }
+    }
+
+    /// `chunks_for_entities` reads the `graph_mentions` edge table and extracts
+    /// `record::id(in)` by hand. SurrealQL graph traversal
+    /// (`<-graph_mentions<-graph_chunk`) must return the same chunk ids with
+    /// the same per-chunk mention counts, and both must stay owner-scoped.
+    #[tokio::test]
+    async fn graph_traversal_matches_the_manual_mentions_join() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let repository = SurrealGraphRepository::from_engine(engine.clone());
+        let scope = GraphScope {
+            owner_id: format!("parity-owner-{}", uuid::Uuid::new_v4().simple()),
+            workspace: "parity-workspace".into(),
+        };
+        let foreign = GraphScope {
+            owner_id: format!("foreign-owner-{}", uuid::Uuid::new_v4().simple()),
+            workspace: scope.workspace.clone(),
+        };
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let chunk_a = format!("chunk-a-{suffix}");
+        let chunk_b = format!("chunk-b-{suffix}");
+        let entity_a = format!("entity-a-{suffix}");
+        let entity_b = format!("entity-b-{suffix}");
+        let foreign_chunk = format!("chunk-foreign-{suffix}");
+
+        for (ordinal, chunk_id) in [&chunk_a, &chunk_b].into_iter().enumerate() {
+            repository
+                .put_chunk(chunk_row(chunk_id, &scope, ordinal as i64), None, None)
+                .await
+                .expect("chunk upserts");
+        }
+        repository
+            .put_chunk(chunk_row(&foreign_chunk, &foreign, 0), None, None)
+            .await
+            .expect("foreign chunk upserts");
+        for entity_id in [&entity_a, &entity_b] {
+            repository
+                .upsert_entity(entity_row(entity_id, &scope), None, None)
+                .await
+                .expect("entity upserts");
+        }
+
+        repository
+            .record_mention(&scope, &chunk_a, &entity_a)
+            .await
+            .expect("mention a->A");
+        repository
+            .record_mention(&scope, &chunk_a, &entity_b)
+            .await
+            .expect("mention a->B");
+        repository
+            .record_mention(&scope, &chunk_b, &entity_a)
+            .await
+            .expect("mention b->A");
+        // The same parity entity is mentioned by another owner's chunk. Both
+        // the manual join (edge owner) and the filtered traversal (chunk
+        // owner) must exclude it.
+        repository
+            .record_mention(&foreign, &foreign_chunk, &entity_a)
+            .await
+            .expect("foreign mention");
+
+        let hits = repository
+            .chunks_for_entities(&scope, &[entity_a.clone(), entity_b.clone()], 10)
+            .await
+            .expect("manual mentions join");
+        let mut manual: Vec<(String, i64)> = hits
+            .iter()
+            .map(|hit| (hit.chunk_id.clone(), hit.weight))
+            .collect();
+        manual.sort();
+
+        let mut weights: HashMap<String, i64> = HashMap::new();
+        for entity_id in [&entity_a, &entity_b] {
+            let rows: Vec<Vec<String>> = engine
+                .query_with(
+                    "SELECT VALUE <-graph_mentions<-(graph_chunk WHERE owner_id = $owner AND workspace = $ws).chunk_id \
+                     FROM $entity;",
+                    vec![
+                        ("entity", value(RecordId::new(GRAPH_ENTITY_TABLE, entity_id.clone()))),
+                        ("owner", value(scope.owner_id.clone())),
+                        ("ws", value(scope.workspace.clone())),
+                    ],
+                )
+                .await
+                .expect("graph traversal");
+            for chunk_id in rows.into_iter().flatten() {
+                *weights.entry(chunk_id).or_default() += 1;
+            }
+        }
+        let mut traversal: Vec<(String, i64)> = weights.into_iter().collect();
+        traversal.sort();
+
+        let unfiltered: Vec<Vec<String>> = engine
+            .query_with(
+                "SELECT VALUE <-graph_mentions<-graph_chunk.chunk_id FROM $entity;",
+                vec![(
+                    "entity",
+                    value(RecordId::new(GRAPH_ENTITY_TABLE, entity_a.clone())),
+                )],
+            )
+            .await
+            .expect("unfiltered traversal");
+        assert!(
+            unfiltered
+                .into_iter()
+                .flatten()
+                .any(|chunk| chunk == foreign_chunk),
+            "the owner predicate is what keeps the walk scoped: without it \
+             traversal reaches another owner's chunk"
+        );
+
+        assert_eq!(manual, traversal, "traversal must match the manual join");
+        assert_eq!(
+            manual,
+            vec![(chunk_a.clone(), 2), (chunk_b.clone(), 1)],
+            "the seeded mention counts are pinned"
+        );
+        assert!(
+            !manual.iter().any(|(chunk, _)| chunk == &foreign_chunk),
+            "another owner's graph must never leak into the scoped read"
+        );
     }
 }

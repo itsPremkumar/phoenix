@@ -238,7 +238,7 @@ mod tests {
 
     #[tokio::test]
     async fn scorecards_round_trip_and_aggregate() {
-        let engine = crate::SurrealEngine::open_in_memory()
+        let engine = crate::SurrealEngine::open_isolated()
             .await
             .expect("engine");
         let repository = SurrealScorecardRepository::new(engine, "owner-a");
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(averages.effective_rate_bp, 5_000.0);
         assert_eq!(averages.goal_adherence, 90.0);
 
-        let other_engine = crate::SurrealEngine::open_in_memory()
+        let other_engine = crate::SurrealEngine::open_isolated()
             .await
             .expect("engine");
         let other = SurrealScorecardRepository::new(other_engine, "owner-b");

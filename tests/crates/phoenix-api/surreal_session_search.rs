@@ -13,7 +13,7 @@ use tower::ServiceExt;
 async fn session_search_api_uses_owner_scoped_surreal_fulltext_repository() {
     let directory = tempdir().unwrap();
     let sqlite = Store::new(&directory.path().join("empty-sqlite.db")).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("local-user")
+    let repositories = SurrealRepositories::open_isolated("local-user")
         .await
         .unwrap();
     let thread_id = phoenix_core::ThreadId::new();

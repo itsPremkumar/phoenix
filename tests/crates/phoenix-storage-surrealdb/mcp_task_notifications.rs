@@ -59,7 +59,7 @@ fn timestamp(value: chrono::DateTime<chrono::Utc>) -> String {
 
 #[tokio::test]
 async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomically() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let tasks = SurrealMcpTaskRepository::new(engine.clone(), "owner-a");
     let owner_notifications = SurrealNotificationRepository::new(
         SurrealCoreStore::new(engine.clone()),
@@ -207,7 +207,7 @@ async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomical
 
 #[tokio::test]
 async fn terminal_cancellation_also_creates_one_owner_scoped_inbox_notice() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let tasks = SurrealMcpTaskRepository::new(engine.clone(), "owner-a");
     let notifications = SurrealNotificationRepository::new(
         SurrealCoreStore::new(engine),
@@ -252,7 +252,7 @@ async fn terminal_cancellation_also_creates_one_owner_scoped_inbox_notice() {
 
 #[tokio::test]
 async fn already_terminal_insert_creates_the_inbox_notice_transactionally() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let tasks = SurrealMcpTaskRepository::new(engine.clone(), "owner-a");
     let notifications = SurrealNotificationRepository::new(
         SurrealCoreStore::new(engine),

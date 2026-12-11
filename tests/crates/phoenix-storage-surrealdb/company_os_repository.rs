@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::{
 
 #[tokio::test]
 async fn company_documents_and_append_only_ticks_use_owner_scoped_surreal_records() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("schema applies");
     let repository = SurrealCompanyOsRepository::new(engine);
@@ -64,7 +64,7 @@ async fn company_documents_and_append_only_ticks_use_owner_scoped_surreal_record
 
 #[tokio::test]
 async fn company_bot_hiring_and_retirement_use_the_owner_scoped_surreal_repository() {
-    let repositories = SurrealRepositories::open_in_memory("company-owner")
+    let repositories = SurrealRepositories::open_isolated("company-owner")
         .await
         .expect("Surreal schema applies");
     let bot = repositories
@@ -104,7 +104,7 @@ async fn company_bot_hiring_and_retirement_use_the_owner_scoped_surreal_reposito
 
 #[tokio::test]
 async fn company_figures_are_append_only_and_owner_scoped_in_surrealdb() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("schema applies");
     let repository = SurrealCompanyOsRepository::new(engine);

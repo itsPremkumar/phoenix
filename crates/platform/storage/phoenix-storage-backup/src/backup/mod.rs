@@ -275,11 +275,7 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     // snapshot so the dump cannot straddle an in-flight write batch.
     engine.checkpoint().await?;
     let row_counts = capture_row_counts(engine).await?;
-    engine
-        .db()
-        .export(&partial_snapshot)
-        .await
-        .map_err(|error| SurrealError::Backup(format!("cannot export the database: {error}")))?;
+    engine.export_database(&partial_snapshot).await?;
 
     let hash_path = partial_snapshot.clone();
     let (bytes, digest) = tokio::task::spawn_blocking(move || {
@@ -579,11 +575,7 @@ pub async fn restore_backup_detailed(
     refuse_active_target(&target)?;
     let engine = SurrealEngine::create_restore_target(&target).await?;
 
-    engine
-        .db()
-        .import(&backup.snapshot)
-        .await
-        .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))?;
+    engine.import_database(&backup.snapshot).await?;
 
     // Verify the imported data *before* apply_schema can create new migration
     // rows. A wrong-namespace/owner snapshot that imports as an empty store
@@ -816,12 +808,8 @@ pub async fn restore_backup_and_activate(
             return Err(SurrealError::Backup(
                 "atomic active-store switching is only supported for local datastores; \
                  restore a remote target into a NEW database name and switch configuration \
-                 after verifying the restored database".into(),
-            ))
-        }
-        SurrealEndpoint::Memory => {
-            return Err(SurrealError::Backup(
-                "a restore must target a persistent datastore".into(),
+                 after verifying the restored database"
+                    .into(),
             ))
         }
     };
@@ -870,6 +858,21 @@ mod tests {
         std::fs::remove_file(directory.join(SNAPSHOT_NAME)).expect("remove fixture snapshot");
         std::fs::remove_file(directory.join(MANIFEST_NAME)).expect("remove fixture manifest");
         std::fs::remove_dir(directory).expect("remove fixture directory");
+    }
+
+    /// Identity-only target for manifest verification. It is never connected,
+    /// so the endpoint only has to be a well-formed external URL; the
+    /// namespace/database are what the manifest is checked against.
+    fn verification_target() -> SurrealConfig {
+        SurrealConfig {
+            endpoint: SurrealEndpoint::Remote {
+                url: "ws://127.0.0.1:8000".to_string(),
+            },
+            namespace: "phoenix".to_string(),
+            database: "phoenix".to_string(),
+            username: None,
+            password: None,
+        }
     }
 
     #[test]
@@ -1032,7 +1035,7 @@ mod tests {
         })
         .expect("serialize manifest");
         let directory = fixture(&manifest, data);
-        let target = SurrealConfig::default();
+        let target = verification_target();
         let error = verify_backup_for_target(&directory, &target)
             .unwrap_err()
             .to_string();
@@ -1065,7 +1068,10 @@ mod tests {
             endpoint: crate::config::SurrealEndpoint::Local {
                 path: target.path().to_path_buf(),
             },
-            ..SurrealConfig::default()
+            namespace: "phoenix".to_string(),
+            database: "phoenix".to_string(),
+            username: None,
+            password: None,
         };
         assert!(restore_backup(&directory, &config)
             .await
@@ -1080,7 +1086,7 @@ mod tests {
 
     #[tokio::test]
     async fn backup_refuses_existing_directories_without_overwriting() {
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let directory = tempfile::tempdir().unwrap();
         let sentinel = directory.path().join(MANIFEST_NAME);
         std::fs::write(&sentinel, b"existing backup").unwrap();
@@ -1107,7 +1113,7 @@ mod tests {
     #[test]
     fn verification_rejects_database_owner_and_legacy_identity_mismatches() {
         let data = b"x";
-        let target = SurrealConfig::default();
+        let target = verification_target();
         let owner = crate::engine::configured_owner();
 
         for (namespace, database, owner_value, expected) in [
@@ -1161,7 +1167,7 @@ mod tests {
             checksum,
         );
         let directory = fixture(&manifest, data);
-        let target = SurrealConfig::default();
+        let target = verification_target();
         let error = verify_backup_for_target(&directory, &target)
             .unwrap_err()
             .to_string();
@@ -1304,44 +1310,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn active_store_switch_revalidates_the_staged_store_before_renaming() {
-        let root = tempfile::tempdir().unwrap();
-        let active = root.path().join("active-store");
-        let staged = root.path().join("staged-store");
-        std::fs::create_dir(&active).unwrap();
-        std::fs::write(active.join("keep"), b"active data").unwrap();
-
-        let config = SurrealConfig {
-            endpoint: SurrealEndpoint::Local {
-                path: staged.clone(),
-            },
-            ..SurrealConfig::default()
-        };
-        let engine = SurrealEngine::open(&config).await.expect("stage a store");
-        engine.shutdown().await.expect("close the staged store");
-        drop(engine);
-
-        let mut plan = plan_active_store_switch(&active, &staged).unwrap();
-        plan.expected = Some(StagedStoreExpectation {
-            namespace: config.namespace.clone(),
-            database: config.database.clone(),
-            owner: crate::engine::configured_owner(),
-            row_counts: BackupRowCounts {
-                tables: BTreeMap::from([("missing_table".to_string(), 9_u64)]),
-                captured: true,
-            },
-        });
-        let error = switch_active_store(&plan).await.unwrap_err().to_string();
-        assert!(
-            error.contains("manifest") || error.contains("staged restore"),
-            "{error}"
-        );
-        assert_eq!(std::fs::read(active.join("keep")).unwrap(), b"active data");
-        assert!(staged.is_dir());
-        assert!(!plan.quarantined.exists());
-    }
-
-    #[tokio::test]
     async fn restore_and_activate_refuses_an_active_or_remote_target() {
         let root = tempfile::tempdir().unwrap();
         let active = root.path().join("active-store");
@@ -1350,7 +1318,10 @@ mod tests {
             endpoint: SurrealEndpoint::Local {
                 path: active.clone(),
             },
-            ..SurrealConfig::default()
+            namespace: "phoenix".to_string(),
+            database: "phoenix".to_string(),
+            username: None,
+            password: None,
         };
         let directory = fixture(
             &target_manifest("phoenix", "phoenix", &crate::engine::configured_owner()),
@@ -1366,7 +1337,10 @@ mod tests {
             endpoint: SurrealEndpoint::Remote {
                 url: "ws://localhost:9500".to_string(),
             },
-            ..SurrealConfig::default()
+            namespace: "phoenix".to_string(),
+            database: "phoenix".to_string(),
+            username: None,
+            password: None,
         };
         let error = restore_backup_and_activate(&directory, &remote, &active)
             .await

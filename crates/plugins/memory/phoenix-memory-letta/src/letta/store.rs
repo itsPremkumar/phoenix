@@ -26,8 +26,8 @@ impl LettaStore {
         Ok(store)
     }
 
-    pub async fn open_in_memory() -> LettaResult<Self> {
-        let engine = SurrealEngine::open_in_memory().await?;
+    pub async fn open_isolated() -> LettaResult<Self> {
+        let engine = SurrealEngine::open_isolated().await?;
         let store = Self::new(engine);
         store.apply_schema().await?;
         Ok(store)

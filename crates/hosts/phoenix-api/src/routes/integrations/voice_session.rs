@@ -153,7 +153,7 @@ mod tests {
 
     async fn application(config: phoenix_config::Config) -> Router {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
@@ -285,7 +285,7 @@ mod tests {
     #[tokio::test]
     async fn authenticated_viewer_cannot_issue_a_voice_execution_ticket() {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);

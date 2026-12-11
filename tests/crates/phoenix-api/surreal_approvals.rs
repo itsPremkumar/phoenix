@@ -25,7 +25,7 @@ async fn approval_api_lists_and_decides_in_surreal_without_sqlite_rows() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let core = SurrealCoreStore::new(SurrealEngine::open_in_memory().await.unwrap());
+    let core = SurrealCoreStore::new(SurrealEngine::open_isolated().await.unwrap());
     let conversations = SurrealConversationRepository::new(core.clone(), "local-user");
     let runs = SurrealRunRepository::new(core.clone(), "local-user");
     let approvals = SurrealApprovalRepository::new(core, "local-user");

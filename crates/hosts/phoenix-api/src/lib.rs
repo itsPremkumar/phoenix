@@ -1005,7 +1005,7 @@ mod plugin_route_seam_e2e_tests {
         let mut config = phoenix_config::Config::default();
         config.auth.enabled = true;
         config.server.api_token = Some(phoenix_security::Secret::new(API_TOKEN));
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await
@@ -1160,7 +1160,7 @@ mod fe13_api_fallback_auth_tests {
         let mut config = phoenix_config::Config::default();
         config.auth.enabled = auth_enabled;
         config.server.api_token = auth_enabled.then(|| phoenix_security::Secret::new(API_TOKEN));
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await
@@ -6695,7 +6695,7 @@ mod tests {
             SurrealScheduledJobRepository,
         };
 
-        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let engine = SurrealEngine::open_isolated().await.unwrap();
         let repository = std::sync::Arc::new(SurrealScheduledJobRepository::new(engine.clone()));
         let identity_repository = std::sync::Arc::new(SurrealIdentityRepository::new(engine));
         let mut config = Config::default();
@@ -8029,7 +8029,7 @@ mod tests {
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-        let engine = phoenix_graph_engine::GraphEngine::open_in_memory()
+        let engine = phoenix_graph_engine::GraphEngine::open_isolated()
             .await
             .unwrap();
         let plugin = std::sync::Arc::new(phoenix_graph_engine::GraphPlugin::new(engine));

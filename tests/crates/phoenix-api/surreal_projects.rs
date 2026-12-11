@@ -21,7 +21,7 @@ async fn project_crud_routes_use_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("local-user")
+    let repositories = SurrealRepositories::open_isolated("local-user")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(

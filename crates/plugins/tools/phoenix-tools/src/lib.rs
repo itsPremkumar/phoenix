@@ -11020,7 +11020,7 @@ mod tests {
     #[tokio::test]
     async fn session_search_finds_a_past_message() {
         let dir = tempfile::tempdir().unwrap();
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);

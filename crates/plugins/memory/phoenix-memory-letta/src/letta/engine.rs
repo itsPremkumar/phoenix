@@ -46,10 +46,28 @@ impl SurrealEngine {
         Ok(engine)
     }
 
-    pub async fn open_in_memory() -> LettaResult<Self> {
+    /// Open one isolated database on the external SurrealDB test service
+    /// named by `PHOENIX_TEST_SURREAL_ENDPOINT`; fails closed when it is
+    /// unset because this client has no embedded storage engine.
+    pub async fn open_isolated() -> LettaResult<Self> {
+        let url = std::env::var("PHOENIX_TEST_SURREAL_ENDPOINT")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                LettaError::Config(
+                    "no external SurrealDB test store is configured: set \
+                     PHOENIX_TEST_SURREAL_ENDPOINT to an isolated ws:// endpoint \
+                     (powershell/tests/Run-IsolatedDbTests.ps1 starts one)"
+                        .to_string(),
+                )
+            })?;
         Self::open(&SurrealConfig {
-            endpoint: SurrealEndpoint::Memory,
-            ..SurrealConfig::default()
+            endpoint: SurrealEndpoint::Remote { url },
+            namespace: "phoenix_test".to_string(),
+            database: isolated_database_name(),
+            username: non_empty_env("PHOENIX_SURREAL_USERNAME"),
+            password: non_empty_env("PHOENIX_SURREAL_PASSWORD"),
         })
         .await
     }
@@ -198,6 +216,23 @@ where
             .map(|row| vec![row])
             .map_err(|error| LettaError::Storage(format!("cannot read a record: {error}"))),
     }
+}
+
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn isolated_database_name() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    format!("letta_test_{}_{nanos}_{sequence}", std::process::id())
 }
 
 async fn connect(endpoint: &SurrealEndpoint) -> LettaResult<Db> {

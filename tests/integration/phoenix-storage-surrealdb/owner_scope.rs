@@ -5,7 +5,7 @@ const LEGACY_LOCAL_OWNER_LABEL: &str = "local";
 
 #[tokio::test]
 async fn a_row_written_under_the_legacy_label_moves_to_the_canonical_scope() {
-    let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
+    let repositories = SurrealRepositories::open_isolated(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
     let store = repositories.store_for_owner(LEGACY_LOCAL_OWNER_LABEL);
     let thread = ThreadId::new();
     store
@@ -47,7 +47,7 @@ async fn a_row_written_under_the_legacy_label_moves_to_the_canonical_scope() {
 
 #[tokio::test]
 async fn a_row_owned_by_a_real_principal_keeps_its_owner() {
-    let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let store = repositories.store_for_owner("alice");
     let thread = ThreadId::new();
     store
@@ -80,7 +80,7 @@ async fn a_row_owned_by_a_real_principal_keeps_its_owner() {
 
 #[tokio::test]
 async fn the_repair_is_idempotent() {
-    let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
+    let repositories = SurrealRepositories::open_isolated(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
     let store = repositories.store_for_owner(LEGACY_LOCAL_OWNER_LABEL);
     let thread = ThreadId::new();
     store
@@ -101,7 +101,7 @@ async fn the_repair_is_idempotent() {
 
 #[tokio::test]
 async fn a_duplicate_under_two_labels_keeps_the_newer_row() {
-    let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
+    let repositories = SurrealRepositories::open_isolated(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
     let engine = &repositories.engine;
 
     let profile = |owner: &str, stamp: &str, name: &str| {

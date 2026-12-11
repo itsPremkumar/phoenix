@@ -4,7 +4,7 @@ use phoenix_storage_surrealdb::runtime::SurrealRepositories;
 
 #[tokio::test]
 async fn direct_messages_are_owner_scoped_and_acknowledged_atomically() {
-    let repositories = SurrealRepositories::open_in_memory("message-owner-a")
+    let repositories = SurrealRepositories::open_isolated("message-owner-a")
         .await
         .unwrap();
     let store = repositories.core.clone();

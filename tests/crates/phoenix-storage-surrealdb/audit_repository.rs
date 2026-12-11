@@ -25,7 +25,7 @@ fn event(id: &str, source: &str, sequence: i64) -> AuditEvent {
 
 #[tokio::test]
 async fn append_is_complete_idempotent_owner_checked_and_cursor_ordered() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let repository = SurrealAuditRepository::new(core);
     let first = event("audit-full-1", "source-1", 1);
@@ -61,7 +61,7 @@ async fn append_is_complete_idempotent_owner_checked_and_cursor_ordered() {
 
 #[tokio::test]
 async fn source_replay_key_cannot_be_reclaimed_by_another_event_id() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let repository = SurrealAuditRepository::new(core);
     let first = event("audit-first", "source-duplicate", 3);

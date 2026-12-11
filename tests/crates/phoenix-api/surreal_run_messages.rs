@@ -22,7 +22,7 @@ async fn run_messages_read_from_the_owner_scoped_surreal_repositories() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("local-user")
+    let repositories = SurrealRepositories::open_isolated("local-user")
         .await
         .unwrap();
     let thread_id = ThreadId::new();

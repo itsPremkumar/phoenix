@@ -470,8 +470,11 @@ sha1 = "0.10"
 sha2 = "0.10"
 tempfile = "3"
 # Storage calls use the external SurrealDB WebSocket protocol. Keep embedded
-# key-value storage features disabled in every build profile.
-surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "rustls"] }
+# key-value storage features disabled in every build profile. `protocol-http`
+# is enabled because the pinned client's WebSocket engine does not implement
+# SurrealDB's export/import RPCs (only HTTP and local engines do); the backup
+# path opens a short-lived HTTP connection to the same external server.
+surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }

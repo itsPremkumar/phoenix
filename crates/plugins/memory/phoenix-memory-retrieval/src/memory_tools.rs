@@ -1404,7 +1404,7 @@ mod tests {
 
     async fn test_service() -> MemoryService {
         let owner = "memory-tools-test";
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
             .await
             .expect("SurrealDB test repositories");
         MemoryService::new(Arc::new(repositories.store_for_owner(owner)))

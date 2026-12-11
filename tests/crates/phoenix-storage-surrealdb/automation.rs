@@ -32,7 +32,7 @@ fn job(id: &str, next_run_at: Option<String>) -> AutomationRow {
 
 #[tokio::test]
 async fn scheduler_records_claim_once_and_keep_idempotent_receipts() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open local SurrealDB engine");
     let repository = SurrealAutomationRepository::new(engine, "owner-1");

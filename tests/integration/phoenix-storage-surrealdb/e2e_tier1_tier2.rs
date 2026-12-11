@@ -34,9 +34,9 @@ where
 }
 
 async fn fresh_substrate() -> MemorySubstrate {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
-        .expect("open in-memory SurrealDB engine");
+        .expect("open isolated SurrealDB engine");
     let store = SurrealMemoryStore::new(engine);
     let substrate = store.substrate();
     substrate

@@ -18,7 +18,7 @@ const RECOVERY_INDEX_DOWN: &str = include_str!("../../../migrations/surreal/0077
 const RECOVERY_INDEX_UP: &str = include_str!("../../../migrations/surreal/0077_capability_recovery_index.up.surql");
 
 async fn ledger(owner: &str) -> SurrealCapabilityLedger {
-    let engine = SurrealEngine::open_in_memory().await.expect("in-memory engine");
+    let engine = SurrealEngine::open_isolated().await.expect("isolated engine");
     SurrealCapabilityLedger::new(engine, owner)
 }
 
@@ -236,7 +236,7 @@ async fn collection_and_id_validation_rejects_unsafe_names() {
 
 #[tokio::test]
 async fn reversible_migration_drops_and_restores_the_schema() {
-    let engine = SurrealEngine::open_in_memory().await.expect("in-memory engine");
+    let engine = SurrealEngine::open_isolated().await.expect("isolated engine");
     let ledger = SurrealCapabilityLedger::new(engine.clone(), "owner-a");
     ledger
         .put("mission", "m-1", "planned", json!({"objective": "x"}), Some(0))

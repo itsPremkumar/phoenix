@@ -453,7 +453,7 @@ mod tests {
         tool: &str,
     ) -> (AgentRunner, Arc<Provider>, SurrealRepositories) {
         let repositories =
-            SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
         let mut config = phoenix_config::Config {

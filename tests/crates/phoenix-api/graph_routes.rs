@@ -1,7 +1,7 @@
 //! End-to-end coverage for the graph-engineering routes backed by SurrealDB.
 //!
 //! The engine runs fully offline here: the heuristic extractor and the hashing
-//! embedder build and query a real knowledge graph in an in-memory SurrealDB
+//! embedder build and query a real knowledge graph in an isolated external SurrealDB
 //! datastore, through the same HTTP surface the server exposes.
 
 use axum::body::{to_bytes, Body};
@@ -46,7 +46,7 @@ async fn app_with_graph() -> axum::Router {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealGraphRepository::from_engine(engine);
     let graph = phoenix_graph_engine::GraphEngine::offline(repository).unwrap();
     phoenix_api::router_with_extras(

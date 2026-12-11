@@ -3703,9 +3703,9 @@ mod tests {
 
     #[tokio::test]
     async fn insert_ignore_idempotent_duplicate_key_within_transaction() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
-            .expect("open in-memory");
+            .expect("open isolated");
         let repo = SurrealProactiveCandidateRepository::new(engine.clone());
 
         let owner_id = "test-owner";
@@ -3855,9 +3855,9 @@ mod tests {
     /// shared global cursor would skip the older owner's event.
     #[tokio::test]
     async fn task_event_sweeps_are_owner_filtered_with_per_owner_cursors() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
-            .expect("open in-memory");
+            .expect("open isolated");
         let repo = SurrealProactiveCandidateRepository::new(engine.clone());
         let baseline = "2000-01-01T00:00:00Z"
             .parse::<Datetime>()

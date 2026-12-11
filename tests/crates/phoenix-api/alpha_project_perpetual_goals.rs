@@ -44,7 +44,7 @@ async fn perpetual_goal_matches_alpha_contract_and_is_durably_journalled() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("alpha-project-perpetual-api-test")
+    let repositories = SurrealRepositories::open_isolated("alpha-project-perpetual-api-test")
         .await
         .unwrap();
     let app = phoenix_api::router_with_extras(

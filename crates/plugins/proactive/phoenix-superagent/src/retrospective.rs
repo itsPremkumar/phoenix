@@ -616,9 +616,9 @@ mod tests {
 
     async fn test_store() -> RetrospectiveStore {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema()

@@ -11,7 +11,7 @@ use surrealdb::types::SurrealValue;
 
 #[tokio::test]
 async fn the_cognition_functions_work() {
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     // The engine applies the schema on open; if any cognition statement failed to
     // parse, the open above already failed. Call the four functions directly.
     let recency: Vec<f64> = engine
@@ -68,7 +68,7 @@ async fn the_cognition_functions_work() {
 
 #[tokio::test]
 async fn the_entity_graph_supports_hnsw_over_optional_embeddings() {
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     // A 384-dim unit vector on the first axis; the query is the same vector, so the
     // closest hit must be the entity carrying it, and entities without embeddings
     // must be invisible to the index rather than fatal to it.
@@ -148,7 +148,7 @@ async fn the_entity_graph_supports_hnsw_over_optional_embeddings() {
 
 #[tokio::test]
 async fn the_fact_relation_round_trips() {
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     engine
         .execute_with(
             "CREATE $a SET record_id = 'a', owner_id = 'o', scope = 'global', \
@@ -243,7 +243,7 @@ async fn the_fact_relation_round_trips() {
 
 #[tokio::test]
 async fn the_fact_invalidation_event_writes_an_audit_row() {
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     // Two entities and one fact, then an invalidation: the schema event must
     // emit one audit row without any polling sweeper.
     for (id, name) in [("evt-a", "Alice"), ("evt-b", "Build")] {
@@ -302,7 +302,7 @@ async fn the_fact_invalidation_event_writes_an_audit_row() {
 
 #[tokio::test]
 async fn the_blackboard_supports_live_push() {
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     // Open the subscription the way the repo does: a LIVE SELECT stream.
     let mut response = engine
         .db()
@@ -340,7 +340,7 @@ async fn the_blackboard_supports_live_push() {
 
 #[tokio::test]
 async fn versioned_history_reads_degrade_gracefully() {
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     engine
         .execute_with(
             "CREATE $id SET record_id = 'hist-1', owner_id = 'o', scope = 'swarm', \
@@ -382,7 +382,7 @@ async fn the_diskann_index_probe() {
     // moving target: probe it on the live engine and report. A green probe is
     // the precondition for adopting it into the shipped schema, never an
     // assumption.
-    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let engine = SurrealEngine::open_isolated().await.expect("engine opens");
     let probe = engine
         .execute(
             "DEFINE INDEX IF NOT EXISTS memory_vector_diskann_probe \

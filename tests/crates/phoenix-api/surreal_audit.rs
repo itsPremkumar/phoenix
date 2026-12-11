@@ -21,7 +21,7 @@ async fn audit_routes_read_cursor_and_event_from_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine.clone());
     core.append_audit("audit-one", "owner-one", "succeeded", "run.finished", None)
         .await

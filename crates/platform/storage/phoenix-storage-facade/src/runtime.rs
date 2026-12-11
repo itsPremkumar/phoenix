@@ -207,8 +207,13 @@ impl SurrealRepositories {
         Ok(Self::from_engine(engine, owner_id))
     }
 
-    pub async fn open_in_memory(owner_id: impl Into<String>) -> SurrealResult<Self> {
-        let engine = SurrealEngine::open_in_memory().await?;
+    /// Open one isolated database on the external SurrealDB test service
+    /// named by `PHOENIX_TEST_SURREAL_ENDPOINT`.
+    ///
+    /// Fails closed when the variable is unset: the pinned client has no
+    /// embedded storage engine, so there is no in-memory fallback.
+    pub async fn open_isolated(owner_id: impl Into<String>) -> SurrealResult<Self> {
+        let engine = SurrealEngine::open_isolated().await?;
         Ok(Self::from_engine(engine, owner_id))
     }
 
@@ -600,9 +605,9 @@ mod tests {
     /// `storage.admin.unscoped` capability.
     #[tokio::test]
     async fn normal_plugin_store_never_binds_the_unscoped_group_graph_trait() {
-        let repositories = SurrealRepositories::open_in_memory("owner-a")
+        let repositories = SurrealRepositories::open_isolated("owner-a")
             .await
-            .expect("repositories open over one in-memory database");
+            .expect("repositories open over one isolated external database");
         let store = repositories.store_for_owner("owner-a");
         let normal: Arc<dyn GroupGraphRepository> = store.repositories().group_graph.clone();
 
@@ -628,9 +633,9 @@ mod tests {
 
     #[tokio::test]
     async fn surreal_expert_catalog_round_trips_ordered_configuration() {
-        let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
+        let repositories = SurrealRepositories::open_isolated(crate::LOCAL_OWNER_SCOPE)
             .await
-            .expect("repositories open over one in-memory database");
+            .expect("repositories open over one isolated external database");
         let expert = ExpertCatalogRow {
             id: "security".into(),
             name: "Security Reviewer".into(),
@@ -660,9 +665,9 @@ mod tests {
 
     #[tokio::test]
     async fn surreal_expert_catalog_initializes_only_once_even_when_emptied() {
-        let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
+        let repositories = SurrealRepositories::open_isolated(crate::LOCAL_OWNER_SCOPE)
             .await
-            .expect("repositories open over one in-memory database");
+            .expect("repositories open over one isolated external database");
         let default = ExpertCatalogRow {
             id: "compiler".into(),
             name: "Compiler Engineer".into(),
@@ -700,10 +705,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn in_memory_composition_opens_one_schema_and_binds_memory_owner() {
-        let repositories = SurrealRepositories::open_in_memory("owner-a")
+    async fn isolated_composition_opens_one_schema_and_binds_memory_owner() {
+        let repositories = SurrealRepositories::open_isolated("owner-a")
             .await
-            .expect("repositories open over one in-memory database");
+            .expect("repositories open over one isolated external database");
 
         let records = repositories
             .memory
@@ -731,7 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn scoped_compositions_share_engine_but_isolate_owner_data() {
-        let installation = SurrealRepositories::open_in_memory("bootstrap-owner")
+        let installation = SurrealRepositories::open_isolated("bootstrap-owner")
             .await
             .expect("one installation database opens");
         let owner_a = installation.scoped_to("owner-a");
@@ -775,7 +780,7 @@ mod tests {
 
     #[tokio::test]
     async fn delegated_run_heartbeats_use_the_owner_scoped_primary_run_repository() {
-        let repositories = SurrealRepositories::open_in_memory("heartbeat-owner")
+        let repositories = SurrealRepositories::open_isolated("heartbeat-owner")
             .await
             .expect("the primary SurrealDB repositories open");
         let thread = phoenix_core::ThreadId::new();
@@ -812,7 +817,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_repository_counts_subtree_tool_calls_on_surreal() {
-        let repositories = SurrealRepositories::open_in_memory("budget-owner")
+        let repositories = SurrealRepositories::open_isolated("budget-owner")
             .await
             .expect("the primary SurrealDB repositories open");
         let thread = phoenix_core::ThreadId::new();

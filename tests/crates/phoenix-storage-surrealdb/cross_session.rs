@@ -5,7 +5,7 @@ use phoenix_storage_surrealdb::{SurrealCoreStore, SurrealCrossSessionRepository,
 
 #[tokio::test]
 async fn cross_session_registry_and_inbox_round_trip_in_surreal() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let repository = SurrealCrossSessionRepository::new(SurrealCoreStore::new(engine));
     let peer = SessionPeerRow {
         id: "peer-backend".into(),

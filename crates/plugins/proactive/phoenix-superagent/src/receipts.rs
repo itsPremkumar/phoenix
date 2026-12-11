@@ -214,9 +214,9 @@ mod tests {
 
     async fn test_outbox() -> Outbox {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let store = DurableStore::new(engine);
         store.apply_schema().await.expect("schema apply failed");

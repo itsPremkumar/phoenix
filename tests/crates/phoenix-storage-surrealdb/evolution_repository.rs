@@ -3,7 +3,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn experiments_candidates_and_promotions_round_trip_in_surreal() {
-    let repositories = SurrealRepositories::open_in_memory("evolution-storage-test")
+    let repositories = SurrealRepositories::open_isolated("evolution-storage-test")
         .await
         .unwrap();
     let repository = &repositories.evolution;
@@ -75,7 +75,7 @@ async fn experiments_candidates_and_promotions_round_trip_in_surreal() {
 
 #[tokio::test]
 async fn evolution_records_are_isolated_by_repository_owner() {
-    let repositories = SurrealRepositories::open_in_memory("evolution-owner-test")
+    let repositories = SurrealRepositories::open_isolated("evolution-owner-test")
         .await
         .unwrap();
     let owner_a = repositories.evolution.scoped_to("owner-a");

@@ -100,7 +100,7 @@ fn config() -> Config {
 
 #[tokio::test]
 async fn agent_executor_runs_a_claimed_task_on_surreal_repositories() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open embedded SurrealDB");
     let core = SurrealCoreStore::new(engine.clone());

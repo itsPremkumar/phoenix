@@ -28,7 +28,7 @@ where
 }
 
 async fn store() -> SurrealMemoryStore {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     SurrealMemoryStore::new(engine)
 }
 

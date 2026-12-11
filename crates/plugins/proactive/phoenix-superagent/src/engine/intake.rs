@@ -371,9 +371,9 @@ mod tests {
 
     async fn intake() -> TriggerIntake {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("schema");
@@ -382,9 +382,9 @@ mod tests {
 
     async fn intake_with_policy(policy: Policy) -> TriggerIntake {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("schema");
@@ -502,9 +502,9 @@ mod tests {
         }
 
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("schema");
@@ -592,9 +592,9 @@ mod tests {
     #[tokio::test]
     async fn follow_up_on_a_live_thread_is_admitted_without_rementioning() {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("schema");

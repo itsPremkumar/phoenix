@@ -16,7 +16,7 @@ fn new_job(name: &str) -> NewCronJob {
 
 #[tokio::test]
 async fn cron_repository_crud_due_runs_and_owner_isolation() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let owner_a = SurrealCronRepository::new(engine, "owner-a");
     let job = owner_a.create_cron_job(new_job("nightly")).await.unwrap();
 

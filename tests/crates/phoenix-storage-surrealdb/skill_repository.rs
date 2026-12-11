@@ -3,7 +3,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn skill_metadata_curation_and_graph_use_the_shared_surreal_database() {
-    let repositories = SurrealRepositories::open_in_memory("skills-test")
+    let repositories = SurrealRepositories::open_isolated("skills-test")
         .await
         .expect("SurrealDB schema opens");
     let skills = &repositories.skills;

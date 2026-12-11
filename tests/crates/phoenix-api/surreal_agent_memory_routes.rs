@@ -37,7 +37,7 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let memory = SurrealMemoryStore::new(engine.clone());
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
@@ -171,7 +171,7 @@ async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_per
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let memory = SurrealMemoryStore::new(engine);
     let app = phoenix_api::router_with_extras(
         sqlite,
@@ -247,7 +247,7 @@ async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let memory = SurrealMemoryStore::new(engine);
     let app = phoenix_api::router_with_extras(
         sqlite,

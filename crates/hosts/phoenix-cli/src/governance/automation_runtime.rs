@@ -209,7 +209,7 @@ mod tests {
     async fn injected_conversation_repository_owns_automation_thread_and_messages() {
         let directory = tempfile::tempdir().unwrap();
         let sqlite = Store::new(&directory.path().join("sentinel.sqlite")).unwrap();
-        let surreal = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("owner-a")
+        let surreal = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("owner-a")
             .await
             .unwrap();
 

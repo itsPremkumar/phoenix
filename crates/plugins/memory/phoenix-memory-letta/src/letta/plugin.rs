@@ -78,7 +78,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_mounts_the_existing_stateful_agent_service_and_checks_its_store() {
-        let store = crate::letta::LettaStore::open_in_memory().await.unwrap();
+        let store = crate::letta::LettaStore::open_isolated().await.unwrap();
         let service = LettaService::new(store);
         let plugin = Arc::new(LettaPlugin::new(service));
         let manifest = plugin.manifest();

@@ -3,7 +3,7 @@ use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
 async fn learning_feedback_decisions_and_beliefs_persist_and_update() {
-    let repositories = SurrealRepositories::open_in_memory("learning-test")
+    let repositories = SurrealRepositories::open_isolated("learning-test")
         .await
         .unwrap();
 

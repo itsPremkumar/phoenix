@@ -285,7 +285,7 @@ mod tests {
 
     #[tokio::test]
     async fn delegation_routes_round_trip_and_settle() {
-        let engine = crate::SurrealEngine::open_in_memory().await.expect("engine");
+        let engine = crate::SurrealEngine::open_isolated().await.expect("engine");
         engine
             .execute(
                 "CREATE thread SET record_id = 'thread-1', owner_id = 'owner-a', title = 't', \
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(listed[0].duration_ms, 12_345);
 
         let other = SurrealDelegationRepository::new(
-            crate::SurrealEngine::open_in_memory().await.expect("engine"),
+            crate::SurrealEngine::open_isolated().await.expect("engine"),
             "owner-b",
         );
         assert!(other.list_delegations("run-1").await.unwrap().is_empty());

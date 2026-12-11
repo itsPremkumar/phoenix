@@ -6,7 +6,7 @@ use phoenix_storage_surrealdb::{
 
 #[tokio::test]
 async fn context_windows_round_trip_search_and_prune() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("open SurrealDB");
     let core = SurrealCoreStore::new(engine.clone());

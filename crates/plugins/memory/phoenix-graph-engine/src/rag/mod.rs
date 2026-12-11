@@ -26,9 +26,9 @@ mod tests {
     use super::*;
 
     async fn engine() -> SurrealEngine {
-        SurrealEngine::open_in_memory()
+        SurrealEngine::open_isolated()
             .await
-            .expect("the in-memory engine must open")
+            .expect("the isolated engine must open")
     }
 
     #[derive(Clone, Debug)]

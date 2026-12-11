@@ -202,9 +202,9 @@ mod tests {
 
     async fn repo() -> SuperagentRepository {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("superagent schema");

@@ -78,7 +78,7 @@ fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
 
 #[tokio::test]
 async fn task_event_journal_is_owner_fenced_and_sequences_atomically() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     core.create_task(&task("task-journal", "owner-a", "ready"))
         .await
@@ -116,7 +116,7 @@ async fn task_event_journal_is_owner_fenced_and_sequences_atomically() {
 
 #[tokio::test]
 async fn task_claim_checks_active_goal_capacity_and_writes_claim_event() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     core.create_goal(&GoalRecord {
         id: surrealdb::types::RecordId::new("goal", "goal-claim"),
@@ -154,7 +154,7 @@ async fn task_claim_checks_active_goal_capacity_and_writes_claim_event() {
 
 #[tokio::test]
 async fn task_claim_traverses_dependencies_and_promotes_only_unblocked_work() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     core.create_goal(&GoalRecord {
         id: surrealdb::types::RecordId::new("goal", "goal-deps"),
@@ -206,7 +206,7 @@ async fn task_claim_traverses_dependencies_and_promotes_only_unblocked_work() {
 
 #[tokio::test]
 async fn task_lease_renewal_and_failure_are_fenced_and_retry_bounded() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     core.create_goal(&GoalRecord {
         id: surrealdb::types::RecordId::new("goal", "goal-retry"),
@@ -267,7 +267,7 @@ async fn task_lease_renewal_and_failure_are_fenced_and_retry_bounded() {
 
 #[tokio::test]
 async fn task_verification_parking_and_completion_preserve_evidence_and_events() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     core.create_goal(&GoalRecord {
         id: surrealdb::types::RecordId::new("goal", "goal-verify"),
@@ -337,7 +337,7 @@ async fn task_verification_parking_and_completion_preserve_evidence_and_events()
 
 #[tokio::test]
 async fn task_cancellation_is_immediate_when_queued_and_requested_when_running() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     core.create_goal(&GoalRecord {
         id: surrealdb::types::RecordId::new("goal", "goal-cancel"),
@@ -385,7 +385,7 @@ async fn task_cancellation_is_immediate_when_queued_and_requested_when_running()
 
 #[tokio::test]
 async fn expired_task_lease_recovery_respects_cancel_and_attempt_budget() {
-    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let engine = SurrealEngine::open_isolated().await.expect("open engine");
     let core = SurrealCoreStore::new(engine);
     for (id, attempt, max_attempts, cancel_requested) in [
         ("expired-retry", 1, 3, false),
@@ -464,7 +464,7 @@ fn bot(record_id: &str, owner: &str) -> BotRecord {
 }
 
 async fn core() -> SurrealCoreStore {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("the engine opens");
     SurrealCoreStore::new(engine)

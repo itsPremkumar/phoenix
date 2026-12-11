@@ -24,7 +24,7 @@ fn candidate_input(owner_id: &str) -> ProactiveCandidateInput {
 
 #[tokio::test]
 async fn proactive_candidate_schema_persists_owner_scoped_records_and_events() {
-    let engine = SurrealEngine::open_in_memory()
+    let engine = SurrealEngine::open_isolated()
         .await
         .expect("schema applies");
     let repository = SurrealProactiveCandidateRepository::new(engine);

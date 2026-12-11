@@ -3953,7 +3953,7 @@ mod scheduled_jobs_worker_tests {
     #[tokio::test]
     async fn a_due_scheduled_job_is_claimed_attempted_and_finished() {
         let owner = "scheduled-worker-test";
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
             .await
             .expect("SurrealDB test repositories");
         let store = repositories.store_for_owner(owner);
@@ -4127,7 +4127,7 @@ mod scheduled_jobs_worker_tests {
     #[tokio::test]
     async fn shutdown_cancels_an_in_flight_scheduled_turn() {
         let owner = "scheduled-worker-cancel-test";
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
             .await
             .expect("SurrealDB test repositories");
         let store = repositories.store_for_owner(owner);

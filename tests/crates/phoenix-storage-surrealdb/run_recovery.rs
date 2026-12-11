@@ -7,7 +7,7 @@ use phoenix_storage_surrealdb::{
 
 #[tokio::test]
 async fn startup_recovery_pauses_only_resumable_owner_chats_and_fails_closed() {
-    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let threads = SurrealConversationRepository::new(core.clone(), "owner-a");
     let runs = SurrealRunRepository::new(core.clone(), "owner-a");

@@ -15,7 +15,7 @@ Phoenix stores its knowledge graph in SurrealDB. The SurrealDB engine provides B
 and vector search for the Phoenix memory. Alpha will not support graph traversal anymore.";
 
     async fn offline_engine() -> GraphEngine {
-        GraphEngine::open_in_memory().await.expect("engine opens")
+        GraphEngine::open_isolated().await.expect("engine opens")
     }
 
     #[tokio::test]

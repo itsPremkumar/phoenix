@@ -541,7 +541,7 @@ mod tests {
     async fn store() -> SurrealSubagentStore {
         let store = SurrealSubagentStore::connect("memory")
             .await
-            .expect("the in-memory engine opens");
+            .expect("the isolated engine opens");
         store
             .migrate()
             .await

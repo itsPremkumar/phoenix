@@ -21,7 +21,7 @@ async fn mod_console_reads_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("mod-api-test")
+    let repositories = SurrealRepositories::open_isolated("mod-api-test")
         .await
         .unwrap();
     repositories

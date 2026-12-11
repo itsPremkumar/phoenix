@@ -385,9 +385,9 @@ impl WorktreeRepository for SurrealWorktreeRepository {
 mod tests {
     use super::*;
 
-    // These are SQL-shape assertions, not DB round-trip tests: the in-crate
-    // harness opens `mem://` via `SurrealEngine::open_in_memory()`, which the
-    // repository rules forbid adding to. The assertions still pin the exact
+    // These are SQL-shape assertions, not DB round-trip tests: there is no
+    // embedded engine to open, and a pure query-shape check does not need the
+    // external SurrealDB test store. The assertions still pin the exact
     // predicate and bindings that stop a foreign owner from writing here.
 
     #[test]

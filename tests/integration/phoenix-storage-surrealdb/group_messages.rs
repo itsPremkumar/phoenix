@@ -1,21 +1,13 @@
-use std::path::Path;
-
 use phoenix_storage_surrealdb::{
     engine::value, GroupGraphRepository, GroupMessageRow, GroupRow, SurrealConfig, SurrealEngine,
-    SurrealEndpoint, SurrealRepositories,
+    SurrealRepositories,
 };
 
 const OWNER: &str = "owner-group-messages";
 
-fn configuration(path: &Path) -> SurrealConfig {
-    SurrealConfig {
-        endpoint: SurrealEndpoint::Local {
-            path: path.to_path_buf(),
-        },
-        namespace: "group_messages".into(),
-        database: "migration".into(),
-        ..SurrealConfig::default()
-    }
+/// One isolated external database, reused across simulated engine restarts.
+fn configuration() -> SurrealConfig {
+    SurrealConfig::isolated_for_tests().expect("the isolated SurrealDB test store is configured")
 }
 
 fn legacy_message() -> GroupMessageRow {
@@ -39,8 +31,7 @@ fn legacy_message() -> GroupMessageRow {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = configuration(directory.path());
+    let config = configuration();
     let legacy = legacy_message();
 
     {

@@ -32,7 +32,7 @@ async fn peer_routes_use_surreal_repository_and_isolate_owners() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("bootstrap")
+    let repositories = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let owner_a = Arc::new(SurrealPeerRepository::new(
@@ -112,7 +112,7 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("bootstrap")
+    let repositories = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let peers = Arc::new(SurrealPeerRepository::new(
@@ -182,7 +182,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("bootstrap")
+    let repositories = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let peer_repository = Arc::new(SurrealPeerRepository::new(
@@ -454,7 +454,7 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
         None,
     );
     let tools_a = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories_a = SurrealRepositories::open_in_memory("bootstrap")
+    let repositories_a = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let peers_a = Arc::new(SurrealPeerRepository::new(
@@ -485,7 +485,7 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
         None,
     );
     let tools_b = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories_b = SurrealRepositories::open_in_memory("bootstrap")
+    let repositories_b = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let peers_b = Arc::new(SurrealPeerRepository::new(
@@ -665,7 +665,7 @@ async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_in_memory("bootstrap")
+    let repositories = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
     let peer_repository = Arc::new(SurrealPeerRepository::new(
@@ -738,7 +738,7 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
         None,
     );
     let tools_a = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories_a = SurrealRepositories::open_in_memory("bootstrap").await.unwrap();
+    let repositories_a = SurrealRepositories::open_isolated("bootstrap").await.unwrap();
     let peers_a = Arc::new(SurrealPeerRepository::new(
         repositories_a.core.clone(),
         phoenix_storage::peers::NETWORK_OWNER,
@@ -766,7 +766,7 @@ async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay(
         None,
     );
     let tools_b = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories_b = SurrealRepositories::open_in_memory("bootstrap").await.unwrap();
+    let repositories_b = SurrealRepositories::open_isolated("bootstrap").await.unwrap();
     let peers_b = Arc::new(SurrealPeerRepository::new(
         repositories_b.core.clone(),
         phoenix_storage::peers::NETWORK_OWNER,

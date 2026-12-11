@@ -1093,9 +1093,9 @@ mod tests {
     /// owner's room or message even though the signatures are unchanged.
     #[tokio::test]
     async fn store_from_one_owner_cannot_cross_owners() {
-        let repositories = SurrealRepositories::open_in_memory("owner-a")
+        let repositories = SurrealRepositories::open_isolated("owner-a")
             .await
-            .expect("in-memory repositories open");
+            .expect("isolated repositories open");
         let store_a = repositories.store_for_owner("owner-a");
         let store_b = repositories.store_for_owner("owner-b");
 
@@ -1168,9 +1168,9 @@ mod tests {
     /// that the removed unscoped method applied inside its query.
     #[tokio::test]
     async fn list_groups_keeps_root_and_child_filters_within_one_owner() {
-        let repositories = SurrealRepositories::open_in_memory("owner-a")
+        let repositories = SurrealRepositories::open_isolated("owner-a")
             .await
-            .expect("in-memory repositories open");
+            .expect("isolated repositories open");
         let store = repositories.store_for_owner("owner-a");
         store
             .insert_group(&group_row("grp-root", "root", "owner-a", None))

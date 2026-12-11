@@ -282,7 +282,7 @@ mod tests {
 
     #[tokio::test]
     async fn committed_idempotency_records_survive_a_new_projection() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens with the durability migration");
         let write = IdempotencyLedger::with_engine(engine.clone(), "owner-a");
@@ -344,7 +344,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_owners_derive_distinct_idempotency_keys() {
-        let engine = SurrealEngine::open_in_memory()
+        let engine = SurrealEngine::open_isolated()
             .await
             .expect("engine opens");
         let owner_a = IdempotencyLedger::with_engine(engine.clone(), "owner-a");

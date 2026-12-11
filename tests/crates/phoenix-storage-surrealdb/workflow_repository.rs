@@ -20,7 +20,7 @@ fn workflow(id: &str) -> WorkflowRow {
 
 #[tokio::test]
 async fn workflows_plans_runs_events_triggers_quarantine_and_worktrees_round_trip() {
-    let repositories = SurrealRepositories::open_in_memory("workflow-repository-test")
+    let repositories = SurrealRepositories::open_isolated("workflow-repository-test")
         .await
         .unwrap();
     let repo = &repositories.workflows;

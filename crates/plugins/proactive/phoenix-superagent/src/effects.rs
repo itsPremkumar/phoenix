@@ -366,9 +366,9 @@ mod tests {
 
     async fn test_effects() -> Effects {
         let engine = Arc::new(
-            SurrealEngine::open_in_memory()
+            SurrealEngine::open_isolated()
                 .await
-                .expect("in-memory surreal open failed"),
+                .expect("isolated surreal open failed"),
         );
         let store = DurableStore::new(engine);
         store.apply_schema().await.expect("schema apply failed");
@@ -445,7 +445,7 @@ mod tests {
     #[tokio::test]
     async fn ordered_kinds_registry() {
         let effects = Effects::new(DurableStore::new(Arc::new(
-            SurrealEngine::open_in_memory().await.expect("open"),
+            SurrealEngine::open_isolated().await.expect("open"),
         )));
         for kind in ORDERED_KINDS {
             assert!(effects.is_ordered(kind));
