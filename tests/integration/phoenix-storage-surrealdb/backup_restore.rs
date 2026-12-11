@@ -44,7 +44,6 @@ async fn database_names(engine: &SurrealEngine) -> Vec<String> {
         .and_then(Value::as_object)
         .map(|databases| databases.keys().cloned().collect())
         .unwrap_or_default()
->>>>>>> surrealdb-wiring
 }
 
 fn canonical(value: Value) -> Value {
