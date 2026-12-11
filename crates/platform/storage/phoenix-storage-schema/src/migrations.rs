@@ -405,6 +405,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 109, name: "0109_permissions_hardening", content: include_str!("../migrations/0109_permissions_hardening.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 110, name: "0110_schema_typing", content: include_str!("../migrations/0110_schema_typing.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 112, name: "0112_memory_fact_schemafull", content: include_str!("../migrations/0112_memory_fact_schemafull.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 113, name: "0113_memory_item_defaults", content: include_str!("../migrations/0113_memory_item_defaults.surql"), kind: MigrationKind::Base },
@@ -1050,15 +1051,16 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 236 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 240 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
     /// additions, the 0105 agent workspace tables, the 0106 scheduled-job
     /// keyset index, the 0107 index cleanup, the
-    /// 0108 gap fill, the four 0109 permission-hardening groups, the 0111
-    /// search_text redefinition plus backfill, the 0112 memory_fact schemafull
-    /// repair and the 0113 memory_item defaults backfill) plus one
+    /// 0108 gap fill, the four 0109 permission-hardening groups, the 0110
+    /// schema typing groups, the 0111 search_text redefinition plus backfill,
+    /// the 0112 memory_fact schemafull repair and the 0113 memory_item
+    /// defaults backfill) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1068,7 +1070,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 236);
+        assert_eq!(migration_statements().len(), 240);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1139,7 +1141,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1319,6 +1321,37 @@ mod tests {
                 "0108 is missing the proven index {index}"
             );
         }
+    }
+
+    #[test]
+    fn schema_typing_migration_is_embedded() {
+        // 0110 hardens owner fields, pins the Rust state enums, normalizes the
+        // mixed timestamps and makes the phoenix_project_* family SCHEMAFULL.
+        let all = migrations(OwnerConfig::defaults());
+        let typing = all
+            .iter()
+            .find(|migration| migration.version == 110)
+            .expect("0110 schema typing migration is embedded");
+        assert_eq!(typing.name, "0110_schema_typing");
+        assert_eq!(typing.checksum.len(), 64);
+        assert!(typing.checksum.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let statements = typing.statements.join("\n");
+        for marker in [
+            "DEFINE FIELD OVERWRITE owner_id ON TABLE run TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE owner_id ON TABLE evolution_experiment TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE state ON TABLE run TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE state ON TABLE task TYPE string ASSERT",
+            "DEFINE FIELD OVERWRITE state ON TABLE goal TYPE string ASSERT",
+            "DEFINE TABLE OVERWRITE phoenix_project_decision SCHEMAFULL",
+        ] {
+            assert!(statements.contains(marker), "0110 is missing `{marker}`");
+        }
+        // A datetime field change needs paired Rust changes (the row structs
+        // still use String), so 0110 must not normalize timestamps.
+        assert!(
+            !statements.contains("TYPE datetime MIGRATE"),
+            "0110 must not change a timestamp type without the code change"
+        );
     }
 
     #[test]

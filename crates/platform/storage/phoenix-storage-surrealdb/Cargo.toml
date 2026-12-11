@@ -93,6 +93,10 @@ path = "../../../../tests/integration/phoenix-storage-surrealdb/run_model_bindin
 name = "storage_facade"
 path = "../../../../tests/integration/phoenix-storage-surrealdb/storage_facade.rs"
 
+[[test]]
+name = "schema_invariants"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/schema_invariants.rs"
+
 [dependencies]
 anyhow.workspace = true
 aes-gcm.workspace = true
