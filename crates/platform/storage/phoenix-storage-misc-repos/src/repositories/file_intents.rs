@@ -206,7 +206,7 @@ impl FileIntentRepository for SurrealFileIntentRepository {
         } else {
             "reconciled_failed"
         };
-        let query = "BEGIN TRANSACTION; LET $updated = UPDATE file_write_intent SET state = $outcome, finished_at = time::now(), reconciled_by = $actor, resolution_reason = $reason WHERE record_id = $id AND owner_id = $owner AND state = 'active' AND (heartbeat_at ?? created_at) < time::now() - 10m RETURN AFTER; IF array::len($updated) > 0 { CREATE type::record('file_write_intent_resolution', $resolution_id) CONTENT { record_id: $resolution_id, owner_id: $owner, intent_id: $id, actor: $actor, outcome: $outcome, reason: $reason, created_at: time::now() }; }; COMMIT TRANSACTION; SELECT * FROM file_write_intent_resolution WHERE record_id = $resolution_id LIMIT 1;";
+        let query = "BEGIN TRANSACTION; LET $updated = UPDATE file_write_intent SET state = $outcome, finished_at = time::now(), reconciled_by = $actor, resolution_reason = $reason WHERE record_id = $id AND owner_id = $owner AND state = 'active' AND (heartbeat_at ?? created_at) < time::now() - 10m RETURN AFTER; IF array::len($updated) > 0 { CREATE type::record('file_write_intent_resolution', $resolution_id) CONTENT { record_id: $resolution_id, owner_id: $owner, intent_id: $id, actor: $actor, outcome: $outcome, reason: $reason, created_at: time::now() }; }; SELECT * FROM file_write_intent_resolution WHERE record_id = $resolution_id LIMIT 1; COMMIT TRANSACTION;";
         let records: Vec<FileIntentResolutionRecord> = self
             .engine
             .query_with_at(
@@ -219,7 +219,7 @@ impl FileIntentRepository for SurrealFileIntentRepository {
                     ("outcome", value(outcome)),
                     ("resolution_id", value(resolution_id)),
                 ],
-                4,
+                3,
             )
             .await
             .map_err(Self::storage)?;

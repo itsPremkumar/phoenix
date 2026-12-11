@@ -6,7 +6,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{optional, value, SurrealEngine};
+use crate::engine::{value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct AssessmentRecord {

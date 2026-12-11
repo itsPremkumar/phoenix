@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::Deserialize;
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordIdKey, SurrealValue, Value};
+use surrealdb::types::{Datetime, SurrealValue, Value};
 
 use crate::SurrealEngine;
 
@@ -203,13 +203,6 @@ impl ScorecardRepository for SurrealScorecardRepository {
 #[derive(Debug, Deserialize, SurrealValue)]
 struct RecordIdRow {
     record_id: String,
-}
-
-fn record_key(key: RecordIdKey) -> String {
-    match key {
-        RecordIdKey::String(value) => value,
-        other => serde_json::to_string(&other).unwrap_or_default(),
-    }
 }
 
 #[cfg(test)]

@@ -272,48 +272,86 @@ impl ProjectRepository for SurrealProjectRepository {
     }
 
     async fn remove_project(&self, id: &str) -> Result<bool> {
-        let rows: Vec<ProjectRecord> = self
-            .engine
-            .query_with(
-                "DELETE FROM phoenix_project WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
-                vec![("id", value(id)), ("owner", value(self.owner_id.clone()))],
-            )
+        let owner = self.owner_id.clone();
+        let project = id.to_owned();
+        let engine = self.engine.clone();
+        engine
+            .transaction_with_retry(move || {
+                let owner = owner.clone();
+                let project = project.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        let mut response = transaction
+                            .query(
+                                "DELETE FROM phoenix_project WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                            )
+                            .bind(("id", value(project.clone())))
+                            .bind(("owner", value(owner.clone())))
+                            .await
+                            .map_err(|error| {
+                                crate::SurrealError::Query(format!(
+                                    "cannot delete project: {error}"
+                                ))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                crate::SurrealError::Query(format!(
+                                    "cannot delete project: {error}"
+                                ))
+                            })?;
+                        let rows: Vec<ProjectRecord> = response.take(0).map_err(|error| {
+                            crate::SurrealError::Record(format!(
+                                "cannot decode removed project: {error}"
+                            ))
+                        })?;
+                        if rows.is_empty() {
+                            return Ok(false);
+                        }
+                        // The project row and every dependent row live in one
+                        // transaction: a failed cascade rolls the project back
+                        // instead of leaving a half-deleted aggregate behind.
+                        for table in [
+                            "phoenix_project_decision",
+                            "phoenix_project_lock",
+                            "phoenix_project_lock_request",
+                            "phoenix_project_handoff",
+                            "phoenix_project_conflict",
+                            "phoenix_project_checkpoint",
+                            "phoenix_project_claim",
+                            "phoenix_project_evidence",
+                            "phoenix_project_approval",
+                            "phoenix_project_crew",
+                            "phoenix_project_presence",
+                            "phoenix_project_event",
+                            "phoenix_project_goal",
+                            "phoenix_project_trajectory",
+                        ] {
+                            let query = format!(
+                                "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project;"
+                            );
+                            transaction
+                                .query(&query)
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("project", value(project.clone())))
+                                .await
+                                .map_err(|error| {
+                                    crate::SurrealError::Query(format!(
+                                        "cannot delete {table} rows: {error}"
+                                    ))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    crate::SurrealError::Query(format!(
+                                        "cannot delete {table} rows: {error}"
+                                    ))
+                                })?;
+                        }
+                        Ok(true)
+                    })
+                }
+            })
             .await
-            .map_err(Self::storage)?;
-        if rows.is_empty() {
-            return Ok(false);
-        }
-        for table in [
-            "phoenix_project_decision",
-            "phoenix_project_lock",
-            "phoenix_project_lock_request",
-            "phoenix_project_handoff",
-            "phoenix_project_conflict",
-            "phoenix_project_checkpoint",
-            "phoenix_project_claim",
-            "phoenix_project_evidence",
-            "phoenix_project_approval",
-            "phoenix_project_crew",
-            "phoenix_project_presence",
-            "phoenix_project_event",
-            "phoenix_project_goal",
-            "phoenix_project_trajectory",
-        ] {
-            let query = format!(
-                "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project;"
-            );
-            let _ = self
-                .engine
-                .query_with::<ProjectDomainRecord>(
-                    &query,
-                    vec![
-                        ("owner", value(self.owner_id.clone())),
-                        ("project", value(id)),
-                    ],
-                )
-                .await;
-        }
-        Ok(true)
+            .map_err(Self::storage)
     }
     async fn list_domain_rows(
         &self,
@@ -569,5 +607,121 @@ mod tests {
             SurrealProjectRepository::domain_row_id("decisions", project_id, "d1"),
             "d1"
         );
+    }
+
+    fn rollback_project(id: &str) -> ProjectRow {
+        ProjectRow {
+            id: id.to_owned(),
+            name: format!("project {id}"),
+            description: None,
+            constitution: String::new(),
+            phase: "active".into(),
+            state: "active".into(),
+            owner_id: Some("owner-a".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+            company_id: None,
+            folder: None,
+            presentation: None,
+        }
+    }
+
+    /// Task 13: the cascade used to swallow every dependent-table error with
+    /// `let _ =`, so a failed step left a half-deleted aggregate. Fail one late
+    /// cascade step and prove the project and the rows deleted before it are
+    /// rolled back together.
+    #[tokio::test]
+    async fn a_failed_step_rolls_back_the_whole_mutation() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealProjectRepository::new(engine.clone(), "owner-a");
+        let project = rollback_project("project-rollback");
+        repository.create_project(&project).await.unwrap();
+        repository
+            .put_domain_row(
+                "decisions",
+                serde_json::json!({"id": "decision-1", "project_id": project.id}),
+            )
+            .await
+            .unwrap();
+        repository
+            .put_domain_row(
+                "goals",
+                serde_json::json!({"id": "goal-1", "project_id": project.id}),
+            )
+            .await
+            .unwrap();
+
+        // `phoenix_project_goal` is deleted after `phoenix_project_decision`
+        // (and after the project row itself), so an untransactional cascade
+        // would leave those earlier deletes committed.
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_cascade_failure \
+                 ON TABLE phoenix_project_goal WHEN $event = 'DELETE' \
+                 THEN { THROW 'injected cascade failure'; };",
+            )
+            .await
+            .unwrap();
+
+        let error = repository
+            .remove_project(&project.id)
+            .await
+            .expect_err("the injected cascade failure must not be swallowed");
+        assert!(
+            error.to_string().contains("injected cascade failure"),
+            "the dependent-table error is surfaced, not discarded: {error}"
+        );
+        assert!(
+            repository.get_project(&project.id).await.unwrap().is_some(),
+            "the project row is rolled back"
+        );
+        assert_eq!(
+            repository
+                .list_domain_rows("decisions", &project.id)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "the decision deleted before the failing step is rolled back"
+        );
+        assert_eq!(
+            repository
+                .list_domain_rows("goals", &project.id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // The injected event stays defined for this isolated database; a second
+        // project without dependent rows proves the normal cascade still works.
+        let clean = rollback_project("project-clean");
+        repository.create_project(&clean).await.unwrap();
+        assert!(repository.remove_project(&clean.id).await.unwrap());
+        assert!(repository.get_project(&clean.id).await.unwrap().is_none());
+    }
+
+    /// Task 13 step 4: two removals of the same project race; the transaction
+    /// retry converges so exactly one reports the removal and the aggregate is
+    /// gone afterwards.
+    #[tokio::test]
+    async fn concurrent_removals_of_one_project_converge_on_one_winner() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let first = SurrealProjectRepository::new(engine.clone(), "owner-a");
+        let second = SurrealProjectRepository::new(engine, "owner-a");
+        let project = rollback_project("project-race");
+        first.create_project(&project).await.unwrap();
+
+        let (first_result, second_result) = tokio::join!(
+            first.remove_project(&project.id),
+            second.remove_project(&project.id)
+        );
+        let winners = [first_result.unwrap(), second_result.unwrap()]
+            .into_iter()
+            .filter(|removed| *removed)
+            .count();
+        assert_eq!(winners, 1, "exactly one removal observes the project");
+        assert!(first.get_project(&project.id).await.unwrap().is_none());
     }
 }

@@ -330,6 +330,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 103, name: "0103_runtime_config", content: include_str!("../migrations/0103_runtime_config.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 104, name: "0104_index_optimization", content: include_str!("../migrations/0104_index_optimization.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 105, name: "0105_agent_workspace", content: include_str!("../migrations/0105_agent_workspace.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 106, name: "0106_scheduled_job_keyset_index", content: include_str!("../migrations/0106_scheduled_job_keyset_index.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 107, name: "0107_index_cleanup", content: include_str!("../migrations/0107_index_cleanup.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 109, name: "0109_permissions_hardening", content: include_str!("../migrations/0109_permissions_hardening.surql"), kind: MigrationKind::Base },
@@ -976,11 +977,12 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 233 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 234 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
-    /// additions, the 0105 agent workspace tables, the 0107 index cleanup, the
+    /// additions, the 0105 agent workspace tables, the 0106 scheduled-job
+    /// keyset index, the 0107 index cleanup, the
     /// 0108 gap fill, the four 0109 permission-hardening groups and the 0111
     /// search_text redefinition plus backfill) plus one
     /// server-permissions
@@ -992,7 +994,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 233);
+        assert_eq!(migration_statements().len(), 234);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1063,7 +1065,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 107, 108, 109, 111])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {

@@ -540,20 +540,46 @@ struct Count {
 }
 
 #[derive(Deserialize, SurrealValue)]
+struct GoalRunningCount {
+    goal_id: RecordId,
+    total: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct BotLimit {
+    id: RecordId,
+    max_concurrency: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct BotRunningCount {
+    assigned_bot: RecordId,
+    total: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct TaskSwarmAssignment {
+    task_id: RecordId,
+    swarm_id: String,
+    max_concurrency: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct SwarmRunningCount {
+    swarm: RecordId,
+    total: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct TaskDependencyState {
+    task: RecordId,
+    state: String,
+}
+
+#[derive(Deserialize, SurrealValue)]
 struct TaskDependencyIdentity {
     source: RecordId,
     target: RecordId,
-}
-
-#[derive(Deserialize, SurrealValue)]
-struct BotDispatchLimit {
-    max_concurrency: i64,
-}
-
-#[derive(Deserialize, SurrealValue)]
-struct TaskSwarmLimit {
-    swarm_id: String,
-    max_concurrency: i64,
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -952,30 +978,102 @@ impl SurrealCoreStore {
                     .map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
                 let candidates: Vec<TaskRecord> = candidates_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode ready tasks: {error}")))?;
+
+                // Batched prefetch: one statement per relation for the whole
+                // candidate set instead of re-reading the same goal, bot and
+                // swarm rows once per candidate.
+                let mut goal_ids: Vec<RecordId> = Vec::new();
+                let mut bot_ids: Vec<RecordId> = Vec::new();
+                let mut candidate_ids: Vec<RecordId> = Vec::new();
+                for candidate in &candidates {
+                    candidate_ids.push(candidate.id.clone());
+                    if let Some(goal_id) = &candidate.goal_id {
+                        if !goal_ids.contains(goal_id) { goal_ids.push(goal_id.clone()); }
+                    }
+                    if let Some(bot_id) = &candidate.assigned_bot {
+                        if !bot_ids.contains(bot_id) { bot_ids.push(bot_id.clone()); }
+                    }
+                }
+                let mut goals: Vec<GoalRecord> = Vec::new();
+                let mut running_per_goal: Vec<GoalRunningCount> = Vec::new();
+                if !goal_ids.is_empty() {
+                    let mut response = transaction.query(
+                        "SELECT * FROM goal WHERE owner_id = $owner AND state = 'active' AND id IN $goals;"
+                    ).bind(("owner", value(owner_id.clone()))).bind(("goals", value(goal_ids.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot read task goal budgets: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot read task goal budgets: {error}")))?;
+                    goals = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task goal budgets: {error}")))?;
+                    let mut response = transaction.query(
+                        "SELECT goal_id, count() AS total FROM task WHERE owner_id = $owner AND goal_id IN $goals AND state = 'running' AND lease_expires > time::now() GROUP BY goal_id;"
+                    ).bind(("owner", value(owner_id.clone()))).bind(("goals", value(goal_ids))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot count goal tasks: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot count goal tasks: {error}")))?;
+                    running_per_goal = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode goal task counts: {error}")))?;
+                }
+                let mut bots: Vec<BotLimit> = Vec::new();
+                let mut running_per_bot: Vec<BotRunningCount> = Vec::new();
+                if !bot_ids.is_empty() {
+                    let mut response = transaction.query(
+                        "SELECT id, max_concurrency FROM bot WHERE owner_id = $owner AND id IN $bots AND state IN ['active','sleeping'] AND paused_at = NONE;"
+                    ).bind(("owner", value(owner_id.clone()))).bind(("bots", value(bot_ids.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot validate assigned bots: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot validate assigned bots: {error}")))?;
+                    bots = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode assigned bots: {error}")))?;
+                    let mut response = transaction.query(
+                        "SELECT assigned_bot, count() AS total FROM task WHERE owner_id = $owner AND assigned_bot IN $bots AND state = 'running' AND lease_expires > time::now() GROUP BY assigned_bot;"
+                    ).bind(("owner", value(owner_id.clone()))).bind(("bots", value(bot_ids))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot count assigned bot tasks: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot count assigned bot tasks: {error}")))?;
+                    running_per_bot = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode assigned bot task counts: {error}")))?;
+                }
+                let mut swarm_by_task: Vec<(RecordId, String, i64)> = Vec::new();
+                let mut running_per_swarm: Vec<SwarmRunningCount> = Vec::new();
+                if !candidate_ids.is_empty() {
+                    let mut response = transaction.query(
+                        "SELECT out AS task_id, in.record_id AS swarm_id, in.max_concurrency AS max_concurrency FROM task_swarm WHERE out IN $tasks AND in.owner_id = $owner ORDER BY assigned_at DESC;"
+                    ).bind(("tasks", value(candidate_ids.clone()))).bind(("owner", value(owner_id.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot resolve task swarms: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot resolve task swarms: {error}")))?;
+                    let assignments: Vec<TaskSwarmAssignment> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task swarms: {error}")))?;
+                    for assignment in assignments {
+                        if !swarm_by_task.iter().any(|(task, _, _)| task == &assignment.task_id) {
+                            swarm_by_task.push((assignment.task_id, assignment.swarm_id, assignment.max_concurrency));
+                        }
+                    }
+                    let swarms: Vec<RecordId> = swarm_by_task.iter().map(|(_, swarm, _)| Self::id("swarm", swarm)).collect();
+                    if !swarms.is_empty() {
+                        let mut response = transaction.query(
+                            "SELECT in AS swarm, count() AS total FROM task_swarm WHERE in IN $swarms AND in.owner_id = $owner AND out.state = 'running' AND out.lease_expires > time::now() GROUP BY in;"
+                        ).bind(("swarms", value(swarms))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot count active swarm tasks: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot count active swarm tasks: {error}")))?;
+                        running_per_swarm = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode active swarm task counts: {error}")))?;
+                    }
+                }
+                let mut dependency_states: Vec<TaskDependencyState> = Vec::new();
+                if !candidate_ids.is_empty() {
+                    let mut response = transaction.query(
+                        "SELECT in AS task, out.state AS state FROM task_dep WHERE in IN $tasks;"
+                    ).bind(("tasks", value(candidate_ids))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot read task dependencies: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot read task dependencies: {error}")))?;
+                    dependency_states = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task dependencies: {error}")))?;
+                }
+
                 for candidate in candidates {
                     let dispatch = super::task_dispatch::check(transaction, &candidate, &owner_id).await?;
                     if !dispatch.blockers.is_empty() { continue; }
                     let mut goal_budget_guard = None;
                     if let Some(goal_id) = candidate.goal_id.clone() {
-                        let mut goal_response = transaction.query(
-                            "SELECT * FROM $goal WHERE owner_id = $owner AND state = 'active' LIMIT 1;"
-                        ).bind(("goal", value(goal_id.clone()))).bind(("owner", value(owner_id.clone()))).await
-                            .map_err(|error| SurrealError::Query(format!("cannot read task goal budget: {error}")))?
-                            .check().map_err(|error| SurrealError::Query(format!("cannot read task goal budget: {error}")))?;
-                        let goals: Vec<GoalRecord> = goal_response.take(0)
-                            .map_err(|error| SurrealError::Query(format!("cannot decode task goal budget: {error}")))?;
-                        if let Some(goal) = goals.first() {
+                        if let Some(goal) = goals.iter().find(|goal| goal.id == goal_id) {
                             if let Some(budget_json) = goal.budget.as_deref() {
                                 let budget: phoenix_core::Budget = serde_json::from_str(budget_json)
                                     .map_err(|error| SurrealError::Record(format!("invalid persisted goal budget: {error}")))?;
                                 if !budget.is_unlimited() {
-                                    let mut active_goal_task = transaction.query(
-                                        "SELECT record_id FROM task WHERE owner_id = $owner AND goal_id = $goal AND id != $task AND state = 'running' AND lease_expires > time::now() LIMIT 1;"
-                                    ).bind(("owner", value(owner_id.clone()))).bind(("goal", value(goal_id.clone()))).bind(("task", value(candidate.id.clone()))).await
-                                        .map_err(|error| SurrealError::Query(format!("cannot check goal execution concurrency: {error}")))?
-                                        .check().map_err(|error| SurrealError::Query(format!("cannot check goal execution concurrency: {error}")))?;
-                                    if !active_goal_task.take::<Vec<Claimed>>(0)
-                                        .map_err(|error| SurrealError::Query(format!("cannot decode goal execution concurrency: {error}")))?.is_empty() {
+                                    let running = running_per_goal.iter()
+                                        .find(|row| row.goal_id == goal_id)
+                                        .map_or(0, |row| row.total);
+                                    if running > 0 {
                                         continue;
                                     }
                                     goal_budget_guard = Some(goal_id);
@@ -984,45 +1082,22 @@ impl SurrealCoreStore {
                         }
                     }
                     if let Some(bot_id) = candidate.assigned_bot.as_ref() {
-                        let mut bot_response = transaction.query(
-                            "SELECT max_concurrency FROM bot WHERE id = $bot AND owner_id = $owner AND state IN ['active','sleeping'] AND paused_at = NONE LIMIT 1;"
-                        ).bind(("bot", value(bot_id.clone()))).bind(("owner", value(owner_id.clone()))).await
-                            .map_err(|error| SurrealError::Query(format!("cannot validate assigned bot: {error}")))?
-                            .check().map_err(|error| SurrealError::Query(format!("cannot validate assigned bot: {error}")))?;
-                        let bot: Vec<BotDispatchLimit> = bot_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode assigned bot: {error}")))?;
-                        let Some(bot) = bot.first() else { continue; };
-                        let mut bot_active_response = transaction.query(
-                            "SELECT count() AS total FROM task WHERE owner_id = $owner AND assigned_bot = $bot AND state = 'running' AND lease_expires > time::now() GROUP ALL;"
-                        ).bind(("owner", value(owner_id.clone()))).bind(("bot", value(bot_id.clone()))).await
-                            .map_err(|error| SurrealError::Query(format!("cannot count assigned bot tasks: {error}")))?
-                            .check().map_err(|error| SurrealError::Query(format!("cannot count assigned bot tasks: {error}")))?;
-                        let bot_active: Vec<Count> = bot_active_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode assigned bot task count: {error}")))?;
-                        if bot_active.first().is_some_and(|count| count.total >= bot.max_concurrency.max(1)) { continue; }
+                        let Some(bot) = bots.iter().find(|bot| &bot.id == bot_id) else { continue; };
+                        let active = running_per_bot.iter()
+                            .find(|row| &row.assigned_bot == bot_id)
+                            .map_or(0, |row| row.total);
+                        if active >= bot.max_concurrency.max(1) { continue; }
                     }
 
-                    let mut swarm_response = transaction.query(
-                        "SELECT in.record_id AS swarm_id, in.max_concurrency AS max_concurrency FROM task_swarm WHERE out = $task AND in.owner_id = $owner ORDER BY assigned_at DESC LIMIT 1;"
-                    ).bind(("task", value(candidate.id.clone()))).bind(("owner", value(owner_id.clone()))).await
-                        .map_err(|error| SurrealError::Query(format!("cannot resolve task swarm: {error}")))?
-                        .check().map_err(|error| SurrealError::Query(format!("cannot resolve task swarm: {error}")))?;
-                    let swarm: Vec<TaskSwarmLimit> = swarm_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task swarm: {error}")))?;
-                    if let Some(swarm) = swarm.first() {
-                        let mut swarm_active_response = transaction.query(
-                            "SELECT count() AS total FROM task_swarm WHERE in = type::record('swarm', $swarm) AND in.owner_id = $owner AND out.state = 'running' AND out.lease_expires > time::now() GROUP ALL;"
-                        ).bind(("swarm", value(swarm.swarm_id.clone()))).bind(("owner", value(owner_id.clone()))).await
-                            .map_err(|error| SurrealError::Query(format!("cannot count active swarm tasks: {error}")))?
-                            .check().map_err(|error| SurrealError::Query(format!("cannot count active swarm tasks: {error}")))?;
-                        let swarm_active: Vec<Count> = swarm_active_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode active swarm task count: {error}")))?;
-                        if swarm_active.first().is_some_and(|count| count.total >= swarm.max_concurrency.max(1)) { continue; }
+                    if let Some((_, swarm_id, max_concurrency)) = swarm_by_task.iter().find(|(task, _, _)| task == &candidate.id) {
+                        let swarm_record = Self::id("swarm", swarm_id);
+                        let active = running_per_swarm.iter()
+                            .find(|row| row.swarm == swarm_record)
+                            .map_or(0, |row| row.total);
+                        if active >= (*max_concurrency).max(1) { continue; }
                     }
 
-                    let mut dependency_response = transaction.query(
-                        "SELECT * FROM $task->task_dep->task;"
-                    ).bind(("task", value(candidate.id.clone()))).await
-                        .map_err(|error| SurrealError::Query(format!("cannot read task dependencies: {error}")))?
-                        .check().map_err(|error| SurrealError::Query(format!("cannot read task dependencies: {error}")))?;
-                    let dependencies: Vec<TaskRecord> = dependency_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task dependencies: {error}")))?;
-                    if dependencies.iter().any(|dependency| !matches!(dependency.state.as_str(), "completed" | "skipped")) { continue; }
+                    if dependency_states.iter().any(|row| row.task == candidate.id && !matches!(row.state.as_str(), "completed" | "skipped")) { continue; }
 
                     let mut from = candidate.state.clone();
                     if matches!(from.as_str(), "pending" | "waiting_dependency") {
@@ -1612,6 +1687,95 @@ impl SurrealCoreStore {
         let mut body = thread.clone();
         body.id = id.clone();
         self.upsert(id, body).await
+    }
+
+    /// Copy a forked thread and all its messages in ONE transaction.
+    ///
+    /// The origin thread is verified once for the owner instead of once per
+    /// message, the messages are written with a single statement, and any
+    /// failure leaves no half-copied fork behind. Returns `false` when the
+    /// origin thread is missing or belongs to another owner.
+    pub async fn fork_thread_with_messages(
+        &self,
+        fork: &ThreadRecord,
+        messages: &[MessageRecord],
+        owner_id: &str,
+    ) -> SurrealResult<bool> {
+        let fork = fork.clone();
+        let messages: Vec<MessageRecord> = messages.to_vec();
+        let owner_id = owner_id.to_string();
+        let origin = fork
+            .forked_from
+            .as_deref()
+            .map(|id| Self::id("thread", id));
+        self.engine
+            .transaction_with_retry(move || {
+                let fork = fork.clone();
+                let messages = messages.clone();
+                let owner_id = owner_id.clone();
+                let origin = origin.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        if let Some(origin) = &origin {
+                            let mut response = transaction
+                                .query("SELECT * FROM $origin WHERE owner_id = $owner LIMIT 1;")
+                                .bind(("origin", value(origin.clone())))
+                                .bind(("owner", value(owner_id.clone())))
+                                .await
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot verify fork origin: {error}"
+                                    ))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot verify fork origin: {error}"
+                                    ))
+                                })?;
+                            let origins: Vec<ThreadRecord> = response.take(0).map_err(|error| {
+                                SurrealError::Query(format!("cannot decode fork origin: {error}"))
+                            })?;
+                            if origins.is_empty() {
+                                return Ok(false);
+                            }
+                        }
+                        transaction
+                            .query("CREATE $id CONTENT $thread;")
+                            .bind(("id", value(fork.id.clone())))
+                            .bind(("thread", value(fork)))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot create fork thread: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot create fork thread: {error}"))
+                            })?;
+                        if !messages.is_empty() {
+                            transaction
+                                .query(
+                                    "FOR $message IN $messages { CREATE $message.id CONTENT $message; };",
+                                )
+                                .bind(("messages", value(messages)))
+                                .await
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot copy fork messages: {error}"
+                                    ))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot copy fork messages: {error}"
+                                    ))
+                                })?;
+                        }
+                        Ok(true)
+                    })
+                }
+            })
+            .await
     }
 
     pub async fn get_thread(&self, record_id: &str) -> SurrealResult<Option<ThreadRecord>> {

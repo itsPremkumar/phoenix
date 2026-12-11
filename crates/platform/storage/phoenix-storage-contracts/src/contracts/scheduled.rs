@@ -90,11 +90,63 @@ pub struct ClaimedOccurrence {
     pub next_run_at: Option<String>,
 }
 
+/// One keyset-paginated page of scheduled jobs.
+///
+/// `next_cursor` is opaque to callers: pass it back to
+/// [`ScheduledJobRepository::list_scheduled_jobs_page`] to fetch the next page.
+/// `None` means the page was the last one. Existing list callers keep their
+/// unbounded response shape; this page type is additive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScheduledJobPage {
+    pub jobs: Vec<ScheduledJob>,
+    pub next_cursor: Option<String>,
+}
+
+/// Rows requested per page when draining scheduled jobs.
+pub const SCHEDULED_JOB_PAGE_SIZE: usize = 500;
+/// Hard cap on drained pages, so one request can never read without bound even
+/// if the repository keeps reporting a next page.
+pub const SCHEDULED_JOB_MAX_PAGES: usize = 100;
+
+/// Read every scheduled job (optionally one state) through bounded keyset
+/// pages. This is the bounded replacement for a single unbounded
+/// [`ScheduledJobRepository::list_scheduled_jobs`] read: each statement is
+/// limited, and the total is capped at
+/// `SCHEDULED_JOB_PAGE_SIZE * SCHEDULED_JOB_MAX_PAGES` rows.
+pub async fn drain_scheduled_jobs(
+    repository: &dyn ScheduledJobRepository,
+    state: Option<&str>,
+) -> Result<Vec<ScheduledJob>> {
+    let mut jobs = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..SCHEDULED_JOB_MAX_PAGES {
+        let page = repository
+            .list_scheduled_jobs_page(cursor.as_deref(), SCHEDULED_JOB_PAGE_SIZE, state)
+            .await?;
+        jobs.extend(page.jobs);
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(jobs),
+        }
+    }
+    Ok(jobs)
+}
+
 #[async_trait]
 pub trait ScheduledJobRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScheduledJobRepository>;
     async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()>;
     async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>>;
+    /// Keyset-paginated listing ordered exactly like [`Self::list_scheduled_jobs`]
+    /// (`created_at DESC, record_id DESC`). `cursor` is an opaque value from a
+    /// previous [`ScheduledJobPage::next_cursor`]; `limit` is clamped by the
+    /// implementation. `state` optionally filters by job state.
+    async fn list_scheduled_jobs_page(
+        &self,
+        cursor: Option<&str>,
+        limit: usize,
+        state: Option<&str>,
+    ) -> Result<ScheduledJobPage>;
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;
     async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()>;
     async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool>;

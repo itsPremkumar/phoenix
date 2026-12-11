@@ -107,19 +107,20 @@ async fn list_tasks(
         Err(response) => return response,
     };
     let limited = limit_from(params.get("limit").map(String::as_str));
-    match repository.list_scheduled_jobs().await {
-        Ok(jobs) => {
-            let state_filter = params.get("state").map(String::as_str);
-            let rows: Vec<Value> = jobs
-                .iter()
-                .filter(|job| match state_filter {
-                    Some(filter) => job.state.as_str() == filter,
-                    None => true,
-                })
-                .take(limited)
-                .map(job_json)
-                .collect();
-            ok(json!({"tasks": rows, "count": rows.len()}))
+    let state_filter = params.get("state").map(String::as_str);
+    let cursor = params.get("cursor").map(String::as_str);
+    match repository
+        .list_scheduled_jobs_page(cursor, limited, state_filter)
+        .await
+    {
+        Ok(page) => {
+            let count = page.jobs.len();
+            let rows: Vec<Value> = page.jobs.iter().map(job_json).collect();
+            let mut body = json!({"tasks": rows, "count": count});
+            if let Some(next_cursor) = page.next_cursor {
+                body["next_cursor"] = Value::String(next_cursor);
+            }
+            ok(body)
         }
         Err(error) => map_error(error),
     }
@@ -915,7 +916,7 @@ async fn queue_health(State(state): State<AppState>, principal: Principal) -> Re
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    let jobs = match repository.list_scheduled_jobs().await {
+    let jobs = match phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None).await {
         Ok(jobs) => jobs,
         Err(error) => return map_error(error),
     };

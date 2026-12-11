@@ -707,27 +707,46 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn delete_group(&self, id: &str) -> Result<bool> {
-        let rows: Vec<GroupRecord> = self
-            .engine
-            .query_with(
-                "DELETE phoenix_group WHERE record_id = $id RETURN BEFORE;",
-                vec![("id", crate::engine::value(id.to_owned()))],
-            )
+        let id = id.to_owned();
+        self.engine
+            .transaction_with_retry(move || {
+                let id = id.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        // The group row and every dependent row are removed in
+                        // one transaction: a failed dependent delete no longer
+                        // leaves an orphaned half-deleted group.
+                        let mut response = transaction
+                            .query("DELETE phoenix_group WHERE record_id = $id RETURN BEFORE;")
+                            .bind(("id", crate::engine::value(id.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let rows: Vec<GroupRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if rows.is_empty() {
+                            return Ok(false);
+                        }
+                        transaction
+                            .query(
+                                "DELETE phoenix_group_document WHERE group_id = $id; \
+                                 DELETE phoenix_group_parent WHERE group_id = $id OR parent_id = $id; \
+                                 DELETE phoenix_group_relay WHERE from_group_id = $id OR to_group_id = $id; \
+                                 DELETE agent_message WHERE group_id = $id;",
+                            )
+                            .bind(("id", crate::engine::value(id)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(true)
+                    })
+                }
+            })
             .await
-            .map_err(Self::storage)?;
-        if rows.is_empty() {
-            return Ok(false);
-        }
-        self.engine.execute_with("DELETE phoenix_group_document WHERE group_id = $id; DELETE phoenix_group_parent WHERE group_id = $id OR parent_id = $id; DELETE phoenix_group_relay WHERE from_group_id = $id OR to_group_id = $id;", vec![("id", crate::engine::value(id.to_owned()))]).await.map_err(Self::storage)?;
-        let _: Vec<MessageDocument> = self
-            .engine
-            .query_with(
-                "DELETE agent_message WHERE group_id = $id RETURN BEFORE;",
-                vec![("id", crate::engine::value(id.to_owned()))],
-            )
-            .await
-            .map_err(Self::storage)?;
-        Ok(true)
+            .map_err(Self::storage)
     }
 
     async fn is_descendant(&self, candidate: &str, ancestor: &str) -> Result<bool> {
