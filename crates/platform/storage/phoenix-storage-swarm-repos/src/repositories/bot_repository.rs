@@ -1225,7 +1225,7 @@ impl BotRepository for SurrealBotRepository {
         bot_id: &str,
         target_revision: i64,
         actor: &str,
-        reason: &str,
+        _reason: &str,
     ) -> Result<(BotRow, BotProfileRevisionRow)> {
         let revisions = self.list_bot_profile_revisions(bot_id, 500).await?;
         let revision = revisions

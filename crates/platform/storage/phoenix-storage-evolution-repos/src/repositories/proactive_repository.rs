@@ -315,6 +315,8 @@ struct PhoenixTaskEventRecord {
     record_id: String,
     owner_id: String,
     task_id: RecordId,
+    #[serde(default)]
+    seq: i64,
     kind: String,
     to_state: Option<String>,
     detail: String,
@@ -3879,6 +3881,8 @@ mod tests {
             title: String,
             state: String,
             goal_id: Option<RecordId>,
+            created_at: Datetime,
+            updated_at: Datetime,
         }
 
         let seed_owner_cursor = |owner: &str| {
@@ -3925,6 +3929,8 @@ mod tests {
                                 title: format!("Task {task_id}"),
                                 state: "ready".into(),
                                 goal_id: None,
+                                created_at: at.clone(),
+                                updated_at: at.clone(),
                             }),
                         ),
                     ],
@@ -3943,6 +3949,7 @@ mod tests {
                                 record_id: event_id.to_owned(),
                                 owner_id: owner.to_owned(),
                                 task_id: RecordId::new("task", task_id),
+                                seq: 1,
                                 kind: "task.ready".into(),
                                 to_state: Some("ready".into()),
                                 detail: "{}".into(),
