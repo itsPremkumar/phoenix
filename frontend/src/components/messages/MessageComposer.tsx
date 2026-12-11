@@ -1,11 +1,26 @@
 "use client";
 
-// The composer footer: polls, room modes, forwarding, reply and tag strips, the
-// @ palette and the input row. Moved verbatim from the Messages section.
+// The composer footer: the core row (message, @ mention, attach, send), the
+// Attach context and overflow menus, and the strips that belong above them -
+// forwarding, reply, tag resolution and the @ palette.
+//
+// The diet moves controls, it deletes none: the message type, the room modes,
+// the stream status, the escalation and the transcript export live in the
+// overflow; the project/company bindings and the details rail live in Attach
+// context. The observe-only notice is the one thing the composer must never
+// hide: in an A2A room you are not a participant of, watching must not look
+// like speaking.
 
+import { useState } from "react";
 import {
   AtSign,
+  Building2,
+  Eye,
+  FolderKanban,
+  Info,
   Loader2,
+  MoreHorizontal,
+  Paperclip,
   RadioTower,
   Reply,
   Send,
@@ -23,12 +38,15 @@ import {
 import { errMsg } from "@/lib/http";
 import { countMentionTokens } from "@/lib/agent-mentions";
 import { Btn, inputCls } from "@/components/ui";
+import { composerState } from "./composer";
 import { initials } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 export function MessageComposer({ model }: { model: MessagesModel }) {
   const {
+    activeCompany,
     activeMention,
+    activeProject,
     activeTitle,
     chooseMention,
     draft,
@@ -36,16 +54,16 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     forwardingBusy,
     forwardRoom,
     kind,
-    live,
     mentionFilter,
     mentionRows,
     onComposerKeyDown,
     onForward,
+    props,
     replyTo,
+    roomMsgList,
     roomMsgs,
     rooms,
     roomStreamStatus,
-    roster,
     sections,
     sel,
     send,
@@ -60,386 +78,563 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     setMentionDismissed,
     setMentionIndex,
     setReplyTo,
+    setShowDetails,
     tagStrip,
     tagStripFromMirror,
     tagStripFromRoom,
     typingWho,
   } = model;
+  const [menu, setMenu] = useState<"attach" | "overflow" | null>(null);
 
   // The shell mounts this composer only for an open conversation.
   if (!sel) return null;
 
+  const composer = composerState({
+    kind: sel.kind,
+    messages: roomMsgList,
+    me: OPERATOR,
+    title: activeTitle,
+  });
+
+  /** Open the @ palette at the caret without making the operator type it. */
+  const insertMention = () => {
+    const next = `${draft}@`;
+    setDraft(next);
+    setCaret(next.length);
+    setMentionDismissed(false);
+  };
+
   return (
-              <footer className="shrink-0 p-3 border-t border-border/60 bg-card/40">
-                <div className="max-w-3xl mx-auto space-y-2">
-                  {/* Forwarding target picker. Named before the post so it is
-                    obvious what "forward" means — the destination room is
-                    typed, never guessed from the first room in the list. */}
-                  {forwarding && (
-                    <div className="rounded-xl border border-border/60 bg-card p-2.5 space-y-2">
-                      <p className="text-xs font-semibold">
-                        Forward to another group — from {forwarding.sender}
-                      </p>
-                      <p className="text-xs text-muted-foreground line-clamp-2">
-                        {forwarding.deleted
-                          ? "This message was deleted."
-                          : forwarding.content}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <input
-                          value={forwardRoom}
-                          onChange={(e) => setForwardRoom(e.target.value)}
-                          placeholder="target-group"
-                          aria-label="Target group name"
-                          className={inputCls}
-                        />
-                        <Btn
-                          onClick={onForward}
-                          disabled={!forwardRoom.trim() || forwardingBusy}
-                        >
-                          {forwardingBusy ? "Forwarding…" : "Forward"}
-                        </Btn>
-                        <Btn
-                          variant="ghost"
-                          onClick={() => setForwarding(null)}
-                        >
-                          Cancel
-                        </Btn>
-                      </div>
-                      {rooms.length > 0 && (
-                        <p className="text-xs text-muted-foreground">
-                          Existing groups:{" "}
-                          {rooms
-                            .filter(
-                              (r) =>
-                                r.name !==
-                                (sel?.kind === "group" ? sel.name : null),
-                            )
-                            .map((r) => r.name)
-                            .slice(0, 8)
-                            .join(", ") || "none yet"}
-                        </p>
-                      )}
-                    </div>
-                  )}
+    <footer className="shrink-0 p-3 border-t border-border/60 bg-card/40">
+      <div className="max-w-3xl mx-auto space-y-2">
+        {/* Forwarding target picker. Named before the post so it is
+          obvious what "forward" means — the destination room is
+          typed, never guessed from the first room in the list. */}
+        {forwarding && (
+          <div className="rounded-xl border border-border/60 bg-card p-2.5 space-y-2">
+            <p className="text-xs font-semibold">
+              Forward to another group — from {forwarding.sender}
+            </p>
+            <p className="text-xs text-muted-foreground line-clamp-2">
+              {forwarding.deleted
+                ? "This message was deleted."
+                : forwarding.content}
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                value={forwardRoom}
+                onChange={(e) => setForwardRoom(e.target.value)}
+                placeholder="target-group"
+                aria-label="Target group name"
+                className={inputCls}
+              />
+              <Btn
+                onClick={onForward}
+                disabled={!forwardRoom.trim() || forwardingBusy}
+              >
+                {forwardingBusy ? "Forwarding…" : "Forward"}
+              </Btn>
+              <Btn variant="ghost" onClick={() => setForwarding(null)}>
+                Cancel
+              </Btn>
+            </div>
+            {rooms.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Existing groups:{" "}
+                {rooms
+                  .filter(
+                    (r) =>
+                      r.name !== (sel?.kind === "group" ? sel.name : null),
+                  )
+                  .map((r) => r.name)
+                  .slice(0, 8)
+                  .join(", ") || "none yet"}
+              </p>
+            )}
+          </div>
+        )}
 
-                  {/* The reply strip. Dismissing it drops the pending reply so
-                    the next send is not silently attached to it. */}
-                  {replyTo && (
-                    <div className="flex items-start gap-2 rounded-xl border border-primary/40 bg-primary/5 px-2.5 py-2">
-                      <Reply
-                        className="size-3.5 text-primary mt-0.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-primary">
-                          Replying to {replyTo.sender}
-                        </p>
-                        <p className="text-xs text-muted-foreground line-clamp-2">
-                          {replyTo.content}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setReplyTo(null)}
-                        className="p-1 rounded hover:bg-muted text-muted-foreground"
-                        aria-label="Cancel reply"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
+        {/* The reply strip. Dismissing it drops the pending reply so
+          the next send is not silently attached to it. */}
+        {replyTo && (
+          <div className="flex items-start gap-2 rounded-xl border border-primary/40 bg-primary/5 px-2.5 py-2">
+            <Reply
+              className="size-3.5 text-primary mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-primary">
+                Replying to {replyTo.sender}
+              </p>
+              <p className="text-xs text-muted-foreground line-clamp-2">
+                {replyTo.content}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyTo(null)}
+              className="p-1 rounded hover:bg-muted text-muted-foreground"
+              aria-label="Cancel reply"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
-                  {/* The tag strip. A tag that addresses nobody is silent by
-                      construction — the server resolves an unknown handle to
-                      nothing rather than a near match — so the resolution is
-                      previewed here, before the only moment it can still be
-                      fixed. Chips carry the exact reason, never a generic
-                      "invalid". */}
-                  {countMentionTokens(draft) > 0 && (
-                    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5">
-                      <span
-                        className="text-xs font-bold uppercase tracking-wide text-muted-foreground mr-0.5"
-                        title={
-                          sel.kind === "group"
-                            ? "Resolved by this room's server preview"
-                            : "Resolved by the local roster mirror — the server decides at send"
-                        }
-                      >
-                        Tags address
-                      </span>
-                      {(tagStrip?.resolvedHandles ?? []).map((handle) => (
-                        <span
-                          key={handle}
-                          className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-primary/10 text-primary px-2 py-0.5"
-                        >
-                          <AtSign className="size-2.5" aria-hidden="true" />
-                          {handle}
-                        </span>
-                      ))}
-                      {(tagStrip?.unresolved ?? []).map((u) => (
-                        <span
-                          key={u.raw}
-                          title={u.reason}
-                          className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-destructive/10 text-destructive px-2 py-0.5"
-                        >
-                          {u.raw} — addresses nobody: {u.reason}
-                        </span>
-                      ))}
-                      {sel.kind === "group" && !tagStrip && !serverPreviewError && (
-                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                          <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                          checking with the room…
-                        </span>
-                      )}
-                      {sel.kind === "group" && serverPreviewError && (
-                        <span className="text-xs text-destructive">
-                          Room preview failed ({serverPreviewError})
-                        </span>
-                      )}
-                      {tagStripFromRoom && (
-                        <span className="ml-auto text-xs text-muted-foreground/80">
-                          room roster
-                        </span>
-                      )}
-                      {tagStripFromMirror && (
-                        <span
-                          className="ml-auto text-xs text-muted-foreground/80"
-                          title="The room's preview could not be read, so this is the client's mirror of the roster grammar."
-                        >
-                          local roster mirror
-                        </span>
-                      )}
-                    </div>
-                  )}
+        {/* The tag strip. A tag that addresses nobody is silent by
+            construction — the server resolves an unknown handle to
+            nothing rather than a near match — so the resolution is
+            previewed here, before the only moment it can still be
+            fixed. Chips carry the exact reason, never a generic
+            "invalid". */}
+        {countMentionTokens(draft) > 0 && (
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/60 bg-muted/30 px-2.5 py-1.5">
+            <span
+              className="text-xs font-bold uppercase tracking-wide text-muted-foreground mr-0.5"
+              title={
+                sel.kind === "group"
+                  ? "Resolved by this room's server preview"
+                  : "Resolved by the local roster mirror — the server decides at send"
+              }
+            >
+              Tags address
+            </span>
+            {(tagStrip?.resolvedHandles ?? []).map((handle) => (
+              <span
+                key={handle}
+                className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-primary/10 text-primary px-2 py-0.5"
+              >
+                <AtSign className="size-2.5" aria-hidden="true" />
+                {handle}
+              </span>
+            ))}
+            {(tagStrip?.unresolved ?? []).map((u) => (
+              <span
+                key={u.raw}
+                title={u.reason}
+                className="inline-flex items-center gap-0.5 text-xs font-semibold rounded-full bg-destructive/10 text-destructive px-2 py-0.5"
+              >
+                {u.raw} — addresses nobody: {u.reason}
+              </span>
+            ))}
+            {sel.kind === "group" && !tagStrip && !serverPreviewError && (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                checking with the room…
+              </span>
+            )}
+            {sel.kind === "group" && serverPreviewError && (
+              <span className="text-xs text-destructive">
+                Room preview failed ({serverPreviewError})
+              </span>
+            )}
+            {tagStripFromRoom && (
+              <span className="ml-auto text-xs text-muted-foreground/80">
+                room roster
+              </span>
+            )}
+            {tagStripFromMirror && (
+              <span
+                className="ml-auto text-xs text-muted-foreground/80"
+                title="The room's preview could not be read, so this is the client's mirror of the roster grammar."
+              >
+                local roster mirror
+              </span>
+            )}
+          </div>
+        )}
 
-                  {sel?.kind === "group" && (
-                    <div className="flex items-center gap-2 flex-wrap text-xs mb-1">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomStreamStatus === "online" ? "border-agent-status-online/40 text-agent-status-online" : roomStreamStatus === "connecting" ? "border-agent-status-attention/40 text-agent-status-attention" : "border-border/60 text-muted-foreground"}`}
-                        title={roomStreamStatus === "online" ? "Live stream connected — the room updates instantly" : roomStreamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the room falls back to polling"}
-                      >
-                        <RadioTower className="size-3" /> {roomStreamStatus === "online" ? "Live" : roomStreamStatus === "connecting" ? "Connecting" : "Polling"}
-                      </span>
-                      {typingWho && (
-                        <span className="text-muted-foreground italic">
-                          {typingWho} is typing…
-                        </span>
-                      )}
-                      <span className="flex-1" />
+        {/* The composer reads as ONE raised field: the core row and its menus
+            inside a single focus-ring card, so the keyboard focus state is the
+            whole control rather than adjacent boxes. The @ palette opens above
+            it, anchored to the card. */}
+        <div className="relative rounded-2xl border border-border/70 bg-card elev-1 transition-colors dur-fast focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20">
+          {mentionRows.length > 0 && (
+            <div
+              id="messages-mention-palette"
+              role="listbox"
+              aria-label="Tag an agent or a role"
+              className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-border/70 bg-popover elev-3 overflow-hidden z-20"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-muted/30">
+                <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                  Tag an agent or a role
+                </p>
+                {mentionFilter && mentionFilter.hidden > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {mentionFilter.hidden} more — keep typing
+                  </p>
+                )}
+              </div>
+              <div className="max-h-72 overflow-y-auto py-1">
+                {sections.map((section) => (
+                  <div key={section.id}>
+                    <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground/80">
+                      {section.icon}
+                      {section.label}
+                    </p>
+                    {section.rows.map(({ row, index }) => (
                       <button
+                        key={row.id}
+                        id={`messages-mention-option-${index}`}
                         type="button"
-                        onClick={() => {
-                          if (!sel) return;
-                          void setRoomMode(sel.name, "broadcast")
-                            .then(() => setError(null))
-                            .catch((e) => setError(errMsg(e)));
+                        role="option"
+                        aria-selected={index === activeMention}
+                        disabled={!!row.refusal}
+                        title={row.refusal ?? row.token}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          chooseMention(row);
                         }}
-                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
-                        title="Only the operator and lead members may post in a broadcast room"
+                        onMouseEnter={() => setMentionIndex(index)}
+                        className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-left transition-colors dur-fast ${
+                          index === activeMention
+                            ? "bg-primary/10"
+                            : "hover:bg-muted/60"
+                        } ${row.refusal ? "opacity-50 cursor-not-allowed" : ""}`}
                       >
-                        Broadcast
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!sel) return;
-                          const subject = window.prompt("Escalation subject — what needs the operator?");
-                          if (!subject || !subject.trim()) return;
-                          void escalateRoom(sel.name, subject.trim(), OPERATOR)
-                            .then(() => setError(null))
-                            .catch((e) => setError(errMsg(e)));
-                        }}
-                        className="rounded-full border border-agent-status-attention/50 px-2 py-0.5 text-agent-status-attention hover:bg-agent-status-attention/10 cursor-pointer"
-                        title="Post a structured escalation — the operator's needs-you surface"
-                      >
-                        ⛔ Escalate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!sel) return;
-                          void setRoomMode(sel.name, "open")
-                            .then(() => setError(null))
-                            .catch((e) => setError(errMsg(e)));
-                        }}
-                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
-                        title="Everyone in the room may post"
-                      >
-                        Open
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!sel) return;
-                          const rows = roomMsgs[sel.name] ?? [];
-                          const blob = new Blob([JSON.stringify(rows, null, 2)], {
-                            type: "application/json",
-                          });
-                          const url = URL.createObjectURL(blob);
-                          const anchor = document.createElement("a");
-                          anchor.href = url;
-                          anchor.download = `${sel.name}-transcript.json`;
-                          anchor.click();
-                          window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-                        }}
-                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
-                        title="Download the room's transcript as JSON"
-                      >
-                        Export
-                      </button>
-                    </div>
-                  )}
-                  {/* The composer reads as ONE raised field: the kind picker,
-                      the input and send inside a single focus-ring card, so
-                      the keyboard focus state is the whole control rather
-                      than three adjacent boxes. The @ palette opens above it,
-                      anchored to the card. */}
-                  <div className="relative rounded-2xl border border-border/70 bg-card elev-1 transition-colors dur-fast focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20">
-                    {mentionRows.length > 0 && (
-                      <div
-                        id="messages-mention-palette"
-                        role="listbox"
-                        aria-label="Tag an agent or a role"
-                        className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-border/70 bg-popover elev-3 overflow-hidden z-20"
-                      >
-                        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-muted/30">
-                          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                            Tag an agent or a role
-                          </p>
-                          {mentionFilter && mentionFilter.hidden > 0 && (
-                            <p className="text-xs text-muted-foreground">
-                              {mentionFilter.hidden} more — keep typing
-                            </p>
+                        <span
+                          className="size-7 rounded-full inline-flex items-center justify-center text-xs font-bold text-primary-foreground shrink-0"
+                          style={{
+                            backgroundColor: senderColor(row.title),
+                          }}
+                          aria-hidden="true"
+                        >
+                          {row.mode === "everyone" ? (
+                            <Users className="size-3.5" />
+                          ) : row.mode === "role" ? (
+                            <AtSign className="size-3.5" />
+                          ) : (
+                            initials(row.title)
                           )}
-                        </div>
-                        <div className="max-h-72 overflow-y-auto py-1">
-                          {sections.map((section) => (
-                            <div key={section.id}>
-                              <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground/80">
-                                {section.icon}
-                                {section.label}
-                              </p>
-                              {section.rows.map(({ row, index }) => (
-                                <button
-                                  key={row.id}
-                                  id={`messages-mention-option-${index}`}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={index === activeMention}
-                                  disabled={!!row.refusal}
-                                  title={row.refusal ?? row.token}
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    chooseMention(row);
-                                  }}
-                                  onMouseEnter={() => setMentionIndex(index)}
-                                  className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-left transition-colors dur-fast ${
-                                    index === activeMention
-                                      ? "bg-primary/10"
-                                      : "hover:bg-muted/60"
-                                  } ${row.refusal ? "opacity-50 cursor-not-allowed" : ""}`}
-                                >
-                                  <span
-                                    className="size-7 rounded-full inline-flex items-center justify-center text-xs font-bold text-primary-foreground shrink-0"
-                                    style={{
-                                      backgroundColor: senderColor(row.title),
-                                    }}
-                                    aria-hidden="true"
-                                  >
-                                    {row.mode === "everyone" ? (
-                                      <Users className="size-3.5" />
-                                    ) : row.mode === "role" ? (
-                                      <AtSign className="size-3.5" />
-                                    ) : (
-                                      initials(row.title)
-                                    )}
-                                  </span>
-                                  <span className="min-w-0 flex-1">
-                                    <span className="flex items-baseline gap-1.5 min-w-0">
-                                      <span className="text-xs font-semibold truncate">
-                                        {row.title}
-                                      </span>
-                                      {row.subtitle && (
-                                        <span className="text-xs text-muted-foreground truncate">
-                                          {row.subtitle}
-                                        </span>
-                                      )}
-                                    </span>
-                                    <span className="block text-xs font-mono text-muted-foreground/90 truncate">
-                                      {row.token}
-                                    </span>
-                                  </span>
-                                  <span className="shrink-0 text-xs text-muted-foreground rounded-full bg-muted/70 px-1.5 py-0.5">
-                                    {row.refusal ? "unavailable" : row.badge}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <div className="flex items-end gap-1 p-1.5">
-                      <select
-                        value={kind}
-                        onChange={(e) => setKind(e.target.value)}
-                        className="text-xs bg-transparent border-0 rounded-xl px-2 py-2.5 font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40 shrink-0 transition-colors dur-fast"
-                        title="Message type"
-                        aria-label="Message type"
-                      >
-                        {(sel?.kind === "dm" ? DM_MESSAGE_KINDS : MESSAGE_KINDS).map((k) => (
-                          <option key={k} value={k}>
-                            {k.replace(/_/g, " ")}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        value={draft}
-                        onChange={(e) => {
-                          setDraft(e.target.value);
-                          setCaret(e.target.selectionStart ?? 0);
-                          // Fresh input re-opens the palette; only Escape
-                          // keeps it closed for the current token.
-                          setMentionDismissed(false);
-                        }}
-                        onSelect={(e) =>
-                          setCaret(
-                            (e.target as HTMLInputElement).selectionStart ?? 0,
-                          )
-                        }
-                        onClick={(e) =>
-                          setCaret(
-                            (e.target as HTMLInputElement).selectionStart ?? 0,
-                          )
-                        }
-                        onKeyDown={onComposerKeyDown}
-                        placeholder={`Message ${sel.kind === "group" ? "the group" : activeTitle}…`}
-                        aria-label="Write a message"
-                        role="combobox"
-                        aria-autocomplete="list"
-                        aria-expanded={mentionRows.length > 0}
-                        aria-controls="messages-mention-palette"
-                        aria-activedescendant={
-                          mentionRows.length > 0 && activeMention >= 0
-                            ? `messages-mention-option-${activeMention}`
-                            : undefined
-                        }
-                        className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground/70"
-                      />
-                      <button
-                        type="button"
-                        onClick={send}
-                        disabled={!draft.trim() || sending}
-                        className="size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 transition-opacity dur-fast"
-                        title="Send"
-                        aria-label="Send message"
-                      >
-                        <Send className="size-4" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-xs font-semibold truncate">
+                              {row.title}
+                            </span>
+                            {row.subtitle && (
+                              <span className="text-xs text-muted-foreground truncate">
+                                {row.subtitle}
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-xs font-mono text-muted-foreground/90 truncate">
+                            {row.token}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground rounded-full bg-muted/70 px-1.5 py-0.5">
+                          {row.refusal ? "unavailable" : row.badge}
+                        </span>
                       </button>
-                    </div>
+                    ))}
                   </div>
-                </div>
-              </footer>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* The slim toolbar: the observe-only notice on the left, the
+              overflow on the right. Neither is part of the core row. */}
+          <div className="flex items-center gap-2 px-2 pt-1.5">
+            {composer.observeOnly && (
+              <p
+                data-composer-observe
+                role="status"
+                className="inline-flex items-center gap-1 rounded-full border border-agent-status-attention/40 bg-agent-status-attention/10 px-2 py-0.5 text-xs font-semibold text-agent-status-attention"
+              >
+                <Eye className="size-3" aria-hidden="true" />
+                {composer.notice}
+              </p>
+            )}
+            <span className="flex-1" />
+            <button
+              type="button"
+              data-composer-action="overflow"
+              onClick={() =>
+                setMenu(menu === "overflow" ? null : "overflow")
+              }
+              className="p-1 rounded-lg hover:bg-muted text-muted-foreground transition-colors dur-fast"
+              title="More composer tools"
+              aria-label="More composer tools"
+              aria-expanded={menu === "overflow"}
+            >
+              <MoreHorizontal className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Attach context: the project/company bindings that used to sit in
+              the composer's surroundings, and the details rail. */}
+          {menu === "attach" && (
+            <div
+              data-composer-menu="attach"
+              role="menu"
+              aria-label="Attach context"
+              className="absolute bottom-full right-0 mb-2 w-72 rounded-2xl border border-border/70 bg-popover elev-3 p-2 z-20"
+            >
+              <p className="px-2 py-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Attach context
+              </p>
+              {activeProject ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-attach-action="project"
+                  onClick={() => {
+                    props.onOpenProjectDetails?.(activeProject.id);
+                    setMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 rounded-xl px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                >
+                  <FolderKanban className="size-3.5" aria-hidden="true" />
+                  Project · {activeProject.name}
+                </button>
+              ) : (
+                <p
+                  data-attach-action="project"
+                  className="px-2 py-1.5 text-xs text-muted-foreground"
+                >
+                  No project is bound to this conversation.
+                </p>
+              )}
+              {activeCompany ? (
+                <p
+                  data-attach-action="company"
+                  className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground"
+                >
+                  <Building2 className="size-3.5" aria-hidden="true" />
+                  Company · {activeCompany.name}
+                </p>
+              ) : (
+                <p
+                  data-attach-action="company"
+                  className="px-2 py-1.5 text-xs text-muted-foreground"
+                >
+                  No company is bound to this conversation.
+                </p>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                data-attach-action="details"
+                onClick={() => {
+                  setShowDetails(true);
+                  setMenu(null);
+                }}
+                className="w-full flex items-center gap-2 rounded-xl px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+              >
+                <Info className="size-3.5" aria-hidden="true" />
+                Room details
+              </button>
+            </div>
+          )}
+
+          {/* Overflow: the message type and every room tool the old mode row
+              carried, one level down but still wired to the same handlers. */}
+          {menu === "overflow" && (
+            <div
+              data-composer-menu="overflow"
+              role="menu"
+              aria-label="More composer tools"
+              className="absolute bottom-full right-0 mb-2 w-72 rounded-2xl border border-border/70 bg-popover elev-3 p-2 z-20 space-y-1"
+            >
+              <p className="px-2 py-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Message tools
+              </p>
+              <label
+                data-overflow-action="kind"
+                className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
+              >
+                <span className="font-semibold">Message type</span>
+                <select
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value)}
+                  className="bg-transparent border border-border/60 rounded-lg px-1.5 py-1 font-semibold text-muted-foreground hover:text-foreground cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+                  aria-label="Message type"
+                >
+                  {(sel?.kind === "dm" ? DM_MESSAGE_KINDS : MESSAGE_KINDS).map((k) => (
+                    <option key={k} value={k}>
+                      {k.replace(/_/g, " ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {sel.kind === "group" && (
+                <>
+                  <div
+                    data-overflow-action="stream"
+                    className={`flex items-center gap-1 px-2 py-1.5 text-xs ${
+                      roomStreamStatus === "online"
+                        ? "text-agent-status-online"
+                        : roomStreamStatus === "connecting"
+                          ? "text-agent-status-attention"
+                          : "text-muted-foreground"
+                    }`}
+                    title={
+                      roomStreamStatus === "online"
+                        ? "Live stream connected — the room updates instantly"
+                        : roomStreamStatus === "connecting"
+                          ? "Connecting to the live stream — polling until confirmed"
+                          : "Live stream offline — the room falls back to polling"
+                    }
+                  >
+                    <RadioTower className="size-3" aria-hidden="true" />
+                    {roomStreamStatus === "online"
+                      ? "Live"
+                      : roomStreamStatus === "connecting"
+                        ? "Connecting"
+                        : "Polling"}
+                  </div>
+                  {typingWho && (
+                    <p className="px-2 text-xs text-muted-foreground italic">
+                      {typingWho} is typing…
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    data-overflow-action="broadcast"
+                    onClick={() => {
+                      if (!sel) return;
+                      void setRoomMode(sel.name, "broadcast")
+                        .then(() => setError(null))
+                        .catch((e) => setError(errMsg(e)));
+                    }}
+                    className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer"
+                    title="Only the operator and lead members may post in a broadcast room"
+                  >
+                    Broadcast
+                  </button>
+                  <button
+                    type="button"
+                    data-overflow-action="open"
+                    onClick={() => {
+                      if (!sel) return;
+                      void setRoomMode(sel.name, "open")
+                        .then(() => setError(null))
+                        .catch((e) => setError(errMsg(e)));
+                    }}
+                    className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer"
+                    title="Everyone in the room may post"
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    data-overflow-action="escalate"
+                    onClick={() => {
+                      if (!sel) return;
+                      const subject = window.prompt(
+                        "Escalation subject — what needs the operator?",
+                      );
+                      if (!subject || !subject.trim()) return;
+                      void escalateRoom(sel.name, subject.trim(), OPERATOR)
+                        .then(() => setError(null))
+                        .catch((e) => setError(errMsg(e)));
+                    }}
+                    className="w-full rounded-lg px-2 py-1.5 text-left text-xs text-agent-status-attention hover:bg-agent-status-attention/10 cursor-pointer"
+                    title="Post a structured escalation — the operator's needs-you surface"
+                  >
+                    ⛔ Escalate
+                  </button>
+                  <button
+                    type="button"
+                    data-overflow-action="export"
+                    onClick={() => {
+                      if (!sel) return;
+                      const rows = roomMsgs[sel.name] ?? [];
+                      const blob = new Blob(
+                        [JSON.stringify(rows, null, 2)],
+                        { type: "application/json" },
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const anchor = document.createElement("a");
+                      anchor.href = url;
+                      anchor.download = `${sel.name}-transcript.json`;
+                      anchor.click();
+                      window.setTimeout(
+                        () => URL.revokeObjectURL(url),
+                        5000,
+                      );
+                    }}
+                    className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer"
+                    title="Download the room's transcript as JSON"
+                  >
+                    Export
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* The core row, exactly: message, @ mention, attach, send. */}
+          <div data-composer-row="core" className="flex items-end gap-1 p-1.5">
+            <input
+              data-composer-action="message"
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setCaret(e.target.selectionStart ?? 0);
+                // Fresh input re-opens the palette; only Escape
+                // keeps it closed for the current token.
+                setMentionDismissed(false);
+              }}
+              onSelect={(e) =>
+                setCaret((e.target as HTMLInputElement).selectionStart ?? 0)
+              }
+              onClick={(e) =>
+                setCaret((e.target as HTMLInputElement).selectionStart ?? 0)
+              }
+              onKeyDown={onComposerKeyDown}
+              placeholder={composer.placeholder}
+              aria-label="Write a message"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={mentionRows.length > 0}
+              aria-controls="messages-mention-palette"
+              aria-activedescendant={
+                mentionRows.length > 0 && activeMention >= 0
+                  ? `messages-mention-option-${activeMention}`
+                  : undefined
+              }
+              className="flex-1 min-w-0 bg-transparent border-0 text-[13px] px-2 py-2.5 focus:outline-none focus:ring-1 focus:ring-primary/40 placeholder:text-muted-foreground/70"
+            />
+            <button
+              type="button"
+              data-composer-action="mention"
+              onClick={insertMention}
+              className="p-2.5 rounded-xl text-muted-foreground hover:bg-muted/60 hover:text-foreground shrink-0 transition-colors dur-fast"
+              title="Mention an agent"
+              aria-label="Mention an agent"
+            >
+              <AtSign className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-composer-action="attach"
+              onClick={() => setMenu(menu === "attach" ? null : "attach")}
+              className="p-2.5 rounded-xl text-muted-foreground hover:bg-muted/60 hover:text-foreground shrink-0 transition-colors dur-fast"
+              title="Attach context"
+              aria-label="Attach context"
+              aria-expanded={menu === "attach"}
+            >
+              <Paperclip className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-composer-action="send"
+              onClick={send}
+              disabled={!draft.trim() || sending}
+              className="size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 transition-opacity dur-fast"
+              title={
+                composer.observeOnly ? "Send - joins the room" : "Send"
+              }
+              aria-label="Send message"
+            >
+              <Send className="size-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
   );
 }

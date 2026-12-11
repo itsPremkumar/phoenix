@@ -1506,6 +1506,24 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   /** The open conversation's attention, from the same map every row reads. */
   const activeAttention =
     activeConvId !== null ? (attentionByConv[activeConvId] ?? null) : null;
+  /**
+   * The open conversation's row, and the project/company it is bound to.
+   *
+   * The header's context chips and the composer's Attach context menu read the
+   * same three values, so a binding is named the same way in both places - and
+   * a failed project/company read leaves the chip absent rather than inventing
+   * a name.
+   */
+  const activeConv =
+    activeConvId !== null ? (allConvs.find((c) => c.id === activeConvId) ?? null) : null;
+  const activeProject =
+    activeConv?.projectId
+      ? (groupProjects.find((p) => p.id === activeConv.projectId) ?? null)
+      : null;
+  const activeCompany =
+    activeConv?.companyId
+      ? (groupCompanies.find((c) => c.company_id === activeConv.companyId) ?? null)
+      : null;
 
   /**
    * The measured roster for the open room.
@@ -2075,12 +2093,15 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     props,
     activeAttention,
     activeBuckets,
+    activeCompany,
+    activeConv,
     activeConvId,
     activeMembers,
     activeMembersError,
     activeMention,
     activeMsgs,
     activePresence,
+    activeProject,
     activeRoster,
     activeRosterError,
     activeTitle,
