@@ -11,6 +11,7 @@ pub use phoenix_storage_work_repos::repositories::batch_repository;
 pub use phoenix_storage_misc_repos::repositories::board_repository;
 pub use phoenix_storage_misc_repos::repositories::bot_config_repository;
 pub use phoenix_storage_swarm_repos::repositories::bot_repository;
+pub use phoenix_storage_misc_repos::repositories::bot_roster_repository;
 pub use phoenix_storage_governance_repos::repositories::capability_ledger;
 pub use phoenix_storage_misc_repos::repositories::capability_repository;
 pub use phoenix_storage_company_repos::repositories::company_os;

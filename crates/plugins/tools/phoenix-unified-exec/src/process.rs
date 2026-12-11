@@ -43,17 +43,24 @@ impl ProcessTree {
         #[cfg(unix)]
         if let Some(pgid) = self.pgid {
             if pgid > 0 {
-                // SAFETY: `kill` has no memory-safety preconditions; `pgid` is the
-                // process group created for this tree and SIGKILL is a valid signal.
-                let result = unsafe { libc::kill(-pgid, libc::SIGKILL) };
-                if result != 0 {
-                    let error = io::Error::last_os_error();
+                if let Err(error) = signal_process_group(pgid, libc::SIGKILL) {
                     if error.raw_os_error() != Some(libc::ESRCH) {
                         tracing::warn!(pgid, %error, "could not terminate the process group");
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(unix)]
+fn signal_process_group(pgid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
+    // SAFETY: `kill` has no memory-safety preconditions; a negative `pgid` addresses
+    // the process group and `signal` is a plain signal number. The result is checked.
+    if unsafe { libc::kill(-pgid, signal) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 
@@ -192,10 +199,10 @@ mod tests {
             wait_for_exit(&mut child),
             "the shell survived the process-group kill"
         );
-        // SAFETY: `kill` has no memory-safety preconditions; the child id is a live
-        // process-group leader and signal 0 only probes existence.
-        let result = unsafe { libc::kill(-(child.id() as libc::pid_t), 0) };
-        assert_eq!(result, -1);
+        // The process-group kill through the crate helper must report the group as
+        // gone; signal 0 only probes existence.
+        let result = signal_process_group(child.id() as libc::pid_t, 0);
+        assert!(result.is_err());
     }
 
     #[cfg(windows)]

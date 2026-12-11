@@ -46,11 +46,9 @@ pub fn capture(
             if text.trim().is_empty() {
                 return 1;
             }
-            let mut rect = Rect::default();
-            // SAFETY: `rect` is a writable `Rect` and `window` is valid.
-            if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+            let Some(rect) = window_rect(window) else {
                 return 1;
-            }
+            };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
             if width <= 0 || height <= 0 {
@@ -243,34 +241,24 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
         return Err("paste through the model is not enabled".into());
     }
     let window: Hwnd = handle as *mut core::ffi::c_void;
-    let mut rect = Rect::default();
-    // SAFETY: `handle` is an Hwnd produced by `capture` from a live top-level window
-    // and `rect` is a valid out-parameter.
-    if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+    let Some(rect) = window_rect(window) else {
         return Err("the window is gone".into());
-    }
+    };
     let x = (rect.left + rect.right) / 2;
     let y = (rect.top + rect.bottom) / 2;
     match action {
         ElementAction::Hover { .. } => {
-            // SAFETY: `SetCursorPos` has no pointer preconditions.
-            if unsafe { SetCursorPos(x, y) } == 0 {
-                return Err("could not move the pointer".into());
-            }
+            move_cursor(x, y)?;
         }
         ElementAction::Click { .. } | ElementAction::Focus { .. } => {
-            // SAFETY: `window` is the live Hwnd supplied by the caller.
-            unsafe { SetForegroundWindow(window) };
+            focus_window(window);
             send_mouse(x, y, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)?;
         }
         ElementAction::RightClick { .. } => {
             send_mouse(x, y, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)?;
         }
         ElementAction::Scroll { notches, .. } => {
-            // SAFETY: `SetCursorPos` has no pointer preconditions.
-            if unsafe { SetCursorPos(x, y) } == 0 {
-                return Err("could not move the pointer".into());
-            }
+            move_cursor(x, y)?;
             let input = Input {
                 type_: INPUT_MOUSE,
                 anonymous: Input0 {
@@ -284,15 +272,12 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
                     },
                 },
             };
-            // SAFETY: `input` is fully initialized on this stack frame and the
-            // pointer/length pair passed to `SendInput` describes exactly it.
-            if unsafe { SendInput(1, &input, std::mem::size_of::<Input>() as i32) } != 1 {
+            if send_inputs(&[input]) != 1 {
                 return Err("the scroll was not delivered".into());
             }
         }
         ElementAction::PasteClipboard { .. } => {
-            // SAFETY: `window` is the live Hwnd supplied by the caller.
-            if unsafe { SetForegroundWindow(window) } == 0 {
+            if focus_window(window) == 0 {
                 return Err("could not focus the window for the paste".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(80));
@@ -307,10 +292,7 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
 
 #[cfg(windows)]
 fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
-    // SAFETY: `SetCursorPos` has no pointer preconditions.
-    if unsafe { SetCursorPos(x, y) } == 0 {
-        return Err("could not move the pointer".into());
-    }
+    move_cursor(x, y)?;
     let press = Input {
         type_: INPUT_MOUSE,
         anonymous: Input0 {
@@ -338,9 +320,7 @@ fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
         },
     };
     let inputs = [press, release];
-    // SAFETY: Both `Input` values are fully initialized on this stack frame and the
-    // pointer/length pair passed to `SendInput` describes exactly those two elements.
-    let delivered = unsafe { SendInput(2, inputs.as_ptr(), std::mem::size_of::<Input>() as i32) };
+    let delivered = send_inputs(&inputs);
     if delivered != 2 {
         return Err("the click was not delivered".into());
     }
@@ -361,12 +341,50 @@ fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
             },
         },
     };
-    // SAFETY: The `Input` is fully initialized on this stack frame; the pointer/length
-    // pair passed to `SendInput` describes exactly that one element.
-    if unsafe { SendInput(1, &input, std::mem::size_of::<Input>() as i32) } != 1 {
+    if send_inputs(&[input]) != 1 {
         return Err("the keystroke was not delivered".into());
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn window_rect(window: Hwnd) -> Option<Rect> {
+    let mut rect = Rect::default();
+    // SAFETY: `rect` is a writable out-parameter and `window` is a handle the caller
+    // obtained from the OS; `GetWindowRect` reports failure through its return value.
+    if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+        return None;
+    }
+    Some(rect)
+}
+
+#[cfg(windows)]
+fn move_cursor(x: i32, y: i32) -> Result<(), String> {
+    // SAFETY: `SetCursorPos` has no pointer preconditions.
+    if unsafe { SetCursorPos(x, y) } == 0 {
+        return Err("could not move the pointer".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn focus_window(window: Hwnd) -> Bool {
+    // SAFETY: `window` is a top-level window handle supplied by the caller; the call
+    // takes no pointers and has no memory-safety preconditions.
+    unsafe { SetForegroundWindow(window) }
+}
+
+#[cfg(windows)]
+fn send_inputs(inputs: &[Input]) -> u32 {
+    let Ok(count) = u32::try_from(inputs.len()) else {
+        return 0;
+    };
+    let Ok(size) = i32::try_from(std::mem::size_of::<Input>()) else {
+        return 0;
+    };
+    // SAFETY: `inputs` is a live slice of fully initialized `Input` values; the
+    // pointer/length pair describes exactly that slice and `SendInput` only reads it.
+    unsafe { SendInput(count, inputs.as_ptr(), size) }
 }
 
 #[cfg(windows)]
