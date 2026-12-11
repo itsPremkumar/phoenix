@@ -33,29 +33,6 @@ impl CommitBatch {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_history_only_batch_is_not_empty() {
-        let mut batch = CommitBatch::default();
-        assert!(batch.is_empty());
-
-        batch.doc_history.push(DocumentHistoryRow {
-            conversation_id: "conversation-1".into(),
-            kind: "rewindable_doc".into(),
-            version: 2,
-            seq: 7,
-            data: serde_json::json!({"version": 2}),
-        });
-        assert!(
-            !batch.is_empty(),
-            "a rewindable document history row is a real write"
-        );
-    }
-}
-
 pub struct Tx {
     batch: CommitBatch,
     now: i64,
@@ -152,3 +129,26 @@ impl Tx {
 }
 
 pub type CommitBuild = Box<dyn FnOnce(&mut Tx) -> Result<(), CommitError> + Send>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_history_only_batch_is_not_empty() {
+        let mut batch = CommitBatch::default();
+        assert!(batch.is_empty());
+
+        batch.doc_history.push(DocumentHistoryRow {
+            conversation_id: "conversation-1".into(),
+            kind: "rewindable_doc".into(),
+            version: 2,
+            seq: 7,
+            data: serde_json::json!({"version": 2}),
+        });
+        assert!(
+            !batch.is_empty(),
+            "a rewindable document history row is a real write"
+        );
+    }
+}

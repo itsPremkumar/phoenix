@@ -564,7 +564,7 @@ impl Harness {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get_mut(&id)
-                .map(|w| w.drain(..).collect::<Vec<_>>());
+                .map(std::mem::take);
             if let Some(waiters) = waiters {
                 for waiter in waiters {
                     waiter.notify_waiters();
@@ -577,7 +577,7 @@ impl Harness {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get_mut(&id)
-                .map(|w| w.drain(..).collect::<Vec<_>>());
+                .map(std::mem::take);
             if let Some(waiters) = waiters {
                 for waiter in waiters {
                     waiter.notify_waiters();
@@ -1045,7 +1045,7 @@ impl Harness {
         let mut tx = Tx::new(self.clock.now());
 
         if let Some(sid) = &submission_id {
-            if let Some(mut submission) = self.submission(&sid) {
+            if let Some(mut submission) = self.submission(sid) {
                 submission.status = match outcome {
                     TaskOutcome::Completed { value } => SubmissionStatus::Done {
                         answer: value.clone(),
@@ -1089,7 +1089,7 @@ impl Harness {
         }
 
         for sid in &next_runs {
-            if let Some(submission) = self.submission(&sid) {
+            if let Some(submission) = self.submission(sid) {
                 if let SubmissionPayload::Input {
                     content,
                     attachments,
@@ -1354,10 +1354,7 @@ impl Harness {
             .and_then(|name| spec.phases.iter().position(|p| p.name == name))
             .unwrap_or(0);
 
-        loop {
-            let Some(latest) = self.task(&task.id) else {
-                break;
-            };
+        while let Some(latest) = self.task(&task.id) {
             let ctx = self.build_task_ctx(&latest, &runtime);
             let phase = &spec.phases[idx];
 
