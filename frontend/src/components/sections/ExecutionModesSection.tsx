@@ -110,7 +110,7 @@ function FamilyCard(props: { family: ModeFamily; onOpenView: (view: string) => v
         variant="ghost"
         className="self-start"
         onClick={() => onOpenView(family.view)}
-        aria-label={family.action}
+        ariaLabel={family.action}
       >
         {family.action}
         <ArrowUpRight className="size-3" />

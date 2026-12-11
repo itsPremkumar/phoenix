@@ -48,19 +48,25 @@ export function MasterDetail({
   const showList = !(collapsed && onToggleList);
   const hasDetail = hasContent(detail);
   const hasEmpty = hasContent(empty);
+  const listRef = React.useRef<HTMLDivElement>(null);
   const detailRef = React.useRef<HTMLDivElement>(null);
   const hadDetail = React.useRef(hasDetail);
 
   React.useEffect(() => {
     const wasShowing = hadDetail.current;
     hadDetail.current = hasDetail;
-    // Below `lg` the list is hidden the moment a detail exists, so the row
-    // that was just activated is off screen and focus would fall to <body>.
-    // Hand it to the detail pane instead. On wide screens both panes stay
-    // visible and focus stays where the operator put it.
-    if (!hasDetail || wasShowing) return;
+    if (wasShowing === hasDetail) return;
+    // Below `lg` only one pane is on screen, so the pane that just went away
+    // is `display:none` and focus would fall to <body>. Follow the pane that
+    // stays visible: opening a detail hides the list, closing it hides the
+    // detail. On wide screens both panes stay visible and focus stays where
+    // the operator put it.
     if (!window.matchMedia(NARROW_VIEWPORT).matches) return;
-    detailRef.current?.focus();
+    if (hasDetail) {
+      detailRef.current?.focus();
+    } else {
+      listRef.current?.focus();
+    }
   }, [hasDetail]);
 
   return (
@@ -88,11 +94,13 @@ export function MasterDetail({
       >
         <div
           id={listId}
+          ref={listRef}
+          tabIndex={-1}
           data-slot="master-detail-list"
           role="group"
           aria-label={listLabel}
           className={cn(
-            "min-h-0 min-w-0 overflow-y-auto",
+            "min-h-0 min-w-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
             showList ? "flex flex-col" : "hidden",
             hasDetail && "max-lg:hidden",
           )}
@@ -102,8 +110,13 @@ export function MasterDetail({
         <div
           ref={detailRef}
           tabIndex={-1}
+          role="group"
+          aria-label={`${listLabel} detail`}
           data-slot="master-detail-detail"
-          className={cn("min-h-0 min-w-0", showList && !hasDetail && "max-lg:hidden")}
+          className={cn(
+            "min-h-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
+            showList && !hasDetail && "max-lg:hidden",
+          )}
         >
           {hasDetail ? detail : hasEmpty ? empty : null}
         </div>

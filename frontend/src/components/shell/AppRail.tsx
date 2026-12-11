@@ -55,6 +55,32 @@ const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-panel";
 
 /**
+ * Tailwind's `md` breakpoint as the browser reports it: below 768px a 176px
+ * rail column leaves the chat too little room to be usable.
+ */
+const NARROW_RAIL = "(max-width: 767px)";
+
+/**
+ * Tracks the rail's compact breakpoint.
+ *
+ * Below `md` the rail takes the same icon-only form as `collapsed`: the labels
+ * move into the described tooltips and every group button stays reachable. The
+ * width itself is also CSS-backed (`w-12 md:w-44`) so the column never squeezes
+ * the chat before hydration; this hook switches the semantics with it.
+ */
+function useNarrowRail(): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia(NARROW_RAIL);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
+/**
  * The grouped workspace rail (Phase 2B, behind `ui.shell_v2`).
  *
  * Eight group buttons over the locked grouping in `workspace-view.ts`. Each
@@ -80,6 +106,10 @@ export function AppRail({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const panelRef = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<FloatingMenuPanel | null>(null);
+  const narrow = useNarrowRail();
+  // `collapsed` is the explicit icon-only rail; below `md` the chat keeps the
+  // width and the rail takes that same form.
+  const iconOnly = collapsed || narrow;
   const activeGroup = VIEW_REGISTRY.find((entry) => entry.id === activeView)?.group;
   const groups = railGroups();
 
@@ -228,7 +258,7 @@ export function AppRail({
       data-slot="app-rail"
       onKeyDown={onRailKeyDown}
       className={`relative flex h-full shrink-0 flex-col gap-0.5 border-r border-agent-line-subtle bg-agent-surface-panel p-1.5 ${
-        collapsed ? "w-12" : "w-44"
+        iconOnly ? "w-12" : "w-12 md:w-44"
       }`}
     >
       {groups.map((group) => {
@@ -242,8 +272,8 @@ export function AppRail({
                 triggerRefs.current[group.id] = node;
               }}
               type="button"
-              aria-label={collapsed ? group.label : undefined}
-              aria-describedby={collapsed ? tooltipId(group.id) : undefined}
+              aria-label={iconOnly ? group.label : undefined}
+              aria-describedby={iconOnly ? tooltipId(group.id) : undefined}
               aria-haspopup="menu"
               aria-expanded={expanded}
               aria-controls={expanded ? menuId(group.id) : undefined}
@@ -254,7 +284,7 @@ export function AppRail({
               }}
               onKeyDown={(event) => onTriggerKeyDown(event, group.id)}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold [@media(pointer:coarse)]:min-h-11 ${
-                collapsed ? "[@media(pointer:coarse)]:min-w-11" : ""
+                iconOnly ? "[@media(pointer:coarse)]:min-w-11" : ""
               } ${FOCUS_RING} ${
                 active
                   ? "bg-agent-surface-raised text-agent-ink-primary"
@@ -262,10 +292,10 @@ export function AppRail({
               }`}
             >
               <Glyph aria-hidden="true" className="size-4 shrink-0" />
-              {collapsed ? null : <span className="truncate">{group.label}</span>}
+              {iconOnly ? null : <span className="truncate">{group.label}</span>}
             </button>
 
-            {collapsed && (
+            {iconOnly && (
               <span
                 id={tooltipId(group.id)}
                 role="tooltip"

@@ -381,7 +381,7 @@ function ApprovalsPanel() {
                       variant="ghost"
                       disabled={busy !== null}
                       onClick={() => void expire(row)}
-                      aria-label="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
+                      ariaLabel="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
                     >
                       Expire
                     </Btn>
@@ -753,7 +753,7 @@ export function UtilitiesSection() {
               key={entry.id}
               variant={panel === entry.id ? "primary" : "ghost"}
               onClick={() => setPanel(entry.id)}
-              aria-label={`${entry.label}: ${entry.blurb}`}
+              ariaLabel={`${entry.label}: ${entry.blurb}`}
               ariaCurrent={panel === entry.id}
             >
               {entry.label}

@@ -101,6 +101,9 @@ export function CommandPalette({
       event.key.toLowerCase() === "k"
     ) {
       event.preventDefault();
+      // Holding the chord repeats keydown; toggling on each repeat would
+      // flicker the palette. The first press already closed it.
+      if (event.repeat) return;
       onOpenChange(false);
       return;
     }
