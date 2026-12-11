@@ -1203,7 +1203,9 @@ async fn schedule_list(state: &AppState, owner: &str) -> Result<Value, Response>
         );
     };
     let repository = repository.scoped_to(owner);
-    let jobs = repository.list_scheduled_jobs().await.map_err(storage_error)?;
+    let jobs = phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None)
+        .await
+        .map_err(storage_error)?;
     let mut out = vec![format!("=== Scheduled jobs ({}) ===", jobs.len())];
     for job in jobs.iter().take(20) {
         out.push(format!(

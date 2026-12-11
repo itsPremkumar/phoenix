@@ -916,7 +916,7 @@ async fn queue_health(State(state): State<AppState>, principal: Principal) -> Re
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    let jobs = match repository.list_scheduled_jobs().await {
+    let jobs = match phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None).await {
         Ok(jobs) => jobs,
         Err(error) => return map_error(error),
     };

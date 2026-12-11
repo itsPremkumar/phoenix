@@ -4,8 +4,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::{
-    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
-    ScheduledRun, Store,
+    drain_scheduled_jobs, ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob,
+    ScheduledJobRepository, ScheduledRun, Store,
 };
 use serde::{Deserialize, Serialize};
 
@@ -211,7 +211,7 @@ impl Scheduler {
     }
 
     pub async fn list_jobs(&self) -> Result<Vec<ScheduledJob>> {
-        self.repository.list_scheduled_jobs().await
+        drain_scheduled_jobs(self.repository.as_ref(), None).await
     }
 
     pub async fn get_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
@@ -245,7 +245,7 @@ impl Scheduler {
     }
 
     pub async fn due_jobs(&self, now: DateTime<Utc>) -> Result<Vec<ScheduledJob>> {
-        let jobs = self.repository.list_scheduled_jobs().await?;
+        let jobs = drain_scheduled_jobs(self.repository.as_ref(), None).await?;
         let now = now.to_rfc3339();
         Ok(jobs
             .into_iter()

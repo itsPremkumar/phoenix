@@ -152,7 +152,9 @@ async fn derive_signals(
     let now = crate::routes::iso_now();
 
     if let Some(repository) = state.scheduled_job_repository.as_ref() {
-        let jobs = repository.list_scheduled_jobs().await.map_err(map_error)?;
+        let jobs = phoenix_storage_surrealdb::drain_scheduled_jobs(repository.as_ref(), None)
+            .await
+            .map_err(map_error)?;
         for job in jobs {
             if job.state.as_str() == "active" && job.next_run_at < now {
                 signals.push(Signal {

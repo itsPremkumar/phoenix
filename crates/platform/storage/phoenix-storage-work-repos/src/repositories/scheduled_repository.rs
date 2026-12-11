@@ -331,8 +331,12 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         let job_key = Self::id("scheduled_job", id);
         let owner_id = self.owner_id.clone();
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let job_key = job_key.clone();
+                let now = now.clone();
+                let owner_id = owner_id.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let mut response = transaction
                         .query("SELECT * FROM $id;")
                         .bind(("id", value(job_key.clone())))
@@ -394,7 +398,8 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         .take(0)
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     Ok(!updated.is_empty())
-                })
+                    })
+                }
             })
             .await
             .map_err(Self::error)
@@ -439,8 +444,14 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         let job_record_id = job_id.to_string();
 
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let job_key = job_key.clone();
+                let run_job_key = run_job_key.clone();
+                let job_record_id = job_record_id.clone();
+                let now = now.clone();
+                let next_run_at = next_run_at.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let mut response = transaction
                         .query("SELECT * FROM $id;")
                         .bind(("id", value(job_key.clone())))
@@ -514,7 +525,8 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         instant: instant.to_string(),
                         next_run_at: next_run_at.map(|time| time.to_string()),
                     }))
-                })
+                    })
+                }
             })
             .await
             .map_err(Self::error)
@@ -541,8 +553,15 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         let run_id = run_id.map(str::to_string);
         let detail = detail.map(str::to_string);
         self.engine
-            .transaction(move |transaction| {
-                Box::pin(async move {
+            .transaction_with_retry(move || {
+                let run_key = run_key.clone();
+                let job_key = job_key.clone();
+                let now = now.clone();
+                let status = status.clone();
+                let run_id = run_id.clone();
+                let detail = detail.clone();
+                move |transaction| {
+                    Box::pin(async move {
                     let mut response = transaction
                         .query(
                             "UPDATE $run SET finished_at = $now, status = $status, \
@@ -579,7 +598,8 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         .check()
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     Ok(())
-                })
+                    })
+                }
             })
             .await
             .map_err(Self::error)

@@ -102,6 +102,36 @@ pub struct ScheduledJobPage {
     pub next_cursor: Option<String>,
 }
 
+/// Rows requested per page when draining scheduled jobs.
+pub const SCHEDULED_JOB_PAGE_SIZE: usize = 500;
+/// Hard cap on drained pages, so one request can never read without bound even
+/// if the repository keeps reporting a next page.
+pub const SCHEDULED_JOB_MAX_PAGES: usize = 100;
+
+/// Read every scheduled job (optionally one state) through bounded keyset
+/// pages. This is the bounded replacement for a single unbounded
+/// [`ScheduledJobRepository::list_scheduled_jobs`] read: each statement is
+/// limited, and the total is capped at
+/// `SCHEDULED_JOB_PAGE_SIZE * SCHEDULED_JOB_MAX_PAGES` rows.
+pub async fn drain_scheduled_jobs(
+    repository: &dyn ScheduledJobRepository,
+    state: Option<&str>,
+) -> Result<Vec<ScheduledJob>> {
+    let mut jobs = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..SCHEDULED_JOB_MAX_PAGES {
+        let page = repository
+            .list_scheduled_jobs_page(cursor.as_deref(), SCHEDULED_JOB_PAGE_SIZE, state)
+            .await?;
+        jobs.extend(page.jobs);
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(jobs),
+        }
+    }
+    Ok(jobs)
+}
+
 #[async_trait]
 pub trait ScheduledJobRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScheduledJobRepository>;
