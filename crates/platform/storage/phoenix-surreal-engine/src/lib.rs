@@ -5,7 +5,7 @@ pub mod error;
 pub mod connection;
 
 pub use contracts::{StorageHealthRepository, LOCAL_OWNER_SCOPE};
-pub use config::{SurrealConfig, SurrealEndpoint};
+pub use config::{ConnectionTuning, SurrealConfig, SurrealEndpoint};
 pub use connection as engine;
 pub use connection::*;
 pub use error::{SurrealError, SurrealResult};

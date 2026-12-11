@@ -134,6 +134,77 @@ pub fn consolidation_boot_enabled() -> bool {
     consolidation_enabled(std::env::var(CONSOLIDATION_BOOT_ENV).ok().as_deref())
 }
 
+/// Explicit opt-in for running data backfills during boot. Unset means a boot
+/// applies pure DDL only: the data groups listed in [`DATA_BACKFILL_GROUPS`]
+/// are recorded as pending in `schema_backfill` and run from the release step
+/// (`phoenix db migrate`) instead. Only the exact value `1` enables them.
+pub const DATA_BACKFILL_ENV: &str = "PHOENIX_SCHEMA_DATA_BACKFILLS";
+
+/// Pure form of the backfill opt-in, so tests can pin the exact-value
+/// semantics without touching process-global environment state.
+pub fn data_backfills_requested(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Whether this process explicitly enabled boot-time data backfills.
+pub fn data_backfills_enabled() -> bool {
+    data_backfills_requested(std::env::var(DATA_BACKFILL_ENV).ok().as_deref())
+}
+
+/// Statement groups that mutate data rather than define schema, as
+/// `(migration version, index into Migration::statements)`.
+///
+/// Every entry is a reviewed exception from the 2026-12-06 query survey: these
+/// are the only groups in the boot migration set whose top-level statements are
+/// `UPDATE` (backfills of legacy rows). Keeping them out of the unconditional
+/// boot path means a startup never rewrites rows; the per-group
+/// `schema_backfill` ledger records them as pending and `phoenix db migrate`
+/// runs them as an explicit release step. Append-only rule: never renumber or
+/// remove an entry for an applied migration; add a new migration instead.
+pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
+    // 0004_core: `UPDATE thread SET history_seq/mode` legacy defaults.
+    (4, 1),
+    // 0004_core: `UPDATE mcp_task SET notification_*` legacy defaults.
+    (4, 35),
+    // 0016_artifact: `UPDATE capability_doc SET thread_id` from body_json.
+    (16, 0),
+    // 0101_task_legacy_defaults: full `task` backfill + checksum rebaseline.
+    (101, 0),
+    // 0113_memory_item_defaults: fills NONE pillar/category/trust.
+    (113, 0),
+];
+
+/// One deferred data group: where it lives and the SQL to run.
+#[derive(Debug, Clone)]
+pub struct DataBackfill {
+    pub version: u32,
+    /// Index into the migration's statement groups.
+    pub group_index: usize,
+    pub name: &'static str,
+    pub statement: String,
+}
+
+/// Every data backfill group in the boot migration set, with owner values
+/// substituted exactly like the migration runner does. Used by the release
+/// step to execute groups that a boot recorded as pending.
+pub fn data_backfills(owners: OwnerConfig<'_>) -> Vec<DataBackfill> {
+    let mut backfills = Vec::with_capacity(DATA_BACKFILL_GROUPS.len());
+    for migration in migrations(owners) {
+        for (group_index, statement) in migration.statements.iter().enumerate() {
+            if !DATA_BACKFILL_GROUPS.contains(&(migration.version, group_index)) {
+                continue;
+            }
+            backfills.push(DataBackfill {
+                version: migration.version,
+                group_index,
+                name: migration.name,
+                statement: statement.clone(),
+            });
+        }
+    }
+    backfills
+}
+
 /// Exact SHA-256 checksums of the *pre-change* bytes of the files whose DDL
 /// was rewritten. Version 21 was additionally changed to add `owner_id` to
 /// `unification_audit` (S-07); its pin is the original file at `55c66da^`.
@@ -335,6 +406,8 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 108, name: "0108_index_gap_fill", content: include_str!("../migrations/0108_index_gap_fill.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 109, name: "0109_permissions_hardening", content: include_str!("../migrations/0109_permissions_hardening.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 112, name: "0112_memory_fact_schemafull", content: include_str!("../migrations/0112_memory_fact_schemafull.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 113, name: "0113_memory_item_defaults", content: include_str!("../migrations/0113_memory_item_defaults.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -977,14 +1050,15 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 234 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 236 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
     /// additions, the 0105 agent workspace tables, the 0106 scheduled-job
     /// keyset index, the 0107 index cleanup, the
-    /// 0108 gap fill, the four 0109 permission-hardening groups and the 0111
-    /// search_text redefinition plus backfill) plus one
+    /// 0108 gap fill, the four 0109 permission-hardening groups, the 0111
+    /// search_text redefinition plus backfill, the 0112 memory_fact schemafull
+    /// repair and the 0113 memory_item defaults backfill) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -994,7 +1068,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 234);
+        assert_eq!(migration_statements().len(), 236);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1065,7 +1139,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1822,6 +1896,57 @@ mod tests {
         assert!(consolidation_enabled(Some("1")));
         for value in [None, Some("0"), Some("true"), Some("1 "), Some("")] {
             assert!(!consolidation_enabled(value), "value {value:?} must stay staged");
+        }
+    }
+
+    /// The reviewed data-backfill list must keep pointing at the exact legacy
+    /// UPDATE groups: an inserted separator or a re-split file would silently
+    /// shift an index onto a pure-DDL group and either defer DDL or run data at
+    /// boot. Each entry is pinned to a distinctive fragment of its statement.
+    #[test]
+    fn data_backfill_groups_point_at_the_reviewed_legacy_updates() {
+        assert!(data_backfills_requested(Some("1")));
+        for value in [None, Some("0"), Some("true"), Some("1 "), Some("")] {
+            assert!(
+                !data_backfills_requested(value),
+                "value {value:?} must keep data out of the boot path"
+            );
+        }
+
+        let expected = [
+            (4, 1, "UPDATE thread SET history_seq = 0"),
+            (4, 35, "UPDATE mcp_task SET notification_dispatch_attempt = 0"),
+            (16, 0, "UPDATE capability_doc SET thread_id"),
+            (101, 0, "UPDATE task SET priority = priority ?? 0"),
+            (113, 0, "UPDATE memory_item SET pillar = pillar ?? 'experiential'"),
+        ];
+        assert_eq!(
+            DATA_BACKFILL_GROUPS,
+            &expected.map(|(version, index, _)| (version, index))
+        );
+        let backfills = data_backfills(OwnerConfig::defaults());
+        assert_eq!(backfills.len(), expected.len());
+        for (backfill, (version, index, fragment)) in backfills.iter().zip(expected) {
+            assert_eq!(backfill.version, version);
+            assert_eq!(backfill.group_index, index);
+            assert!(
+                backfill.statement.contains(fragment),
+                "({version}, {index}) is not the reviewed group: {}",
+                backfill.statement
+            );
+        }
+
+        // Every deferred group is a real group of an embedded boot migration.
+        let all = migrations(OwnerConfig::defaults());
+        for (version, index) in DATA_BACKFILL_GROUPS {
+            let migration = all
+                .iter()
+                .find(|migration| migration.version == *version)
+                .unwrap_or_else(|| panic!("version {version} is not embedded"));
+            assert!(
+                *index < migration.statements.len(),
+                "version {version} has no group {index}"
+            );
         }
     }
 

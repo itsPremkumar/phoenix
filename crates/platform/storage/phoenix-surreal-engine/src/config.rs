@@ -2,6 +2,117 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// Client-side connection, query and retention tuning.
+///
+/// Every value has a documented default and is validated by
+/// [`ConnectionTuning::validate`] before a connection is opened: an invalid
+/// value fails closed instead of silently degrading to a hardcoded fallback.
+/// These replace the former retry/timeout constants in `connection/mod.rs`
+/// (open attempts and backoff, conflict attempts, health-check timeout) and the
+/// retention defaults, so one typed object is the single source of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConnectionTuning {
+    /// Hard bound for one statement round trip.
+    pub query_timeout_ms: u64,
+    /// A completed statement at or above this latency emits exactly one
+    /// `phoenix.db.query.slow` warning (never with the statement text).
+    pub slow_query_threshold_ms: u64,
+    /// Bound for the health probe.
+    pub health_check_timeout_ms: u64,
+    /// Open attempts when the endpoint is a CLI-supervised local server.
+    pub connect_attempts_local: u32,
+    /// Open attempts for a remote `ws://`/`wss://` server.
+    pub connect_attempts_remote: u32,
+    /// First reconnect delay; doubles per attempt.
+    pub connect_retry_base_ms: u64,
+    /// Cap for the reconnect delay.
+    pub connect_retry_max_ms: u64,
+    /// Attempts for a transaction that hits a retryable write conflict.
+    pub max_conflict_attempts: u32,
+    /// Bound for opening a LIVE SELECT.
+    pub live_open_timeout_ms: u64,
+    /// Reconnect attempts for a live stream that ends unexpectedly.
+    pub live_reconnect_attempts: u32,
+    /// Maximum size of one WebSocket message on the client connection.
+    pub websocket_max_message_bytes: usize,
+    /// Retention window for append-only event tables.
+    pub retention_event_days: u64,
+    /// Retention window for message tables.
+    pub retention_message_days: u64,
+    /// Upper bound of rows pruned per table in one retention pass.
+    pub prune_max_per_table: usize,
+}
+
+impl Default for ConnectionTuning {
+    fn default() -> Self {
+        Self {
+            query_timeout_ms: 30_000,
+            slow_query_threshold_ms: 1_000,
+            health_check_timeout_ms: 500,
+            connect_attempts_local: 6,
+            connect_attempts_remote: 20,
+            connect_retry_base_ms: 100,
+            connect_retry_max_ms: 1_000,
+            max_conflict_attempts: 4,
+            live_open_timeout_ms: 10_000,
+            live_reconnect_attempts: 6,
+            websocket_max_message_bytes: 64 << 20,
+            retention_event_days: 90,
+            retention_message_days: 365,
+            prune_max_per_table: 10_000,
+        }
+    }
+}
+
+impl ConnectionTuning {
+    /// Reject values that would disable a bound or make one setting
+    /// meaningless (e.g. a slow threshold above the query timeout would never
+    /// fire because the query is cancelled first).
+    pub fn validate(&self) -> Result<(), String> {
+        if self.query_timeout_ms == 0 {
+            return Err("query_timeout_ms must be greater than zero".into());
+        }
+        if self.slow_query_threshold_ms == 0 {
+            return Err("slow_query_threshold_ms must be greater than zero".into());
+        }
+        if self.slow_query_threshold_ms > self.query_timeout_ms {
+            return Err("slow_query_threshold_ms must not exceed query_timeout_ms".to_string());
+        }
+        if self.health_check_timeout_ms == 0 {
+            return Err("health_check_timeout_ms must be greater than zero".into());
+        }
+        if self.connect_attempts_local == 0 || self.connect_attempts_remote == 0 {
+            return Err("connect attempts must be at least one".into());
+        }
+        if self.connect_retry_base_ms == 0 || self.connect_retry_base_ms > self.connect_retry_max_ms
+        {
+            return Err(
+                "connect_retry_base_ms must be in 1..=connect_retry_max_ms".to_string(),
+            );
+        }
+        if self.max_conflict_attempts == 0 {
+            return Err("max_conflict_attempts must be at least one".into());
+        }
+        if self.live_open_timeout_ms == 0 {
+            return Err("live_open_timeout_ms must be greater than zero".into());
+        }
+        if self.live_reconnect_attempts == 0 {
+            return Err("live_reconnect_attempts must be at least one".into());
+        }
+        if self.websocket_max_message_bytes == 0 {
+            return Err("websocket_max_message_bytes must be greater than zero".into());
+        }
+        if self.retention_event_days == 0 || self.retention_message_days == 0 {
+            return Err("retention windows must be at least one day".into());
+        }
+        if self.prune_max_per_table == 0 {
+            return Err("prune_max_per_table must be at least one".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DatabaseSettings {
@@ -14,6 +125,9 @@ pub struct DatabaseSettings {
     pub endpoint: Option<String>,
     #[serde(default)]
     pub diskann_cache_size_mb: Option<usize>,
+    /// Client-side tuning (`[database.surreal.tuning]`). Absent means the
+    /// documented defaults.
+    pub tuning: ConnectionTuning,
 }
 
 impl Default for DatabaseSettings {
@@ -26,6 +140,7 @@ impl Default for DatabaseSettings {
             path: None,
             endpoint: None,
             diskann_cache_size_mb: Some(64),
+            tuning: ConnectionTuning::default(),
         }
     }
 }
@@ -39,6 +154,7 @@ impl std::fmt::Debug for DatabaseSettings {
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
             .field("path", &self.path)
             .field("endpoint", &self.endpoint)
+            .field("tuning", &self.tuning)
             .finish()
     }
 }
@@ -201,6 +317,10 @@ pub struct SurrealConfig {
     pub username: Option<String>,
     #[serde(default, skip_serializing)]
     pub password: Option<String>,
+    /// Timeouts, retry policy and retention windows. Validated before a
+    /// connection opens; see [`ConnectionTuning`].
+    #[serde(default)]
+    pub tuning: ConnectionTuning,
 }
 
 impl std::fmt::Debug for SurrealConfig {
@@ -211,6 +331,7 @@ impl std::fmt::Debug for SurrealConfig {
             .field("database", &self.database)
             .field("username", &self.username)
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("tuning", &self.tuning)
             .finish()
     }
 }
@@ -396,12 +517,15 @@ impl SurrealConfig {
             })?,
         };
 
+        settings.tuning.validate()?;
+
         Ok(Self {
             endpoint,
             namespace: settings.namespace.clone(),
             database: settings.database.clone(),
             username: settings.username.clone(),
             password: settings.password.clone(),
+            tuning: settings.tuning,
         })
     }
 }
@@ -582,5 +706,94 @@ mod tests {
         assert!(settings
             .resolve_relative_to(std::path::Path::new("."))
             .is_err());
+    }
+
+    #[test]
+    fn connection_tuning_defaults_are_documented_and_valid() {
+        let tuning = ConnectionTuning::default();
+        tuning.validate().expect("the defaults are valid");
+        assert_eq!(tuning.query_timeout_ms, 30_000);
+        assert_eq!(tuning.slow_query_threshold_ms, 1_000);
+        assert_eq!(tuning.health_check_timeout_ms, 500);
+        assert_eq!(tuning.connect_attempts_local, 6);
+        assert_eq!(tuning.connect_attempts_remote, 20);
+        assert_eq!(tuning.connect_retry_base_ms, 100);
+        assert_eq!(tuning.connect_retry_max_ms, 1_000);
+        assert_eq!(tuning.max_conflict_attempts, 4);
+        assert_eq!(tuning.live_open_timeout_ms, 10_000);
+        assert_eq!(tuning.live_reconnect_attempts, 6);
+        assert_eq!(tuning.websocket_max_message_bytes, 64 << 20);
+        assert_eq!(tuning.retention_event_days, 90);
+        assert_eq!(tuning.retention_message_days, 365);
+        assert_eq!(tuning.prune_max_per_table, 10_000);
+    }
+
+    #[test]
+    fn every_tuning_setting_is_read_from_configuration() {
+        let tuning = ConnectionTuning {
+            query_timeout_ms: 12_345,
+            slow_query_threshold_ms: 6_789,
+            health_check_timeout_ms: 321,
+            connect_attempts_local: 3,
+            connect_attempts_remote: 7,
+            connect_retry_base_ms: 11,
+            connect_retry_max_ms: 22,
+            max_conflict_attempts: 5,
+            live_open_timeout_ms: 4_444,
+            live_reconnect_attempts: 2,
+            websocket_max_message_bytes: 1 << 20,
+            retention_event_days: 30,
+            retention_message_days: 60,
+            prune_max_per_table: 42,
+        };
+        let settings = DatabaseSettings {
+            endpoint: Some("ws://localhost:9500".to_string()),
+            tuning,
+            ..DatabaseSettings::default()
+        };
+        let config = SurrealConfig::from_settings(&settings).expect("the tuning is valid");
+        assert_eq!(config.tuning, tuning);
+
+        // The same values round-trip through the serialized configuration
+        // shape (`[database.surreal.tuning]` in TOML, an object in JSON).
+        let json = serde_json::to_string(&settings).expect("settings serialize");
+        let parsed: DatabaseSettings = serde_json::from_str(&json).expect("settings parse");
+        assert_eq!(parsed.tuning, tuning);
+    }
+
+    #[test]
+    fn invalid_tuning_values_fail_closed() {
+        let valid = ConnectionTuning::default();
+        assert!(valid.validate().is_ok());
+        let cases: [(&str, ConnectionTuning); 10] = [
+            ("query timeout", ConnectionTuning { query_timeout_ms: 0, ..valid }),
+            ("slow threshold zero", ConnectionTuning { slow_query_threshold_ms: 0, ..valid }),
+            (
+                "slow threshold above the timeout",
+                ConnectionTuning { slow_query_threshold_ms: valid.query_timeout_ms + 1, ..valid },
+            ),
+            ("health timeout", ConnectionTuning { health_check_timeout_ms: 0, ..valid }),
+            ("local attempts", ConnectionTuning { connect_attempts_local: 0, ..valid }),
+            ("remote attempts", ConnectionTuning { connect_attempts_remote: 0, ..valid }),
+            (
+                "retry range",
+                ConnectionTuning { connect_retry_base_ms: 2_000, connect_retry_max_ms: 1_000, ..valid },
+            ),
+            ("conflict attempts", ConnectionTuning { max_conflict_attempts: 0, ..valid }),
+            ("retention", ConnectionTuning { retention_event_days: 0, ..valid }),
+            ("prune bound", ConnectionTuning { prune_max_per_table: 0, ..valid }),
+        ];
+        for (label, tuning) in cases {
+            assert!(tuning.validate().is_err(), "{label} must fail closed");
+            let settings = DatabaseSettings {
+                endpoint: Some("ws://localhost:9500".to_string()),
+                tuning,
+                ..DatabaseSettings::default()
+            };
+            assert!(
+                SurrealConfig::from_settings(&settings).is_err(),
+                "{label} must fail closed when read from configuration"
+            );
+        }
     }
 }

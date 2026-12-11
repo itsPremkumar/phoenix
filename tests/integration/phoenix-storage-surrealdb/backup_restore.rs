@@ -23,6 +23,7 @@ fn configuration(path: &Path) -> SurrealConfig {
         database: "isolated_fixture".into(),
         username: None,
         password: None,
+        tuning: Default::default(),
     }
 }
 
