@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use surrealdb::types::SurrealValue;
 
 use crate::config::{SurrealConfig, SurrealEndpoint};
 use crate::engine::SurrealEngine;

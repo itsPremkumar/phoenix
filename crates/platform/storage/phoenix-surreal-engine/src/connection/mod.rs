@@ -6,7 +6,6 @@ use phoenix_storage_schema::migrations::{self, MigrationKind, OwnerConfig};
 use serde::Deserialize;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
-use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 use crate::config::{ConnectionTuning, SurrealConfig};
@@ -57,10 +56,10 @@ fn migrate_on_start_is_validate_only() -> bool {
         .unwrap_or(false)
 }
 
-/// A database that cannot answer a trivial probe within the configured
-/// window is unhealthy. The trait implementation must fail closed on timeout
-/// - an `Ok(())` here would let the supervisor report a wedged store as green.
-/// The window itself is `ConnectionTuning::health_check_timeout_ms`.
+// A database that cannot answer a trivial probe within the configured
+// window is unhealthy. The trait implementation must fail closed on timeout
+// - an `Ok(())` here would let the supervisor report a wedged store as green.
+// The window itself is `ConnectionTuning::health_check_timeout_ms`.
 
 /// Bootstrap table for the migration runner itself. It is intentionally
 /// defined here rather than in `crates/platform/storage/phoenix-storage-schema/migrations/`:

@@ -16,7 +16,6 @@ use crate::error::{SurrealError, SurrealResult};
 /// datastore restarted, the connection reset, or the subscription was killed
 /// server-side). Without it a dropped stream silently stops delivering events.
 /// Attempt counts and backoff bounds come from `ConnectionTuning`.
-
 /// Exponential backoff for live-stream reconnects, capped so a long outage
 /// settles at one retry per few seconds instead of hammering the datastore.
 /// The bounds come from the typed connection tuning, shared with the
