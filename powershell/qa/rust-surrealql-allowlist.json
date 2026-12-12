@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "gate": "scripts/qa/validate-rust-surrealql.mjs",
+  "description": "Reviewed known-legacy SurrealQL statements embedded in Rust sources. Each entry is keyed by the SHA-256 of the exact statement text; any edit makes the entry stop matching so the gate re-reviews it. Only statements the pinned SurrealDB 4.1 parser rejects belong here, never valid ones.",
+  "entries": [
+    {
+      "sha256": "acaf98a0a0fa8ef3608c375458adba7c8e399490c5ec5c574c2eafc8549a6df8",
+      "statement": "UPDATE assistant_compat SET state = 'deleted', deleted_at = string::from(time::now()) WHERE owner_id = $owner AND id = $id AND state = 'active' RETURN AFTER;",
+      "error": "Parse error: Invalid function/constant path, did you maybe mean `string::trim`",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-company-repos/src/repositories/assistant_repository.rs:226"
+      ],
+      "reason": "Known-legacy query: uses string::from(), which the SurrealDB 4.1 parser rejects (\"Invalid function/constant path\"). Pre-existing statement; the owning repository must migrate it to type::string(...).",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "7f55604c5a3c23ef70f3c2c510d5e92a45e75a13859842632ad9a4f0067729ec",
+      "statement": "UPDATE mcp_task SET status = $status, result_json = $result, error = $error, updated_at = string::from(time::now()) WHERE owner_id = $owner AND thread_id = $thread AND record_id = $id RETURN AFTER;",
+      "error": "Parse error: Invalid function/constant path, did you maybe mean `string::trim`",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-company-repos/src/repositories/mcp_task_repository.rs:327"
+      ],
+      "reason": "Known-legacy query: uses string::from(), which the SurrealDB 4.1 parser rejects (\"Invalid function/constant path\"). Pre-existing statement; the owning repository must migrate it to type::string(...).",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "54b69adb4a5b3c38e2e8a8142381b9748fc7f06b6c1b44b313c09bf5da090b88",
+      "statement": "UPDATE mcp_task SET cancel_requested = true, next_cancel_at = string::from(time::now()), lease_owner = NONE, lease_expires_at = NONE, updated_at = string::from(time::now()) WHERE owner_id = $owner AND thread_id = $thread AND record_id = $id AND cancel_requested = false AND status NOT IN ['completed', 'failed', 'cancelled'] RETURN AFTER;",
+      "error": "Parse error: Invalid function/constant path, did you maybe mean `string::trim`",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-company-repos/src/repositories/mcp_task_repository.rs:342"
+      ],
+      "reason": "Known-legacy query: uses string::from(), which the SurrealDB 4.1 parser rejects (\"Invalid function/constant path\"). Pre-existing statement; the owning repository must migrate it to type::string(...).",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "145bdcccf1ffe77e147455b5009b06dd53de69fc09e65dea35c457e987630fa9",
+      "statement": "UPDATE mcp_task SET next_poll_at = $next_poll_at, last_poll_error = $error, consecutive_poll_error_count += 1, lease_owner = NONE, lease_expires_at = NONE, updated_at = string::from(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= string::from(time::now()) RETURN AFTER;",
+      "error": "Parse error: Invalid function/constant path, did you maybe mean `string::trim`",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-company-repos/src/repositories/mcp_task_repository.rs:655"
+      ],
+      "reason": "Known-legacy query: uses string::from(), which the SurrealDB 4.1 parser rejects (\"Invalid function/constant path\"). Pre-existing statement; the owning repository must migrate it to type::string(...).",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "57977127a8e6a8a5a4e0d0c5bcbd10792a21efd011b49070532bc0f5b9963f4a",
+      "statement": "UPDATE mcp_task SET next_cancel_at = $next_cancel_at, last_cancel_error = $error, lease_owner = NONE, lease_expires_at = NONE, updated_at = string::from(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= string::from(time::now()) RETURN AFTER;",
+      "error": "Parse error: Invalid function/constant path, did you maybe mean `string::trim`",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-company-repos/src/repositories/mcp_task_repository.rs:783"
+      ],
+      "reason": "Known-legacy query: uses string::from(), which the SurrealDB 4.1 parser rejects (\"Invalid function/constant path\"). Pre-existing statement; the owning repository must migrate it to type::string(...).",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "e44d62fcc69f254789a514db5fbbe941cdb6c9eef374148ea18b28517c63be7b",
+      "statement": "UPSERT mod_rule:$id SET record_id = $id, name = $name, origin = $origin, position = $position, command_pattern = $pattern, argument_contains = $argument_contains, action = $action, reason = $reason, enabled = true, created_at = created_at ?? $now RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-company-repos/src/repositories/mod_repository.rs:136"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "b87e9ae03c8efddffc79918fd7c620c1a11a99f2fb9f7fb2c4bbbadcca4f35e8",
+      "statement": "SELECT record_id, content, pillar, category, confidence, trust, salience, source_kind, <string> created_at AS created_at, about, covers FROM memory_item WHERE owner_id = $owner AND scope = $scope AND state != 'forgotten' VERSION $at LIMIT $limit;",
+      "error": "Parse error: Unexpected token `LIMIT`, expected Eof",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-contracts/src/memory_substrate.rs:1199"
+      ],
+      "reason": "Known-legacy query: a LIMIT or identifier after a VERSION clause, which the SurrealDB 4.1 parser rejects (the version clause must end the statement). Pre-existing statement; the owning repository must restructure the query.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "7ab01038446c8a9ef85ddf15183f394822e0e8455626037e74e8f72da6568e30",
+      "statement": "SELECT * FROM $id VERSIONS TIMESTAMP $at LIMIT 1;",
+      "error": "Parse error: Unexpected token `an identifier`, expected Eof",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-core-repos/src/repositories/core.rs:5080"
+      ],
+      "reason": "Known-legacy query: a LIMIT or identifier after a VERSION clause, which the SurrealDB 4.1 parser rejects (the version clause must end the statement). Pre-existing statement; the owning repository must restructure the query.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "c92f2e5133ed646aded66e9303c0a3c57e7bbaaf6e9f579c8d47e22b4a879b6d",
+      "statement": "CREATE learning_feedback:$key SET id = $id, kind = $kind, tool = $tool, success = $success, error_kind = $error_kind, message = $message, run_id = $run_id, thread_id = $thread_id, digest = $digest, created_at = $now RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/learning_repository.rs:127"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "b824d156ade4de64011588ff147feea16b7ce43c83a4a8d06845cb3c3fa61a55",
+      "statement": "UPSERT learning_decision:$key SET digest = digest ?? $digest, tool = tool ?? $tool, canonical = canonical ?? $canonical, output = $output, is_error = $is_error, saved_tokens = $saved_tokens, recorded_at = $recorded_at RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/learning_repository.rs:243"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "0684ecb0177b847c1b5bb8bd90241c08ef446d05a35cedd8297e6f21be181390",
+      "statement": "UPSERT learning_belief:$record_key SET key = $key, value = $value, confidence = $confidence, origin = origin ?? $origin, recorded_at = recorded_at ?? $recorded_at, last_verified = $last_verified, hits = $hits, last_used = $last_used, notes = $notes RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/learning_repository.rs:276"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "eee74892139cdc3b950d414f20238472ca8dd5e0c76d852d1901c100398d8de9",
+      "statement": "UPSERT capability_profile:$key SET bot_name = $name, capabilities = $capabilities, calibration = $calibration, version = (version ?? 0) + 1, updated_at = $now RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/capability_repository.rs:114"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "59690c5d5f467eede06328890357bb38f24f56c12324481ca3b2d6f68cd583d8",
+      "statement": "UPSERT capability_record:$key SET updated_at = IF id = NONE THEN $updated ELSE $now END, id = id ?? $id, bot_name = $bot, capability = $capability, status = $status, score = $score, samples = $samples, detail = $detail, created_at = created_at ?? $created RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/capability_repository.rs:130"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "ba85d86d6c7df4021b558b709be3f6acf168c3925fe766025d5daf5f8c5903de",
+      "statement": "UPSERT capability_composition:$key SET id = id ?? $id, name = $name, members = $members, intent = $intent, state = state ?? $state, created_at = created_at ?? $created RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/capability_repository.rs:157"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "a140af5321af060d1e281a34b3551a7513f8412b49c665fa0f5b0aae4cb6890e",
+      "statement": "UPSERT skill_usage:$name SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, updated_at = $now RETURN AFTER;",
+      "error": "Parse error: Unexpected token `$param` expected a record-id key",
+      "locations": [
+        "crates/platform/storage/phoenix-storage-work-repos/src/repositories/skill_repository.rs:376"
+      ],
+      "reason": "Known-legacy query: a parameter is used as a record-id key (table:$param), which the SurrealDB 4.1 parser rejects; it requires type::record(...) or a literal key. Pre-existing statement; the owning repository must migrate it.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "cb98f928ca016e3792b3651a041dbdea5c0f060e654952c0cbec4db673e07198",
+      "statement": "UPDATE memory_item SET state = 'archived', updated_at = $now WHERE owner_id = $owner AND scope = $scope AND memory_type = $type AND state = 'active' ORDER BY accessed_at ASC, created_at ASC LIMIT $overflow;",
+      "error": "Parse error: Unexpected token `ORDER`, expected Eof",
+      "locations": [
+        "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/maintenance/forgetting.rs:315"
+      ],
+      "reason": "Known-legacy query: ORDER BY on an UPDATE, which the SurrealDB 4.1 parser rejects. Pre-existing statement; the owning repository must select the ids first, then update them.",
+      "since": "2026-12-12"
+    },
+    {
+      "sha256": "f3aaf5f4f498a6f2266d0bfc9b2f3bf08d6fcfe233bdf12cc3afdd84171c1e12",
+      "statement": "SELECT * FROM memory_blackboard WHERE owner_id = $owner AND swarm_id = $swarm VERSION $at LIMIT $limit;",
+      "error": "Parse error: Unexpected token `LIMIT`, expected Eof",
+      "locations": [
+        "crates/plugins/memory/phoenix-memory-cognition-engine/src/cognition_engine/storage/repo.rs:2459"
+      ],
+      "reason": "Known-legacy query: a LIMIT or identifier after a VERSION clause, which the SurrealDB 4.1 parser rejects (the version clause must end the statement). Pre-existing statement; the owning repository must restructure the query.",
+      "since": "2026-12-12"
+    }
+  ]
+}

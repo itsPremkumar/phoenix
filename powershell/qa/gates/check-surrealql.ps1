@@ -8,6 +8,11 @@
 #   2. Parse - delegates to powershell/qa/gates/qa-surrealql-validate.ps1, the
 #      owner of the `surreal validate` run and of the explicit legacy allowlist
 #      for already-applied migrations that the 4.0.1 parser rejects.
+#      The same pinned parser also validates SurrealQL embedded in Rust sources
+#      through scripts/qa/validate-rust-surrealql.mjs, ratcheted by
+#      powershell/qa/rust-surrealql-allowlist.json (reviewed known-legacy
+#      statements only; a statement the parser rejects must never be silently
+#      accepted).
 #   3. Format - runs `npx @surrealdb/surql-fmt --check` for every migration,
 #      ratcheted by powershell/qa/surrealql-format-baseline.json. Applied
 #      migrations are append-only and checksum-verified (see
@@ -27,7 +32,8 @@
 param(
     [string]$Root,
     [string]$Migrations,
-    [string]$FormatBaseline
+    [string]$FormatBaseline,
+    [string]$RustAllowlist
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +48,7 @@ if (-not $Root) {
 $Root = (Resolve-Path -LiteralPath $Root).Path
 if (-not $Migrations) { $Migrations = Join-Path $Root 'crates/platform/storage/phoenix-storage-schema/migrations' }
 if (-not $FormatBaseline) { $FormatBaseline = Join-Path $Root 'powershell/qa/surrealql-format-baseline.json' }
+if (-not $RustAllowlist) { $RustAllowlist = Join-Path $Root 'powershell/qa/rust-surrealql-allowlist.json' }
 
 $failures = @()
 
@@ -123,6 +130,32 @@ if ($files.Count -gt 0) {
         & $validateGate -Root $Root -Migrations $Migrations
         if ($LASTEXITCODE -ne 0) {
             Add-Failure "surreal validate failed (see the table above); exit $LASTEXITCODE"
+        }
+    }
+}
+
+# ------------------------------------------------------------------ Rust-embedded SurrealQL
+$rustValidator = Join-Path $Root 'scripts/qa/validate-rust-surrealql.mjs'
+if (-not (Test-Path -LiteralPath $rustValidator -PathType Leaf)) {
+    Add-Failure "Rust-embedded SurrealQL validator missing: $(Get-RelativePath $rustValidator)"
+}
+else {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) {
+        Add-Failure "node not found; SurrealQL embedded in Rust sources is unvalidated ($(Get-RelativePath $rustValidator))"
+    }
+    else {
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & node $rustValidator --root $Root --allowlist $RustAllowlist
+            $rustExit = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previousPreference
+        }
+        if ($rustExit -ne 0) {
+            Add-Failure "Rust-embedded SurrealQL validation failed (see the report above); exit $rustExit"
         }
     }
 }
