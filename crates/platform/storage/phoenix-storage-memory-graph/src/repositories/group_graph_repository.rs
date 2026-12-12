@@ -1917,10 +1917,11 @@ mod tests {
             owner_id: Some("owner-a".into()),
             ..base.clone()
         };
-        assert!(matches!(
-            owner_a.save_group(&hijack).await,
-            Err(PhoenixError::Conflict(_))
-        ));
+        let hijack_result = owner_a.save_group(&hijack).await;
+        assert!(
+            matches!(&hijack_result, Err(PhoenixError::Conflict(_))),
+            "foreign save must conflict, got: {hijack_result:?}"
+        );
 
         assert!(!owner_a
             .update_group("bob-room", Some("hijacked"), None, None, None)
