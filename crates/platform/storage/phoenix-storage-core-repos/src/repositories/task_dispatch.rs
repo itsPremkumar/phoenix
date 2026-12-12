@@ -85,9 +85,33 @@ struct BudgetRun {
 }
 
 #[derive(SurrealValue)]
-struct Route {
+struct TaskRouteLink {
+    task: RecordId,
     resolved: bool,
     taken: Option<bool>,
+}
+
+#[derive(SurrealValue)]
+struct TaskDependencyLink {
+    task: RecordId,
+    dependency: RecordId,
+}
+
+#[derive(SurrealValue)]
+struct TaskSwarmLink {
+    task: RecordId,
+    swarm: RecordId,
+}
+
+/// Everything `check_many` reads once for the whole candidate set.
+#[derive(Default)]
+struct DispatchPrefetch {
+    kill_active: bool,
+    goals: Vec<GoalRecord>,
+    dependency_links: Vec<TaskDependencyLink>,
+    dependencies: Vec<TaskRecord>,
+    routes: Vec<TaskRouteLink>,
+    swarm_links: Vec<TaskSwarmLink>,
 }
 
 pub async fn query<T: SurrealValue>(
@@ -312,13 +336,25 @@ pub async fn goal_budget(
     let goals: Vec<GoalRecord> = query(
         transaction,
         "SELECT * FROM $goal WHERE owner_id = $owner;",
-        vec![("goal", value(goal_id.clone())), ("owner", value(owner))],
+        vec![("goal", value(goal_id)), ("owner", value(owner))],
     )
     .await?;
     let goal = goals.into_iter().next().ok_or_else(|| {
         SurrealError::Record("task goal is missing or belongs to another owner".into())
     })?;
-    let Some(raw) = goal.budget else {
+    goal_budget_for(transaction, owner, &goal).await
+}
+
+/// Budget accounting for a goal row the caller already read.
+///
+/// `check_many` prefetches every candidate's goal, so dispatch must not read
+/// the same row again per candidate.
+async fn goal_budget_for(
+    transaction: &mut Transaction<Any>,
+    owner: &str,
+    goal: &GoalRecord,
+) -> SurrealResult<Option<TaskGoalBudgetState>> {
+    let Some(raw) = goal.budget.clone() else {
         return Ok(None);
     };
     validate_budget(&raw, false)?;
@@ -327,7 +363,7 @@ pub async fn goal_budget(
     let tasks: Vec<IdRow> = query(
         transaction,
         "SELECT id FROM task WHERE goal_id = $goal AND owner_id = $owner LIMIT 10001;",
-        vec![("goal", value(goal_id)), ("owner", value(owner))],
+        vec![("goal", value(goal.id.clone())), ("owner", value(owner))],
     )
     .await?;
     if tasks.len() > MAX_BUDGET_RUNS {
@@ -343,7 +379,7 @@ pub async fn goal_budget(
     )
     .await?;
     Ok(Some(TaskGoalBudgetState {
-        goal_id: goal.record_id,
+        goal_id: goal.record_id.clone(),
         budget,
         snapshot,
     }))
@@ -453,11 +489,55 @@ pub async fn check_many(
         )
         .await?
     };
+    let task_ids: Vec<RecordId> = tasks.iter().map(|task| task.id.clone()).collect();
+    let dependency_links: Vec<TaskDependencyLink> = query(
+        transaction,
+        "SELECT in AS task, out AS dependency FROM task_dep WHERE in IN $tasks;",
+        vec![("tasks", value(task_ids.clone()))],
+    )
+    .await?;
+    let dependency_ids: Vec<RecordId> = dependency_links
+        .iter()
+        .map(|link| link.dependency.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let dependencies: Vec<TaskRecord> = if dependency_ids.is_empty() {
+        Vec::new()
+    } else {
+        query(
+            transaction,
+            "SELECT * FROM task WHERE id IN $ids;",
+            vec![("ids", value(dependency_ids))],
+        )
+        .await?
+    };
+    let routes: Vec<TaskRouteLink> = query(
+        transaction,
+        "SELECT target_task_id AS task, resolved, taken FROM task_route \
+         WHERE target_task_id IN $tasks AND owner_id = $owner;",
+        vec![("tasks", value(task_ids.clone())), ("owner", value(owner))],
+    )
+    .await?;
+    let swarm_links: Vec<TaskSwarmLink> = query(
+        transaction,
+        "SELECT out AS task, in AS swarm FROM task_swarm WHERE out IN $tasks;",
+        vec![("tasks", value(task_ids))],
+    )
+    .await?;
+    let prefetch = DispatchPrefetch {
+        kill_active,
+        goals,
+        dependency_links,
+        dependencies,
+        routes,
+        swarm_links,
+    };
     let mut checks = Vec::with_capacity(tasks.len());
     for task in tasks {
         checks.push((
             task.id.clone(),
-            check_prefetched(transaction, task, owner, kill_active, &goals).await?,
+            check_prefetched(transaction, task, owner, &prefetch).await?,
         ));
     }
     Ok(checks)
@@ -476,14 +556,13 @@ async fn check_prefetched(
     transaction: &mut Transaction<Any>,
     task: &TaskRecord,
     owner: &str,
-    kill_active: bool,
-    prefetched_goals: &[GoalRecord],
+    prefetch: &DispatchPrefetch,
 ) -> SurrealResult<DispatchCheck> {
     let mut result = DispatchCheck {
         blockers: Vec::new(),
         fences: Vec::new(),
     };
-    if kill_active {
+    if prefetch.kill_active {
         result.blockers.push("global kill switch is engaged".into());
     }
     if task.cancel_requested {
@@ -495,24 +574,33 @@ async fn check_prefetched(
         result.blockers.push("task has no active goal".into());
         return Ok(result);
     };
-    let goal_row = prefetched_goals.iter().find(|row| row.id == goal);
-    if !goal_row.is_some_and(|row| row.state == "active") {
+    let Some(goal_row) = prefetch.goals.iter().find(|row| row.id == goal) else {
+        return Err(SurrealError::Record(
+            "task goal is missing or belongs to another owner".into(),
+        ));
+    };
+    if goal_row.state != "active" {
         result.blockers.push("task goal is not active".into());
     }
-    if let Some(state) = goal_budget(transaction, task, owner).await? {
+    if let Some(state) = goal_budget_for(transaction, owner, goal_row).await? {
         result.blockers.extend(budget_blockers(
             &format!("goal `{}`", state.goal_id),
             state.budget,
             state.snapshot,
         ));
     }
-    let dependencies: Vec<TaskRecord> = query(
-        transaction,
-        "SELECT * FROM $task->task_dep->task;",
-        vec![("task", value(task.id.clone()))],
-    )
-    .await?;
-    for dependency in dependencies {
+    for link in prefetch
+        .dependency_links
+        .iter()
+        .filter(|link| link.task == task.id)
+    {
+        let Some(dependency) = prefetch
+            .dependencies
+            .iter()
+            .find(|row| row.id == link.dependency)
+        else {
+            continue;
+        };
         if dependency.owner_id != owner || dependency.goal_id.as_ref() != Some(&goal) {
             return Err(SurrealError::Record(
                 "task dependency crosses its owner/goal boundary".into(),
@@ -525,10 +613,11 @@ async fn check_prefetched(
             ));
         }
     }
-    let routes: Vec<Route> = query(transaction,
-        "SELECT resolved, taken FROM task_route WHERE target_task_id = $task AND owner_id = $owner;",
-        vec![("task", value(task.id.clone())), ("owner", value(owner))],
-    ).await?;
+    let routes: Vec<&TaskRouteLink> = prefetch
+        .routes
+        .iter()
+        .filter(|route| route.task == task.id)
+        .collect();
     if routes.iter().any(|route| !route.resolved) {
         result
             .blockers
@@ -583,12 +672,11 @@ async fn check_prefetched(
         None
     };
 
-    let assigned: Vec<IdRow> = query(
-        transaction,
-        "SELECT in AS id FROM task_swarm WHERE out = $task LIMIT 2;",
-        vec![("task", value(task.id.clone()))],
-    )
-    .await?;
+    let assigned: Vec<&TaskSwarmLink> = prefetch
+        .swarm_links
+        .iter()
+        .filter(|link| link.task == task.id)
+        .collect();
     if assigned.len() > 1 {
         return Err(SurrealError::Record(
             "task has multiple swarm assignments".into(),
@@ -599,7 +687,7 @@ async fn check_prefetched(
             query(
                 transaction,
                 "SELECT * FROM $swarm;",
-                vec![("swarm", value(assignment.id.clone()))],
+                vec![("swarm", value(assignment.swarm.clone()))],
             )
             .await?
         } else if let Some(bot) = bot.clone() {
@@ -734,7 +822,8 @@ mod tests {
             state: "active".into(),
             plan: None,
             completed_at: None,
-            budget: None,
+            // A budget makes the measured path walk the goal budget graph.
+            budget: Some("{\"max_total_tokens\":1000000}".into()),
             result: None,
             created_at: Datetime::now(),
             updated_at: Datetime::now(),
@@ -785,9 +874,10 @@ mod tests {
     }
 
     /// Task 11: the dispatch bound for N=64 is MEASURED with the test-only
-    /// statement counter, not assumed. One kill-switch read and one goal read
-    /// cover the whole batch; the rest is still per task and is pinned so the
-    /// number can only go down.
+    /// statement counter, not assumed. The kill switch, goals, dependency
+    /// links, routes and swarm assignments are one read each for the whole
+    /// batch; the goal and swarm budget walks remain per candidate and are
+    /// included in the measurement, so the parked budget-walk bound is real.
     #[tokio::test]
     async fn dispatch_check_statement_count_for_sixty_four_candidates_is_measured() {
         let engine = SurrealEngine::open_isolated().await.expect("open isolated");
@@ -800,6 +890,45 @@ mod tests {
             let task = task(owner, &format!("task-count-{index}"), goal_id.clone());
             core.create_task(&task).await.expect("create task");
             tasks.push(task);
+        }
+        // A running swarm owns every candidate, so the measured path covers
+        // the swarm assignment read and its budget walk.
+        let swarm_id = RecordId::new("swarm", "swarm-count");
+        core.upsert_swarm(&crate::SwarmRecord {
+            id: swarm_id.clone(),
+            record_id: "swarm-count".into(),
+            owner_id: owner.into(),
+            goal_id: Some(goal_id),
+            name: Some("counting swarm".into()),
+            state: "running".into(),
+            strategy: "goal_dag".into(),
+            max_concurrency: 4,
+            budget: None,
+            plan_summary: None,
+            result: None,
+            error: None,
+            terminal_reason: None,
+            event_seq: 0,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+            started_at: Some(Datetime::now()),
+            ended_at: None,
+        })
+        .await
+        .expect("create swarm");
+        for task in &tasks {
+            engine
+                .execute_with(
+                    "RELATE $swarm->task_swarm->$task SET owner_id = $owner, \
+                     assigned_at = time::now();",
+                    vec![
+                        ("swarm", value(swarm_id.clone())),
+                        ("task", value(task.id.clone())),
+                        ("owner", value(owner)),
+                    ],
+                )
+                .await
+                .expect("assign task to swarm");
         }
 
         reset_statement_count();
@@ -816,11 +945,13 @@ mod tests {
             .expect("dispatch every candidate");
         let statements = statement_count();
         println!("MEASURED dispatch statements for 64 candidates: {statements}");
-        // Measured 2026-12-12: 258 = 2 fixed batch reads (kill switch, goals)
-        // + 4 per candidate. Pin the ceiling at the measured value so a new
+        // Measured 2026-12-12 (round 5): 389 = 5 fixed batch reads (kill switch,
+        // goals, dependency links, routes, swarm links) + 6 per candidate
+        // (goal-budget task list and walk, swarm read, concurrency count, swarm
+        // task list and walk). Pin the ceiling at the measured value so a new
         // per-candidate query fails this test.
         assert!(
-            statements <= 258,
+            statements <= 389,
             "dispatch admission regressed to {statements} statements for 64 candidates"
         );
     }
