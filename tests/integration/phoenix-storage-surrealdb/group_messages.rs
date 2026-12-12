@@ -83,7 +83,7 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
     // No boot path migrates legacy group messages today (the apply_schema TODO
     // defers it to the facade, which never calls it), so the migration is
     // exercised explicitly through its public entry point.
-    phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(engine.clone())
+    phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(engine.clone(), OWNER)
         .migrate_legacy_messages()
         .await
         .unwrap();
@@ -106,7 +106,7 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
         .insert_group_message(&echo)
         .await
         .unwrap();
-    let moved = phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(engine.clone())
+    let moved = phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(engine.clone(), OWNER)
         .migrate_legacy_messages()
         .await
         .unwrap();

@@ -195,7 +195,11 @@ impl SurrealMessagesStore {
         };
         let mut group = match existing {
             Some(mut group) => {
+                // The room's own owner, not the ambient store owner: the
+                // scoped handle makes the repository refuse a foreign group.
+                let group_owner = self.room_owner(&group);
                 self.store
+                    .scoped_to(&group_owner)
                     .update_group(
                         &group.id,
                         Some(&room.name),
@@ -380,7 +384,10 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     async fn delete_room(&self, name: &str) -> Result<bool> {
         self.migrate_once().await?;
         match self.room_group(name).await? {
-            Some(group) => self.store.delete_group(&group.id).await,
+            Some(group) => {
+                let owner = self.room_owner(&group);
+                self.store.scoped_to(&owner).delete_group(&group.id).await
+            }
             None => Ok(false),
         }
     }

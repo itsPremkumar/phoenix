@@ -292,11 +292,20 @@ fn keyless_providers(state: &AppState) -> Result<Vec<(String, String)>, Response
             format!("the provider configuration could not be resolved: {error}"),
         )
     })?;
-    Ok(configured
+    let mut gateways: Vec<(String, String)> = configured
         .into_iter()
         .filter(|provider| provider.enabled && provider.api_key.is_empty())
         .map(|provider| (provider.id.clone(), provider.base_url))
-        .collect())
+        .collect();
+    // Authority keyless providers (`auth_type: none`) are keyless by
+    // declaration whether or not a legacy block declared them; a keyed
+    // provider with an unset env var must not be treated as keyless.
+    for kp in state.config.keyless_authority_providers() {
+        if !gateways.iter().any(|(id, _)| id == &kp.id) {
+            gateways.push((kp.id, kp.base_url));
+        }
+    }
+    Ok(gateways)
 }
 
 async fn free_chat_completion(
@@ -541,19 +550,23 @@ fn documented_models(
     gateways: &[(String, String)],
 ) -> BTreeMap<String, Vec<String>> {
     let mut documented = BTreeMap::new();
+    // Authority keyless providers first: their full enabled model list is
+    // the documented set (the bridged catalog projection caps at 256).
+    for kp in state.config.keyless_authority_providers() {
+        documented.insert(kp.id.clone(), kp.upstream_ids);
+    }
     if let Ok(catalog) = state.config.model_catalog() {
         for entry in catalog {
             if entry.category != "keyless_free" {
                 continue;
             }
-            documented.insert(
-                entry.id.clone(),
+            documented.entry(entry.id.clone()).or_insert_with(|| {
                 entry
                     .models
                     .iter()
                     .map(|model| model.model_id.clone())
-                    .collect(),
-            );
+                    .collect()
+            });
         }
     }
     for (id, _) in gateways {

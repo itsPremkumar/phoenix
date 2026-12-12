@@ -158,7 +158,6 @@ const ME = "operator";
 const inboxItem = (messages, over = {}) => ({
   id: "dm:thread",
   kind: "dm",
-  origin: "local",
   messages,
   unread: 0,
   projectId: null,
@@ -230,17 +229,10 @@ test("the A2A section files by the same proof as the header badge", () => {
   assert.equal(proven?.label, "Agent-only threads");
   assert.doesNotMatch(proven?.label ?? "", /A2A/);
 
-  // A Phoenix Link thread is external, not A2A, in both places.
-  const link = inboxItem([{ sender: "remote", to: "bob" }], {
-    id: "link:remote",
-    origin: "phoenix-link",
-  });
-  assert.equal(sectionKeyFor(link), "direct");
-  assert.equal(
-    headerRules.roomHeaderContract({ kind: "link", peer: "remote", me: ME })
-      .badge,
-    "external",
-  );
+  // External/link threads no longer exist in Messages: neither the inbox
+  // model nor the header contract carries an origin or external kind.
+  assert.doesNotMatch(INBOX, /\borigin\b/);
+  assert.doesNotMatch(ROOM_HEADER, /"external"|kind === "link"/);
 });
 
 test("the folded section holds only the proven agent-only subset", () => {
@@ -269,7 +261,6 @@ test("the A2A chip still means the whole direct mailbox", () => {
     inboxItem([{ sender: "ada", to: ME }], { id: "dm:to-me" }),
     inboxItem([{ sender: ME, to: "ada" }], { id: "dm:from-me" }),
     inboxItem([{ sender: "ada", to: undefined }], { id: "dm:unreported" }),
-    inboxItem([], { id: "link:remote", origin: "phoenix-link" }),
   ];
   for (const row of rows) {
     assert.equal(

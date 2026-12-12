@@ -86,6 +86,42 @@ export function groupModels(models: AIModel[]): ModelGroups {
   return groups;
 }
 
+/**
+ * Render bound for the menu list. The server catalog holds thousands of
+ * models; painting every row on open makes the panel unusable, so the
+ * unfiltered view shows a bounded prefix and says so, and the search box
+ * is the way to reach the rest — never a silent cut.
+ */
+export const MODEL_MENU_RENDER_CAP = 150;
+
+export interface ModelMenuFilterResult {
+  models: AIModel[];
+  total: number;
+  truncated: boolean;
+}
+
+/**
+ * Search + bound the menu list by name, id or provider (case-insensitive).
+ * An empty query matches everything and the cap applies; a query narrows
+ * first and the same cap bounds the matches.
+ */
+export function filterModelMenuModels(
+  models: AIModel[],
+  query: string,
+  cap: number = MODEL_MENU_RENDER_CAP,
+): ModelMenuFilterResult {
+  const q = query.trim().toLowerCase();
+  const matched = q
+    ? models.filter((m) => `${m.name} ${m.id} ${m.provider ?? ""}`.toLowerCase().includes(q))
+    : [...models];
+  const truncated = matched.length > cap;
+  return {
+    models: truncated ? matched.slice(0, cap) : matched,
+    total: matched.length,
+    truncated,
+  };
+}
+
 /** Human labels for each group, in render order. */
 export const GROUP_LABELS: Record<ModelGroupKey, string> = {
   keyless: "Free models (no API key)",

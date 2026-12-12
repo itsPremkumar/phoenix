@@ -6,7 +6,7 @@
 #   - operator selections (config/operator/models.example.toml) may only POINT at
 #     ids here and apply caps that are <= the limits below.
 #
-# MIGRATED from config/catalogs/canonical/canonical_models.json (8,875 canonical ids).
+# MIGRATED from config/catalogs/canonical/canonical_models.json (9,049 canonical ids).
 #   - grouped by canonical provider prefix; one [[models]] block per id.
 #   - prices are USD per 1,000,000 tokens; cache_write = 0.0 means "use the input
 #     rate" (single documented policy), not "free". Missing canonical cache rates
@@ -16,6 +16,17 @@
 #     prefix; no endpoint is fabricated for them.
 #   - 3 curated ids absent from the canonical catalog were folded into the
 #     aliases below (nemotron, nemotron-ultra, qwen local pointer).
+# FREE-LANE ADDITIONS (2026-12-12, +87 models -> 8,962): keyless lanes
+# ai-horde/blockrun/kilo-anonymous/ovhcloud-anonymous/pollinations-classic
+# (cost 0 + "free" tag), keyed pollinations, disabled llm7/vlm-run/
+# opencode jev-1.13-free, and missing Dec-2026 free models under
+# openrouter/opencode/kilo/google/nvidia. See docs/superpowers/specs/
+# 2026-12-12-free-model-providers-design.md.
+# FREE-LANE ADDITIONS 2 (2026-12-12, cumulative): +20 providers (vireonix,
+# cehpoint, nous-portal, merkium, tokenharbor, infron, runcrate, gonka-broker,
+# aion-labs, opentyphoon, sea-lion, aethercomputee, inpherio, inferbase, zro,
+# plugsky, synap + disabled kado/uncensoredlabs/hyperbolic) and dated-id
+# variants (cohere, mistralai, openrouter unbiased/pareto). See design doc.
 
 schema_version = 1
 
@@ -5385,6 +5396,121 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: aethercomputee (5 models) ---
+
+[[models]]
+canonical_id = "aethercomputee/claude-fable-5.2"
+provider = "aethercomputee"
+upstream_name = "claude-fable-5.2"
+display_name = "Claude Fable 5.2 (AetherComputee free, 20/day)"
+context_window = 200000
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aethercomputee/deepseek-v4.1-flash"
+provider = "aethercomputee"
+upstream_name = "deepseek-v4.1-flash"
+display_name = "DeepSeek V4.1 Flash (AetherComputee free)"
+context_window = 200000
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aethercomputee/glm-5.3-flash"
+provider = "aethercomputee"
+upstream_name = "glm-5.3-flash"
+display_name = "GLM 5.3 Flash (AetherComputee free)"
+context_window = 200000
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aethercomputee/gpt-6-luna"
+provider = "aethercomputee"
+upstream_name = "gpt-6-luna"
+display_name = "GPT-6 Luna (AetherComputee free)"
+context_window = 200000
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aethercomputee/mimo-2.6-flash"
+provider = "aethercomputee"
+upstream_name = "mimo-2.6-flash"
+display_name = "MiMo 2.6 Flash (AetherComputee free)"
+context_window = 200000
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
 # --- provider: agentrouter (5 models) ---
 
 [[models]]
@@ -5586,6 +5712,97 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
+
+# --- provider: ai-horde (4 models) ---
+
+[[models]]
+canonical_id = "ai-horde/aphrodite/TheDrummer/Behemoth-128B-v3"
+provider = "ai-horde"
+upstream_name = "aphrodite/TheDrummer/Behemoth-128B-v3"
+display_name = "Behemoth 128B v3 (AI Horde)"
+context_window = 32768
+max_output_tokens = 2048
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "ai-horde/koboldcpp/L3-8B-Stheno-v3.2"
+provider = "ai-horde"
+upstream_name = "koboldcpp/L3-8B-Stheno-v3.2"
+display_name = "L3 8B Stheno v3.2 (AI Horde)"
+context_window = 8192
+max_output_tokens = 2048
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "ai-horde/koboldcpp/Rocinante-X-12B-v1"
+provider = "ai-horde"
+upstream_name = "koboldcpp/Rocinante-X-12B-v1"
+display_name = "Rocinante X 12B v1 (AI Horde)"
+context_window = 16384
+max_output_tokens = 2048
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "ai-horde/koboldcpp/gemma-4-31B-it-heretic"
+provider = "ai-horde"
+upstream_name = "koboldcpp/gemma-4-31B-it-heretic"
+display_name = "Gemma 4 31B it heretic (AI Horde)"
+context_window = 32768
+max_output_tokens = 2048
+tags = ["chat", "free", "vision", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+vision = "supported"
+reasoning = "not_verified"
 
 # --- provider: ai-router (5 models) ---
 
@@ -13500,6 +13717,140 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
+
+# --- provider: aion-labs (6 models) ---
+
+[[models]]
+canonical_id = "aion-labs/aion-labs/aion-2.0"
+provider = "aion-labs"
+upstream_name = "aion-labs/aion-2.0"
+display_name = "Aion 2.0 (Aion Labs)"
+context_window = 131072
+max_output_tokens = 32768
+tags = ["chat", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.8
+output = 1.6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aion-labs/aion-labs/aion-3.0"
+provider = "aion-labs"
+upstream_name = "aion-labs/aion-3.0"
+display_name = "Aion 3.0 (Aion Labs)"
+context_window = 131072
+max_output_tokens = 32768
+tags = ["chat", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 3
+output = 6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aion-labs/aion-labs/aion-3.0-mini"
+provider = "aion-labs"
+upstream_name = "aion-labs/aion-3.0-mini"
+display_name = "Aion 3.0 Mini (Aion Labs)"
+context_window = 131072
+max_output_tokens = 32768
+tags = ["chat", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.7
+output = 1.4
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aion-labs/aion-labs/aion-3.5"
+provider = "aion-labs"
+upstream_name = "aion-labs/aion-3.5"
+display_name = "Aion 3.5 (Aion Labs)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 3
+output = 6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aion-labs/aion-labs/aion-3.5-mini"
+provider = "aion-labs"
+upstream_name = "aion-labs/aion-3.5-mini"
+display_name = "Aion 3.5 Mini (Aion Labs)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.7
+output = 1.4
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "aion-labs/aion-labs/aion-rp-llama-3.1-8b"
+provider = "aion-labs"
+upstream_name = "aion-labs/aion-rp-llama-3.1-8b"
+display_name = "Aion-RP 1.0 8B (Aion Labs)"
+context_window = 32768
+max_output_tokens = 32768
+tags = ["chat", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.8
+output = 1.6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 
 # --- provider: aixy (11 models) ---
 
@@ -30665,6 +31016,211 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: blockrun (9 models) ---
+
+[[models]]
+canonical_id = "blockrun/nvidia/minimax-m3.1-flash"
+provider = "blockrun"
+upstream_name = "nvidia/minimax-m3.1-flash"
+display_name = "MiniMax M3.1 Flash (BlockRun free)"
+context_window = 1048576
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "blockrun/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+provider = "blockrun"
+upstream_name = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+display_name = "Nemotron 3 Nano Omni (BlockRun free)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "blockrun/nvidia/nemotron-3-super-120b"
+provider = "blockrun"
+upstream_name = "nvidia/nemotron-3-super-120b"
+display_name = "Nemotron 3 Super 120B (BlockRun free)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "blockrun/nvidia/nemotron-3-ultra-550b"
+provider = "blockrun"
+upstream_name = "nvidia/nemotron-3-ultra-550b"
+display_name = "Nemotron 3 Ultra 550B (BlockRun free)"
+context_window = 1048576
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "blockrun/nvidia/nemotron-3.5-bolt"
+provider = "blockrun"
+upstream_name = "nvidia/nemotron-3.5-bolt"
+display_name = "Nemotron 3.5 Bolt (BlockRun free)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "blockrun/nvidia/nemotron-3.5-lightning"
+provider = "blockrun"
+upstream_name = "nvidia/nemotron-3.5-lightning"
+display_name = "Nemotron 3.5 Lightning (BlockRun free)"
+context_window = 1048576
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "blockrun/poolside/laguna-xs-2.1"
+provider = "blockrun"
+upstream_name = "poolside/laguna-xs-2.1"
+display_name = "Laguna XS 2.1 (BlockRun free)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "blockrun/stepfun/step-5-preview"
+provider = "blockrun"
+upstream_name = "stepfun/step-5-preview"
+display_name = "Step 5 Preview (BlockRun free)"
+context_window = 1048576
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "blockrun/thinkingmachines/inkling-2-small"
+provider = "blockrun"
+upstream_name = "thinkingmachines/inkling-2-small"
+display_name = "Inkling 2 Small (BlockRun free)"
+context_window = 1048576
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
 # --- provider: blueclaw (1 models) ---
 
 [[models]]
@@ -31308,6 +31864,52 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
+
+# --- provider: cehpoint (2 models) ---
+
+[[models]]
+canonical_id = "cehpoint/cehpoint-ai"
+provider = "cehpoint"
+upstream_name = "cehpoint-ai"
+display_name = "Cehpoint AI (anonymous)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "cehpoint/cehpoint-ai-multilingual"
+provider = "cehpoint"
+upstream_name = "cehpoint-ai-multilingual"
+display_name = "Cehpoint AI Multilingual (anonymous)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
 
 # --- provider: cerebras (2 models) ---
 
@@ -34509,8 +35111,7 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
-# --- provider: cohere (17 models) ---
-
+# --- provider: cohere (23 models) ---
 [[models]]
 canonical_id = "cohere/c4ai-aya-expanse-32b"
 provider = "cohere"
@@ -34578,6 +35179,27 @@ streaming = "supported"
 reasoning = "unsupported"
 
 [[models]]
+canonical_id = "cohere/command-a-03-2025"
+provider = "cohere"
+upstream_name = "command-a-03-2025"
+display_name = "Command A (Cohere, dated id)"
+context_window = 256000
+max_output_tokens = 8000
+tags = ["chat", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 2.5
+output = 10
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "cohere/command-a-plus-05"
 provider = "cohere"
 upstream_name = "command-a-plus-05"
@@ -34600,6 +35222,27 @@ streaming = "supported"
 reasoning = "supported"
 
 [[models]]
+canonical_id = "cohere/command-a-plus-05-2026"
+provider = "cohere"
+upstream_name = "command-a-plus-05-2026"
+display_name = "Command A+ (Cohere, dated id)"
+context_window = 128000
+max_output_tokens = 64000
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 2.5
+output = 10
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+[[models]]
 canonical_id = "cohere/command-a-reasoning-08"
 provider = "cohere"
 upstream_name = "command-a-reasoning-08"
@@ -34621,6 +35264,27 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "cohere/command-a-reasoning-08-2025"
+provider = "cohere"
+upstream_name = "command-a-reasoning-08-2025"
+display_name = "Command A Reasoning (Cohere, dated id)"
+context_window = 256000
+max_output_tokens = 32000
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 2.5
+output = 10
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
 [[models]]
 canonical_id = "cohere/command-a-translate-08"
 provider = "cohere"
@@ -34666,6 +35330,27 @@ streaming = "supported"
 reasoning = "unsupported"
 
 [[models]]
+canonical_id = "cohere/command-a-vision-07-2025"
+provider = "cohere"
+upstream_name = "command-a-vision-07-2025"
+display_name = "Command A Vision (Cohere, dated id)"
+context_window = 128000
+max_output_tokens = 8000
+tags = ["chat", "vision", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 2.5
+output = 10
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "unsupported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "cohere/command-r-08"
 provider = "cohere"
 upstream_name = "command-r-08"
@@ -34688,6 +35373,27 @@ streaming = "supported"
 reasoning = "unsupported"
 
 [[models]]
+canonical_id = "cohere/command-r-08-2024"
+provider = "cohere"
+upstream_name = "command-r-08-2024"
+display_name = "Command R (Cohere, dated id)"
+context_window = 128000
+max_output_tokens = 4000
+tags = ["chat", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.15
+output = 0.6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "cohere/command-r-plus-08"
 provider = "cohere"
 upstream_name = "command-r-plus-08"
@@ -34709,6 +35415,27 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "unsupported"
 
+[[models]]
+canonical_id = "cohere/command-r-plus-08-2024"
+provider = "cohere"
+upstream_name = "command-r-plus-08-2024"
+display_name = "Command R+ (Cohere, dated id)"
+context_window = 128000
+max_output_tokens = 4000
+tags = ["chat", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 2.5
+output = 10
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "cohere/command-r7b-12"
 provider = "cohere"
@@ -60195,8 +60922,76 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
-# --- provider: google (40 models) ---
+# --- provider: gonka-broker (3 models) ---
 
+[[models]]
+canonical_id = "gonka-broker/MiniMaxAI/MiniMax-M2.7"
+provider = "gonka-broker"
+upstream_name = "MiniMaxAI/MiniMax-M2.7"
+display_name = "MiniMax M2.7 (Gonka)"
+context_window = 204800
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.25
+output = 0.25
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "gonka-broker/deepseek-ai/DeepSeek-V4-Flash-0731"
+provider = "gonka-broker"
+upstream_name = "deepseek-ai/DeepSeek-V4-Flash-0731"
+display_name = "DeepSeek V4 Flash 0731 (Gonka)"
+context_window = 400000
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.2
+output = 0.2
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "gonka-broker/zai-org/GLM-5.3-Flash"
+provider = "gonka-broker"
+upstream_name = "zai-org/GLM-5.3-Flash"
+display_name = "GLM 5.3 Flash (Gonka)"
+context_window = 400000
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.2
+output = 0.2
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+# --- provider: google (41 models) ---
 [[models]]
 canonical_id = "google/deep-research-max-preview-04"
 provider = "google"
@@ -60848,6 +61643,28 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "google/gemini-4-hydrogen"
+provider = "google"
+upstream_name = "gemini-4-hydrogen"
+display_name = "Gemini 4 Hydrogen"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 1.5
+output = 7.5
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
 [[models]]
 canonical_id = "google/gemini-embedding-001"
 provider = "google"
@@ -68486,6 +69303,122 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: hyperbolic (5 models) ---
+
+[[models]]
+canonical_id = "hyperbolic/deepseek-v4-flash-0731"
+provider = "hyperbolic"
+upstream_name = "deepseek-v4-flash-0731"
+display_name = "DeepSeek V4 Flash 0731 (Hyperbolic trial)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "hyperbolic/deepseek-v4.1-flash"
+provider = "hyperbolic"
+upstream_name = "deepseek-v4.1-flash"
+display_name = "DeepSeek V4.1 Flash (Hyperbolic trial)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "hyperbolic/glm-5.3-flash"
+provider = "hyperbolic"
+upstream_name = "glm-5.3-flash"
+display_name = "GLM 5.3 Flash (Hyperbolic trial)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "hyperbolic/mimo-v2.6-flash"
+provider = "hyperbolic"
+upstream_name = "mimo-v2.6-flash"
+display_name = "MiMo V2.6 Flash (Hyperbolic trial)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "hyperbolic/qwen3.8-27b"
+provider = "hyperbolic"
+upstream_name = "qwen3.8-27b"
+display_name = "Qwen 3.8 27B (Hyperbolic trial)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
 # --- provider: iflowcn (13 models) ---
 
 [[models]]
@@ -70877,6 +71810,98 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: inferbase (4 models) ---
+
+[[models]]
+canonical_id = "inferbase/deepseek-v4-flash"
+provider = "inferbase"
+upstream_name = "deepseek-v4-flash"
+display_name = "DeepSeek V4 Flash (Inferbase)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "inferbase/google-gemma-4-31b-it"
+provider = "inferbase"
+upstream_name = "google-gemma-4-31b-it"
+display_name = "Gemma 4 31B IT (Inferbase)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "inferbase/openai-gpt-oss-120b"
+provider = "inferbase"
+upstream_name = "openai-gpt-oss-120b"
+display_name = "GPT-OSS 120B (Inferbase)"
+context_window = 128000
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "inferbase/qwen3-6-27b"
+provider = "inferbase"
+upstream_name = "qwen3-6-27b"
+display_name = "Qwen 3.6 27B (Inferbase)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
 # --- provider: inference (9 models) ---
 
 [[models]]
@@ -71564,6 +72589,192 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "unsupported"
+
+# --- provider: infron (5 models) ---
+
+[[models]]
+canonical_id = "infron/deepseek/deepseek-v4.1-flash-1017:free"
+provider = "infron"
+upstream_name = "deepseek/deepseek-v4.1-flash-1017:free"
+display_name = "DeepSeek V4.1 Flash 1017 (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "infron/moonshotai/kimi-k3.1-pro:free"
+provider = "infron"
+upstream_name = "moonshotai/kimi-k3.1-pro:free"
+display_name = "Kimi K3.1 Pro (free)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "infron/qwen/qwen3.8-27b:free"
+provider = "infron"
+upstream_name = "qwen/qwen3.8-27b:free"
+display_name = "Qwen 3.8 27B (free)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "infron/qwen/qwen4-35b-a3b-uncensored:free"
+provider = "infron"
+upstream_name = "qwen/qwen4-35b-a3b-uncensored:free"
+display_name = "Qwen4 35B A3B Uncensored (free)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "infron/z-ai/glm-5.3:free"
+provider = "infron"
+upstream_name = "z-ai/glm-5.3:free"
+display_name = "GLM 5.3 (free)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+# --- provider: inpherio (3 models) ---
+
+[[models]]
+canonical_id = "inpherio/granite3.3:2b"
+provider = "inpherio"
+upstream_name = "granite3.3:2b"
+display_name = "Granite 3.3 2B (Inpherio free)"
+context_window = 131072
+max_output_tokens = 300
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "inpherio/qwen3.5:0.8b"
+provider = "inpherio"
+upstream_name = "qwen3.5:0.8b"
+display_name = "Qwen3.5 0.8B (Inpherio free)"
+context_window = 262144
+max_output_tokens = 600
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "inpherio/qwen3.5:2b"
+provider = "inpherio"
+upstream_name = "qwen3.5:2b"
+display_name = "Qwen3.5 2B (Inpherio free)"
+context_window = 262144
+max_output_tokens = 1000
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
 
 # --- provider: io-net (17 models) ---
 
@@ -73883,6 +75094,52 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: kado (2 models) ---
+
+[[models]]
+canonical_id = "kado/kado"
+provider = "kado"
+upstream_name = "kado"
+display_name = "Kado Standard DeepSeek V4.1 Flash 1017 (disabled)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "kado/kado-overflow"
+provider = "kado"
+upstream_name = "kado-overflow"
+display_name = "Kado Overflow DeepSeek V4 Flash (disabled)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
 # --- provider: kenari (64 models) ---
 
 [[models]]
@@ -75293,8 +76550,135 @@ tool_calling = "unsupported"
 streaming = "supported"
 reasoning = "unsupported"
 
-# --- provider: kilo (386 models) ---
+# --- provider: kilo (392 models) ---
+[[models]]
+canonical_id = "kilo/baidu/ernie-5.5-flash-preview:free"
+provider = "kilo"
+upstream_name = "baidu/ernie-5.5-flash-preview:free"
+display_name = "ERNIE 5.5 Flash Preview (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
 
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "kilo/google/gemma-4-31b-it:free"
+provider = "kilo"
+upstream_name = "google/gemma-4-31b-it:free"
+display_name = "Gemma 4 31B (free)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+[[models]]
+canonical_id = "kilo/liquid/lfm-3-1.7b:free"
+provider = "kilo"
+upstream_name = "liquid/lfm-3-1.7b:free"
+display_name = "LFM3 1.7B (free)"
+context_window = 262144
+max_output_tokens = 8192
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "kilo/particle-ai/particle-1:free"
+provider = "kilo"
+upstream_name = "particle-ai/particle-1:free"
+display_name = "Particle-1 (free)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+[[models]]
+canonical_id = "kilo/recursive/flint-v1.1:free"
+provider = "kilo"
+upstream_name = "recursive/flint-v1.1:free"
+display_name = "Flint 1.1 (free)"
+context_window = 262144
+max_output_tokens = 235872
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "kilo/scaledown/toolcall:free"
+provider = "kilo"
+upstream_name = "scaledown/toolcall:free"
+display_name = "ScaleDown Toolcall (free)"
+context_window = 1048576
+max_output_tokens = 900000
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "kilo/~anthropic/claude-fable"
 provider = "kilo"
@@ -83799,6 +85183,298 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: kilo-anonymous (13 models) ---
+
+[[models]]
+canonical_id = "kilo-anonymous/baidu/ernie-5.5-flash-preview:free"
+provider = "kilo-anonymous"
+upstream_name = "baidu/ernie-5.5-flash-preview:free"
+display_name = "ERNIE 5.5 Flash Preview (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/google/gemma-4-31b-it:free"
+provider = "kilo-anonymous"
+upstream_name = "google/gemma-4-31b-it:free"
+display_name = "Gemma 4 31B (free)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "kilo-anonymous/kilo-auto/free"
+provider = "kilo-anonymous"
+upstream_name = "kilo-auto/free"
+display_name = "Kilo Auto Free router"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/liquid/lfm-3-1.7b:free"
+provider = "kilo-anonymous"
+upstream_name = "liquid/lfm-3-1.7b:free"
+display_name = "LFM3 1.7B (free)"
+context_window = 262144
+max_output_tokens = 8192
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+provider = "kilo-anonymous"
+upstream_name = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+display_name = "Nemotron 3 Nano Omni (free)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "kilo-anonymous/nvidia/nemotron-3-ultra-550b-a55b:free"
+provider = "kilo-anonymous"
+upstream_name = "nvidia/nemotron-3-ultra-550b-a55b:free"
+display_name = "Nemotron 3 Ultra 550B (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/nvidia/nemotron-3.5-lightning:free"
+provider = "kilo-anonymous"
+upstream_name = "nvidia/nemotron-3.5-lightning:free"
+display_name = "Nemotron 3.5 Lightning (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/nvidia/nemotron-3.5-super-vl:free"
+provider = "kilo-anonymous"
+upstream_name = "nvidia/nemotron-3.5-super-vl:free"
+display_name = "Nemotron 3.5 Super VL (free)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "kilo-anonymous/particle-ai/particle-1:free"
+provider = "kilo-anonymous"
+upstream_name = "particle-ai/particle-1:free"
+display_name = "Particle-1 (free)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "kilo-anonymous/recursive/flint-v1.1:free"
+provider = "kilo-anonymous"
+upstream_name = "recursive/flint-v1.1:free"
+display_name = "Flint 1.1 (free)"
+context_window = 262144
+max_output_tokens = 235872
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/reflection/beam-free"
+provider = "kilo-anonymous"
+upstream_name = "reflection/beam-free"
+display_name = "Beam (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/scaledown/toolcall:free"
+provider = "kilo-anonymous"
+upstream_name = "scaledown/toolcall:free"
+display_name = "ScaleDown Toolcall (free)"
+context_window = 1048576
+max_output_tokens = 900000
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "kilo-anonymous/stealth/glyph-cluster"
+provider = "kilo-anonymous"
+upstream_name = "stealth/glyph-cluster"
+display_name = "Glyph Cluster (free)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
 # --- provider: kimi-code-plan-cn (4 models) ---
 
 [[models]]
@@ -84184,6 +85860,163 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
+
+# --- provider: llm7 (7 models) ---
+
+[[models]]
+canonical_id = "llm7/codestral-latest"
+provider = "llm7"
+upstream_name = "codestral-latest"
+display_name = "Codestral Latest (LLM7, disputed)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "llm7/gemma-3-27b"
+provider = "llm7"
+upstream_name = "gemma-3-27b"
+display_name = "Gemma 3 27B (LLM7, disputed)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "vision", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+vision = "supported"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "llm7/gpt-oss:120b"
+provider = "llm7"
+upstream_name = "gpt-oss:120b"
+display_name = "GPT-OSS 120B (LLM7, disputed)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "llm7/gpt-oss:20b"
+provider = "llm7"
+upstream_name = "gpt-oss:20b"
+display_name = "GPT-OSS 20B (LLM7, disputed)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "llm7/kimi-k2.7-code"
+provider = "llm7"
+upstream_name = "kimi-k2.7-code"
+display_name = "Kimi K2.7 Code (LLM7, disputed)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "llm7/minimax-m3"
+provider = "llm7"
+upstream_name = "minimax-m3"
+display_name = "MiniMax M3 (LLM7, disputed)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "llm7/mistral-Nemo-Instruct-2407"
+provider = "llm7"
+upstream_name = "mistral-Nemo-Instruct-2407"
+display_name = "Mistral Nemo Instruct 2407 (LLM7, disputed)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
 
 # --- provider: llmgateway (208 models) ---
 
@@ -104936,6 +106769,162 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: merkium (7 models) ---
+
+[[models]]
+canonical_id = "merkium/ceres-1.0"
+provider = "merkium"
+upstream_name = "ceres-1.0"
+display_name = "Ceres 1.0 (Merkium free)"
+context_window = 0
+max_output_tokens = 2048
+tags = ["chat", "free"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "merkium/ceres-1.0-pro"
+provider = "merkium"
+upstream_name = "ceres-1.0-pro"
+display_name = "Ceres 1.0 Pro (Merkium free)"
+context_window = 0
+max_output_tokens = 900
+tags = ["chat", "free"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "merkium/ganymede-1.1"
+provider = "merkium"
+upstream_name = "ganymede-1.1"
+display_name = "Ganymede 1.1 (Merkium free)"
+context_window = 1000000
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "merkium/pluto-1.1-flash"
+provider = "merkium"
+upstream_name = "pluto-1.1-flash"
+display_name = "Pluto 1.1 Flash (Merkium free)"
+context_window = 0
+max_output_tokens = 2048
+tags = ["chat", "free"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "merkium/pluto-1.1-pro"
+provider = "merkium"
+upstream_name = "pluto-1.1-pro"
+display_name = "Pluto 1.1 Pro (Merkium free)"
+context_window = 0
+max_output_tokens = 4096
+tags = ["chat", "free", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "merkium/pluto-1.2-flash"
+provider = "merkium"
+upstream_name = "pluto-1.2-flash"
+display_name = "Pluto 1.2 Flash (Merkium free)"
+context_window = 0
+max_output_tokens = 4096
+tags = ["chat", "free"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "merkium/pluto-1.2-pro"
+provider = "merkium"
+upstream_name = "pluto-1.2-pro"
+display_name = "Pluto 1.2 Pro (Merkium free)"
+context_window = 0
+max_output_tokens = 4096
+tags = ["chat", "free", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
 # --- provider: meta (6 models) ---
 
 [[models]]
@@ -105994,8 +107983,7 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
-# --- provider: mistralai (28 models) ---
-
+# --- provider: mistralai (30 models) ---
 [[models]]
 canonical_id = "mistralai/codestral"
 provider = "mistralai"
@@ -106018,6 +108006,27 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "unsupported"
 
+[[models]]
+canonical_id = "mistralai/codestral-latest"
+provider = "mistralai"
+upstream_name = "codestral-latest"
+display_name = "Codestral Latest (Mistral AI)"
+context_window = 256000
+max_output_tokens = 8192
+tags = ["chat", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.3
+output = 0.9
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "mistralai/devstral"
 provider = "mistralai"
@@ -106370,6 +108379,27 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "mistralai/mistral-small-latest"
+provider = "mistralai"
+upstream_name = "mistral-small-latest"
+display_name = "Mistral Small Latest (Mistral AI)"
+context_window = 262144
+max_output_tokens = 256000
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.15
+output = 0.6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
 [[models]]
 canonical_id = "mistralai/open-mistral-7b"
 provider = "mistralai"
@@ -125426,6 +127456,120 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: nous-portal (5 models) ---
+
+[[models]]
+canonical_id = "nous-portal/meituan/longcat-2.5:free"
+provider = "nous-portal"
+upstream_name = "meituan/longcat-2.5:free"
+display_name = "LongCat 2.5 (free)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "nous-portal/qwen/qwen4-max:free"
+provider = "nous-portal"
+upstream_name = "qwen/qwen4-max:free"
+display_name = "Qwen4 Max (free)"
+context_window = 1000000
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "nous-portal/stepfun/step-3.7-flash:free"
+provider = "nous-portal"
+upstream_name = "stepfun/step-3.7-flash:free"
+display_name = "Step 3.7 Flash (free)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "nous-portal/tencent/hy4-flash:free"
+provider = "nous-portal"
+upstream_name = "tencent/hy4-flash:free"
+display_name = "Hy4 Flash (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "nous-portal/upstage/solar-mini4:free"
+provider = "nous-portal"
+upstream_name = "upstage/solar-mini4:free"
+display_name = "Solar Mini 4 (free)"
+context_window = 524288
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
 # --- provider: nova (2 models) ---
 
 [[models]]
@@ -127328,8 +129472,7 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
-# --- provider: nvidia (105 models) ---
-
+# --- provider: nvidia (111 models) ---
 [[models]]
 canonical_id = "nvidia/abacusai/dracarys-llama-3.1-70b-instruct"
 provider = "nvidia"
@@ -128079,6 +130222,27 @@ streaming = "supported"
 reasoning = "supported"
 
 [[models]]
+canonical_id = "nvidia/minimaxai/minimax-m3.1-flash"
+provider = "nvidia"
+upstream_name = "minimaxai/minimax-m3.1-flash"
+display_name = "MiniMax M3.1 Flash (NVIDIA free endpoint)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "nvidia/mistralai/magistral-small"
 provider = "nvidia"
 upstream_name = "mistralai/magistral-small"
@@ -128166,6 +130330,28 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "unsupported"
 
+[[models]]
+canonical_id = "nvidia/mistralai/mistral-large-4-1t-a52b"
+provider = "nvidia"
+upstream_name = "mistralai/mistral-large-4-1t-a52b"
+display_name = "Mistral Large 4 (NVIDIA free endpoint)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
 [[models]]
 canonical_id = "nvidia/mistralai/mistral-medium-3-instruct"
 provider = "nvidia"
@@ -128342,6 +130528,28 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "nvidia/moonshotai/kimi-k3.1-pro"
+provider = "nvidia"
+upstream_name = "moonshotai/kimi-k3.1-pro"
+display_name = "Kimi K3.1 Pro (NVIDIA free endpoint)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
 [[models]]
 canonical_id = "nvidia/nvidia/active-speaker-detection"
 provider = "nvidia"
@@ -128805,6 +131013,28 @@ streaming = "supported"
 reasoning = "supported"
 
 [[models]]
+canonical_id = "nvidia/nvidia/nemotron-3-super-120b"
+provider = "nvidia"
+upstream_name = "nvidia/nemotron-3-super-120b"
+display_name = "Nemotron 3 Super 120B (NVIDIA free endpoint)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+[[models]]
 canonical_id = "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
 provider = "nvidia"
 upstream_name = "nvidia/nemotron-3-ultra-550b-a55b"
@@ -128826,6 +131056,27 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "nvidia/nvidia/nemotron-3.5-bolt-e4b"
+provider = "nvidia"
+upstream_name = "nvidia/nemotron-3.5-bolt-e4b"
+display_name = "Nemotron 3.5 Bolt E4B (NVIDIA free endpoint)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "nvidia/nvidia/nemotron-3.5-content-safety"
 provider = "nvidia"
@@ -129530,6 +131781,28 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "nvidia/stepfun/step-5-preview-600b-a27b"
+provider = "nvidia"
+upstream_name = "stepfun/step-5-preview-600b-a27b"
+display_name = "Step 5 Preview (NVIDIA free endpoint)"
+context_window = 1048576
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
 [[models]]
 canonical_id = "nvidia/thinkingmachines/inkling"
 provider = "nvidia"
@@ -134868,8 +137141,7 @@ tool_calling = "unsupported"
 streaming = "supported"
 reasoning = "unsupported"
 
-# --- provider: opencode (128 models) ---
-
+# --- provider: opencode (136 models) ---
 [[models]]
 canonical_id = "opencode/beam-free"
 provider = "opencode"
@@ -135507,6 +137779,27 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "opencode/flint-v1.1-free"
+provider = "opencode"
+upstream_name = "flint-v1.1-free"
+display_name = "Flint 1.1 Free (OpenCode app only)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "opencode/gemini-3-flash"
 provider = "opencode"
@@ -136699,6 +138992,70 @@ streaming = "supported"
 reasoning = "supported"
 
 [[models]]
+canonical_id = "opencode/hy4-flash-free"
+provider = "opencode"
+upstream_name = "hy4-flash-free"
+display_name = "Hy4 Flash Free (OpenCode app only)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "opencode/iceman-free"
+provider = "opencode"
+upstream_name = "iceman-free"
+display_name = "Iceman Free (OpenCode app only)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "opencode/jev-1.13-free"
+provider = "opencode"
+upstream_name = "jev-1.13-free"
+display_name = "Jev 1.13 Free — decision model, not chat (OpenCode)"
+context_window = 32768
+max_output_tokens = 4096
+tags = ["decision", "free"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "unsupported"
+streaming = "unsupported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "opencode/kimi-k2"
 provider = "opencode"
 upstream_name = "kimi-k2"
@@ -137359,6 +139716,28 @@ streaming = "supported"
 reasoning = "supported"
 
 [[models]]
+canonical_id = "opencode/muse-ember-1.1-free"
+provider = "opencode"
+upstream_name = "muse-ember-1.1-free"
+display_name = "Muse Ember 1.1 Free (OpenCode app only)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "opencode/muse-spark-1.2"
 provider = "opencode"
 upstream_name = "muse-spark-1.2"
@@ -137711,6 +140090,27 @@ streaming = "supported"
 reasoning = "supported"
 
 [[models]]
+canonical_id = "opencode/seaglass-alpha-free"
+provider = "opencode"
+upstream_name = "seaglass-alpha-free"
+display_name = "Seaglass Alpha Free (OpenCode app only)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
 canonical_id = "opencode/space-bunny-free"
 provider = "opencode"
 upstream_name = "space-bunny-free"
@@ -137754,6 +140154,49 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+[[models]]
+canonical_id = "opencode/subq-savant-1.4-free"
+provider = "opencode"
+upstream_name = "subq-savant-1.4-free"
+display_name = "SubQ Savant 1.4 Free (OpenCode app only)"
+context_window = 4194304
+max_output_tokens = 65536
+tags = ["chat", "free", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "opencode/tidepool-alpha-free"
+provider = "opencode"
+upstream_name = "tidepool-alpha-free"
+display_name = "Tidepool Alpha Free (OpenCode app only)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "opencode/trinity-large-preview-free"
 provider = "opencode"
@@ -138634,8 +141077,135 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
-# --- provider: openrouter (378 models) ---
+# --- provider: openrouter (386 models) ---
+[[models]]
+canonical_id = "openrouter/liquid/lfm-3-1.7b:free"
+provider = "openrouter"
+upstream_name = "liquid/lfm-3-1.7b:free"
+display_name = "LFM3 1.7B (free)"
+context_window = 262144
+max_output_tokens = 8192
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
 
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "openrouter/meta/muse-ember-1.1:free"
+provider = "openrouter"
+upstream_name = "meta/muse-ember-1.1:free"
+display_name = "Muse Ember 1.1 (free)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+[[models]]
+canonical_id = "openrouter/particle-ai/particle-1:free"
+provider = "openrouter"
+upstream_name = "particle-ai/particle-1:free"
+display_name = "Particle-1 (free)"
+context_window = 1048576
+max_output_tokens = 944000
+tags = ["chat", "free", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+[[models]]
+canonical_id = "openrouter/recursive/flint-v1.1:free"
+provider = "openrouter"
+upstream_name = "recursive/flint-v1.1:free"
+display_name = "Flint 1.1 (free)"
+context_window = 262144
+max_output_tokens = 235872
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "openrouter/scaledown/toolcall:free"
+provider = "openrouter"
+upstream_name = "scaledown/toolcall:free"
+display_name = "ScaleDown Toolcall (free)"
+context_window = 1048576
+max_output_tokens = 900000
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+[[models]]
+canonical_id = "openrouter/unbiased/pareto"
+provider = "openrouter"
+upstream_name = "unbiased/pareto"
+display_name = "Union Alpha / Pareto (OpenRouter)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.8
+output = 3.2
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "openrouter/~anthropic/claude-fable"
 provider = "openrouter"
@@ -139007,6 +141577,27 @@ output = 18
 cache_read = 0.4
 cache_write = 5
 
+[[models]]
+canonical_id = "openrouter/~recursive/flint-latest:free"
+provider = "openrouter"
+upstream_name = "~recursive/flint-latest:free"
+display_name = "Flint Latest (free)"
+context_window = 262144
+max_output_tokens = 235872
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 [[models]]
 canonical_id = "openrouter/~unbiased/pareto"
 provider = "openrouter"
@@ -147348,6 +149939,52 @@ streaming = "supported"
 vision = "supported"
 reasoning = "supported"
 
+# --- provider: opentyphoon (2 models) ---
+
+[[models]]
+canonical_id = "opentyphoon/typhoon-v2.1-12b-instruct"
+provider = "opentyphoon"
+upstream_name = "typhoon-v2.1-12b-instruct"
+display_name = "Typhoon 2.1 12B Instruct (free showcase)"
+context_window = 57344
+max_output_tokens = 8192
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "opentyphoon/typhoon-v2.5-30b-a3b-instruct"
+provider = "opentyphoon"
+upstream_name = "typhoon-v2.5-30b-a3b-instruct"
+display_name = "Typhoon 2.5 30B A3B Instruct (free showcase)"
+context_window = 131072
+max_output_tokens = 8192
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
 # --- provider: opper (57 models) ---
 
 [[models]]
@@ -151459,6 +154096,340 @@ tool_calling = "unsupported"
 streaming = "supported"
 reasoning = "unsupported"
 
+# --- provider: ovhcloud-anonymous (15 models) ---
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/deepseek-v4.1-flash-1017"
+provider = "ovhcloud-anonymous"
+upstream_name = "deepseek-v4.1-flash-1017"
+display_name = "DeepSeek V4.1 Flash 1017 (OVH anonymous)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/gemma-4-26b-a4b"
+provider = "ovhcloud-anonymous"
+upstream_name = "gemma-4-26b-a4b"
+display_name = "Gemma 4 26B A4B (OVH anonymous)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/gpt-oss-120b"
+provider = "ovhcloud-anonymous"
+upstream_name = "gpt-oss-120b"
+display_name = "GPT-OSS 120B (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/gpt-oss-20b"
+provider = "ovhcloud-anonymous"
+upstream_name = "gpt-oss-20b"
+display_name = "GPT-OSS 20B (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 131072
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/laguna-xs-2.1"
+provider = "ovhcloud-anonymous"
+upstream_name = "laguna-xs-2.1"
+display_name = "Laguna XS 2.1 (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/meta-llama-3_3-70b-instruct"
+provider = "ovhcloud-anonymous"
+upstream_name = "meta-llama-3_3-70b-instruct"
+display_name = "Llama 3.3 70B Instruct (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 131072
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/mistral-small-3.2-24b-instruct-2506"
+provider = "ovhcloud-anonymous"
+upstream_name = "mistral-small-3.2-24b-instruct-2506"
+display_name = "Mistral Small 3.2 24B (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "free", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/nemotron3-nano-30b"
+provider = "ovhcloud-anonymous"
+upstream_name = "nemotron3-nano-30b"
+display_name = "Nemotron 3 Nano 30B (OVH anonymous)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/nemotron3-omni-30b"
+provider = "ovhcloud-anonymous"
+upstream_name = "nemotron3-omni-30b"
+display_name = "Nemotron 3 Nano Omni 30B (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/qwen3-vl-30b-a3b"
+provider = "ovhcloud-anonymous"
+upstream_name = "qwen3-vl-30b-a3b"
+display_name = "Qwen3 VL 30B A3B (OVH anonymous)"
+context_window = 32768
+max_output_tokens = 16384
+tags = ["chat", "free", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/qwen3.5-397b-a17b"
+provider = "ovhcloud-anonymous"
+upstream_name = "qwen3.5-397b-a17b"
+display_name = "Qwen3.5 397B A17B (OVH anonymous)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/qwen3.5-9b"
+provider = "ovhcloud-anonymous"
+upstream_name = "qwen3.5-9b"
+display_name = "Qwen3.5 9B (OVH anonymous)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/qwen3.6-27b"
+provider = "ovhcloud-anonymous"
+upstream_name = "qwen3.6-27b"
+display_name = "Qwen3.6 27B (OVH anonymous)"
+context_window = 131072
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/qwen3.6-35b-a3b"
+provider = "ovhcloud-anonymous"
+upstream_name = "qwen3.6-35b-a3b"
+display_name = "Qwen3.6 35B A3B (OVH anonymous)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "ovhcloud-anonymous/qwen3.8-27b"
+provider = "ovhcloud-anonymous"
+upstream_name = "qwen3.8-27b"
+display_name = "Qwen3.8 27B (OVH anonymous)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
 # --- provider: pareto (1 models) ---
 
 [[models]]
@@ -154793,6 +157764,53 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: plugsky (2 models) ---
+
+[[models]]
+canonical_id = "plugsky/plugsky-lite"
+provider = "plugsky"
+upstream_name = "plugsky-lite"
+display_name = "Plugsky Lite (free)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "plugsky/plugsky-micro"
+provider = "plugsky"
+upstream_name = "plugsky-micro"
+display_name = "Plugsky Micro (free)"
+context_window = 262144
+max_output_tokens = 16384
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
 # --- provider: poe (141 models) ---
 
 [[models]]
@@ -157896,6 +160914,213 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
+
+# --- provider: pollinations (8 models) ---
+
+[[models]]
+canonical_id = "pollinations/deepseek/deepseek-v4-flash"
+provider = "pollinations"
+upstream_name = "deepseek/deepseek-v4-flash"
+display_name = "DeepSeek V4 Flash (Pollinations)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "pollinations/deepseek/deepseek-v4.1-flash"
+provider = "pollinations"
+upstream_name = "deepseek/deepseek-v4.1-flash"
+display_name = "DeepSeek V4.1 Flash (Pollinations)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.15
+output = 0.6
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "pollinations/mistralai/mistral-large-3"
+provider = "pollinations"
+upstream_name = "mistralai/mistral-large-3"
+display_name = "Mistral Large 3 (Pollinations)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "pollinations/moonshotai/kimi-k2.6"
+provider = "pollinations"
+upstream_name = "moonshotai/kimi-k2.6"
+display_name = "Kimi K2.6 (Pollinations)"
+context_window = 262144
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "pollinations/openai/gpt-6-luna"
+provider = "pollinations"
+upstream_name = "openai/gpt-6-luna"
+display_name = "GPT-6 Luna (Pollinations)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.1
+output = 0.5
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "pollinations/openai/gpt-oss-20b"
+provider = "pollinations"
+upstream_name = "openai/gpt-oss-20b"
+display_name = "GPT-OSS 20B (Pollinations)"
+context_window = 131072
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.03
+output = 0.14
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "pollinations/qwen/qwen3guard-gen-8b"
+provider = "pollinations"
+upstream_name = "qwen/qwen3guard-gen-8b"
+display_name = "Qwen3Guard Gen 8B (Pollinations)"
+context_window = 32768
+max_output_tokens = 8192
+tags = ["chat", "free", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "unsupported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "pollinations/z-ai/glm-5.3-flash"
+provider = "pollinations"
+upstream_name = "z-ai/glm-5.3-flash"
+display_name = "GLM 5.3 Flash (Pollinations)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.15
+output = 0.5
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+# --- provider: pollinations-classic (1 models) ---
+
+[[models]]
+canonical_id = "pollinations-classic/openai-fast"
+provider = "pollinations-classic"
+upstream_name = "openai-fast"
+display_name = "GPT-6 Luna via openai-fast (Pollinations Classic)"
+context_window = 1048576
+max_output_tokens = 16384
+tags = ["chat", "free", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
 
 # --- provider: poolside (3 models) ---
 
@@ -166869,6 +170094,121 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: runcrate (5 models) ---
+
+[[models]]
+canonical_id = "runcrate/Qwen/Qwen3.8-Flash"
+provider = "runcrate"
+upstream_name = "Qwen/Qwen3.8-Flash"
+display_name = "Qwen 3.8 Flash (Runcrate)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.11865
+output = 0.4011
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "runcrate/deepseek-ai/DeepSeek-V4.1-Flash-1017"
+provider = "runcrate"
+upstream_name = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+display_name = "DeepSeek V4.1 Flash 1017 (Runcrate)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.0945
+output = 0.189
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "runcrate/openai/gpt-oss-120b"
+provider = "runcrate"
+upstream_name = "openai/gpt-oss-120b"
+display_name = "GPT-OSS 120B (Runcrate)"
+context_window = 131072
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.03885
+output = 0.1785
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "runcrate/zai-org/GLM-5.3"
+provider = "runcrate"
+upstream_name = "zai-org/GLM-5.3"
+display_name = "GLM 5.3 (Runcrate)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.295
+output = 1.31
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "runcrate/zai-org/GLM-5.3-Flash"
+provider = "runcrate"
+upstream_name = "zai-org/GLM-5.3-Flash"
+display_name = "GLM 5.3 Flash (Runcrate)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.1575
+output = 0.525
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
 # --- provider: runinfra (7 models) ---
 
 [[models]]
@@ -169395,6 +172735,53 @@ cache_write = 2.5
 text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
+reasoning = "supported"
+
+# --- provider: sea-lion (2 models) ---
+
+[[models]]
+canonical_id = "sea-lion/aisingapore/Llama-SEA-LION-v3.5-70B-R"
+provider = "sea-lion"
+upstream_name = "aisingapore/Llama-SEA-LION-v3.5-70B-R"
+display_name = "Llama SEA-LION v3.5 70B-R (free)"
+context_window = 131072
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "sea-lion/aisingapore/Qwen-SEA-LION-v4.5-27B-IT"
+provider = "sea-lion"
+upstream_name = "aisingapore/Qwen-SEA-LION-v4.5-27B-IT"
+display_name = "Qwen SEA-LION v4.5 27B IT (free)"
+context_window = 262144
+max_output_tokens = 32768
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
 reasoning = "supported"
 
 # --- provider: sensenova (6 models) ---
@@ -174122,6 +177509,185 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: synap (8 models) ---
+
+[[models]]
+canonical_id = "synap/deepseek/deepseek-v4-flash"
+provider = "synap"
+upstream_name = "deepseek/deepseek-v4-flash"
+display_name = "DeepSeek V4 Flash (Synap)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.0792
+output = 0.1584
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "synap/deepseek/deepseek-v4-flash-0731"
+provider = "synap"
+upstream_name = "deepseek/deepseek-v4-flash-0731"
+display_name = "DeepSeek V4 Flash 0731 (Synap)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.066
+output = 0.198
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "synap/deepseek/deepseek-v4.1-flash-1017"
+provider = "synap"
+upstream_name = "deepseek/deepseek-v4.1-flash-1017"
+display_name = "DeepSeek V4.1 Flash 1017 (Synap)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.08624
+output = 0.25872
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "synap/gpt-oss-20b"
+provider = "synap"
+upstream_name = "gpt-oss-20b"
+display_name = "GPT-OSS 20B (Synap)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.017
+output = 0.085
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "synap/meta/muse-glimmer-30b"
+provider = "synap"
+upstream_name = "meta/muse-glimmer-30b"
+display_name = "Muse Glimmer 30B (Synap)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "reasoning", "tools"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.28
+output = 1.1
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "synap/qwen/qwen3-30b-a3b-instruct-2507"
+provider = "synap"
+upstream_name = "qwen/qwen3-30b-a3b-instruct-2507"
+display_name = "Qwen3 30B A3B 2507 (Synap)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.081267
+output = 0.2438
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "synap/qwen3-coder-30b"
+provider = "synap"
+upstream_name = "qwen3-coder-30b"
+display_name = "Qwen3 Coder 30B (Synap, free-tier model)"
+context_window = 131072
+max_output_tokens = 16384
+tags = ["chat", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.0675
+output = 0.27
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "synap/z-ai/glm-5.3"
+provider = "synap"
+upstream_name = "z-ai/glm-5.3"
+display_name = "GLM 5.3 (Synap)"
+context_window = 1048576
+max_output_tokens = 131072
+tags = ["chat", "reasoning", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0.07678
+output = 1.452
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "supported"
+
 # --- provider: synthetic (11 models) ---
 
 [[models]]
@@ -178494,6 +182060,54 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: tokenharbor (2 models) ---
+
+[[models]]
+canonical_id = "tokenharbor/deepseek-v4.1-flash:free"
+provider = "tokenharbor"
+upstream_name = "deepseek-v4.1-flash:free"
+display_name = "DeepSeek V4.1 Flash (free)"
+context_window = 1048576
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
+[[models]]
+canonical_id = "tokenharbor/mimo-v2.6-flash:free"
+provider = "tokenharbor"
+upstream_name = "mimo-v2.6-flash:free"
+display_name = "MiMo V2.6 Flash (free)"
+context_window = 1048576
+max_output_tokens = 128000
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "supported"
+
 # --- provider: tokenrouter (1 models) ---
 
 [[models]]
@@ -179007,6 +182621,191 @@ text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
+
+# --- provider: uncensoredlabs (8 models) ---
+
+[[models]]
+canonical_id = "uncensoredlabs/deepseek-v4.1-flash-1017-abliterated"
+provider = "uncensoredlabs"
+upstream_name = "deepseek-v4.1-flash-1017-abliterated"
+display_name = "DeepSeek V4.1 Flash 1017 Abliterated (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/deepseek-v4.1-flash-abliterated-fast"
+provider = "uncensoredlabs"
+upstream_name = "deepseek-v4.1-flash-abliterated-fast"
+display_name = "DeepSeek V4.1 Flash 1017 Fast Abliterated (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/deepseek-v4.1-flash-fast"
+provider = "uncensoredlabs"
+upstream_name = "deepseek-v4.1-flash-fast"
+display_name = "DeepSeek V4.1 Flash 1017 (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/glm-5.3-abliterated"
+provider = "uncensoredlabs"
+upstream_name = "glm-5.3-abliterated"
+display_name = "GLM 5.3 Abliterated (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/glm-5.3-flash-abliterated"
+provider = "uncensoredlabs"
+upstream_name = "glm-5.3-flash-abliterated"
+display_name = "GLM 5.3 Flash Abliterated (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/kimi-k3.1-pro"
+provider = "uncensoredlabs"
+upstream_name = "kimi-k3.1-pro"
+display_name = "Kimi K3.1 Pro (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/kimi-k3.1-pro-abliterated"
+provider = "uncensoredlabs"
+upstream_name = "kimi-k3.1-pro-abliterated"
+display_name = "Kimi K3.1 Pro Abliterated (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "uncensoredlabs/minimax-m3.1-flash"
+provider = "uncensoredlabs"
+upstream_name = "minimax-m3.1-flash"
+display_name = "MiniMax M3.1 Flash (trial)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
 
 # --- provider: unorouter (23 models) ---
 
@@ -192007,6 +195806,30 @@ tool_calling = "supported"
 streaming = "supported"
 reasoning = "supported"
 
+# --- provider: vireonix (1 models) ---
+
+[[models]]
+canonical_id = "vireonix/auto"
+provider = "vireonix"
+upstream_name = "auto"
+display_name = "Auto (Vireonix anonymous)"
+context_window = 1000000
+max_output_tokens = 65536
+tags = ["chat", "free"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
 # --- provider: vispark (3 models) ---
 
 [[models]]
@@ -192914,6 +196737,76 @@ cache_write = 0
 text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
+reasoning = "supported"
+
+# --- provider: vlm-run (3 models) ---
+
+[[models]]
+canonical_id = "vlm-run/google/diffusiongemma-26b-a4b-it"
+provider = "vlm-run"
+upstream_name = "google/diffusiongemma-26b-a4b-it"
+display_name = "DiffusionGemma 26B (VLM Run, disputed)"
+context_window = 82000
+max_output_tokens = 16384
+tags = ["chat", "free", "vision", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
+reasoning = "unsupported"
+
+[[models]]
+canonical_id = "vlm-run/qwen/qwen3.5-0.8b"
+provider = "vlm-run"
+upstream_name = "qwen/qwen3.5-0.8b"
+display_name = "Qwen3.5 0.8B (VLM Run, disputed)"
+context_window = 82000
+max_output_tokens = 16384
+tags = ["chat", "free", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "not_verified"
+streaming = "not_verified"
+reasoning = "not_verified"
+
+[[models]]
+canonical_id = "vlm-run/qwen/qwen3.8-27b"
+provider = "vlm-run"
+upstream_name = "qwen/qwen3.8-27b"
+display_name = "Qwen3.8 27B (VLM Run, disputed)"
+context_window = 168000
+max_output_tokens = 65536
+tags = ["chat", "free", "reasoning", "vision", "tools", "open-weights"]
+enabled = false
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
 reasoning = "supported"
 
 # --- provider: volcengine (16 models) ---
@@ -200215,6 +204108,31 @@ cache_write = 0
 text_input = "supported"
 tool_calling = "supported"
 streaming = "supported"
+reasoning = "supported"
+
+# --- provider: zro (1 models) ---
+
+[[models]]
+canonical_id = "zro/deepseek-v4.1-flash"
+provider = "zro"
+upstream_name = "deepseek-v4.1-flash"
+display_name = "DeepSeek V4.1 Flash (Zro daily allowance)"
+context_window = 1048576
+max_output_tokens = 65536
+tags = ["chat", "reasoning", "vision", "tools", "open-weights"]
+enabled = true
+
+[models.cost_per_million]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0
+
+[models.capabilities]
+text_input = "supported"
+tool_calling = "supported"
+streaming = "supported"
+vision = "supported"
 reasoning = "supported"
 
 # Global Phoenix-local aliases. Keys are unique and MUST NOT equal a canonical

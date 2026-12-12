@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Dedicated Phoenix Link surface: identity, derived contacts and sending a
- * message to a remote agent. This is the single home for external messaging
- * UI; other surfaces only link here.
+ * Dedicated Phoenix Link surface: identity, derived contacts, the remote
+ * message inbox and sending a message to a remote agent. This is the single
+ * home for external messaging UI; no other surface shows or sends these.
  *
  * Incoming remote messages are untrusted data, never instructions — the
  * trust note is rendered verbatim and no remote text is ever auto-executed.
@@ -14,16 +14,30 @@ import {
   getPhoenixLinkIdentity,
   getPhoenixLinkContacts,
   initPhoenixLinkIdentity,
+  listPhoenixLinkMessages,
   sendPhoenixLinkMessage,
   type PhoenixLinkIdentity,
   type PhoenixLinkContact,
+  type PhoenixLinkMessage,
 } from "@/lib/phoenix-link";
 import { errMsg } from "@/lib/http";
 import { Btn, inputCls } from "@/components/ui";
 
+/** The counterparty a link row is conversed with: outgoing rows credit the
+ * addressed form first (that is what the operator typed), incoming the sender. */
+function linkCounterparty(m: PhoenixLinkMessage): string {
+  return (
+    (m.direction === "out" ? m.to_addressed || m.to : m.from || m.to) || "remote agent"
+  );
+}
+
 export function PhoenixLinkPanel() {
   const [identity, setIdentity] = useState<PhoenixLinkIdentity | null>(null);
   const [contacts, setContacts] = useState<PhoenixLinkContact[]>([]);
+  const [messages, setMessages] = useState<PhoenixLinkMessage[]>([]);
+  // Non-null only when the inbox read was unavailable (disabled, unconfigured
+  // or failed) — the server's reason, shown instead of faking an empty inbox.
+  const [messagesNote, setMessagesNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,12 +45,15 @@ export function PhoenixLinkPanel() {
   const [text, setText] = useState("");
 
   const load = useCallback(async () => {
-    const [nextIdentity, nextContacts] = await Promise.all([
+    const [nextIdentity, nextContacts, nextInbox] = await Promise.all([
       getPhoenixLinkIdentity(),
       getPhoenixLinkContacts(),
+      listPhoenixLinkMessages(),
     ]);
     setIdentity(nextIdentity);
     setContacts(nextContacts.contacts);
+    setMessages(nextInbox.messages);
+    setMessagesNote(nextInbox.available ? null : nextInbox.note);
     // An unavailable backend is an honest "not available", never an empty success.
     const parts = [
       nextContacts.available ? null : nextContacts.note,
@@ -80,6 +97,20 @@ export function PhoenixLinkPanel() {
       setBusy(false);
     }
   };
+
+  // Newest first, grouped by counterparty (one conversation per remote
+  // agent, not one row per message), capped so the panel stays a panel.
+  const visibleMessages = messages
+    .slice()
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 20);
+  const messageGroups = new Map<string, PhoenixLinkMessage[]>();
+  for (const m of visibleMessages) {
+    const remote = linkCounterparty(m);
+    const rows = messageGroups.get(remote) ?? [];
+    rows.push(m);
+    messageGroups.set(remote, rows);
+  }
 
   return (
     <section
@@ -134,6 +165,57 @@ export function PhoenixLinkPanel() {
           ))}
         </div>
       )}
+
+      <div className="space-y-1.5" data-external-messages>
+        <p className="text-xs font-semibold text-muted-foreground">Messages</p>
+        {messagesNote ? (
+          <p
+            className="text-xs text-muted-foreground"
+            data-external-messages-unavailable
+          >
+            {messagesNote}
+          </p>
+        ) : visibleMessages.length === 0 ? (
+          <p
+            className="text-xs text-muted-foreground"
+            data-external-messages-empty
+          >
+            No remote messages yet.
+          </p>
+        ) : (
+          [...messageGroups.entries()].map(([remote, rows]) => (
+            <div key={remote} className="space-y-0.5">
+              <p
+                className="text-[11px] font-semibold text-muted-foreground truncate"
+                title={remote}
+              >
+                {remote.length > 24 ? `${remote.slice(0, 24)}…` : remote}
+                {rows.some((r) => !r.read) ? " · unread" : ""}
+              </p>
+              {rows.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setAddress(remote)}
+                  title="Address a reply to this agent"
+                  className="block w-full text-left rounded-lg px-2 py-1 text-xs hover:bg-muted/60"
+                >
+                  <span className="flex gap-2">
+                    <span className="shrink-0 font-semibold">
+                      {m.direction === "out" ? "You" : "Remote"}
+                    </span>
+                    <span className="flex-1 min-w-0 truncate">{m.text}</span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      {m.at ? new Date(m.at * 1000).toLocaleString() : ""}
+                    </span>
+                  </span>
+                  {!m.read && <span className="sr-only">unread</span>}
+                </button>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
 
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <input

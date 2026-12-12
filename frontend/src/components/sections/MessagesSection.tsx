@@ -42,8 +42,6 @@ export function MessagesSection(props: {
    * task rather than a dead end.
    */
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
-  /** Navigate to the dedicated External Phoenix view (Phoenix Link home). */
-  onOpenExternal?: () => void;
 }) {
   const model = useMessagesWorkspace(props);
   const {
@@ -72,7 +70,7 @@ export function MessagesSection(props: {
       <div className="grid w-full min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 px-3 py-3 sm:px-5">
         <PageHeader
           title="Messages"
-          description="Group rooms, direct threads and external conversations in one inbox, with the open room's transcript, roster, activity and composer."
+          description="Group rooms and direct threads in one inbox, with the open room's transcript, roster, activity and composer. External conversations live in the External Phoenix view."
           badge={
             totalUnread > 0 ? (
               <span

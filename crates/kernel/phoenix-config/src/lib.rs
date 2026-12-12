@@ -4748,6 +4748,14 @@ impl Config {
         Ok(entries)
     }
 
+    /// Enabled keyless (`auth_type: none`) providers from the model
+    /// authority, with their enabled models. This is the set the free
+    /// catalog and free chat router serve; legacy-configured keyless
+    /// providers are unioned in by those callers, not here.
+    pub fn keyless_authority_providers(&self) -> Vec<model_authority::KeylessAuthorityProvider> {
+        model_authority::keyless_authority_providers()
+    }
+
     pub fn resolve_providers(&self) -> Result<Vec<ProviderConfig>, String> {
         let registry = self.provider_profiles();
         let mut resolved = Vec::with_capacity(self.providers.len());
@@ -6941,7 +6949,19 @@ mod tests {
         let bundled = config.model_catalog().unwrap();
         assert!(!bundled.is_empty());
         assert!(bundled.iter().any(|provider| provider.id == "openrouter"));
-        assert!(bundled.iter().all(|provider| provider.category == "custom"));
+        // Keyed authority providers stay unclassified; keyless ones carry
+        // the factual `keyless_free` category (auth_type: none) with their
+        // enabled models listed, capped at the catalog bound.
+        assert!(bundled
+            .iter()
+            .filter(|provider| provider.id == "openrouter")
+            .all(|provider| provider.category == "custom"));
+        let keyless = bundled
+            .iter()
+            .find(|provider| provider.id == "ovhcloud-anonymous")
+            .unwrap();
+        assert_eq!(keyless.category, "keyless_free");
+        assert!(!keyless.models.is_empty());
 
         let mut configured = Config::default();
         configured.model_catalog = vec![ModelCatalogProvider {

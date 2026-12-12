@@ -43,9 +43,8 @@ export function ContextRail(props: {
   } = model;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  // The shell mounts the rail only for a conversation; a Phoenix Link thread
-  // has no room context, exactly as the old details pane.
-  if (!sel || sel.kind === "link") return null;
+  // The shell mounts the rail only for a conversation.
+  if (!sel) return null;
   if (!showDetails) return null;
 
   const onClose = () => setShowDetails(false);

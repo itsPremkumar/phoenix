@@ -9,17 +9,6 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  listPhoenixLinkMessages,
-  getPhoenixLinkContacts,
-  getPhoenixLinkIdentity,
-  initPhoenixLinkIdentity,
-  sendPhoenixLinkMessage,
-  markPhoenixLinkRead,
-  type PhoenixLinkContact,
-  type PhoenixLinkIdentity,
-  type PhoenixLinkMessage,
-} from "@/lib/phoenix-link";
-import {
   listRooms,
   getRoom,
   postToRoom,
@@ -86,11 +75,9 @@ import { clockTime, dayLabel as sharedDayLabel } from "@/lib/time";
 import { isInboundToUser } from "@/lib/messages-view";
 import { orgEvents } from "@/lib/teamops";
 import { asList, errMsg, get } from "@/lib/http";
-import { linkBelongsTo, linkCounterparty, linkToChatMsg } from "./link";
 import { createPollActions } from "./poll-actions";
 import { validatePollDraft } from "./poll-card";
 import {
-  linkIsUnavailable,
   searchFailureReason,
   searchWorkspace,
   targetIsOpen,
@@ -138,7 +125,6 @@ export interface MessagesWorkspaceInput {
   openRoomRequest?: { name: string; nonce: number } | null;
   onOpenRoomRequestHandled?: () => void;
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
-  onOpenExternal?: () => void;
 }
 
 /**
@@ -174,14 +160,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const [filter, setFilter] = useState<Filter>("all");
   const [scope, setScope] = useState<InboxScope>("all");
   const [search, setSearch] = useState("");
-  const [linkMessages, setLinkMessages] = useState<PhoenixLinkMessage[]>([]);
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const [linkContacts, setLinkContacts] = useState<PhoenixLinkContact[]>([]);
-  const [linkContactsError, setLinkContactsError] = useState<string | null>(null);
-  const [linkIdentity, setLinkIdentity] = useState<PhoenixLinkIdentity | null>(null);
-  const [newRemote, setNewRemote] = useState("");
-  const [linkInitBusy, setLinkInitBusy] = useState(false);
-  const [linkInitNote, setLinkInitNote] = useState<string | null>(null);
   const [rooms, setRooms] = useState<
     Array<{ name: string; members: string[]; status: string }>
   >([]);
@@ -486,9 +464,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const railRoomKey = sel
     ? sel.kind === "group"
       ? `group:${sel.name}`
-      : sel.kind === "dm"
-        ? `dm:${sel.peer}`
-        : `link:${sel.remote}`
+      : `dm:${sel.peer}`
     : null;
   const showDetails = railRoomKey
     ? (railOpenByRoom[railRoomKey] ?? railWide)
@@ -633,35 +609,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     try {
       // Each list settles independently: one failed fetch flags only that
       // list as unavailable — never a silent empty array.
-      const [roomsRes, eventsRes, treeRes, linkRes, contactsRes, identityRes] =
-        await Promise.allSettled([
-          listRooms(),
-          orgEvents(15),
-          groupTree(),
-          listPhoenixLinkMessages(),
-          getPhoenixLinkContacts(),
-          getPhoenixLinkIdentity(),
-        ]);
-      if (linkRes.status === "fulfilled") {
-        setLinkMessages(linkRes.value.messages);
-        setLinkError(linkRes.value.available ? null : linkRes.value.note);
-      } else {
-        // A failed read is not an empty inbox — state the reason.
-        setLinkMessages([]);
-        setLinkError(errMsg(linkRes.reason));
-      }
-      if (contactsRes.status === "fulfilled") {
-        setLinkContacts(contactsRes.value.contacts);
-        setLinkContactsError(contactsRes.value.available ? null : contactsRes.value.note ?? null);
-      } else {
-        setLinkContacts([]);
-        setLinkContactsError(errMsg(contactsRes.reason));
-      }
-      if (identityRes.status === "fulfilled") {
-        setLinkIdentity(identityRes.value);
-      } else {
-        setLinkIdentity(null);
-      }
+      const [roomsRes, eventsRes, treeRes] = await Promise.allSettled([
+        listRooms(),
+        orgEvents(15),
+        groupTree(),
+      ]);
       if (treeRes.status === "fulfilled") {
         setTree(treeRes.value);
         setTreeError(null);
@@ -1075,27 +1027,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     markSeen(`dm:${peer}`, messages);
   };
 
-  /** Open a Phoenix Link remote conversation and mark its unread read. */
-  const openLink = (remote: string) => {
-    setSel({ kind: "link", peer: remote, remote });
-    const unreadIds = linkMessages
-      .filter((m) => linkBelongsTo(m, remote) && !m.read)
-      .map((m) => m.id);
-    if (unreadIds.length > 0) {
-      setLinkMessages((prev) =>
-        prev.map((m) => (unreadIds.includes(m.id) ? { ...m, read: true } : m)),
-      );
-      // One aggregate error for the batch — a partial mark-read failure is
-      // surfaced, never swallowed.
-      void Promise.allSettled(unreadIds.map((id) => markPhoenixLinkRead(id))).then(
-        (results) => {
-          const failed = results.find((r) => r.status === "rejected");
-          if (failed) setError(errMsg((failed as PromiseRejectedResult).reason));
-        },
-      );
-    }
-  };
-
   /**
    * Open one inbox row.
    *
@@ -1109,10 +1040,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // At 768-1023 the inbox is a sheet over the conversation: picking a row
     // is the end of that sheet's job.
     setListSheetOpen(false);
-    if (conv.origin === "phoenix-link") {
-      openLink(conv.remoteName ?? conv.title.replace(/^↗\s*/, ""));
-      return;
-    }
     if (conv.kind === "group") {
       void openRoom(conv.title.slice(2));
       return;
@@ -1237,40 +1164,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         members: [OPERATOR, d.peer],
       });
     }
-    // Phoenix Link remote agents appear as conversations too — grouped by
-    // counterparty, not one row per message (ten DMs from one agent are ONE
-    // conversation). Outgoing rows credit the `to` key as the counterparty.
-    const linkConvs = new Map<string, { unread: number; last: PhoenixLinkMessage | null }>();
-    for (const msg of linkMessages) {
-      const remote = linkCounterparty(msg);
-      const entry = linkConvs.get(remote) ?? { unread: 0, last: null };
-      if (!msg.read) entry.unread += 1;
-      if (!entry.last || msg.at > entry.last.at) entry.last = msg;
-      linkConvs.set(remote, entry);
-    }
-    for (const [remote, agg] of linkConvs) {
-      list.push({
-        id: `link:${remote}`,
-        kind: "dm",
-        title: `↗ ${remote.slice(0, 12)}`,
-        subtitle: `Phoenix Link · ${remote}`,
-        lastText: agg.last?.text.slice(0, 80) || "(encrypted message)",
-        lastAt: agg.last?.at ? new Date(agg.last.at * 1000).toISOString() : null,
-        unread: agg.unread,
-        // Each Link row carries its own read flag, so the aggregate is measured.
-        unreadReported: true,
-        members: [remote],
-        origin: "phoenix-link",
-        remoteName: remote,
-      });
-    }
     return list.sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""));
-  }, [rooms, dms, roomMsgs, roster, linkMessages, roomScopes]);
+  }, [rooms, dms, roomMsgs, roster, roomScopes]);
 
   /**
    * The organizer's view of one conversation, from reads already made.
    *
-   * It adds no read of its own: messages come from the loaded room/thread/link
+   * It adds no read of its own: messages come from the loaded room/thread
    * lists, activity and presence from the per-room reads, and the scope fields
    * from the group forest. An unread count that was never measured becomes
    * `null` here - the one place that translation happens.
@@ -1280,17 +1180,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     const messages: ChatMsg[] =
       c.kind === "group"
         ? (roomMsgs[c.title.slice(2)] ?? [])
-        : c.origin === "phoenix-link"
-          ? linkMessages
-              .filter((m) =>
-                linkBelongsTo(m, c.remoteName ?? c.title.replace(/^↗\s*/, "")),
-              )
-              .map(linkToChatMsg)
-          : (dms.find((d) => d.id === c.id)?.messages ?? []);
+        : (dms.find((d) => d.id === c.id)?.messages ?? []);
     return {
       id: c.id,
       kind: c.kind,
-      origin: c.origin ?? "local",
       messages,
       unread: resolveUnread({
         count: c.unread,
@@ -1317,14 +1210,14 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     for (const c of allConvs) map[c.id] = attentionOf(inboxItem(c), OPERATOR);
     return map;
     // `inboxItem` reads these; `allConvs` already carries the room scope.
-  }, [allConvs, roomMsgs, dms, linkMessages, membersByRoom, activityByRoom]);
+  }, [allConvs, roomMsgs, dms, membersByRoom, activityByRoom]);
 
   /**
    * Every message the workspace has actually loaded, in one searchable shape.
    *
-   * Room history only exists for rooms that were opened; DM threads and the
-   * Link inbox are loaded whole. The search panel discloses the rooms left
-   * out instead of letting the loaded set read as the whole workspace.
+   * Room history only exists for rooms that were opened; DM threads are
+   * loaded whole. The search panel discloses the rooms left out instead of
+   * letting the loaded set read as the whole workspace.
    */
   const searchableMessages = useMemo<SearchableMessage[]>(() => {
     const list: SearchableMessage[] = [];
@@ -1355,19 +1248,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         });
       }
     }
-    for (const m of linkMessages) {
-      const remote = linkCounterparty(m);
-      list.push({
-        id: `link:${m.id}`,
-        place: `↗ ${remote}`,
-        sender: m.direction === "out" ? OPERATOR : m.from || "remote agent",
-        content: m.text,
-        at: m.at ? new Date(m.at * 1000).toISOString() : null,
-        target: { kind: "link", remote },
-      });
-    }
     return list;
-  }, [roomMsgs, dms, linkMessages]);
+  }, [roomMsgs, dms]);
 
   /** The rooms the results panel can match by name or member. */
   const searchableRooms = useMemo<SearchableRoom[]>(
@@ -1402,7 +1284,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         return false;
     }
     if (f === "direct" && c.kind !== "dm") return false;
-    if (f === "external" && c.origin !== "phoenix-link") return false;
     if (
       f === "unread" &&
       !resolveUnread({ count: c.unread, reported: c.unreadReported !== false })
@@ -1461,24 +1342,14 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     [rooms, roomMsgs],
   );
   /**
-   * Link is disabled or unconfigured: a neutral unavailable state.
-   *
-   * The inbox route answers 503 on a default install, so folding that into the
-   * failure chain would put an ErrorBox over every search and make the
-   * explicit no-match state unreachable.
-   */
-  const linkUnavailable = linkError !== null && linkIsUnavailable(linkError);
-  /**
    * What the results panel must report instead of results.
    *
-   * Every source is attributed, Link included, but only when it actually
-   * failed: a disabled Link is reported as unavailable instead. The workspace
+   * Every source is attributed when it actually failed. The workspace
    * error is the last resort.
    */
   const searchError = searchFailureReason({
     roomsError,
     dmsError,
-    linkError,
     error,
   });
   /** Leave search mode: the mode IS the query, so clearing it is the exit. */
@@ -1557,7 +1428,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       "a2u",
       "decisions",
       "blockers",
-      "external",
     ] as Filter[]) {
       counts[f] = allConvs.filter((c) => matchesFilter(c, f, query)).length;
     }
@@ -1581,7 +1451,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     attentionByConv,
     roomMsgs,
     dms,
-    linkMessages,
     membersByRoom,
     activityByRoom,
   ]);
@@ -1606,7 +1475,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     query,
     roomMsgs,
     dms,
-    linkMessages,
     membersByRoom,
     activityByRoom,
   ]);
@@ -1618,16 +1486,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const roomMsgList: ChatMsg[] = sel
     ? sel.kind === "group"
       ? roomMsgs[sel.name] || []
-      : sel.kind === "link"
-        ? // The External transcript comes from the link inbox itself, not the
-          // thread mailbox — without this branch a remote conversation rendered
-          // empty no matter how many messages it held.
-          linkMessages
-            .filter((m) => linkBelongsTo(m, sel.remote))
-            .slice()
-            .sort((a, b) => a.at - b.at)
-            .map(linkToChatMsg)
-        : dms.find((d) => d.peer === sel.peer)?.messages || []
+      : dms.find((d) => d.peer === sel.peer)?.messages || []
     : [];
 
   /** Transcript search: the open conversation narrowed by the search box. */
@@ -1674,9 +1533,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const activeConvId = sel
     ? sel.kind === "group"
       ? `group:${sel.name}`
-      : sel.kind === "link"
-        ? `link:${sel.remote}`
-        : (dms.find((d) => d.peer === sel.peer)?.id ?? `dm:${sel.peer}`)
+      : (dms.find((d) => d.peer === sel.peer)?.id ?? `dm:${sel.peer}`)
     : null;
   /** The open conversation's attention, from the same map every row reads. */
   const activeAttention =
@@ -2010,50 +1867,8 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       .catch((er) => setError(errMsg(er)));
   };
 
-  /** Open the composer addressed to a remote agent (npub, hex key, or handle). */
-  const startExternal = () => {
-    const remote = newRemote.trim();
-    if (!remote) return;
-    setNewRemote("");
-    openLink(remote);
-  };
-
-  /**
-   * Create a Phoenix Link identity. The key file is written server-side and
-   * never returned, so the operator still points `[phoenix_link].private_key`
-   * at it — the note says exactly that instead of implying it is live already.
-   */
-  const initLinkIdentity = async () => {
-    setLinkInitBusy(true);
-    setLinkInitNote(null);
-    try {
-      const result = await initPhoenixLinkIdentity();
-      setLinkInitNote(result.next_step);
-      setLinkIdentity(await getPhoenixLinkIdentity());
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setLinkInitBusy(false);
-    }
-  };
-
   const send = async () => {
     if (!draft.trim() || sending) return;
-    if (sel?.kind === "link") {
-      // Reply to a remote Phoenix Link agent through the encrypted transport.
-      setSending(true);
-      try {
-        await sendPhoenixLinkMessage(sel.remote, draft.trim());
-        setDraft("");
-        setReplyTo(null);
-        await load(true);
-      } catch (e) {
-        setError(errMsg(e));
-      } finally {
-        setSending(false);
-      }
-      return;
-    }
     if (sel?.kind === "group") {
       setSending(true);
       try {
@@ -2438,21 +2253,12 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     inboxBuckets,
     inboxFilter,
     inboxFilterCounts,
-    initLinkIdentity,
     jumpTarget,
     kind,
     lastMsgId,
     layout,
     listIsSheet,
     listSheetOpen,
-    linkContacts,
-    linkContactsError,
-    linkError,
-    linkIdentity,
-    linkInitBusy,
-    linkInitNote,
-    linkMessages,
-    linkUnavailable,
     live,
     load,
     loadActivity,
@@ -2476,7 +2282,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     newGroupCompany,
     newGroupParent,
     newGroupProject,
-    newRemote,
     onComposerKeyDown,
     onConvKeyDown,
     onCopy,
@@ -2491,7 +2296,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     onTranscriptScroll,
     openConversation,
     openDm,
-    openLink,
     openRoom,
     pingTyping,
     closeRoomPoll,
@@ -2577,13 +2381,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setGroupProjectsNote,
     setGroupsTab,
     setKind,
-    setLinkContacts,
-    setLinkContactsError,
-    setLinkError,
-    setLinkIdentity,
-    setLinkInitBusy,
-    setLinkInitNote,
-    setLinkMessages,
     setLive,
     setLoading,
     setMembersByRoom,
@@ -2596,7 +2393,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setNewGroupCompany,
     setNewGroupParent,
     setNewGroupProject,
-    setNewRemote,
     setPolls,
     setPostingVerdict,
     setReactingTo,
@@ -2628,7 +2424,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     showDetails,
     showNewGroup,
     startDm,
-    startExternal,
     subgroupFor,
     tagStatus,
     tagStrip,

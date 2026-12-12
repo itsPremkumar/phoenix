@@ -13,7 +13,6 @@ export type Filter =
   | "a2u"
   | "decisions"
   | "blockers"
-  | "external"
   // The inbox's attention family: approval, input or failure.
   | "needs-you";
 
@@ -29,13 +28,9 @@ export type GroupsTab = "all" | "tree" | "working";
 
 export type Selection =
   | { kind: "group"; name: string }
-  | { kind: "dm"; peer: string }
-  // `peer` mirrors `remote` so the shared DM fallbacks (presence, mention
-  // palette, header title) read the conversation counterpart the same way they
-  // do for a local DM; `remote` is the address the composer sends to.
-  | { kind: "link"; peer: string; remote: string };
+  | { kind: "dm"; peer: string };
 
-/** One row of the conversation list: a group room, a DM or a link thread. */
+/** One row of the conversation list: a group room or a local DM. */
 export interface Conv {
   id: string;
   kind: "group" | "dm";
@@ -61,7 +56,4 @@ export interface Conv {
   /** Lifecycle word from the room scope; `archived` files it in the archive. */
   scopeState?: string | null;
   members: string[];
-  /** Phoenix Link remote conversations render as dm rows with this origin. */
-  origin?: "local" | "phoenix-link";
-  remoteName?: string;
 }

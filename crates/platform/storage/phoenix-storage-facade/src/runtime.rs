@@ -364,7 +364,10 @@ impl SurrealRepositories {
             capabilities: Arc::new(SurrealCapabilityRepository::new(engine.clone())),
             company_os: Arc::new(SurrealCompanyOsRepository::new(engine.clone())),
             workflows: Arc::new(SurrealWorkflowRepository::new(engine.clone())),
-            group_graph: Arc::new(SurrealGroupGraphRepository::new(engine.clone())),
+            group_graph: Arc::new(SurrealGroupGraphRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             plan_evolution: Arc::new(SurrealPlanEvolutionRepository::new(
                 engine.clone(),
                 owner_id.clone(),
@@ -542,7 +545,10 @@ impl SurrealRepositories {
             capabilities: self.capabilities.clone(),
             company_os: Arc::new(SurrealCompanyOsRepository::new(self.engine.clone())),
             workflows: self.workflows.clone(),
-            group_graph: self.group_graph.clone(),
+            group_graph: Arc::new(SurrealGroupGraphRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
             plan_evolution: Arc::new(SurrealPlanEvolutionRepository::new(
                 self.engine.clone(),
                 owner_id.clone(),

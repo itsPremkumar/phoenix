@@ -306,6 +306,9 @@ pub fn router_with_extras(
         phoenix_api_kernel::STORAGE_ADMIN_UNSCOPED_CAPABILITY,
         std::sync::Arc::new(phoenix_storage_surrealdb::SurrealGroupGraphRepository::new(
             store.repositories().engine.clone(),
+            // The admin surface never consults the owner scope; the local
+            // scope is only a construction value for the unscoped binding.
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )),
     )
     .expect("the auth middleware holds the storage.admin.unscoped capability");

@@ -13,8 +13,8 @@
     "secrets_example": "config/secrets.example.env"
   },
   "counts": {
-    "models": 8875,
-    "providers": 232
+    "models": 9049,
+    "providers": 260
   },
   "patterns": {
     "env_name": "^[A-Z0-9][A-Z0-9_]*$",

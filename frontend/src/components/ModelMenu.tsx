@@ -48,6 +48,7 @@ import {
   HEALTH_SCOPE_DISCLOSURE,
   KEY_PROVIDER_TIER_LABELS,
   MODEL_GROUP_ORDER,
+  filterModelMenuModels,
   groupModels,
   healthyChip,
   keyProviderTiers,
@@ -90,6 +91,7 @@ export function ModelMenu(props: ModelMenuProps) {
   const { models, selectedModel, onSelectModel, providers, refreshing, onRefresh, note, onOpenSettings, keyProviders, onSaveKey, onModelsUpdated } = props;
 
   const [open, setOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
   const [portalReady, setPortalReady] = useState(false);
   const [showKeyForm, setShowKeyForm] = useState(false);
   const [quickProvider, setQuickProvider] = useState(keyProviders[0]?.id ?? "");
@@ -114,7 +116,8 @@ export function ModelMenu(props: ModelMenuProps) {
     focusTriggerOnEscape: true,
   });
 
-  const groups = groupModels(models);
+  const filtered = filterModelMenuModels(models, modelQuery);
+  const groups = groupModels(filtered.models);
   const triggerLabel = selectedModelLabel(models, selectedModel);
   const summary = probeSummaryText(providers, props.readFailed === true);
 
@@ -213,6 +216,24 @@ export function ModelMenu(props: ModelMenuProps) {
                 <Check className={`size-3 shrink-0 ${selectedModel === "default" ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
                 <span className="text-[11px] font-medium">Default (auto-routed)</span>
               </button>
+
+              <input
+                value={modelQuery}
+                onChange={(e) => setModelQuery(e.target.value)}
+                placeholder="Search models by name, id or provider…"
+                aria-label="Search models"
+                className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              {filtered.truncated ? (
+                <p className="px-1 text-[10px] leading-relaxed text-muted-foreground">
+                  Showing {filtered.models.length} of {filtered.total} models — search to narrow.
+                </p>
+              ) : null}
+              {modelQuery.trim() && filtered.total === 0 ? (
+                <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">
+                  No models match “{modelQuery.trim()}”.
+                </div>
+              ) : null}
 
               {MODEL_GROUP_ORDER.filter((key) => groups[key].length > 0).map((key) => (
                 <div key={key} className="space-y-0.5">

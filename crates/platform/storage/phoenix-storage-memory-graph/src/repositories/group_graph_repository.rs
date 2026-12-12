@@ -148,11 +148,18 @@ struct MessageDocument {
 #[derive(Clone)]
 pub struct SurrealGroupGraphRepository {
     engine: SurrealEngine,
+    /// The owner this handle acts as. Group rows are only read, updated or
+    /// deleted through this scope; the installation-wide surface is the
+    /// separate `GroupGraphAdminRepository` binding.
+    owner_id: String,
 }
 
 impl SurrealGroupGraphRepository {
-    pub fn new(engine: SurrealEngine) -> Self {
-        Self { engine }
+    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
+        Self {
+            engine,
+            owner_id: owner_id.into(),
+        }
     }
 
     fn storage(error: impl std::fmt::Display) -> PhoenixError {
@@ -175,8 +182,11 @@ impl SurrealGroupGraphRepository {
         let rows: Vec<GroupRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM phoenix_group WHERE record_id = $id LIMIT 1;",
-                vec![("id", crate::engine::value(id.to_owned()))],
+                "SELECT * FROM phoenix_group WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("id", crate::engine::value(id.to_owned())),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                ],
             )
             .await
             .map_err(Self::storage)?;
@@ -198,13 +208,60 @@ impl SurrealGroupGraphRepository {
             updated_at: row.updated_at.clone(),
             archived_at: row.archived_at.clone(),
         };
-        let _: Option<GroupRecord> = self
+        let group_id = row.id.clone();
+        let owner = self.owner_id.clone();
+        let saved = self
             .engine
-            .db()
-            .upsert(record.id.clone())
-            .content(record)
+            .transaction_with_retry(move || {
+                let record = record.clone();
+                let group_id = group_id.clone();
+                let owner = owner.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        // The stored owner is read and the write is decided in
+                        // the same transaction, so a concurrent owner change
+                        // cannot slip between the check and the upsert.
+                        let mut response = transaction
+                            .query(
+                                "SELECT VALUE owner_id FROM phoenix_group WHERE record_id = $id LIMIT 1;",
+                            )
+                            .bind(("id", crate::engine::value(group_id.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let existing: Vec<Option<String>> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if existing
+                            .first()
+                            .is_some_and(|stored| stored.as_deref() != Some(owner.as_str()))
+                        {
+                            // Conflict: commit nothing and report it outside.
+                            return Ok(false);
+                        }
+                        let _: Vec<GroupRecord> = transaction
+                            .query("UPSERT $id CONTENT $record RETURN AFTER;")
+                            .bind(("id", crate::engine::value(record.id.clone())))
+                            .bind(("record", crate::engine::value(record)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(true)
+                    })
+                }
+            })
             .await
             .map_err(Self::storage)?;
+        if !saved {
+            return Err(PhoenixError::Conflict(format!(
+                "group `{}` belongs to another owner",
+                row.id
+            )));
+        }
         Ok(())
     }
 
@@ -708,17 +765,23 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
 
     async fn delete_group(&self, id: &str) -> Result<bool> {
         let id = id.to_owned();
+        let owner = self.owner_id.clone();
         self.engine
             .transaction_with_retry(move || {
                 let id = id.clone();
+                let owner = owner.clone();
                 move |transaction| {
                     Box::pin(async move {
                         // The group row and every dependent row are removed in
                         // one transaction: a failed dependent delete no longer
-                        // leaves an orphaned half-deleted group.
+                        // leaves an orphaned half-deleted group. The owner
+                        // filter makes another owner's group undeletable here.
                         let mut response = transaction
-                            .query("DELETE phoenix_group WHERE record_id = $id RETURN BEFORE;")
+                            .query(
+                                "DELETE phoenix_group WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                            )
                             .bind(("id", crate::engine::value(id.clone())))
+                            .bind(("owner", crate::engine::value(owner)))
                             .await
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                             .check()
@@ -1722,7 +1785,7 @@ mod tests {
     #[tokio::test]
     async fn wrong_owner_cannot_get_update_or_delete_another_owners_message() {
         let engine = SurrealEngine::open_isolated().await.unwrap();
-        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        let repository = SurrealGroupGraphRepository::new(engine.clone(), "owner-a");
         seed_group_for_owner(&engine, "alice-group", "owner-a", "shared-room").await;
         seed_group_for_owner(&engine, "bob-group", "owner-b", "shared-room").await;
         let message = GroupMessageRow {
@@ -1820,9 +1883,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn update_and_delete_never_touch_another_owners_group() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let owner_a = SurrealGroupGraphRepository::new(engine.clone(), "owner-a");
+        let owner_b = SurrealGroupGraphRepository::new(engine, "owner-b");
+        let base = GroupRow {
+            id: "bob-room".into(),
+            name: "original".into(),
+            parent_id: None,
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: Some("owner-b".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        };
+        owner_b.save_group(&base).await.unwrap();
+        owner_a
+            .save_group(&GroupRow {
+                id: "alice-room".into(),
+                owner_id: Some("owner-a".into()),
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+
+        // Even a direct save carrying the foreign id is refused instead of
+        // silently overwriting the other owner's row.
+        let hijack = GroupRow {
+            name: "hijacked".into(),
+            owner_id: Some("owner-a".into()),
+            ..base.clone()
+        };
+        assert!(matches!(
+            owner_a.save_group(&hijack).await,
+            Err(PhoenixError::Conflict(_))
+        ));
+
+        assert!(!owner_a
+            .update_group("bob-room", Some("hijacked"), None, None, None)
+            .await
+            .unwrap());
+        assert!(!owner_a
+            .set_group_project("bob-room", Some("project-hijack"))
+            .await
+            .unwrap());
+        assert!(!owner_a.delete_group("bob-room").await.unwrap());
+
+        let stored = owner_b
+            .group_by_id("bob-room")
+            .await
+            .unwrap()
+            .expect("owner-b still owns its group");
+        assert_eq!(stored.name, "original");
+        assert_eq!(stored.project_id, None);
+    }
+
+    #[tokio::test]
     async fn visibility_fans_out_but_authority_is_unique_and_relays_keep_provenance() {
         let engine = SurrealEngine::open_isolated().await.unwrap();
-        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        let repository = SurrealGroupGraphRepository::new(engine.clone(), "owner-a");
         for id in ["child", "p1", "p2", "p3"] {
             seed_group(&engine, id).await;
         }
@@ -1882,7 +2004,7 @@ mod tests {
     #[tokio::test]
     async fn owner_scoped_name_lookup_never_returns_another_owners_group() {
         let engine = SurrealEngine::open_isolated().await.unwrap();
-        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        let repository = SurrealGroupGraphRepository::new(engine.clone(), "owner-a");
         for (id, owner) in [("alice-room", "owner-a"), ("bob-room", "owner-b")] {
             let row = GroupRecord {
                 id: RecordId::new("phoenix_group", id),

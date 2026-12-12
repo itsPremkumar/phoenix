@@ -54,6 +54,10 @@ name = "execution_parity"
 path = "../../../../tests/integration/phoenix-storage-surrealdb/execution_parity.rs"
 
 [[test]]
+name = "explain_plans"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/explain_plans.rs"
+
+[[test]]
 name = "goal_loop_state"
 path = "../../../../tests/integration/phoenix-storage-surrealdb/goal_loop_state.rs"
 

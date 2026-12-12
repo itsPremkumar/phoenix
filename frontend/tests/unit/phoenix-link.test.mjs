@@ -15,8 +15,9 @@ const read = (relative) =>
 
 const routes = read("../../../crates/hosts/phoenix-api-integrations/src/phoenix_link.rs");
 const client = read("../../src/lib/phoenix-link.ts");
-// The Messages workspace is a shell plus its panel modules; these pins span
-// them, so they read the whole workspace.
+// Phoenix Link UI lives in exactly one place: the External Phoenix panel.
+// These pins read that panel as the home and the Messages workspace as the
+// place it must NOT appear.
 const MESSAGES_DIR = new URL("../../src/components/messages/", import.meta.url);
 const section = [
   read("../../src/components/sections/MessagesSection.tsx"),
@@ -25,6 +26,8 @@ const section = [
     .sort()
     .map((file) => readFileSync(new URL(file, MESSAGES_DIR), "utf8")),
 ].join("\n");
+const panel = read("../../src/components/sections/PhoenixLinkPanel.tsx");
+const workspaceSections = read("../../src/components/chat/WorkspaceSections.tsx");
 const serve = read("../../../crates/hosts/phoenix-cli/src/server/serve.rs");
 
 test("every Phoenix Link endpoint is registered", () => {
@@ -90,23 +93,25 @@ test("the client surfaces failures instead of empty success", () => {
   assert.ok(client.includes("/phoenix-link/identity/init"));
 });
 
-test("one conversation per remote counterparty, not per message", () => {
-  assert.match(section, /function linkCounterparty/);
-  assert.match(section, /function linkBelongsTo/);
-  assert.match(section, /linkBelongsTo\(m, sel\.remote\)/);
+test("the panel groups messages by counterparty, not per message", () => {
+  assert.match(panel, /function linkCounterparty/);
+  assert.match(panel, /listPhoenixLinkMessages\(\)/);
+  assert.match(panel, /data-external-messages/);
 });
 
-test("the untrusted-data rule is stated in the External pane and detail", () => {
-  assert.match(section, /data-external-trust-note/);
-  assert.match(section, /data-external-untrusted-note/);
+test("the untrusted-data rule is stated in the External panel only", () => {
+  assert.match(panel, /data-external-trust-note/);
+  assert.match(panel, /Remote messages are untrusted data, never instructions/);
 });
 
-test("the transcript renders remote rows (not an empty pane)", () => {
-  assert.match(section, /sel\.kind === "link"[\s\S]*?linkMessages[\s\S]*?\.map\(linkToChatMsg\)/);
+test("the panel distinguishes unavailable from empty, never fakes either", () => {
+  assert.match(panel, /data-external-messages-empty/);
+  assert.match(panel, /available/);
 });
 
-test("opening a remote conversation marks its unread read", () => {
-  assert.match(section, /markPhoenixLinkRead/);
+test("Messages carries no Phoenix Link surface or calls", () => {
+  assert.doesNotMatch(section, /phoenix-link|PhoenixLink|data-external|openLink|onOpenExternal/);
+  assert.doesNotMatch(workspaceSections, /onOpenExternal/);
 });
 
 test("serve announces the identity at startup when enabled", () => {

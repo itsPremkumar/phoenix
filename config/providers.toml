@@ -15,6 +15,17 @@
 #
 # One env name may be shared only when declared in [shared_env] with the exact
 # list of provider ids that use it (I3).
+# FREE-LANE ADDITIONS (2026-12-12): ai-horde, blockrun, kilo-anonymous,
+# ovhcloud-anonymous, pollinations, pollinations-classic (keyless/anonymous lanes;
+# auth_type=none, no api_key_env) + llm7, vlm-run (enabled=false: Dec 2026 probes
+# disputed/broken). cohere/aihubmix placeholders repaired with verified endpoints.
+# FREE-LANE ADDITIONS 2 (2026-12-12): vireonix/cehpoint (keyless, live-
+# probed at the hosts below; Alpha's alternate hosts are dead), nous-portal,
+# merkium, tokenharbor, infron ($5 retained balance unlocks :free), runcrate,
+# gonka-broker (SMS-verified monthly grant), aion-labs (card-check activation),
+# opentyphoon, sea-lion, aethercomputee, inpherio, inferbase, zro, plugsky,
+# synap + DISABLED kado (needs safety_identifier), uncensoredlabs ($0.10 trial
+# only), hyperbolic ($1 phone-verified trial only). See design doc addendum.
 
 schema_version = 1
 
@@ -63,6 +74,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "aethercomputee"
+display_name = "AetherComputee"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.aethercomputee.com/v1"
+api_key_env = "AETHERCOMPUTEE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "agentrouter"
 display_name = "AgentRouter"
 api = "openai-compatible"
@@ -81,6 +103,16 @@ wire_protocol = "openai_compatible"
 base_url = "https://apihub.agnes-ai.com/v1"
 api_key_env = "AGNES_API_KEY"
 auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ai-horde"
+display_name = "AI Horde (anonymous)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://oai.aihorde.net/v1"
+auth_type = "none"
 aliases = []
 enabled = true
 
@@ -135,6 +167,17 @@ api = "openai-compatible"
 wire_protocol = "openai_compatible"
 base_url = "https://microquickjs.com/v1"
 api_key_env = "AINETCAFE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "aion-labs"
+display_name = "Aion Labs"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.aionlabs.ai/v1"
+api_key_env = "AIONLABS_API_KEY"
 auth_type = "api_key"
 aliases = []
 enabled = true
@@ -338,6 +381,16 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "blockrun"
+display_name = "BlockRun (free lane)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://blockrun.ai/api/v1"
+auth_type = "none"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "blueclaw"
 display_name = "Blue Claw"
 api = "openai-compatible"
@@ -367,6 +420,16 @@ wire_protocol = "openai_compatible"
 base_url = "https://api.inference.boundless.network/v1"
 api_key_env = "BOUNDLESS_API_KEY"
 auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "cehpoint"
+display_name = "Cehpoint AI (anonymous)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ai-api.cehpoint.co.in/v1"
+auth_type = "none"
 aliases = []
 enabled = true
 
@@ -714,6 +777,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "gonka-broker"
+display_name = "Gonka Broker"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://proxy.gonkabroker.com/v1"
+api_key_env = "GONKA_BROKER_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "greenpt"
 display_name = "GreenPT"
 api = "openai-compatible"
@@ -778,6 +852,17 @@ api_key_env = "HYPER_API_KEY"
 auth_type = "api_key"
 aliases = []
 enabled = true
+
+[[providers]]
+id = "hyperbolic"
+display_name = "Hyperbolic"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.hyperbolic.ai/inference/v1"
+api_key_env = "HYPERBOLIC_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = false
 
 [[providers]]
 id = "iflowcn"
@@ -846,6 +931,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "inferbase"
+display_name = "Inferbase"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.inferbase.ai/v1"
+api_key_env = "INFERBASE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "inference"
 display_name = "Inference"
 api = "openai-compatible"
@@ -877,6 +973,28 @@ api_key_env = "INFOMANIAK_API_KEY"
 auth_type = "api_key"
 aliases = []
 extra_env = ["INFOMANIAK_PRODUCT_ID"]
+enabled = true
+
+[[providers]]
+id = "infron"
+display_name = "Infron"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://llm.onerouter.pro/v1"
+api_key_env = "INFRON_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "inpherio"
+display_name = "Inpherio"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inpherio.co.uk/v1"
+api_key_env = "INPHERIO_API_KEY"
+auth_type = "api_key"
+aliases = []
 enabled = true
 
 [[providers]]
@@ -924,6 +1042,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "kado"
+display_name = "Kado"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.kado.so/v1"
+api_key_env = "KADO_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = false
+
+[[providers]]
 id = "kenari"
 display_name = "Kenari"
 api = "openai-compatible"
@@ -942,6 +1071,16 @@ wire_protocol = "openai_compatible"
 base_url = "https://api.kilo.ai/api/gateway"
 api_key_env = "KILO_API_KEY"
 auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "kilo-anonymous"
+display_name = "Kilo Gateway (anonymous free)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://ai-gateway.kilo.ai/api/v1"
+auth_type = "none"
 aliases = []
 enabled = true
 
@@ -1010,6 +1149,17 @@ api_key_env = "LILAC_API_KEY"
 auth_type = "api_key"
 aliases = []
 enabled = true
+
+[[providers]]
+id = "llm7"
+display_name = "LLM7.io"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.llm7.io/v1"
+api_key_env = "LLM7_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = false
 
 [[providers]]
 id = "llmgateway"
@@ -1128,6 +1278,17 @@ api = "openai-compatible"
 wire_protocol = "openai_compatible"
 base_url = "https://api.melious.ai/v1"
 api_key_env = "MELIOUS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "merkium"
+display_name = "Merkium"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://chat.merkium.nl/api/v1"
+api_key_env = "MERKIUM_API_KEY"
 auth_type = "api_key"
 aliases = []
 enabled = true
@@ -1376,6 +1537,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "nous-portal"
+display_name = "Nous Portal"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://inference-api.nousresearch.com/v1"
+api_key_env = "NOUS_PORTAL_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "nova"
 display_name = "Nova"
 api = "openai-compatible"
@@ -1475,6 +1647,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "opentyphoon"
+display_name = "OpenTyphoon (SCB 10X)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.opentyphoon.ai/v1"
+api_key_env = "OPENTYPHOON_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "opper"
 display_name = "Opper"
 api = "openai-compatible"
@@ -1504,6 +1687,16 @@ wire_protocol = "openai_compatible"
 base_url = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
 api_key_env = "OVHCLOUD_API_KEY"
 auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "ovhcloud-anonymous"
+display_name = "OVHcloud AI Endpoints (anonymous)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
+auth_type = "none"
 aliases = []
 enabled = true
 
@@ -1552,6 +1745,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "plugsky"
+display_name = "Plugsky"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.plugsky.com/v1"
+api_key_env = "PLUGSKY_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "poe"
 display_name = "Poe"
 api = "openai-compatible"
@@ -1559,6 +1763,27 @@ wire_protocol = "openai_compatible"
 base_url = "https://api.poe.com/v1"
 api_key_env = "POE_API_KEY"
 auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "pollinations"
+display_name = "Pollinations (keyed)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://gen.pollinations.ai/v1"
+api_key_env = "POLLINATIONS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "pollinations-classic"
+display_name = "Pollinations Classic (anonymous)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://text.pollinations.ai/openai"
+auth_type = "none"
 aliases = []
 enabled = true
 
@@ -1663,6 +1888,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "runcrate"
+display_name = "Runcrate"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.runcrate.ai/v1"
+api_key_env = "RUNCRATE_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "runinfra"
 display_name = "RunInfra"
 api = "openai-compatible"
@@ -1735,6 +1971,17 @@ api = "openai-compatible"
 wire_protocol = "openai_compatible"
 base_url = "https://api.scx.ai/v1"
 api_key_env = "SCX_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
+id = "sea-lion"
+display_name = "SEA-LION API (AI Singapore)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://api.sea-lion.ai/v1"
+api_key_env = "SEA_LION_API_KEY"
 auth_type = "api_key"
 aliases = []
 enabled = true
@@ -1873,6 +2120,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "synap"
+display_name = "Synap (Linkrra)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://synap402.com/v1"
+api_key_env = "SYNAP_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "synthetic"
 display_name = "Synthetic"
 api = "openai-compatible"
@@ -1983,6 +2241,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "tokenharbor"
+display_name = "Token Harbor"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://tokenharbor.ai/v1"
+api_key_env = "TOKENHARBOR_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "tokenrouter"
 display_name = "TokenRouter"
 api = "openai-compatible"
@@ -2027,6 +2296,17 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "uncensoredlabs"
+display_name = "UncensoredLabs"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://uncensoredlabs.dev/v1"
+api_key_env = "UNCENSOREDLABS_API_KEY"
+auth_type = "api_key"
+aliases = []
+enabled = false
+
+[[providers]]
 id = "unorouter"
 display_name = "UnoRouter"
 api = "openai-compatible"
@@ -2060,6 +2340,16 @@ aliases = []
 enabled = true
 
 [[providers]]
+id = "vireonix"
+display_name = "Vireonix (anonymous)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://vireonix.ai/v1"
+auth_type = "none"
+aliases = []
+enabled = true
+
+[[providers]]
 id = "vispark"
 display_name = "Vispark"
 api = "openai-compatible"
@@ -2080,6 +2370,16 @@ api_key_env = "VIVGRID_API_KEY"
 auth_type = "api_key"
 aliases = []
 enabled = true
+
+[[providers]]
+id = "vlm-run"
+display_name = "VLM Run Gateway"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://gateway.vlm.run/v1/openai"
+auth_type = "none"
+aliases = []
+enabled = false
 
 [[providers]]
 id = "volcengine"
@@ -2293,11 +2593,11 @@ id = "aihubmix"
 display_name = "AiHubMix"
 api = "openai-compatible"
 wire_protocol = "openai_compatible"
-base_url = ""
-# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
-auth_type = "none"
+base_url = "https://aihubmix.com/v1"
+api_key_env = "AIHUBMIX_API_KEY"
+auth_type = "api_key"
 aliases = []
-enabled = false
+enabled = true
 
 [[providers]]
 id = "amazon-bedrock"
@@ -2370,11 +2670,11 @@ id = "cohere"
 display_name = "Cohere"
 api = "openai-compatible"
 wire_protocol = "openai_compatible"
-base_url = ""
-# NEEDS_ENDPOINT: no authoritative base_url or env NAME in the read-only sources.
-auth_type = "none"
+base_url = "https://api.cohere.ai/compatibility/v1"
+api_key_env = "COHERE_API_KEY"
+auth_type = "api_key"
 aliases = []
-enabled = false
+enabled = true
 
 [[providers]]
 id = "deepinfra"
@@ -2583,6 +2883,17 @@ base_url = "https://api.x.ai/v1"
 api_key_env = "XAI_API_KEY"
 auth_type = "api_key"
 aliases = ["xai"]
+enabled = true
+
+[[providers]]
+id = "zro"
+display_name = "Zro (MoonMath)"
+api = "openai-compatible"
+wire_protocol = "openai_compatible"
+base_url = "https://zro.moonmath.ai/v1"
+api_key_env = "ZRO_API_KEY"
+auth_type = "api_key"
+aliases = []
 enabled = true
 
 # Intentional shared credentials must be declared with the exact provider set.

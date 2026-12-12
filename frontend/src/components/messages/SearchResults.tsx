@@ -28,10 +28,8 @@ export function SearchResults({ model }: { model: MessagesModel }) {
     fmtTime,
     load,
     loading,
-    linkUnavailable,
     onSearchKeyDown,
     openDm,
-    openLink,
     openRoom,
     requestJump,
     search,
@@ -66,11 +64,9 @@ export function SearchResults({ model }: { model: MessagesModel }) {
     requestJump(target, hit.id);
     if (target.kind === "group") {
       void openRoom(target.name);
-    } else if (target.kind === "dm") {
+    } else {
       const thread = dms.find((d) => d.peer === target.peer);
       openDm(target.peer, thread?.messages ?? []);
-    } else {
-      openLink(target.remote);
     }
     exitSearch();
   };
@@ -137,18 +133,6 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                   onRetry={() => load()}
                 />
               </div>
-            )}
-            {/* A disabled Link is a feature state, not a failed read: one
-                quiet line, no ErrorBox, so the no-match state stays reachable
-                on a default install. */}
-            {linkUnavailable && (
-              <p
-                className="px-3 py-2 text-xs text-muted-foreground"
-                data-search-link-unavailable
-              >
-                Phoenix Link is not configured, so its messages were not
-                searched.
-              </p>
             )}
             {/* Rooms whose history was never opened cannot be message-searched.
                 Saying how many keeps the empty section below from reading as a

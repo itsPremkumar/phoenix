@@ -6537,6 +6537,150 @@
       "upstream_name": "qwen3.8-max"
     },
     {
+      "canonical_id": "aethercomputee/claude-fable-5.2",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Claude Fable 5.2 (AetherComputee free, 20/day)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "aethercomputee",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "claude-fable-5.2"
+    },
+    {
+      "canonical_id": "aethercomputee/deepseek-v4.1-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash (AetherComputee free)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "aethercomputee",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash"
+    },
+    {
+      "canonical_id": "aethercomputee/glm-5.3-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GLM 5.3 Flash (AetherComputee free)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "aethercomputee",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "glm-5.3-flash"
+    },
+    {
+      "canonical_id": "aethercomputee/gpt-6-luna",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-6 Luna (AetherComputee free)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "aethercomputee",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "gpt-6-luna"
+    },
+    {
+      "canonical_id": "aethercomputee/mimo-2.6-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 200000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiMo 2.6 Flash (AetherComputee free)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "aethercomputee",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mimo-2.6-flash"
+    },
+    {
       "canonical_id": "agentrouter/claude-opus-4.8",
       "capabilities": {
         "reasoning": "supported",
@@ -6787,6 +6931,112 @@
         "free"
       ],
       "upstream_name": "agnes-3.0-flash"
+    },
+    {
+      "canonical_id": "ai-horde/aphrodite/TheDrummer/Behemoth-128B-v3",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 32768,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Behemoth 128B v3 (AI Horde)",
+      "enabled": true,
+      "max_output_tokens": 2048,
+      "provider": "ai-horde",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "aphrodite/TheDrummer/Behemoth-128B-v3"
+    },
+    {
+      "canonical_id": "ai-horde/koboldcpp/gemma-4-31B-it-heretic",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified",
+        "vision": "supported"
+      },
+      "context_window": 32768,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Gemma 4 31B it heretic (AI Horde)",
+      "enabled": true,
+      "max_output_tokens": 2048,
+      "provider": "ai-horde",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "open-weights"
+      ],
+      "upstream_name": "koboldcpp/gemma-4-31B-it-heretic"
+    },
+    {
+      "canonical_id": "ai-horde/koboldcpp/L3-8B-Stheno-v3.2",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 8192,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "L3 8B Stheno v3.2 (AI Horde)",
+      "enabled": true,
+      "max_output_tokens": 2048,
+      "provider": "ai-horde",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "koboldcpp/L3-8B-Stheno-v3.2"
+    },
+    {
+      "canonical_id": "ai-horde/koboldcpp/Rocinante-X-12B-v1",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 16384,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Rocinante X 12B v1 (AI Horde)",
+      "enabled": true,
+      "max_output_tokens": 2048,
+      "provider": "ai-horde",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "koboldcpp/Rocinante-X-12B-v1"
     },
     {
       "canonical_id": "ai-router/gpt-5.4",
@@ -16433,6 +16683,162 @@
         "open-weights"
       ],
       "upstream_name": "Kimi-K3"
+    },
+    {
+      "canonical_id": "aion-labs/aion-labs/aion-2.0",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.8,
+        "output": 1.6
+      },
+      "display_name": "Aion 2.0 (Aion Labs)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "aion-labs",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "aion-labs/aion-2.0"
+    },
+    {
+      "canonical_id": "aion-labs/aion-labs/aion-3.0",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 3,
+        "output": 6
+      },
+      "display_name": "Aion 3.0 (Aion Labs)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "aion-labs",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "aion-labs/aion-3.0"
+    },
+    {
+      "canonical_id": "aion-labs/aion-labs/aion-3.0-mini",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.7,
+        "output": 1.4
+      },
+      "display_name": "Aion 3.0 Mini (Aion Labs)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "aion-labs",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "aion-labs/aion-3.0-mini"
+    },
+    {
+      "canonical_id": "aion-labs/aion-labs/aion-3.5",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 3,
+        "output": 6
+      },
+      "display_name": "Aion 3.5 (Aion Labs)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "aion-labs",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "aion-labs/aion-3.5"
+    },
+    {
+      "canonical_id": "aion-labs/aion-labs/aion-3.5-mini",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.7,
+        "output": 1.4
+      },
+      "display_name": "Aion 3.5 Mini (Aion Labs)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "aion-labs",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "aion-labs/aion-3.5-mini"
+    },
+    {
+      "canonical_id": "aion-labs/aion-labs/aion-rp-llama-3.1-8b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 32768,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.8,
+        "output": 1.6
+      },
+      "display_name": "Aion-RP 1.0 8B (Aion Labs)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "aion-labs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "aion-labs/aion-rp-llama-3.1-8b"
     },
     {
       "canonical_id": "aixy/anthropic/claude-fable-5.1",
@@ -37321,6 +37727,266 @@
       "upstream_name": "zai-org/GLM-5.3-Flash"
     },
     {
+      "canonical_id": "blockrun/nvidia/minimax-m3.1-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiniMax M3.1 Flash (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/minimax-m3.1-flash"
+    },
+    {
+      "canonical_id": "blockrun/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Nano Omni (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    },
+    {
+      "canonical_id": "blockrun/nvidia/nemotron-3-super-120b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Super 120B (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3-super-120b"
+    },
+    {
+      "canonical_id": "blockrun/nvidia/nemotron-3-ultra-550b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Ultra 550B (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3-ultra-550b"
+    },
+    {
+      "canonical_id": "blockrun/nvidia/nemotron-3.5-bolt",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3.5 Bolt (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3.5-bolt"
+    },
+    {
+      "canonical_id": "blockrun/nvidia/nemotron-3.5-lightning",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3.5 Lightning (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3.5-lightning"
+    },
+    {
+      "canonical_id": "blockrun/poolside/laguna-xs-2.1",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Laguna XS 2.1 (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "poolside/laguna-xs-2.1"
+    },
+    {
+      "canonical_id": "blockrun/stepfun/step-5-preview",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Step 5 Preview (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "stepfun/step-5-preview"
+    },
+    {
+      "canonical_id": "blockrun/thinkingmachines/inkling-2-small",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Inkling 2 Small (BlockRun free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "blockrun",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "thinkingmachines/inkling-2-small"
+    },
+    {
       "canonical_id": "blueclaw/Qwen3.8-27B",
       "capabilities": {
         "reasoning": "supported",
@@ -38110,6 +38776,58 @@
         "tools"
       ],
       "upstream_name": "qwen3.8-flash"
+    },
+    {
+      "canonical_id": "cehpoint/cehpoint-ai",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Cehpoint AI (anonymous)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "cehpoint",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "cehpoint-ai"
+    },
+    {
+      "canonical_id": "cehpoint/cehpoint-ai-multilingual",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Cehpoint AI Multilingual (anonymous)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "cehpoint",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "cehpoint-ai-multilingual"
     },
     {
       "canonical_id": "cerebras/gpt-oss-120b",
@@ -42090,6 +42808,32 @@
       "upstream_name": "command-a-03"
     },
     {
+      "canonical_id": "cohere/command-a-03-2025",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 256000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 2.5,
+        "output": 10
+      },
+      "display_name": "Command A (Cohere, dated id)",
+      "enabled": true,
+      "max_output_tokens": 8000,
+      "provider": "cohere",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "command-a-03-2025"
+    },
+    {
       "canonical_id": "cohere/command-a-plus-05",
       "capabilities": {
         "reasoning": "supported",
@@ -42118,6 +42862,34 @@
       "upstream_name": "command-a-plus-05"
     },
     {
+      "canonical_id": "cohere/command-a-plus-05-2026",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 128000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 2.5,
+        "output": 10
+      },
+      "display_name": "Command A+ (Cohere, dated id)",
+      "enabled": true,
+      "max_output_tokens": 64000,
+      "provider": "cohere",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "command-a-plus-05-2026"
+    },
+    {
       "canonical_id": "cohere/command-a-reasoning-08",
       "capabilities": {
         "reasoning": "supported",
@@ -42143,6 +42915,33 @@
         "open-weights"
       ],
       "upstream_name": "command-a-reasoning-08"
+    },
+    {
+      "canonical_id": "cohere/command-a-reasoning-08-2025",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 256000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 2.5,
+        "output": 10
+      },
+      "display_name": "Command A Reasoning (Cohere, dated id)",
+      "enabled": true,
+      "max_output_tokens": 32000,
+      "provider": "cohere",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "command-a-reasoning-08-2025"
     },
     {
       "canonical_id": "cohere/command-a-translate-08",
@@ -42197,6 +42996,32 @@
       "upstream_name": "command-a-vision-07"
     },
     {
+      "canonical_id": "cohere/command-a-vision-07-2025",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "unsupported"
+      },
+      "context_window": 128000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 2.5,
+        "output": 10
+      },
+      "display_name": "Command A Vision (Cohere, dated id)",
+      "enabled": true,
+      "max_output_tokens": 8000,
+      "provider": "cohere",
+      "tags": [
+        "chat",
+        "vision",
+        "open-weights"
+      ],
+      "upstream_name": "command-a-vision-07-2025"
+    },
+    {
       "canonical_id": "cohere/command-r-08",
       "capabilities": {
         "reasoning": "unsupported",
@@ -42223,6 +43048,32 @@
       "upstream_name": "command-r-08"
     },
     {
+      "canonical_id": "cohere/command-r-08-2024",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 128000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.15,
+        "output": 0.6
+      },
+      "display_name": "Command R (Cohere, dated id)",
+      "enabled": true,
+      "max_output_tokens": 4000,
+      "provider": "cohere",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "command-r-08-2024"
+    },
+    {
       "canonical_id": "cohere/command-r-plus-08",
       "capabilities": {
         "reasoning": "unsupported",
@@ -42247,6 +43098,32 @@
         "open-weights"
       ],
       "upstream_name": "command-r-plus-08"
+    },
+    {
+      "canonical_id": "cohere/command-r-plus-08-2024",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 128000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 2.5,
+        "output": 10
+      },
+      "display_name": "Command R+ (Cohere, dated id)",
+      "enabled": true,
+      "max_output_tokens": 4000,
+      "provider": "cohere",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "command-r-plus-08-2024"
     },
     {
       "canonical_id": "cohere/command-r7b-12",
@@ -73452,6 +74329,89 @@
       "upstream_name": "zai-org/GLM-5.2-FP8"
     },
     {
+      "canonical_id": "gonka-broker/deepseek-ai/DeepSeek-V4-Flash-0731",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 400000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.2,
+        "output": 0.2
+      },
+      "display_name": "DeepSeek V4 Flash 0731 (Gonka)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "gonka-broker",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-ai/DeepSeek-V4-Flash-0731"
+    },
+    {
+      "canonical_id": "gonka-broker/MiniMaxAI/MiniMax-M2.7",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 204800,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.25,
+        "output": 0.25
+      },
+      "display_name": "MiniMax M2.7 (Gonka)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "gonka-broker",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "MiniMaxAI/MiniMax-M2.7"
+    },
+    {
+      "canonical_id": "gonka-broker/zai-org/GLM-5.3-Flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 400000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.2,
+        "output": 0.2
+      },
+      "display_name": "GLM 5.3 Flash (Gonka)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "gonka-broker",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "zai-org/GLM-5.3-Flash"
+    },
+    {
       "canonical_id": "google-vertex-anthropic/claude-fable-5.1@default",
       "capabilities": {
         "reasoning": "supported",
@@ -76441,6 +77401,34 @@
         "tools"
       ],
       "upstream_name": "gemini-4-argon"
+    },
+    {
+      "canonical_id": "google/gemini-4-hydrogen",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 1.5,
+        "output": 7.5
+      },
+      "display_name": "Gemini 4 Hydrogen",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "google",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "gemini-4-hydrogen"
     },
     {
       "canonical_id": "google/gemini-embedding-001",
@@ -83457,6 +84445,149 @@
       "upstream_name": "qwen3.8-max"
     },
     {
+      "canonical_id": "hyperbolic/deepseek-v4-flash-0731",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4 Flash 0731 (Hyperbolic trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "hyperbolic",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4-flash-0731"
+    },
+    {
+      "canonical_id": "hyperbolic/deepseek-v4.1-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash (Hyperbolic trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "hyperbolic",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash"
+    },
+    {
+      "canonical_id": "hyperbolic/glm-5.3-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GLM 5.3 Flash (Hyperbolic trial)",
+      "enabled": false,
+      "max_output_tokens": 131072,
+      "provider": "hyperbolic",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "glm-5.3-flash"
+    },
+    {
+      "canonical_id": "hyperbolic/mimo-v2.6-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiMo V2.6 Flash (Hyperbolic trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "hyperbolic",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mimo-v2.6-flash"
+    },
+    {
+      "canonical_id": "hyperbolic/qwen3.8-27b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen 3.8 27B (Hyperbolic trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "hyperbolic",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.8-27b"
+    },
+    {
       "canonical_id": "iflowcn/deepseek-r1",
       "capabilities": {
         "reasoning": "supported",
@@ -86375,6 +87506,118 @@
       "upstream_name": "infer/gpt-6-astra:official"
     },
     {
+      "canonical_id": "inferbase/deepseek-v4-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4 Flash (Inferbase)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "inferbase",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4-flash"
+    },
+    {
+      "canonical_id": "inferbase/google-gemma-4-31b-it",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Gemma 4 31B IT (Inferbase)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "inferbase",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "google-gemma-4-31b-it"
+    },
+    {
+      "canonical_id": "inferbase/openai-gpt-oss-120b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 128000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-OSS 120B (Inferbase)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "inferbase",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "openai-gpt-oss-120b"
+    },
+    {
+      "canonical_id": "inferbase/qwen3-6-27b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen 3.6 27B (Inferbase)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "inferbase",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3-6-27b"
+    },
+    {
       "canonical_id": "inference/google/gemma-3",
       "capabilities": {
         "reasoning": "unsupported",
@@ -87217,6 +88460,240 @@
         "open-weights"
       ],
       "upstream_name": "swiss-ai/Apertus-v1.5-70B"
+    },
+    {
+      "canonical_id": "infron/deepseek/deepseek-v4.1-flash-1017:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "infron",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek/deepseek-v4.1-flash-1017:free"
+    },
+    {
+      "canonical_id": "infron/moonshotai/kimi-k3.1-pro:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kimi K3.1 Pro (free)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "infron",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "moonshotai/kimi-k3.1-pro:free"
+    },
+    {
+      "canonical_id": "infron/qwen/qwen3.8-27b:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen 3.8 27B (free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "infron",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen3.8-27b:free"
+    },
+    {
+      "canonical_id": "infron/qwen/qwen4-35b-a3b-uncensored:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen4 35B A3B Uncensored (free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "infron",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen4-35b-a3b-uncensored:free"
+    },
+    {
+      "canonical_id": "infron/z-ai/glm-5.3:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GLM 5.3 (free)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "infron",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "z-ai/glm-5.3:free"
+    },
+    {
+      "canonical_id": "inpherio/granite3.3:2b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Granite 3.3 2B (Inpherio free)",
+      "enabled": true,
+      "max_output_tokens": 300,
+      "provider": "inpherio",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "granite3.3:2b"
+    },
+    {
+      "canonical_id": "inpherio/qwen3.5:0.8b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.5 0.8B (Inpherio free)",
+      "enabled": true,
+      "max_output_tokens": 600,
+      "provider": "inpherio",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.5:0.8b"
+    },
+    {
+      "canonical_id": "inpherio/qwen3.5:2b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.5 2B (Inpherio free)",
+      "enabled": true,
+      "max_output_tokens": 1000,
+      "provider": "inpherio",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.5:2b"
     },
     {
       "canonical_id": "io-net/deepseek-ai/DeepSeek-R1",
@@ -90024,6 +91501,61 @@
       "upstream_name": "zai-org/glm-4.7-flash"
     },
     {
+      "canonical_id": "kado/kado",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kado Standard DeepSeek V4.1 Flash 1017 (disabled)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "kado",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "kado"
+    },
+    {
+      "canonical_id": "kado/kado-overflow",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kado Overflow DeepSeek V4 Flash (disabled)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "kado",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "kado-overflow"
+    },
+    {
       "canonical_id": "kenari/claude-fable-5",
       "capabilities": {
         "reasoning": "supported",
@@ -91817,6 +93349,372 @@
       "upstream_name": "whisper-large-v3-turbo"
     },
     {
+      "canonical_id": "kilo-anonymous/baidu/ernie-5.5-flash-preview:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "ERNIE 5.5 Flash Preview (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "baidu/ernie-5.5-flash-preview:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/google/gemma-4-31b-it:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Gemma 4 31B (free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "google/gemma-4-31b-it:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/kilo-auto/free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kilo Auto Free router",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "kilo-auto/free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/liquid/lfm-3-1.7b:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "LFM3 1.7B (free)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "liquid/lfm-3-1.7b:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Nano Omni (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Ultra 550B (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3-ultra-550b-a55b:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/nvidia/nemotron-3.5-lightning:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3.5 Lightning (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3.5-lightning:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/nvidia/nemotron-3.5-super-vl:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3.5 Super VL (free)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3.5-super-vl:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/particle-ai/particle-1:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Particle-1 (free)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "particle-ai/particle-1:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/recursive/flint-v1.1:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Flint 1.1 (free)",
+      "enabled": true,
+      "max_output_tokens": 235872,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "recursive/flint-v1.1:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/reflection/beam-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Beam (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "reflection/beam-free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/scaledown/toolcall:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "ScaleDown Toolcall (free)",
+      "enabled": true,
+      "max_output_tokens": 900000,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "scaledown/toolcall:free"
+    },
+    {
+      "canonical_id": "kilo-anonymous/stealth/glyph-cluster",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Glyph Cluster (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "stealth/glyph-cluster"
+    },
+    {
       "canonical_id": "kilo/~anthropic/claude-fable",
       "capabilities": {
         "reasoning": "supported",
@@ -93064,6 +94962,34 @@
         "open-weights"
       ],
       "upstream_name": "arcee-ai/trinity-large-thinking"
+    },
+    {
+      "canonical_id": "kilo/baidu/ernie-5.5-flash-preview:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "ERNIE 5.5 Flash Preview (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "kilo",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "baidu/ernie-5.5-flash-preview:free"
     },
     {
       "canonical_id": "kilo/bytedance-seed/seed-1.6",
@@ -94559,6 +96485,36 @@
       "upstream_name": "google/gemma-4-31b-it"
     },
     {
+      "canonical_id": "kilo/google/gemma-4-31b-it:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Gemma 4 31B (free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "kilo",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "google/gemma-4-31b-it:free"
+    },
+    {
       "canonical_id": "kilo/google/lyria-3-clip-preview",
       "capabilities": {
         "reasoning": "unsupported",
@@ -95076,6 +97032,34 @@
         "tools"
       ],
       "upstream_name": "liquid/lfm-2.5-24b-a2b"
+    },
+    {
+      "canonical_id": "kilo/liquid/lfm-3-1.7b:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "LFM3 1.7B (free)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "kilo",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "liquid/lfm-3-1.7b:free"
     },
     {
       "canonical_id": "kilo/mancer/weaver",
@@ -98708,6 +100692,35 @@
       "upstream_name": "openrouter/pareto-code"
     },
     {
+      "canonical_id": "kilo/particle-ai/particle-1:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Particle-1 (free)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "kilo",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "particle-ai/particle-1:free"
+    },
+    {
       "canonical_id": "kilo/perceptron/perceptron-mk1",
       "capabilities": {
         "reasoning": "supported",
@@ -100137,6 +102150,34 @@
       "upstream_name": "qwen/qwen3.8-omni-flash"
     },
     {
+      "canonical_id": "kilo/recursive/flint-v1.1:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Flint 1.1 (free)",
+      "enabled": true,
+      "max_output_tokens": 235872,
+      "provider": "kilo",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "recursive/flint-v1.1:free"
+    },
+    {
       "canonical_id": "kilo/reflection/beam-1.0-501b-a23b",
       "capabilities": {
         "reasoning": "supported",
@@ -100494,6 +102535,32 @@
         "vision"
       ],
       "upstream_name": "scaledown/summarize"
+    },
+    {
+      "canonical_id": "kilo/scaledown/toolcall:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "ScaleDown Toolcall (free)",
+      "enabled": true,
+      "max_output_tokens": 900000,
+      "provider": "kilo",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "scaledown/toolcall:free"
     },
     {
       "canonical_id": "kilo/stealth/claude-opus-4.6",
@@ -102530,6 +104597,198 @@
         "open-weights"
       ],
       "upstream_name": "zai-org/glm-5.2"
+    },
+    {
+      "canonical_id": "llm7/codestral-latest",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Codestral Latest (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free"
+      ],
+      "upstream_name": "codestral-latest"
+    },
+    {
+      "canonical_id": "llm7/gemma-3-27b",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified",
+        "vision": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Gemma 3 27B (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "open-weights"
+      ],
+      "upstream_name": "gemma-3-27b"
+    },
+    {
+      "canonical_id": "llm7/gpt-oss:120b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-OSS 120B (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "gpt-oss:120b"
+    },
+    {
+      "canonical_id": "llm7/gpt-oss:20b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-OSS 20B (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "gpt-oss:20b"
+    },
+    {
+      "canonical_id": "llm7/kimi-k2.7-code",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kimi K2.7 Code (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "kimi-k2.7-code"
+    },
+    {
+      "canonical_id": "llm7/minimax-m3",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiniMax M3 (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "minimax-m3"
+    },
+    {
+      "canonical_id": "llm7/mistral-Nemo-Instruct-2407",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Mistral Nemo Instruct 2407 (LLM7, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "llm7",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mistral-Nemo-Instruct-2407"
     },
     {
       "canonical_id": "llmgateway-providers/alibaba/deepseek-v4-flash",
@@ -127791,6 +130050,187 @@
       "upstream_name": "zai/glm-5.3-flash"
     },
     {
+      "canonical_id": "merkium/ceres-1.0",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 0,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Ceres 1.0 (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 2048,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free"
+      ],
+      "upstream_name": "ceres-1.0"
+    },
+    {
+      "canonical_id": "merkium/ceres-1.0-pro",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 0,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Ceres 1.0 Pro (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 900,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free"
+      ],
+      "upstream_name": "ceres-1.0-pro"
+    },
+    {
+      "canonical_id": "merkium/ganymede-1.1",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Ganymede 1.1 (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "ganymede-1.1"
+    },
+    {
+      "canonical_id": "merkium/pluto-1.1-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 0,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Pluto 1.1 Flash (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 2048,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free"
+      ],
+      "upstream_name": "pluto-1.1-flash"
+    },
+    {
+      "canonical_id": "merkium/pluto-1.1-pro",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 0,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Pluto 1.1 Pro (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 4096,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "pluto-1.1-pro"
+    },
+    {
+      "canonical_id": "merkium/pluto-1.2-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 0,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Pluto 1.2 Flash (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 4096,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free"
+      ],
+      "upstream_name": "pluto-1.2-flash"
+    },
+    {
+      "canonical_id": "merkium/pluto-1.2-pro",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 0,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Pluto 1.2 Pro (Merkium free)",
+      "enabled": true,
+      "max_output_tokens": 4096,
+      "provider": "merkium",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "pluto-1.2-pro"
+    },
+    {
       "canonical_id": "meta-llama/cerebras-llama-4-maverick-17b-128e-instruct",
       "capabilities": {
         "reasoning": "unsupported",
@@ -129129,6 +131569,31 @@
       "upstream_name": "codestral"
     },
     {
+      "canonical_id": "mistralai/codestral-latest",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 256000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.3,
+        "output": 0.9
+      },
+      "display_name": "Codestral Latest (Mistral AI)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "mistralai",
+      "tags": [
+        "chat",
+        "tools"
+      ],
+      "upstream_name": "codestral-latest"
+    },
+    {
       "canonical_id": "mistralai/devstral",
       "capabilities": {
         "reasoning": "unsupported",
@@ -129558,6 +132023,34 @@
         "open-weights"
       ],
       "upstream_name": "mistral-small"
+    },
+    {
+      "canonical_id": "mistralai/mistral-small-latest",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.15,
+        "output": 0.6
+      },
+      "display_name": "Mistral Small Latest (Mistral AI)",
+      "enabled": true,
+      "max_output_tokens": 256000,
+      "provider": "mistralai",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mistral-small-latest"
     },
     {
       "canonical_id": "mistralai/open-mistral-7b",
@@ -152542,6 +155035,146 @@
       "upstream_name": "qwen3.6-35b-flex"
     },
     {
+      "canonical_id": "nous-portal/meituan/longcat-2.5:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "LongCat 2.5 (free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "nous-portal",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "meituan/longcat-2.5:free"
+    },
+    {
+      "canonical_id": "nous-portal/qwen/qwen4-max:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen4 Max (free)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "nous-portal",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen4-max:free"
+    },
+    {
+      "canonical_id": "nous-portal/stepfun/step-3.7-flash:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Step 3.7 Flash (free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "nous-portal",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "stepfun/step-3.7-flash:free"
+    },
+    {
+      "canonical_id": "nous-portal/tencent/hy4-flash:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Hy4 Flash (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "nous-portal",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "tencent/hy4-flash:free"
+    },
+    {
+      "canonical_id": "nous-portal/upstage/solar-mini4:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 524288,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Solar Mini 4 (free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "nous-portal",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "upstage/solar-mini4:free"
+    },
+    {
       "canonical_id": "nova/nova-2-lite-v1",
       "capabilities": {
         "reasoning": "supported",
@@ -155796,6 +158429,34 @@
       "upstream_name": "minimaxai/minimax-m3"
     },
     {
+      "canonical_id": "nvidia/minimaxai/minimax-m3.1-flash",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiniMax M3.1 Flash (NVIDIA free endpoint)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "nvidia",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "minimaxai/minimax-m3.1-flash"
+    },
+    {
       "canonical_id": "nvidia/mistralai/magistral-small",
       "capabilities": {
         "reasoning": "unsupported",
@@ -155902,6 +158563,36 @@
         "open-weights"
       ],
       "upstream_name": "mistralai/mistral-large-3-675b-instruct"
+    },
+    {
+      "canonical_id": "nvidia/mistralai/mistral-large-4-1t-a52b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Mistral Large 4 (NVIDIA free endpoint)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "nvidia",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mistralai/mistral-large-4-1t-a52b"
     },
     {
       "canonical_id": "nvidia/mistralai/mistral-medium-3-instruct",
@@ -156125,6 +158816,36 @@
         "open-weights"
       ],
       "upstream_name": "moonshotai/kimi-k3"
+    },
+    {
+      "canonical_id": "nvidia/moonshotai/kimi-k3.1-pro",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kimi K3.1 Pro (NVIDIA free endpoint)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "nvidia",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "moonshotai/kimi-k3.1-pro"
     },
     {
       "canonical_id": "nvidia/nvidia/active-speaker-detection",
@@ -156698,6 +159419,36 @@
       "upstream_name": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     },
     {
+      "canonical_id": "nvidia/nvidia/nemotron-3-super-120b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Super 120B (NVIDIA free endpoint)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "nvidia",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3-super-120b"
+    },
+    {
       "canonical_id": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
       "capabilities": {
         "reasoning": "supported",
@@ -156723,6 +159474,34 @@
         "open-weights"
       ],
       "upstream_name": "nvidia/nemotron-3-ultra-550b-a55b"
+    },
+    {
+      "canonical_id": "nvidia/nvidia/nemotron-3.5-bolt-e4b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3.5 Bolt E4B (NVIDIA free endpoint)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "nvidia",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nvidia/nemotron-3.5-bolt-e4b"
     },
     {
       "canonical_id": "nvidia/nvidia/nemotron-3.5-content-safety",
@@ -157589,6 +160368,36 @@
         "open-weights"
       ],
       "upstream_name": "stepfun-ai/step-5-preview"
+    },
+    {
+      "canonical_id": "nvidia/stepfun/step-5-preview-600b-a27b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Step 5 Preview (NVIDIA free endpoint)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "nvidia",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "stepfun/step-5-preview-600b-a27b"
     },
     {
       "canonical_id": "nvidia/thinkingmachines/inkling",
@@ -165856,6 +168665,32 @@
       "upstream_name": "fledge-alpha-free"
     },
     {
+      "canonical_id": "opencode/flint-v1.1-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Flint 1.1 Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "flint-v1.1-free"
+    },
+    {
       "canonical_id": "opencode/gemini-3-flash",
       "capabilities": {
         "reasoning": "supported",
@@ -167331,6 +170166,85 @@
       "upstream_name": "hy3-preview-free"
     },
     {
+      "canonical_id": "opencode/hy4-flash-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Hy4 Flash Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "hy4-flash-free"
+    },
+    {
+      "canonical_id": "opencode/iceman-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Iceman Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "iceman-free"
+    },
+    {
+      "canonical_id": "opencode/jev-1.13-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "unsupported",
+        "text_input": "supported",
+        "tool_calling": "unsupported"
+      },
+      "context_window": 32768,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Jev 1.13 Free — decision model, not chat (OpenCode)",
+      "enabled": false,
+      "max_output_tokens": 4096,
+      "provider": "opencode",
+      "tags": [
+        "decision",
+        "free"
+      ],
+      "upstream_name": "jev-1.13-free"
+    },
+    {
       "canonical_id": "opencode/kimi-k2",
       "capabilities": {
         "reasoning": "unsupported",
@@ -168165,6 +171079,34 @@
       "upstream_name": "mistral-large-4"
     },
     {
+      "canonical_id": "opencode/muse-ember-1.1-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Muse Ember 1.1 Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "muse-ember-1.1-free"
+    },
+    {
       "canonical_id": "opencode/muse-spark-1.2",
       "capabilities": {
         "reasoning": "supported",
@@ -168606,6 +171548,32 @@
       "upstream_name": "ring-2.6-1t-free"
     },
     {
+      "canonical_id": "opencode/seaglass-alpha-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Seaglass Alpha Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "seaglass-alpha-free"
+    },
+    {
       "canonical_id": "opencode/space-bunny-free",
       "capabilities": {
         "reasoning": "supported",
@@ -168661,6 +171629,60 @@
         "open-weights"
       ],
       "upstream_name": "step-5-preview-free"
+    },
+    {
+      "canonical_id": "opencode/subq-savant-1.4-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 4194304,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "SubQ Savant 1.4 Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "subq-savant-1.4-free"
+    },
+    {
+      "canonical_id": "opencode/tidepool-alpha-free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Tidepool Alpha Free (OpenCode app only)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "opencode",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "tidepool-alpha-free"
     },
     {
       "canonical_id": "opencode/trinity-large-preview-free",
@@ -169254,6 +172276,34 @@
         }
       ],
       "upstream_name": "~openai/gpt-terra"
+    },
+    {
+      "canonical_id": "openrouter/~recursive/flint-latest:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Flint Latest (free)",
+      "enabled": true,
+      "max_output_tokens": 235872,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "~recursive/flint-latest:free"
     },
     {
       "canonical_id": "openrouter/~unbiased/pareto",
@@ -172172,6 +175222,34 @@
       "upstream_name": "liquid/lfm-2.5-24b-a2b"
     },
     {
+      "canonical_id": "openrouter/liquid/lfm-3-1.7b:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "LFM3 1.7B (free)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "liquid/lfm-3-1.7b:free"
+    },
+    {
       "canonical_id": "openrouter/mancer/weaver",
       "capabilities": {
         "reasoning": "unsupported",
@@ -172429,6 +175507,35 @@
         "open-weights"
       ],
       "upstream_name": "meta-llama/llama-guard-4-12b"
+    },
+    {
+      "canonical_id": "openrouter/meta/muse-ember-1.1:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Muse Ember 1.1 (free)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "meta/muse-ember-1.1:free"
     },
     {
       "canonical_id": "openrouter/meta/muse-glimmer-30b",
@@ -175999,6 +179106,35 @@
       "upstream_name": "openrouter/pareto-code"
     },
     {
+      "canonical_id": "openrouter/particle-ai/particle-1:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Particle-1 (free)",
+      "enabled": true,
+      "max_output_tokens": 944000,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "particle-ai/particle-1:free"
+    },
+    {
       "canonical_id": "openrouter/perceptron/perceptron-mk1",
       "capabilities": {
         "reasoning": "supported",
@@ -177525,6 +180661,34 @@
       "upstream_name": "qwen/qwen3.8-omni-flash"
     },
     {
+      "canonical_id": "openrouter/recursive/flint-v1.1:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Flint 1.1 (free)",
+      "enabled": true,
+      "max_output_tokens": 235872,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "recursive/flint-v1.1:free"
+    },
+    {
       "canonical_id": "openrouter/reflection/beam-1.0-501b-a23b",
       "capabilities": {
         "reasoning": "supported",
@@ -177876,6 +181040,32 @@
         "vision"
       ],
       "upstream_name": "scaledown/summarize"
+    },
+    {
+      "canonical_id": "openrouter/scaledown/toolcall:free",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "ScaleDown Toolcall (free)",
+      "enabled": true,
+      "max_output_tokens": 900000,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "scaledown/toolcall:free"
     },
     {
       "canonical_id": "openrouter/stealth/tinsel-alpha",
@@ -178359,6 +181549,32 @@
         "open-weights"
       ],
       "upstream_name": "thinkingmachines/inkling:free"
+    },
+    {
+      "canonical_id": "openrouter/unbiased/pareto",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.8,
+        "output": 3.2
+      },
+      "display_name": "Union Alpha / Pareto (OpenRouter)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "openrouter",
+      "tags": [
+        "chat",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "unbiased/pareto"
     },
     {
       "canonical_id": "openrouter/unbiased/pareto-26.10",
@@ -179382,6 +182598,61 @@
         "tools"
       ],
       "upstream_name": "z-ai/glm-5v-turbo"
+    },
+    {
+      "canonical_id": "opentyphoon/typhoon-v2.1-12b-instruct",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 57344,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Typhoon 2.1 12B Instruct (free showcase)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "opentyphoon",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "typhoon-v2.1-12b-instruct"
+    },
+    {
+      "canonical_id": "opentyphoon/typhoon-v2.5-30b-a3b-instruct",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Typhoon 2.5 30B A3B Instruct (free showcase)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "opentyphoon",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "typhoon-v2.5-30b-a3b-instruct"
     },
     {
       "canonical_id": "opper/claude-fable-5",
@@ -184108,6 +187379,425 @@
       "upstream_name": "z-ai/glm-5.3-flash-free"
     },
     {
+      "canonical_id": "ovhcloud-anonymous/deepseek-v4.1-flash-1017",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash-1017"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/gemma-4-26b-a4b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Gemma 4 26B A4B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "gemma-4-26b-a4b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/gpt-oss-120b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-OSS 120B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "gpt-oss-120b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/gpt-oss-20b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-OSS 20B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "gpt-oss-20b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/laguna-xs-2.1",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Laguna XS 2.1 (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "laguna-xs-2.1"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/meta-llama-3_3-70b-instruct",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Llama 3.3 70B Instruct (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "meta-llama-3_3-70b-instruct"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/mistral-small-3.2-24b-instruct-2506",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Mistral Small 3.2 24B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mistral-small-3.2-24b-instruct-2506"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/nemotron3-nano-30b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Nano 30B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nemotron3-nano-30b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/nemotron3-omni-30b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Nemotron 3 Nano Omni 30B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "nemotron3-omni-30b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/qwen3-vl-30b-a3b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 32768,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3 VL 30B A3B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3-vl-30b-a3b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/qwen3.5-397b-a17b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.5 397B A17B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.5-397b-a17b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/qwen3.5-9b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.5 9B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.5-9b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/qwen3.6-27b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.6 27B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.6-27b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/qwen3.6-35b-a3b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.6 35B A3B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.6-35b-a3b"
+    },
+    {
+      "canonical_id": "ovhcloud-anonymous/qwen3.8-27b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.8 27B (OVH anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "ovhcloud-anonymous",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3.8-27b"
+    },
+    {
       "canonical_id": "ovhcloud/gpt-oss-120b",
       "capabilities": {
         "reasoning": "supported",
@@ -188486,6 +192176,60 @@
       "upstream_name": "zai-org/GLM-5.2-Fast"
     },
     {
+      "canonical_id": "plugsky/plugsky-lite",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Plugsky Lite (free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "plugsky",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "plugsky-lite"
+    },
+    {
+      "canonical_id": "plugsky/plugsky-micro",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Plugsky Micro (free)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "plugsky",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "plugsky-micro"
+    },
+    {
       "canonical_id": "poe/anthropic/claude-haiku-3",
       "capabilities": {
         "reasoning": "unsupported",
@@ -192239,6 +195983,255 @@
         "tools"
       ],
       "upstream_name": "xai/grok-code-fast-1"
+    },
+    {
+      "canonical_id": "pollinations-classic/openai-fast",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GPT-6 Luna via openai-fast (Pollinations Classic)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "pollinations-classic",
+      "tags": [
+        "chat",
+        "free",
+        "tools"
+      ],
+      "upstream_name": "openai-fast"
+    },
+    {
+      "canonical_id": "pollinations/deepseek/deepseek-v4-flash",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4 Flash (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek/deepseek-v4-flash"
+    },
+    {
+      "canonical_id": "pollinations/deepseek/deepseek-v4.1-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.15,
+        "output": 0.6
+      },
+      "display_name": "DeepSeek V4.1 Flash (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek/deepseek-v4.1-flash"
+    },
+    {
+      "canonical_id": "pollinations/mistralai/mistral-large-3",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Mistral Large 3 (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "mistralai/mistral-large-3"
+    },
+    {
+      "canonical_id": "pollinations/moonshotai/kimi-k2.6",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kimi K2.6 (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "moonshotai/kimi-k2.6"
+    },
+    {
+      "canonical_id": "pollinations/openai/gpt-6-luna",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.1,
+        "output": 0.5
+      },
+      "display_name": "GPT-6 Luna (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools"
+      ],
+      "upstream_name": "openai/gpt-6-luna"
+    },
+    {
+      "canonical_id": "pollinations/openai/gpt-oss-20b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.03,
+        "output": 0.14
+      },
+      "display_name": "GPT-OSS 20B (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "openai/gpt-oss-20b"
+    },
+    {
+      "canonical_id": "pollinations/qwen/qwen3guard-gen-8b",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "unsupported"
+      },
+      "context_window": 32768,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3Guard Gen 8B (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 8192,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen3guard-gen-8b"
+    },
+    {
+      "canonical_id": "pollinations/z-ai/glm-5.3-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.15,
+        "output": 0.5
+      },
+      "display_name": "GLM 5.3 Flash (Pollinations)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "pollinations",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "z-ai/glm-5.3-flash"
     },
     {
       "canonical_id": "poolside/poolside/laguna-m.1",
@@ -203252,6 +207245,147 @@
       "upstream_name": "qwen3.5-9b"
     },
     {
+      "canonical_id": "runcrate/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.0945,
+        "output": 0.189
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 (Runcrate)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "runcrate",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    },
+    {
+      "canonical_id": "runcrate/openai/gpt-oss-120b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.03885,
+        "output": 0.1785
+      },
+      "display_name": "GPT-OSS 120B (Runcrate)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "runcrate",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "openai/gpt-oss-120b"
+    },
+    {
+      "canonical_id": "runcrate/Qwen/Qwen3.8-Flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.11865,
+        "output": 0.4011
+      },
+      "display_name": "Qwen 3.8 Flash (Runcrate)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "runcrate",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "Qwen/Qwen3.8-Flash"
+    },
+    {
+      "canonical_id": "runcrate/zai-org/GLM-5.3",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.295,
+        "output": 1.31
+      },
+      "display_name": "GLM 5.3 (Runcrate)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "runcrate",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "zai-org/GLM-5.3"
+    },
+    {
+      "canonical_id": "runcrate/zai-org/GLM-5.3-Flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.1575,
+        "output": 0.525
+      },
+      "display_name": "GLM 5.3 Flash (Runcrate)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "runcrate",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "zai-org/GLM-5.3-Flash"
+    },
+    {
       "canonical_id": "runinfra/deepseek-ai/DeepSeek-V4-Flash",
       "capabilities": {
         "reasoning": "supported",
@@ -206329,6 +210463,64 @@
         "tools"
       ],
       "upstream_name": "Qwen3.8-Max"
+    },
+    {
+      "canonical_id": "sea-lion/aisingapore/Llama-SEA-LION-v3.5-70B-R",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Llama SEA-LION v3.5 70B-R (free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "sea-lion",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "aisingapore/Llama-SEA-LION-v3.5-70B-R"
+    },
+    {
+      "canonical_id": "sea-lion/aisingapore/Qwen-SEA-LION-v4.5-27B-IT",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 262144,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen SEA-LION v4.5 27B IT (free)",
+      "enabled": true,
+      "max_output_tokens": 32768,
+      "provider": "sea-lion",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "aisingapore/Qwen-SEA-LION-v4.5-27B-IT"
     },
     {
       "canonical_id": "sensenova/deepseek-v4-flash",
@@ -212046,6 +216238,221 @@
       "upstream_name": "zai-org/GLM-4.5-FP8"
     },
     {
+      "canonical_id": "synap/deepseek/deepseek-v4-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.0792,
+        "output": 0.1584
+      },
+      "display_name": "DeepSeek V4 Flash (Synap)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek/deepseek-v4-flash"
+    },
+    {
+      "canonical_id": "synap/deepseek/deepseek-v4-flash-0731",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.066,
+        "output": 0.198
+      },
+      "display_name": "DeepSeek V4 Flash 0731 (Synap)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek/deepseek-v4-flash-0731"
+    },
+    {
+      "canonical_id": "synap/deepseek/deepseek-v4.1-flash-1017",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.08624,
+        "output": 0.25872
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 (Synap)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "canonical_id": "synap/gpt-oss-20b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.017,
+        "output": 0.085
+      },
+      "display_name": "GPT-OSS 20B (Synap)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "gpt-oss-20b"
+    },
+    {
+      "canonical_id": "synap/meta/muse-glimmer-30b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.28,
+        "output": 1.1
+      },
+      "display_name": "Muse Glimmer 30B (Synap)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools"
+      ],
+      "upstream_name": "meta/muse-glimmer-30b"
+    },
+    {
+      "canonical_id": "synap/qwen/qwen3-30b-a3b-instruct-2507",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.081267,
+        "output": 0.2438
+      },
+      "display_name": "Qwen3 30B A3B 2507 (Synap)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen3-30b-a3b-instruct-2507"
+    },
+    {
+      "canonical_id": "synap/qwen3-coder-30b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 131072,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.0675,
+        "output": 0.27
+      },
+      "display_name": "Qwen3 Coder 30B (Synap, free-tier model)",
+      "enabled": true,
+      "max_output_tokens": 16384,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen3-coder-30b"
+    },
+    {
+      "canonical_id": "synap/z-ai/glm-5.3",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0.07678,
+        "output": 1.452
+      },
+      "display_name": "GLM 5.3 (Synap)",
+      "enabled": true,
+      "max_output_tokens": 131072,
+      "provider": "synap",
+      "tags": [
+        "chat",
+        "reasoning",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "z-ai/glm-5.3"
+    },
+    {
       "canonical_id": "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash",
       "capabilities": {
         "reasoning": "supported",
@@ -217427,6 +221834,66 @@
       "upstream_name": "z-ai/glm-5.3-flash"
     },
     {
+      "canonical_id": "tokenharbor/deepseek-v4.1-flash:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash (free)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "tokenharbor",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash:free"
+    },
+    {
+      "canonical_id": "tokenharbor/mimo-v2.6-flash:free",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiMo V2.6 Flash (free)",
+      "enabled": true,
+      "max_output_tokens": 128000,
+      "provider": "tokenharbor",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "mimo-v2.6-flash:free"
+    },
+    {
       "canonical_id": "tokenrouter/z-ai/glm-5.3-free",
       "capabilities": {
         "reasoning": "supported",
@@ -218073,6 +222540,221 @@
         "open-weights"
       ],
       "upstream_name": "umans-kimi-k3"
+    },
+    {
+      "canonical_id": "uncensoredlabs/deepseek-v4.1-flash-1017-abliterated",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 Abliterated (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash-1017-abliterated"
+    },
+    {
+      "canonical_id": "uncensoredlabs/deepseek-v4.1-flash-abliterated-fast",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 Fast Abliterated (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash-abliterated-fast"
+    },
+    {
+      "canonical_id": "uncensoredlabs/deepseek-v4.1-flash-fast",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash 1017 (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash-fast"
+    },
+    {
+      "canonical_id": "uncensoredlabs/glm-5.3-abliterated",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GLM 5.3 Abliterated (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "glm-5.3-abliterated"
+    },
+    {
+      "canonical_id": "uncensoredlabs/glm-5.3-flash-abliterated",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "GLM 5.3 Flash Abliterated (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "glm-5.3-flash-abliterated"
+    },
+    {
+      "canonical_id": "uncensoredlabs/kimi-k3.1-pro",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kimi K3.1 Pro (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "kimi-k3.1-pro"
+    },
+    {
+      "canonical_id": "uncensoredlabs/kimi-k3.1-pro-abliterated",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Kimi K3.1 Pro Abliterated (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "kimi-k3.1-pro-abliterated"
+    },
+    {
+      "canonical_id": "uncensoredlabs/minimax-m3.1-flash",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "MiniMax M3.1 Flash (trial)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "uncensoredlabs",
+      "tags": [
+        "chat",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "minimax-m3.1-flash"
     },
     {
       "canonical_id": "unorouter/claude-haiku-4.5",
@@ -233742,6 +238424,31 @@
       "upstream_name": "zai/glm-5v-turbo"
     },
     {
+      "canonical_id": "vireonix/auto",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 1000000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Auto (Vireonix anonymous)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "vireonix",
+      "tags": [
+        "chat",
+        "free"
+      ],
+      "upstream_name": "auto"
+    },
+    {
       "canonical_id": "vispark/vispark/vision-large",
       "capabilities": {
         "reasoning": "supported",
@@ -234857,6 +239564,91 @@
         "tools"
       ],
       "upstream_name": "viv-fast"
+    },
+    {
+      "canonical_id": "vlm-run/google/diffusiongemma-26b-a4b-it",
+      "capabilities": {
+        "reasoning": "unsupported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 82000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DiffusionGemma 26B (VLM Run, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "vlm-run",
+      "tags": [
+        "chat",
+        "free",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "google/diffusiongemma-26b-a4b-it"
+    },
+    {
+      "canonical_id": "vlm-run/qwen/qwen3.5-0.8b",
+      "capabilities": {
+        "reasoning": "not_verified",
+        "streaming": "not_verified",
+        "text_input": "supported",
+        "tool_calling": "not_verified"
+      },
+      "context_window": 82000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.5 0.8B (VLM Run, disputed)",
+      "enabled": false,
+      "max_output_tokens": 16384,
+      "provider": "vlm-run",
+      "tags": [
+        "chat",
+        "free",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen3.5-0.8b"
+    },
+    {
+      "canonical_id": "vlm-run/qwen/qwen3.8-27b",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 168000,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "Qwen3.8 27B (VLM Run, disputed)",
+      "enabled": false,
+      "max_output_tokens": 65536,
+      "provider": "vlm-run",
+      "tags": [
+        "chat",
+        "free",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "qwen/qwen3.8-27b"
     },
     {
       "canonical_id": "volcengine-coding-plan/deepseek-v4-flash",
@@ -243818,6 +248610,35 @@
         "tools"
       ],
       "upstream_name": "glm-5v-turbo"
+    },
+    {
+      "canonical_id": "zro/deepseek-v4.1-flash",
+      "capabilities": {
+        "reasoning": "supported",
+        "streaming": "supported",
+        "text_input": "supported",
+        "tool_calling": "supported",
+        "vision": "supported"
+      },
+      "context_window": 1048576,
+      "cost_per_million": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "input": 0,
+        "output": 0
+      },
+      "display_name": "DeepSeek V4.1 Flash (Zro daily allowance)",
+      "enabled": true,
+      "max_output_tokens": 65536,
+      "provider": "zro",
+      "tags": [
+        "chat",
+        "reasoning",
+        "vision",
+        "tools",
+        "open-weights"
+      ],
+      "upstream_name": "deepseek-v4.1-flash"
     }
   ],
   "providers": [
@@ -243868,6 +248689,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "AETHERCOMPUTEE_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.aethercomputee.com/v1",
+      "display_name": "AetherComputee",
+      "enabled": true,
+      "id": "aethercomputee",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "AGENTROUTER_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://agentrouter.org/v1",
@@ -243885,6 +248717,16 @@
       "display_name": "Agnes AI",
       "enabled": true,
       "id": "agnes",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://oai.aihorde.net/v1",
+      "display_name": "AI Horde (anonymous)",
+      "enabled": true,
+      "id": "ai-horde",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -243923,10 +248765,11 @@
     {
       "aliases": [],
       "api": "openai-compatible",
-      "auth_type": "none",
-      "base_url": "",
+      "api_key_env": "AIHUBMIX_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://aihubmix.com/v1",
       "display_name": "AiHubMix",
-      "enabled": false,
+      "enabled": true,
       "id": "aihubmix",
       "wire_protocol": "openai_compatible"
     },
@@ -243950,6 +248793,17 @@
       "display_name": "ainetcafe",
       "enabled": true,
       "id": "ainetcafe",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "AIONLABS_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.aionlabs.ai/v1",
+      "display_name": "Aion Labs",
+      "enabled": true,
+      "id": "aion-labs",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -244198,6 +249052,16 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://blockrun.ai/api/v1",
+      "display_name": "BlockRun (free lane)",
+      "enabled": true,
+      "id": "blockrun",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "BLUECLAW_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://openai.blueclaw.network/v1",
@@ -244226,6 +249090,16 @@
       "display_name": "Boundless",
       "enabled": true,
       "id": "boundless",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://ai-api.cehpoint.co.in/v1",
+      "display_name": "Cehpoint AI (anonymous)",
+      "enabled": true,
+      "id": "cehpoint",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -244322,10 +249196,11 @@
     {
       "aliases": [],
       "api": "openai-compatible",
-      "auth_type": "none",
-      "base_url": "",
+      "api_key_env": "COHERE_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.cohere.ai/compatibility/v1",
       "display_name": "Cohere",
-      "enabled": false,
+      "enabled": true,
       "id": "cohere",
       "wire_protocol": "openai_compatible"
     },
@@ -244629,6 +249504,17 @@
       "wire_protocol": "openai_compatible"
     },
     {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "GONKA_BROKER_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://proxy.gonkabroker.com/v1",
+      "display_name": "Gonka Broker",
+      "enabled": true,
+      "id": "gonka-broker",
+      "wire_protocol": "openai_compatible"
+    },
+    {
       "aliases": [
         "gemini"
       ],
@@ -244742,6 +249628,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "HYPERBOLIC_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.hyperbolic.ai/inference/v1",
+      "display_name": "Hyperbolic",
+      "enabled": false,
+      "id": "hyperbolic",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "IFLOW_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://apis.iflow.cn/v1",
@@ -244808,6 +249705,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "INFERBASE_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.inferbase.ai/v1",
+      "display_name": "Inferbase",
+      "enabled": true,
+      "id": "inferbase",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "INFERENCE_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://inference.net/v1",
@@ -244839,6 +249747,28 @@
         "INFOMANIAK_PRODUCT_ID"
       ],
       "id": "infomaniak",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "INFRON_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://llm.onerouter.pro/v1",
+      "display_name": "Infron",
+      "enabled": true,
+      "id": "infron",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "INPHERIO_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://inpherio.co.uk/v1",
+      "display_name": "Inpherio",
+      "enabled": true,
+      "id": "inpherio",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -244888,6 +249818,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "KADO_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.kado.so/v1",
+      "display_name": "Kado",
+      "enabled": false,
+      "id": "kado",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "KENARI_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://kenari.id/v1",
@@ -244905,6 +249846,16 @@
       "display_name": "Kilo Gateway",
       "enabled": true,
       "id": "kilo",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://ai-gateway.kilo.ai/api/v1",
+      "display_name": "Kilo Gateway (anonymous free)",
+      "enabled": true,
+      "id": "kilo-anonymous",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -244971,6 +249922,17 @@
       "display_name": "Lilac",
       "enabled": true,
       "id": "lilac",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "LLM7_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.llm7.io/v1",
+      "display_name": "LLM7.io",
+      "enabled": false,
+      "id": "llm7",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -245102,6 +250064,17 @@
       "display_name": "Merge Gateway",
       "enabled": false,
       "id": "merge-gateway",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "MERKIUM_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://chat.merkium.nl/api/v1",
+      "display_name": "Merkium",
+      "enabled": true,
+      "id": "merkium",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -245365,6 +250338,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "NOUS_PORTAL_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://inference-api.nousresearch.com/v1",
+      "display_name": "Nous Portal",
+      "enabled": true,
+      "id": "nous-portal",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "NOVA_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.nova.amazon.com/v1",
@@ -245488,6 +250472,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "OPENTYPHOON_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.opentyphoon.ai/v1",
+      "display_name": "OpenTyphoon (SCB 10X)",
+      "enabled": true,
+      "id": "opentyphoon",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "OPPER_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.opper.ai/v3/compat",
@@ -245516,6 +250511,16 @@
       "display_name": "OVHcloud AI Endpoints",
       "enabled": true,
       "id": "ovhcloud",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+      "display_name": "OVHcloud AI Endpoints (anonymous)",
+      "enabled": true,
+      "id": "ovhcloud-anonymous",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -245576,12 +250581,44 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "PLUGSKY_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.plugsky.com/v1",
+      "display_name": "Plugsky",
+      "enabled": true,
+      "id": "plugsky",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "POE_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.poe.com/v1",
       "display_name": "Poe",
       "enabled": true,
       "id": "poe",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "POLLINATIONS_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://gen.pollinations.ai/v1",
+      "display_name": "Pollinations (keyed)",
+      "enabled": true,
+      "id": "pollinations",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://text.pollinations.ai/openai",
+      "display_name": "Pollinations Classic (anonymous)",
+      "enabled": true,
+      "id": "pollinations-classic",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -245699,6 +250736,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "RUNCRATE_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.runcrate.ai/v1",
+      "display_name": "Runcrate",
+      "enabled": true,
+      "id": "runcrate",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "RUNINFRA_GATEWAY_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.runinfra.ai/v1",
@@ -245792,6 +250840,17 @@
       "display_name": "SCX.ai",
       "enabled": true,
       "id": "scx-ai",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "SEA_LION_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://api.sea-lion.ai/v1",
+      "display_name": "SEA-LION API (AI Singapore)",
+      "enabled": true,
+      "id": "sea-lion",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -245932,6 +250991,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "SYNAP_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://synap402.com/v1",
+      "display_name": "Synap (Linkrra)",
+      "enabled": true,
+      "id": "synap",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "SYNTHETIC_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.synthetic.new/openai/v1",
@@ -246055,6 +251125,17 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "api_key_env": "TOKENHARBOR_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://tokenharbor.ai/v1",
+      "display_name": "Token Harbor",
+      "enabled": true,
+      "id": "tokenharbor",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "TOKENROUTER_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.tokenrouter.com/v1",
@@ -246094,6 +251175,17 @@
       "display_name": "Umans AI Coding Plan",
       "enabled": true,
       "id": "umans-ai-coding-plan",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "UNCENSOREDLABS_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://uncensoredlabs.dev/v1",
+      "display_name": "UncensoredLabs",
+      "enabled": false,
+      "id": "uncensoredlabs",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -246156,6 +251248,16 @@
     {
       "aliases": [],
       "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://vireonix.ai/v1",
+      "display_name": "Vireonix (anonymous)",
+      "enabled": true,
+      "id": "vireonix",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
       "api_key_env": "VISPARK_LAB_API_KEY",
       "auth_type": "api_key",
       "base_url": "https://api.lab.vispark.in/v1",
@@ -246173,6 +251275,16 @@
       "display_name": "Vivgrid",
       "enabled": true,
       "id": "vivgrid",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "auth_type": "none",
+      "base_url": "https://gateway.vlm.run/v1/openai",
+      "display_name": "VLM Run Gateway",
+      "enabled": false,
+      "id": "vlm-run",
       "wire_protocol": "openai_compatible"
     },
     {
@@ -246394,6 +251506,17 @@
       "display_name": "Zhipu AI Coding Plan",
       "enabled": true,
       "id": "zhipuai-coding-plan",
+      "wire_protocol": "openai_compatible"
+    },
+    {
+      "aliases": [],
+      "api": "openai-compatible",
+      "api_key_env": "ZRO_API_KEY",
+      "auth_type": "api_key",
+      "base_url": "https://zro.moonmath.ai/v1",
+      "display_name": "Zro (MoonMath)",
+      "enabled": true,
+      "id": "zro",
       "wire_protocol": "openai_compatible"
     }
   ],

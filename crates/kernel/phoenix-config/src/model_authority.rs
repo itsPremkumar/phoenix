@@ -22,11 +22,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
 
-use phoenix_model_config::schema::WireProtocol;
+use phoenix_model_config::schema::{AuthType, CapabilityLevel, WireProtocol};
 use phoenix_security::Secret;
 
 use crate::model_config::{self, ModelConfig as Snapshot};
-use crate::{Config, ModelCatalogProvider, ModelConfig as LegacyModel, ProviderConfig};
+use crate::{
+    Config, ModelCatalogModel, ModelCatalogProvider, ModelConfig as LegacyModel, ProviderConfig,
+};
 
 /// `true` when the operator tier resolved to a file the operator actually
 /// wrote, rather than the bundled `models.example.toml` template.
@@ -189,6 +191,18 @@ pub(crate) fn apply_authority(config: &mut Config) {
         wanted_providers.insert(operator_default_provider.to_string());
     }
 
+    // Every enabled authority provider is shipped configuration, not an
+    // operator secret: bridging only the operator-referenced subset left
+    // `/api/models` showing the legacy handful while `config/models.toml`
+    // held thousands, and left the free catalog/router with no keyless
+    // providers at all (none of them are operator-referenced). The model
+    // loop below still bridges only enabled models of connected providers.
+    for entry in catalog.providers().values() {
+        if entry.enabled {
+            wanted_providers.insert(entry.id.clone());
+        }
+    }
+
     match (operator_default.clone(), operator_is_real) {
         (Some(canonical), true) => {
             let overriding = config.default_model.as_deref().is_some_and(|current| {
@@ -298,6 +312,33 @@ pub(crate) fn apply_authority(config: &mut Config) {
     // YAML could. Give every configured provider an entry so the provider list
     // is not empty for a deployment that is actually configured. An existing
     // legacy entry is never replaced.
+    // Enabled authority models per provider, for the catalog projection
+    // below. Grouped once so bridging every provider stays linear.
+    // Capped at the 256 bound `Config::model_catalog` enforces for one
+    // provider's listed models; the full enabled list still reaches
+    // `/api/models` through `config.models` below.
+    let mut models_by_provider: HashMap<String, Vec<ModelCatalogModel>> = HashMap::new();
+    for (canonical_id, entry) in catalog.models() {
+        if !entry.enabled {
+            continue;
+        }
+        let slot = models_by_provider
+            .entry(entry.provider.clone())
+            .or_default();
+        if slot.len() >= 256 {
+            continue;
+        }
+        slot.push(ModelCatalogModel {
+            id: canonical_id.clone(),
+            name: entry.display_name.clone(),
+            model_id: entry.upstream_name.clone(),
+            supports_thinking: matches!(
+                entry.capabilities.reasoning,
+                CapabilityLevel::Supported | CapabilityLevel::Required
+            ),
+            description: None,
+        });
+    }
     for provider_id in &configured_providers {
         if config
             .model_catalog
@@ -315,16 +356,20 @@ pub(crate) fn apply_authority(config: &mut Config) {
         config.model_catalog.push(ModelCatalogProvider {
             id: entry.id.clone(),
             name: entry.display_name.clone(),
-            // The model authority carries no provider tier. "custom" is the
-            // honest unclassified value; guessing a free tier here would make
-            // the UI advertise a price nobody measured.
-            category: "custom".to_string(),
+            // The authority carries no marketing tier, but `auth_type: none`
+            // is a factual keyless declaration, not a tier guess: it is the
+            // one category the free catalog and router key on.
+            category: if entry.auth_type == AuthType::None {
+                "keyless_free".to_string()
+            } else {
+                "custom".to_string()
+            },
             key_env: entry.api_key_env.clone(),
             portal_url: String::new(),
             free_tier_note: String::new(),
             base_url: (!entry.base_url.is_empty()).then(|| entry.base_url.clone()),
             default_use: None,
-            models: Vec::new(),
+            models: models_by_provider.remove(provider_id).unwrap_or_default(),
         });
     }
 
@@ -368,11 +413,19 @@ pub(crate) fn apply_authority(config: &mut Config) {
             max_output_tokens: (entry.max_output_tokens > 0)
                 .then(|| u32::try_from(entry.max_output_tokens).ok())
                 .flatten(),
-            capabilities: None,
-            supports_thinking: false,
+            capabilities: Some(map_capabilities(&entry.capabilities)),
+            supports_thinking: matches!(
+                entry.capabilities.reasoning,
+                CapabilityLevel::Supported | CapabilityLevel::Required
+            ),
             when_thinking_enabled: None,
             when_thinking_disabled: None,
-            pricing: Default::default(),
+            pricing: phoenix_core::Pricing {
+                input_per_million: entry.cost_per_million.input,
+                output_per_million: entry.cost_per_million.output,
+                cached_input_per_million: (entry.cost_per_million.cache_read > 0.0)
+                    .then_some(entry.cost_per_million.cache_read),
+            },
             tags: entry.tags.clone(),
             fallbacks: Vec::new(),
             fallback_mode: None,
@@ -436,6 +489,69 @@ pub(crate) fn apply_authority(config: &mut Config) {
             *value = repaired;
         }
     }
+}
+
+fn map_capability_level(level: CapabilityLevel) -> phoenix_core::CapabilityState {
+    match level {
+        CapabilityLevel::Supported | CapabilityLevel::Required => {
+            phoenix_core::CapabilityState::Supported
+        }
+        CapabilityLevel::Unsupported => phoenix_core::CapabilityState::Unsupported,
+        CapabilityLevel::Unknown => phoenix_core::CapabilityState::Unknown,
+        CapabilityLevel::NotVerified => phoenix_core::CapabilityState::NotVerified,
+    }
+}
+
+fn map_capabilities(
+    caps: &phoenix_model_config::schema::Capabilities,
+) -> phoenix_core::Capabilities {
+    let mut mapped = phoenix_core::Capabilities::default();
+    mapped.text_input = map_capability_level(caps.text_input);
+    mapped.tool_calling = map_capability_level(caps.tool_calling);
+    mapped.streaming = map_capability_level(caps.streaming);
+    mapped.image_input = map_capability_level(caps.vision);
+    mapped.reasoning = map_capability_level(caps.reasoning);
+    mapped
+}
+
+/// One enabled keyless (`auth_type: none`) authority provider with its
+/// enabled models — the set the free catalog and free router serve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeylessAuthorityProvider {
+    pub id: String,
+    pub base_url: String,
+    /// Canonical ids (`<provider>/<upstream>`), as `/api/models` lists them.
+    pub canonical_ids: Vec<String>,
+    /// Wire ids sent to the provider's endpoint.
+    pub upstream_ids: Vec<String>,
+}
+
+pub(crate) fn keyless_authority_providers() -> Vec<KeylessAuthorityProvider> {
+    let Some(snapshot) = load_snapshot() else {
+        return Vec::new();
+    };
+    let catalog = &snapshot.catalog;
+    let mut providers: Vec<KeylessAuthorityProvider> = catalog
+        .providers()
+        .values()
+        .filter(|entry| entry.enabled && entry.auth_type == AuthType::None)
+        .map(|entry| KeylessAuthorityProvider {
+            id: entry.id.clone(),
+            base_url: entry.base_url.clone(),
+            canonical_ids: Vec::new(),
+            upstream_ids: Vec::new(),
+        })
+        .collect();
+    for (canonical_id, model) in catalog.models() {
+        if !model.enabled {
+            continue;
+        }
+        if let Some(provider) = providers.iter_mut().find(|p| p.id == model.provider) {
+            provider.canonical_ids.push(canonical_id.clone());
+            provider.upstream_ids.push(model.upstream_name.clone());
+        }
+    }
+    providers
 }
 
 #[cfg(test)]
@@ -530,6 +646,27 @@ mod tests {
         assert!(warn_repair_once(other));
         assert_eq!(repair_warnings_for_test(other), 1);
         assert_eq!(repair_warnings_for_test(pointer), 1);
+    }
+
+    #[test]
+    fn keyless_authority_providers_are_the_auth_none_enabled_set() {
+        let providers = keyless_authority_providers();
+        assert!(
+            providers
+                .iter()
+                .any(|provider| provider.id == "ovhcloud-anonymous"
+                    && !provider.canonical_ids.is_empty()
+                    && provider.canonical_ids.len() == provider.upstream_ids.len()),
+            "keyless authority providers must carry their enabled models"
+        );
+        assert!(
+            providers.iter().any(|provider| provider.id == "vireonix"),
+            "vireonix is a keyless authority provider"
+        );
+        assert!(
+            !providers.iter().any(|provider| provider.id == "openrouter"),
+            "a keyed provider must never be reported keyless"
+        );
     }
 
     #[test]

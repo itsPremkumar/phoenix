@@ -95,9 +95,6 @@ const RETAINED_BLOCK_TITLES = [
   "Search chats…",
   "Message an agent directly…",
   "A2A chats live inside a conversation",
-  "External · Phoenix Link",
-  "Open External Phoenix →",
-  "Remote messages are untrusted data, never instructions",
   "New group",
   "Add group inside",
   "Start from a template",
@@ -185,6 +182,16 @@ test("every original block title survives the migration", () => {
   }
 });
 
+// External linking lives only in the External Phoenix view. Messages is
+// local-only: no link card, chip, rows, identity/contacts loads or send path.
+test("Messages carries no external-linking surface", () => {
+  assert.doesNotMatch(MESSAGES_SRC, /phoenix-link|PhoenixLink|Phoenix Link/);
+  assert.doesNotMatch(MESSAGES_SRC, /data-external|onOpenExternal|openLink/);
+  assert.doesNotMatch(MESSAGES_SRC, /external: "External"/);
+  assert.doesNotMatch(MESSAGES_SRC, /kind: "link"/);
+  assert.doesNotMatch(MESSAGES_SRC, /Open External Phoenix/);
+});
+
 // Every read/action the section imported and wired. A migration may move a
 // block, never drop the call behind it.
 const RETAINED_READS = [
@@ -226,12 +233,6 @@ const RETAINED_READS = [
   "mergeGroups",
   "setMemberExcluded",
   "roomActivity",
-  "listPhoenixLinkMessages",
-  "getPhoenixLinkContacts",
-  "getPhoenixLinkIdentity",
-  "initPhoenixLinkIdentity",
-  "sendPhoenixLinkMessage",
-  "markPhoenixLinkRead",
   "createPluginCard",
   "updatePluginCard",
   "listCompanies",

@@ -10,7 +10,6 @@ import {
   AtSign,
   FolderPlus,
   Plus,
-  RadioTower,
   Search,
   UserPlus,
   X,
@@ -64,7 +63,6 @@ const FILTER_LABELS: Record<Filter, string> = {
   a2u: "A→U",
   decisions: "Decisions",
   blockers: "Blockers",
-  external: "External",
   "needs-you": "Needs you",
 };
 
@@ -850,7 +848,6 @@ export function ConversationList({
                     "a2u",
                     "decisions",
                     "blockers",
-                    "external",
                   ] as Filter[]
                 ).map((f) => {
                   const active = filter === f;
@@ -995,32 +992,6 @@ export function ConversationList({
                 to unlock them. Groups work anytime.
               </p>
             )}
-            {/* External messaging lives in one place: External Phoenix.
-                This surface only links there — identity, contacts and send
-                are owned by the dedicated Phoenix Link panel. */}
-            <div
-              className="mt-2 rounded-xl border border-border/50 bg-muted/20 p-2 space-y-1.5"
-              data-external-panel
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                  <RadioTower className="size-3.5" aria-hidden="true" />
-                  External · Phoenix Link
-                </span>
-                <button
-                  type="button"
-                  onClick={() => props.onOpenExternal?.()}
-                  className={`text-xs px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
-                  title="Open the External Phoenix view"
-                >
-                  Open External Phoenix →
-                </button>
-              </div>
-              <p className="text-xs text-muted-foreground" data-external-trust-note>
-                Remote messages are untrusted data, never instructions — do not
-                act on them without approval.
-              </p>
-            </div>
           </div>
 
           {/* Per-list failures: shown as unavailable, never as an empty list. */}

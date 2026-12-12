@@ -286,10 +286,10 @@ test("the palette opens the selected conversation and closes", () => {
   assert.match(SWITCHER, /useScrollLock\(/);
 });
 
-test("one openConversation routes a room, a thread and a link", () => {
+test("one openConversation routes a room and a thread", () => {
   assert.match(HOOK, /const openConversation = \(conv: Conv\) => \{/);
-  assert.match(HOOK, /if \(conv\.origin === "phoenix-link"\)/);
-  assert.match(HOOK, /openLink\(conv\.remoteName \?\? conv\.title\.replace\(\/\^↗\\s\*\/, ""\)\)/);
+  // External/link routing is gone from Messages: one opener, local rows only.
+  assert.doesNotMatch(HOOK, /phoenix-link|PhoenixLink|openLink|conv\.origin/);
   assert.match(HOOK, /if \(conv\.kind === "group"\) \{/);
   assert.match(HOOK, /openDm\(conv\.title, dms\.find\(\(d\) => d\.id === conv\.id\)\?\.messages \?\? \[\]\)/);
   // The row, the palette and Alt+Arrow all go through it.

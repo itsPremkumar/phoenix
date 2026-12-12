@@ -644,15 +644,45 @@ async fn free_catalog(
         );
     }
     crate::routes::require_ledger!(ledger, &state, &principal);
-    let configured = match state.config.resolve_providers() {
+    let mut configured = match state.config.resolve_providers() {
         Ok(providers) => providers
             .into_iter()
             .filter(|provider| provider.enabled && provider.api_key.is_empty())
             .collect::<Vec<_>>(),
         Err(error) => return crate::api_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, error),
     };
+    // Keyless authority providers (`auth_type: none` in
+    // config/providers.toml) are configuration facts whether or not any
+    // legacy provider block declared them; union them in so the catalog
+    // is not empty on a authority-only deployment. A keyed provider whose
+    // env var is merely unset must never be reported keyless — that is
+    // why this keys on the authority auth declaration, not key emptiness.
+    let authority_keyless = state.config.keyless_authority_providers();
+    for kp in &authority_keyless {
+        if !configured.iter().any(|provider| provider.id == kp.id) {
+            configured.push(phoenix_config::ProviderConfig {
+                id: kp.id.clone(),
+                enabled: true,
+                base_url: kp.base_url.clone(),
+                ..Default::default()
+            });
+        }
+    }
     let mut providers = std::collections::BTreeMap::<String, Value>::new();
     for provider in &configured {
+        let authority = authority_keyless.iter().find(|kp| kp.id == provider.id);
+        let (models_json, model_count, models_truncated) = match authority {
+            Some(kp) => (
+                kp.canonical_ids
+                    .iter()
+                    .take(25)
+                    .map(|id| json!({ "id": id }))
+                    .collect::<Vec<_>>(),
+                json!(kp.canonical_ids.len()),
+                kp.canonical_ids.len() > 25,
+            ),
+            None => (Vec::new(), Value::Null, false),
+        };
         providers.insert(
             provider.id.clone(),
             json!({
@@ -667,9 +697,9 @@ async fn free_catalog(
                 "consecutive_failures": Value::Null,
                 "cooldown_until": Value::Null,
                 "latency_ms": Value::Null,
-                "model_count": Value::Null,
-                "models": [],
-                "models_truncated": false,
+                "model_count": model_count,
+                "models": models_json,
+                "models_truncated": models_truncated,
                 "source_labels": [],
             }),
         );

@@ -58,7 +58,6 @@ const {
   searchState,
   snippetAround,
   targetIsOpen,
-  linkIsUnavailable,
   searchFailureReason,
 } = moduleShim.exports;
 
@@ -165,7 +164,8 @@ test("selecting a message or room hit opens it and leaves the mode", () => {
   assert.match(messageHandler, /requestJump\(target, hit\.id\)/);
   assert.match(messageHandler, /void openRoom\(target\.name\)/);
   assert.match(messageHandler, /openDm\(target\.peer, thread\?\.messages \?\? \[\]\)/);
-  assert.match(messageHandler, /openLink\(target\.remote\)/);
+  // External hits do not exist in Messages search: no link opener remains.
+  assert.doesNotMatch(messageHandler, /openLink|link/);
   assert.match(messageHandler, /exitSearch\(\);/);
 
   const roomHandler =
@@ -231,22 +231,22 @@ test("a failed search renders the reason and a retry, never the no-match text", 
   // The reason the panel reports is composed from the real read failures.
   assert.match(
     HOOK,
-    /const searchError = searchFailureReason\(\{[\s\S]{0,160}linkError,[\s\S]{0,80}error,?\s*\}\)/,
+    /const searchError = searchFailureReason\(\{[\s\S]{0,160}error,?\s*\}\)/,
   );
+  assert.doesNotMatch(HOOK, /linkError|linkUnavailable/);
 });
 
 /* -- fix rounds: every source failure is surfaced -------------------------- */
 
-test("a real Link read failure is an error, not an empty search", () => {
-  // Link is one of the three message sources; a failed read empties it, so
-  // the panel must not answer "no match" as if it had been searched.
+test("a real read failure is an error, disclosed above any hits", () => {
+  // A failed source must not let the panel answer "no match" as if every
+  // source had been searched; with hits, the failure is disclosed above them.
   const reason = searchFailureReason({
-    roomsError: null,
+    roomsError: "gateway unreachable",
     dmsError: null,
-    linkError: "Network error",
     error: null,
   });
-  assert.match(reason, /Phoenix Link: Network error/);
+  assert.match(reason, /Group rooms: gateway unreachable/);
   assert.equal(
     searchState({
       loading: false,
@@ -256,8 +256,6 @@ test("a real Link read failure is an error, not an empty search", () => {
     }),
     "error",
   );
-  // With hits from the other sources the failure is disclosed above them
-  // instead of hiding what was read.
   assert.equal(
     searchState({
       loading: false,
@@ -268,51 +266,20 @@ test("a real Link read failure is an error, not an empty search", () => {
     "results",
   );
   assert.match(PANEL, /Some sources could not be searched\./);
-});
-
-test("a disabled or unconfigured Link is unavailable, not a search failure", () => {
-  // The inbox route answers 503 on a default install; that is a feature
-  // state, not a failed read, and must not take over the panel.
-  const disabled =
-    "Phoenix Link is disabled; set [phoenix_link] enabled = true and configure a private key";
-  const noKey =
-    "Phoenix Link has no private key; POST /api/phoenix-link/identity/init to create one";
-  assert.equal(linkIsUnavailable(disabled), true);
-  assert.equal(linkIsUnavailable(noKey), true);
-  assert.equal(linkIsUnavailable("Network error"), false);
-
-  const reason = searchFailureReason({
-    roomsError: null,
-    dmsError: null,
-    linkError: disabled,
-    error: null,
-  });
-  assert.equal(reason, null, "a disabled feature is not a failed search");
-  assert.equal(
-    searchState({ loading: false, error: reason, messageCount: 0, roomCount: 0 }),
-    "empty",
-    "the explicit no-match state is reachable",
-  );
-  // Instead of an ErrorBox the panel carries one neutral line.
-  assert.match(
-    HOOK,
-    /const linkUnavailable = linkError !== null && linkIsUnavailable\(linkError\);/,
-  );
-  assert.match(PANEL, /data-search-link-unavailable/);
-  assert.match(PANEL, /Phoenix Link is not configured/);
+  // No external source is searched from Messages any more.
+  assert.doesNotMatch(PANEL, /linkUnavailable|data-search-link|Phoenix Link is not configured/);
+  assert.doesNotMatch(SEARCH, /linkError|linkIsUnavailable/);
 });
 
 test("search failures name the source that failed", () => {
   const reason = searchFailureReason({
     roomsError: "boom",
     dmsError: "bam",
-    linkError: "Network error",
     error: "workspace down",
   });
   assert.ok(reason, "a real failure yields a reason");
   assert.match(reason, /Group rooms: boom/);
   assert.match(reason, /A2A threads: bam/);
-  assert.match(reason, /Phoenix Link: Network error/);
   assert.match(reason, /Workspace: workspace down/);
 });
 
@@ -371,13 +338,6 @@ test("targetIsOpen accepts only the conversation the hit belongs to", () => {
   );
   assert.equal(
     targetIsOpen({ kind: "dm", peer: "ada" }, { kind: "dm", peer: "ada" }),
-    true,
-  );
-  assert.equal(
-    targetIsOpen(
-      { kind: "link", remote: "npub1" },
-      { kind: "link", remote: "npub1" },
-    ),
     true,
   );
   assert.equal(targetIsOpen({ kind: "group", name: "alpha" }, null), false);

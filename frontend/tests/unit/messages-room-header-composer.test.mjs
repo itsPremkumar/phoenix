@@ -133,11 +133,10 @@ test("the room header contract names every conversation kind", () => {
   assert.equal(yours.meta, "direct");
   assert.equal(yours.mode, "reply");
 
-  // The external thread keeps its identity and its transport, never A2A.
-  const link = roomHeaderContract({ kind: "link", peer: "npub1remote", me: ME });
-  assert.equal(link.badge, "external");
-  assert.match(link.meta, /Phoenix Link/);
-  assert.equal(link.observeOnly, false);
+  // External/link threads are not a Messages conversation kind any more:
+  // the contract has no external branch (they live in External Phoenix).
+  assert.doesNotMatch(ROOM_HEADER, /"external"|kind === "link"|Phoenix Link/);
+  assert.doesNotMatch(HEADER, /data-external-untrusted-note/);
 });
 
 test("a bound project and company become header context chips", () => {

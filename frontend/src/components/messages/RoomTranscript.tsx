@@ -84,7 +84,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   const [flash, setFlash] = React.useState<string | null>(null);
   const [jumpMiss, setJumpMiss] = React.useState<string | null>(null);
   const openKey = sel
-    ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.kind === "dm" ? sel.peer : sel.remote}`
+    ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.peer}`
     : "";
 
   // Navigating away ends any highlight or miss notice from the last room.

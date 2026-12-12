@@ -147,8 +147,6 @@ export interface InboxMessage {
 export interface InboxItem {
   id: string;
   kind: "group" | "dm";
-  /** Phoenix Link threads are direct but external: the A→U lens is the local mailbox. */
-  origin?: "local" | "phoenix-link" | undefined;
   /** Every message the workspace has loaded for this conversation. */
   messages: readonly InboxMessage[];
   unread: number | null;
@@ -356,13 +354,11 @@ export function matchesInboxFilter(
     case "a2a":
       return item.kind === "dm";
     case "a2u":
-      // The external transport has no `receiver_name`; A→U is the local
-      // mailbox's recipient field, exactly as the workspace already reads it.
+      // A→U is the local mailbox's recipient field, exactly as the workspace
+      // already reads it; the shared rule owns the direction test and this
+      // is only the shape adaptation from the inbox row to its two fields.
       return (
         item.kind === "dm" &&
-        item.origin !== "phoenix-link" &&
-        // The shared rule owns the direction test; this is only the shape
-        // adaptation from the inbox row to its two fields.
         isInboundToUser(
           item.messages.map((m) => ({ sender: m.sender, to: m.to ?? null })),
           me,
@@ -426,7 +422,7 @@ export interface InboxSection<T extends InboxItem = InboxItem> {
  * A thread with no loaded messages is not claimed either.
  */
 function isAgentOnly(item: InboxItem, me: string): boolean {
-  if (item.kind !== "dm" || item.origin === "phoenix-link") return false;
+  if (item.kind !== "dm") return false;
   if (item.messages.length === 0) return false;
   return item.messages.every(
     (message) =>

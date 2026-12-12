@@ -280,7 +280,6 @@ export function WorkspaceSections({
                   openRoomRequest={roomOpenRequest}
                   onOpenRoomRequestHandled={() => setRoomOpenRequest(null)}
                   onOpenProjectDetails={openProjectDetails}
-                  onOpenExternal={() => handleViewChange("external-alpha")}
                 />
               </Suspense>
             ) : view === "kanban" ? (

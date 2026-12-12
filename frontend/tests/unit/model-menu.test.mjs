@@ -44,6 +44,7 @@ const {
   QUICK_KEY_PROVIDERS,
   HEALTH_SCOPE_DISCLOSURE,
   groupModels,
+  filterModelMenuModels,
   modelMarks,
   modelMenuLabel,
   modelMenuTitle,
@@ -109,6 +110,28 @@ test("groupModels sends alpha-free to keyless and leaves the groups in render or
   assert.deepEqual(groupModels([model({ id: "alpha-free", name: "Alpha Free" })]).keyless.map((m) => m.id), ["alpha-free"]);
   assert.deepEqual(MODEL_GROUP_ORDER, ["keyless", "quota", "standard"]);
   for (const key of MODEL_GROUP_ORDER) assert.ok(GROUP_LABELS[key], `${key} needs a label`);
+});
+
+test("filterModelMenuModels searches name, id and provider case-insensitively", () => {
+  const models = [
+    model({ id: "ovhcloud-anonymous/gpt-oss-120b", name: "GPT-OSS 120B", provider: "ovhcloud-anonymous" }),
+    model({ id: "openrouter/nvidia/nemotron-3.5-lightning:free", name: "Nemotron 3.5 Lightning (free)", provider: "openrouter" }),
+  ];
+  assert.deepEqual(filterModelMenuModels(models, "GPT-OSS").models.map((m) => m.id), ["ovhcloud-anonymous/gpt-oss-120b"]);
+  assert.deepEqual(filterModelMenuModels(models, "nemotron-3.5-lightning:free").models.map((m) => m.id), ["openrouter/nvidia/nemotron-3.5-lightning:free"]);
+  assert.deepEqual(filterModelMenuModels(models, "OVHCLOUD-ANONYMOUS").models.map((m) => m.id), ["ovhcloud-anonymous/gpt-oss-120b"]);
+  assert.equal(filterModelMenuModels(models, "no-such-model").total, 0);
+});
+
+test("filterModelMenuModels bounds the unfiltered render and says so", () => {
+  const models = Array.from({ length: 200 }, (_, i) => model({ id: `p/m${i}`, name: `M${i}` }));
+  const bounded = filterModelMenuModels(models, "");
+  assert.equal(bounded.total, 200);
+  assert.equal(bounded.models.length, 150);
+  assert.equal(bounded.truncated, true);
+  const narrowed = filterModelMenuModels(models, "m17");
+  assert.equal(narrowed.truncated, false);
+  assert.ok(narrowed.models.length < bounded.models.length);
 });
 
 /* ══ Capability marks: not reported is not "no" ═══════════════════════════ */

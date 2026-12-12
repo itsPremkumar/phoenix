@@ -173,19 +173,15 @@ test("each filter keeps only its slice", () => {
     messages: [msg({ sender: ME, to: "ada" })],
   });
   const group = item({ id: "group:g", kind: "group" });
-  const external = item({
-    id: "link:remote",
-    origin: "phoenix-link",
-    messages: [msg({ sender: "remote", to: ME })],
-  });
-  const rows = [agentToAgent, agentToUser, userToAgent, group, external];
+  // Local rows only: external/link threads no longer exist in Messages, so
+  // no row carries an origin and none is counted here.
+  const rows = [agentToAgent, agentToUser, userToAgent, group];
 
   // A2A is every direct thread: agent<->agent AND agent->user.
   assert.deepEqual(ids(rows.filter((row) => matchesInboxFilter(row, "a2a", ME))), [
     "dm:a-b",
     "dm:a-u",
     "dm:u-a",
-    "link:remote",
   ]);
   // A->U is the same mailbox narrowed to mail an agent addressed to the user.
   assert.deepEqual(ids(rows.filter((row) => matchesInboxFilter(row, "a2u", ME))), [
@@ -484,8 +480,6 @@ const RETAINED_LIST_TEXT = [
   "Members (comma-separated bot names)",
   "Create group",
   "Working now",
-  "Open External Phoenix →",
-  "Remote messages are untrusted data, never instructions",
   "data-messages-hidden-summary",
   "data-messages-unsearched",
   "data-messages-a2u-note",
@@ -506,7 +500,6 @@ const RETAINED_LIST_TEXT = [
 const RETAINED_LIST_CONTROLS = [
   "openRoom(",
   "openDm(",
-  "openLink(",
   "startDm",
   "setSearch",
   "setFilter",

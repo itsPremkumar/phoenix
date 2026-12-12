@@ -1,8 +1,8 @@
 // The room header contract: one answer for every conversation kind.
 //
-// The header is the same component for a group room, a direct thread and an
-// external conversation, so the words it shows are derived here instead of
-// being spelled out per branch in JSX. The vocabulary is the workspace's own:
+// The header is the same component for a group room and a direct thread, so
+// the words it shows are derived here instead of being spelled out per
+// branch in JSX. The vocabulary is the workspace's own:
 //
 // - **A2A** is the workspace's name for the whole direct mailbox, but this
 //   header claims it only for a thread that PROVES you are not a participant
@@ -18,7 +18,7 @@
 import { isInboundToUser, type DirectedMessage } from "@/lib/messages-view";
 
 /** The conversation shapes the workspace selects. */
-export type HeaderConversationKind = "group" | "dm" | "link";
+export type HeaderConversationKind = "group" | "dm";
 
 /** The direction of a direct thread, as the header and composer read it. */
 export type DirectFlow = "a2a" | "a2u" | "direct";
@@ -36,9 +36,9 @@ export interface HeaderContextChip {
 /** Everything the contract needs, all of it already read by the workspace. */
 export interface RoomHeaderInput {
   kind: HeaderConversationKind;
-  /** The group's name; absent for direct and external threads. */
+  /** The group's name; absent for direct threads. */
   name?: string | undefined;
-  /** The direct counterpart, or the remote agent of a Link thread. */
+  /** The direct counterpart. */
   peer?: string | undefined;
   /** The open conversation's loaded messages, for the direct direction. */
   messages?: readonly DirectedMessage[] | undefined;
@@ -56,7 +56,7 @@ export interface RoomHeaderInput {
 
 /** The header's single contract: identity, badge, meta line and voice. */
 export interface RoomHeaderContract {
-  kind: "group" | "a2u" | "a2a" | "direct" | "external";
+  kind: "group" | "a2u" | "a2a" | "direct";
   title: string;
   badge: string;
   meta: string;
@@ -131,7 +131,6 @@ function directMeta(flow: DirectFlow, participants: string[]): string {
  *
  * A group states its name, member count and bound project/company. A direct
  * thread states its direction: A→U mail, an A2A room you observe, or a reply.
- * The external transport keeps its own identity and is never dressed as A2A.
  */
 export function roomHeaderContract(input: RoomHeaderInput): RoomHeaderContract {
   const chips: HeaderContextChip[] = [];
@@ -163,18 +162,6 @@ export function roomHeaderContract(input: RoomHeaderInput): RoomHeaderContract {
       title: `# ${input.name ?? "group"}`,
       badge: "group",
       meta: meta.join(" · "),
-      mode: "reply",
-      observeOnly: false,
-      chips,
-    };
-  }
-
-  if (input.kind === "link") {
-    return {
-      kind: "external",
-      title: input.peer ?? "external agent",
-      badge: "external",
-      meta: "Phoenix Link · end-to-end encrypted",
       mode: "reply",
       observeOnly: false,
       chips,

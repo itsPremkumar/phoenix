@@ -129,7 +129,10 @@ impl Repositories {
             file_intents: self.file_intents.scoped_to(owner_id),
             goal_contracts: self.goal_contracts.scoped_to(owner_id),
             goals: self.goals.scoped_to(owner_id),
-            group_graph: self.group_graph.clone(),
+            group_graph: std::sync::Arc::new(crate::SurrealGroupGraphRepository::new(
+                self.engine.clone(),
+                owner_id,
+            )),
             identity: self.identity.clone(),
             learning: self.learning.clone(),
             managed_subagents: self.managed_subagents.scoped_to(owner_id),
