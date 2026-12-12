@@ -474,7 +474,7 @@ tempfile = "3"
 # is enabled because the pinned client's WebSocket engine does not implement
 # SurrealDB's export/import RPCs (only HTTP and local engines do); the backup
 # path opens a short-lived HTTP connection to the same external server.
-surrealdb = { version = "=4.0.1", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
+surrealdb = { version = "=4.1.0", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }

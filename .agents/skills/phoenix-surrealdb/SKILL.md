@@ -16,7 +16,7 @@ metadata:
 - The Rust SDK is a client library. Never add or enable an embedded storage
   engine, `mem://` endpoint, local-file datastore, or embedded database for
   tests. This is also a hard requirement in root `AGENTS.md`.
-- The workspace pins the Rust client to SurrealDB `4.0.1`, with default
+- The workspace pins the Rust client to SurrealDB `4.1.0`, with default
   features disabled and `protocol-ws` plus `rustls`. Keep the server and client
   versions aligned with `config/versions.json`; verify compatibility before
   changing either pin.
