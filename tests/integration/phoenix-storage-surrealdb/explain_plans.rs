@@ -3,7 +3,7 @@
 //! Every case is one of the top query shapes from
 //! `docs/consolidation/audits/surrealdb-query-patterns.md`, run against the
 //! isolated external SurrealDB service through
-//! `powershell/tests/Run-IsolatedDbTests.ps1`. Each test seeds representative
+//! `powershell/tests/Run-IsolatedDbTests.ps1`. Each case seeds representative
 //! rows and asserts the planner's `EXPLAIN` output names the index the plan
 //! chose, so a future migration, index drop or query rewrite that turns a hot
 //! lookup back into a table scan fails here instead of silently in production.
@@ -11,26 +11,16 @@
 //! No embedded engine and no production store: `SurrealEngine::open_isolated`
 //! fails closed when `PHOENIX_TEST_SURREAL_ENDPOINT` is unset.
 //!
-//! One engine is shared by the cases: applying 113 migrations over the wire
-//! dominates the runtime, and an EXPLAIN plan depends on the schema and the
-//! predicate shape, not on how many rows another case seeded. Each case owns
-//! its record ids so the shared database never has two rows with one key.
+//! All cases share one engine inside one `#[tokio::test]`: applying the
+//! migrations over the wire dominates the runtime, and the engine's connection
+//! task belongs to the tokio runtime that opened it - a second test runtime
+//! would tear the shared connection down when it finishes. Each case owns its
+//! record ids, so the shared database never has two rows with one key.
 
 use phoenix_storage_surrealdb::{value, Param, SurrealEngine};
 
 const OWNER: &str = "explain-owner";
 const OTHER_OWNER: &str = "explain-other-owner";
-
-async fn engine() -> &'static SurrealEngine {
-    static ENGINE: tokio::sync::OnceCell<SurrealEngine> = tokio::sync::OnceCell::const_new();
-    ENGINE
-        .get_or_init(|| async {
-            SurrealEngine::open_isolated()
-                .await
-                .expect("the isolated SurrealDB store opens and applies the schema")
-        })
-        .await
-}
 
 async fn seed(engine: &SurrealEngine, statement: &str, params: Vec<Param>) {
     engine
@@ -62,11 +52,16 @@ async fn assert_uses_index(
     plan
 }
 
-#[tokio::test]
-async fn run_list_uses_the_owner_created_index() {
-    let engine = engine().await;
-    // run_repository.rs: `SELECT * FROM run WHERE owner_id = $owner ORDER BY
-    // created_at DESC LIMIT $limit`.
+fn assert_no_table_scan(plan: &str) {
+    assert!(
+        !plan.contains("TableScan"),
+        "a hot query must not fall back to a table scan: {plan}"
+    );
+}
+
+/// run_repository.rs: `SELECT * FROM run WHERE owner_id = $owner ORDER BY
+/// created_at DESC LIMIT $limit`.
+async fn case_run_list(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE run:explain_list_a CONTENT { record_id: 'explain_list_a', owner_id: $owner, state: 'completed', created_at: time::now(), started_at: time::now() };
@@ -83,22 +78,17 @@ async fn run_list_uses_the_owner_created_index() {
         "run_owner_created",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "the run list must not fall back to a table scan: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn thread_list_uses_the_owner_created_index() {
-    let engine = engine().await;
-    // core.rs `list_threads_page`: owner partition ordered by created_at.
-    //
-    // The 0004 thread DDL lives in statement group 1, which is registered as a
-    // data-backfill group (`migrations::DATA_BACKFILL_GROUPS` contains `(4, 1)`
-    // because of its `UPDATE thread SET history_seq = 0`), so a boot-only store
-    // has only the `owner_id` field that 0110 re-adds. Seed what the boot
-    // schema accepts; the plan is what this case pins.
+/// core.rs `list_threads_page`: owner partition ordered by created_at.
+///
+/// The 0004 thread DDL lives in statement group 1, which is registered as a
+/// data-backfill group (`migrations::DATA_BACKFILL_GROUPS` contains `(4, 1)`
+/// because of its `UPDATE thread SET history_seq = 0`), so a boot-only store
+/// has only the `owner_id` field that 0110 re-adds. Seed what the boot schema
+/// accepts; the plan is what this case pins.
+async fn case_thread_list(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE thread:explain_list_a CONTENT { owner_id: $owner };
@@ -119,16 +109,11 @@ async fn thread_list_uses_the_owner_created_index() {
         "thread_owner_created",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "the thread list must not fall back to a table scan: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn messages_by_thread_use_the_thread_owner_created_index() {
-    let engine = engine().await;
-    // core.rs `list_messages_for_owner`: thread read scoped by owner.
+/// core.rs `list_messages_for_owner`: thread read scoped by owner.
+async fn case_messages_by_thread(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE thread:explain_messages CONTENT { owner_id: $owner };
@@ -155,19 +140,14 @@ async fn messages_by_thread_use_the_thread_owner_created_index() {
         "message_thread_owner_created",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "reading a thread's messages must not fall back to a table scan: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn task_claim_candidates_use_an_owner_state_index() {
-    let engine = engine().await;
-    // core.rs claim loop: ready candidates for one owner. The planner picks
-    // `task_assignee` (owner prefix) rather than `task_proactive_stall_scan_v2`
-    // for this shape; what matters is that the owner partition is scanned by
-    // an index, never the whole table.
+/// core.rs claim loop: ready candidates for one owner. The planner picks
+/// `task_assignee` (owner prefix) rather than `task_proactive_stall_scan_v2`
+/// for this shape; what matters is that the owner partition is scanned by an
+/// index, never the whole table.
+async fn case_task_claim(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE task:explain_claim_a CONTENT { record_id: 'explain_claim_a', owner_id: $owner, title: 'ready', state: 'pending', priority: 2, created_at: time::now(), updated_at: time::now() };
@@ -188,18 +168,13 @@ async fn task_claim_candidates_use_an_owner_state_index() {
         "task_assignee",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "claiming a task must not scan the whole task table: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn per_bot_usage_rollup_uses_the_usage_owner_created_index() {
-    let engine = engine().await;
-    // bot_repository.rs `bot_usage_totals`: aggregate over one bot's runs. The
-    // outer scan is owner-leading on usage_record; the run subquery is
-    // owner-leading on run. 0107 dropped the shorter `usage_record_owner_run`.
+/// bot_repository.rs `bot_usage_totals`: aggregate over one bot's runs. The
+/// outer scan is owner-leading on usage_record; the run subquery is
+/// owner-leading on run. 0107 dropped the shorter `usage_record_owner_run`.
+async fn case_usage_rollup(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE run:explain_usage CONTENT { record_id: 'explain_usage', owner_id: $owner, agent_id: 'explain-bot', state: 'completed', created_at: time::now(), started_at: time::now() };
@@ -224,10 +199,8 @@ async fn per_bot_usage_rollup_uses_the_usage_owner_created_index() {
     .await;
 }
 
-#[tokio::test]
-async fn lexical_memory_recall_uses_the_full_text_index() {
-    let engine = engine().await;
-    // memory.rs `LEXICAL_RECALL`: the lexical arm of hybrid recall.
+/// memory.rs `LEXICAL_RECALL`: the lexical arm of hybrid recall.
+async fn case_memory_recall(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE memory_item:explain_recall_a CONTENT { record_id: 'explain_recall_a', owner_id: $owner, memory_type: 'semantic', scope: 'global', content: 'ferrous magnetic alloy', state: 'active', created_at: time::now(), updated_at: time::now() };
@@ -257,10 +230,8 @@ async fn lexical_memory_recall_uses_the_full_text_index() {
     );
 }
 
-#[tokio::test]
-async fn audit_cursor_uses_the_owner_seq_index() {
-    let engine = engine().await;
-    // audit_repository.rs: owner-scoped cursor over the audit log.
+/// audit_repository.rs: owner-scoped cursor over the audit log.
+async fn case_audit_cursor(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE audit_event:explain_audit_a CONTENT { record_id: 'explain_audit_a', owner_id: $owner, outcome: 'ok', subject: 'run', created_at: time::now(), seq: 1, kind: 'run.start', action: 'start', actor: 'user', actor_id: 'u1', summary: 'started', source_id: 'src', source_sequence: 1 };
@@ -283,16 +254,11 @@ async fn audit_cursor_uses_the_owner_seq_index() {
         "audit_event_owner_seq",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "the audit cursor must not scan the whole audit log: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn proactive_inbox_uses_the_owner_updated_index() {
-    let engine = engine().await;
-    // proactive_repository.rs: the owner inbox ordered by updated_at.
+/// proactive_repository.rs: the owner inbox ordered by updated_at.
+async fn case_proactive_inbox(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE proactive_signal_inbox:explain_inbox_a CONTENT { record_id: 'explain_inbox_a', owner_id: $owner, source: 'watch', source_event_id: 'e1', input_json: '{}', status: 'queued', attempts: 0, cycle_attempts: 0, retry_cycles: 0, available_at: time::now(), created_at: time::now(), updated_at: time::now() };
@@ -314,18 +280,13 @@ async fn proactive_inbox_uses_the_owner_updated_index() {
         "proactive_signal_inbox_owner_updated",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "the proactive inbox must not scan every owner's signals: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn agent_message_inbox_uses_an_owner_leading_index() {
-    let engine = engine().await;
-    // agent_message_repository.rs: the unread inbox for one bot. The planner
-    // picks `agent_message_group` (owner prefix) for this OR-heavy shape; the
-    // regression this pins is the owner-leading index scan, not a table scan.
+/// agent_message_repository.rs: the unread inbox for one bot. The planner
+/// picks `agent_message_group` (owner prefix) for this OR-heavy shape; the
+/// regression this pins is the owner-leading index scan, not a table scan.
+async fn case_agent_message_inbox(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE agent_message:explain_inbox_a CONTENT { record_id: 'explain_inbox_a', owner_id: $owner, from_bot: bot:explain_a, to_bot: bot:explain_b, kind: 'note', content: 'hello', status: 'unread', created_at: time::now() };
@@ -349,16 +310,11 @@ async fn agent_message_inbox_uses_an_owner_leading_index() {
         "agent_message_group",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "the agent inbox must not scan every agent message: {plan}"
-    );
+    assert_no_table_scan(&plan);
 }
 
-#[tokio::test]
-async fn graph_entity_lookup_uses_the_workspace_name_index() {
-    let engine = engine().await;
-    // graph_repository.rs `find_entity`: owner + workspace + normalized name.
+/// graph_repository.rs `find_entity`: owner + workspace + normalized name.
+async fn case_graph_lookup(engine: &SurrealEngine) {
     seed(
         engine,
         "CREATE graph_entity:explain_graph_a CONTENT { entity_id: 'explain_graph_a', owner_id: $owner, workspace: 'default', name: 'Ferrous Alloy', normalized_name: 'ferrous alloy', entity_type: 'concept', created_at: time::now(), updated_at: time::now() };
@@ -379,8 +335,26 @@ async fn graph_entity_lookup_uses_the_workspace_name_index() {
         "graph_entity_name",
     )
     .await;
-    assert!(
-        !plan.contains("TableScan"),
-        "a graph entity lookup must not scan the workspace: {plan}"
-    );
+    assert_no_table_scan(&plan);
+}
+
+/// The ten hottest query shapes from the query-pattern audit, all against one
+/// isolated store. A case that starts scanning fails with the plan text.
+#[tokio::test]
+async fn hot_queries_are_planned_as_index_scans() {
+    let engine = SurrealEngine::open_isolated()
+        .await
+        .expect("the isolated SurrealDB store opens and applies the schema");
+    let engine = &engine;
+
+    case_run_list(engine).await;
+    case_thread_list(engine).await;
+    case_messages_by_thread(engine).await;
+    case_task_claim(engine).await;
+    case_usage_rollup(engine).await;
+    case_memory_recall(engine).await;
+    case_audit_cursor(engine).await;
+    case_proactive_inbox(engine).await;
+    case_agent_message_inbox(engine).await;
+    case_graph_lookup(engine).await;
 }
