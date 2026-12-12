@@ -124,26 +124,6 @@ jobs:
         run: cargo check --workspace --locked -j 1
       - name: Clippy all workspace targets
         run: cargo strict-clippy
-      - name: Complete declared workspace tests with nextest
-        run: cargo nextest run --profile ci --workspace --locked -j 1
-      - name: Complete declared workspace documentation tests
-        run: cargo test --workspace --doc --locked -j 1
-      - name: Build workspace API documentation
-        run: cargo doc --workspace --no-deps --locked -j 1
-      - name: All frontend checks including the nested relay suite
-        working-directory: frontend
-        run: bun run verify
-      - name: Build the isolated runtime, never the operator executable
-        run: cargo build --locked -p phoenix-cli --bin phoenix-verification --features verification-runtime -j 1
-      - name: Build a fresh isolated Vite artifact
-        working-directory: frontend
-        env:
-          PHOENIX_FRONTEND_VERIFY_DIST: .verification/verify-ci-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bun run build
-      - name: Install isolated browser support
-        if: runner.os == 'Linux'
-        working-directory: frontend
-        run: bunx playwright install --with-deps chromium
       - name: Install pinned SurrealDB (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -157,7 +137,7 @@ jobs:
       - name: Verify the pinned SurrealDB starts and reports ready
         # The E2E fixture owns its own server, but a clean runner has no
         # SurrealDB at all. Prove the pinned component is installed and can
-        # start before the browser suite spends its time on it.
+        # start before the DB-backed tests or the browser suite spend time on it.
         shell: pwsh
         run: |
           $version = (Get-Content -Raw config/versions.json | ConvertFrom-Json).surrealdb
@@ -210,6 +190,72 @@ jobs:
             }
             Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
           }
+      - name: Complete declared workspace tests with nextest
+        # DB-backed tests need a real external store, never an embedded engine:
+        # the isolated wrapper on Windows, or the pinned server installed above
+        # exported as the test endpoint on Linux.
+        shell: pwsh
+        run: |
+          if (($env:OS -eq 'Windows_NT') -or $IsWindows) {
+            ./powershell/tests/Run-IsolatedDbTests.ps1 -Command "cargo nextest run --profile ci --workspace --locked -j 1"
+            exit $LASTEXITCODE
+          }
+          $version = (Get-Content -Raw config/versions.json | ConvertFrom-Json).surrealdb
+          $homeRoot = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
+          $componentRoot = Join-Path $homeRoot ".surrealdb/components/db/$version"
+          $exe = @('surreal-db', 'surreal') | ForEach-Object { Join-Path $componentRoot $_ } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $exe) { throw "Pinned SurrealDB $version was not found under $componentRoot" }
+          $prefix = @()
+          if ((Split-Path -Leaf $exe) -notlike 'surreal-db*') { $prefix = @('db') }
+          $work = Join-Path ([System.IO.Path]::GetTempPath()) "phoenix-surreal-tests-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          $process = $null
+          $exitCode = 1
+          try {
+            $arguments = @($prefix) + @('start', '--unauthenticated', '--bind', "127.0.0.1:$port", '--log', 'warn', 'surrealkv://data')
+            $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $work -PassThru `
+              -RedirectStandardOutput (Join-Path $work 'stdout.log') -RedirectStandardError (Join-Path $work 'stderr.log')
+            $deadline = (Get-Date).AddSeconds(90)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              & $exe @prefix is-ready --endpoint "http://127.0.0.1:$port" 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw "SurrealDB $version did not become ready on 127.0.0.1:$port; see $work/stderr.log" }
+            $env:PHOENIX_SURREAL_ENDPOINT = "ws://127.0.0.1:$port"
+            $env:PHOENIX_TEST_SURREAL_ENDPOINT = $env:PHOENIX_SURREAL_ENDPOINT
+            cargo nextest run --profile ci --workspace --locked -j 1
+            $exitCode = [int]$LASTEXITCODE
+          }
+          finally {
+            if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          }
+          exit $exitCode
+      - name: Complete declared workspace documentation tests
+        run: cargo test --workspace --doc --locked -j 1
+      - name: Build workspace API documentation
+        run: cargo doc --workspace --no-deps --locked -j 1
+      - name: All frontend checks including the nested relay suite
+        working-directory: frontend
+        run: bun run verify
+      - name: Build the isolated runtime, never the operator executable
+        run: cargo build --locked -p phoenix-cli --bin phoenix-verification --features verification-runtime -j 1
+      - name: Build a fresh isolated Vite artifact
+        working-directory: frontend
+        env:
+          PHOENIX_FRONTEND_VERIFY_DIST: .verification/verify-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bun run build
+      - name: Install isolated browser support
+        if: runner.os == 'Linux'
+        working-directory: frontend
+        run: bunx playwright install --with-deps chromium
       - name: Real browser to isolated Rust and SurrealDB
         working-directory: frontend
         env:

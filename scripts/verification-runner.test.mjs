@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildPlan, parseOptions, runStep, summarize, terminateOwnedTree, testTotals } from "./verify-production.mjs";
+
+const WORKFLOW = join(dirname(fileURLToPath(import.meta.url)), "..", ".github", "workflows", "production-verification.yml");
+
+function workflowStep(name) {
+  const workflow = readFileSync(WORKFLOW, "utf8");
+  const marker = `      - name: ${name}`;
+  const start = workflow.indexOf(marker);
+  assert.notEqual(start, -1, `the production verification workflow must keep the step "${name}"`);
+  const next = workflow.indexOf("\n      - name: ", start + marker.length);
+  return { start, text: workflow.slice(start, next === -1 ? undefined : next) };
+}
 
 function directory(t) {
   const path = mkdtempSync(join(tmpdir(), "phoenix-verification-test-"));
@@ -116,4 +128,18 @@ test("parent-only fallback termination does not claim descendant cleanup", () =>
   const child = { pid: 123, exitCode: null, signalCode: null, kill: () => { parentStopped = true; return true; } };
   assert.equal(terminateOwnedTree(child, { platform: "win32", windowsKill: () => { throw new Error("tree stop unavailable"); } }), false);
   assert.equal(parentStopped, true);
+});
+
+test("db_tests_run_after_the_server_is_ready: SurrealDB readiness precedes nextest and the DB command is isolated", () => {
+  const nextest = workflowStep("Complete declared workspace tests with nextest");
+  for (const name of ["Install pinned SurrealDB (Linux)", "Install pinned SurrealDB (Windows)", "Verify the pinned SurrealDB starts and reports ready"]) {
+    assert.ok(workflowStep(name).start < nextest.start, `${name} must run before the nextest step`);
+  }
+  // The gate and every flag stay intact.
+  assert.match(nextest.text, /cargo nextest run --profile ci --workspace --locked -j 1/);
+  // Windows: the DB-backed run goes through the isolated test-store wrapper.
+  assert.match(nextest.text, /powershell\/tests\/Run-IsolatedDbTests\.ps1 -Command "cargo nextest run --profile ci --workspace --locked -j 1"/);
+  // Non-Windows: the installed server is exported as the isolated test endpoint.
+  assert.match(nextest.text, /PHOENIX_TEST_SURREAL_ENDPOINT/);
+  assert.doesNotMatch(nextest.text, /continue-on-error|\|\| true/);
 });
