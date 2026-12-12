@@ -1041,7 +1041,7 @@ impl SurrealGraphRepository {
              source_chunk_ids, source_count, valid_at, invalid_at, expired_at, \
              created_at, updated_at \
              FROM graph_rel \
-             WHERE owner_id = $owner AND workspace = $ws AND {filter}"
+             WHERE owner_id = $owner AND workspace = $ws AND ({filter})"
         );
         let mut params: Vec<crate::engine::Param> = vec![
             ("owner", value(scope.owner_id.clone())),
@@ -1225,13 +1225,18 @@ mod tests {
         }
     }
 
-    fn relation(scope: &GraphScope, id: &str) -> GraphRelationRow {
+    fn relation(scope: &GraphScope, id: &str, n: usize) -> GraphRelationRow {
+        let (from, to) = if n % 2 == 0 {
+            ("e000", "e001")
+        } else {
+            ("e001", "e000")
+        };
         GraphRelationRow {
             relation_id: id.into(),
             owner_id: scope.owner_id.clone(),
             workspace: scope.workspace.clone(),
-            from_entity: "e000".into(),
-            to_entity: "e001".into(),
+            from_entity: from.into(),
+            to_entity: to.into(),
             predicate: "depends_on".into(),
             fact: "fact".into(),
             weight: 1.0,
@@ -1264,7 +1269,7 @@ mod tests {
                 .await
                 .expect("entity upserts");
             repository
-                .upsert_relation(&relation(&scope, &format!("r{n:03}")), None, None)
+                .upsert_relation(&relation(&scope, &format!("r{n:03}"), n), None, None)
                 .await
                 .expect("relation upserts");
         }
@@ -1319,6 +1324,47 @@ mod tests {
                 .active_relations(&scope)
                 .await
                 .expect("drains")
+                .len(),
+            120
+        );
+
+        // `relations_of_entity` composes an OR filter; the cursor must apply to
+        // the whole predicate, not just the last branch. Half the seeded edges
+        // touch e000 through `in` and half through `out`, so a cursor bound to
+        // only one branch would repeat pages and never advance.
+        let record = RecordId::new(GRAPH_ENTITY_TABLE, "e000");
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let (page, next) = repository
+                .relations_page(
+                    &scope,
+                    "in = $record OR out = $record",
+                    &[("record", value(record.clone()))],
+                    cursor.as_deref(),
+                    50,
+                )
+                .await
+                .expect("OR page loads");
+            assert!(page.len() <= 50, "OR page {pages} exceeded the limit");
+            assert!(pages < 10, "the cursor must advance past the OR filter");
+            pages += 1;
+            seen.extend(page.into_iter().map(|row| row.relation_id));
+            match next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3, "120 relations at 50 per page is three pages");
+        assert_eq!(seen.len(), 120);
+        let unique: std::collections::HashSet<&String> = seen.iter().collect();
+        assert_eq!(unique.len(), 120, "no relation is returned by two pages");
+        assert_eq!(
+            repository
+                .relations_of_entity(&scope, "e000")
+                .await
+                .expect("drains the OR filter")
                 .len(),
             120
         );
