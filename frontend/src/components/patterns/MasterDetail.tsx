@@ -11,15 +11,26 @@ export interface MasterDetailProps {
   listWidth?: number;
   collapsed?: boolean;
   onToggleList?: () => void;
+  /**
+   * Widths at/above which both panes show. `lg` (1024px) is the default;
+   * `md` (768px) keeps the list visible on small laptops/tablets — the
+   * Messages workspace uses it so opening a chat never hides the inbox
+   * at ordinary window widths.
+   */
+  breakpoint?: "lg" | "md";
 }
 
 const DEFAULT_LIST_WIDTH = 320;
 
 /**
- * Tailwind's `lg` breakpoint as the browser reports it: below this the layout
- * is one pane at a time and the list is hidden as soon as a detail exists.
+ * Tailwind breakpoint queries as the browser reports them: below the
+ * breakpoint the layout is one pane at a time and the list is hidden as
+ * soon as a detail exists.
  */
-const NARROW_VIEWPORT = "(max-width: 1023px)";
+const NARROW_VIEWPORTS = {
+  lg: "(max-width: 1023px)",
+  md: "(max-width: 767px)",
+} as const;
 
 function hasContent(node: React.ReactNode): boolean {
   return node !== null && node !== undefined;
@@ -43,6 +54,7 @@ export function MasterDetail({
   listWidth = DEFAULT_LIST_WIDTH,
   collapsed = false,
   onToggleList,
+  breakpoint = "lg",
 }: MasterDetailProps): React.ReactElement {
   const listId = React.useId();
   const showList = !(collapsed && onToggleList);
@@ -56,18 +68,18 @@ export function MasterDetail({
     const wasShowing = hadDetail.current;
     hadDetail.current = hasDetail;
     if (wasShowing === hasDetail) return;
-    // Below `lg` only one pane is on screen, so the pane that just went away
-    // is `display:none` and focus would fall to <body>. Follow the pane that
-    // stays visible: opening a detail hides the list, closing it hides the
-    // detail. On wide screens both panes stay visible and focus stays where
-    // the operator put it.
-    if (!window.matchMedia(NARROW_VIEWPORT).matches) return;
+    // Below the breakpoint only one pane is on screen, so the pane that just
+    // went away is `display:none` and focus would fall to <body>. Follow the
+    // pane that stays visible: opening a detail hides the list, closing it
+    // hides the detail. On wide screens both panes stay visible and focus
+    // stays where the operator put it.
+    if (!window.matchMedia(NARROW_VIEWPORTS[breakpoint]).matches) return;
     if (hasDetail) {
       detailRef.current?.focus();
     } else {
       listRef.current?.focus();
     }
-  }, [hasDetail]);
+  }, [hasDetail, breakpoint]);
 
   return (
     <section data-slot="master-detail" className="flex min-h-0 flex-col gap-3">
@@ -87,7 +99,7 @@ export function MasterDetail({
       ) : null}
       <div
         data-slot="master-detail-body"
-        className="flex min-h-0 flex-1 flex-col gap-4 lg:grid"
+        className={`flex min-h-0 flex-1 flex-col gap-4 ${breakpoint === "md" ? "md:grid" : "lg:grid"}`}
         style={{
           gridTemplateColumns: showList ? `${listWidth}px minmax(0, 1fr)` : "minmax(0, 1fr)",
         }}
@@ -102,7 +114,7 @@ export function MasterDetail({
           className={cn(
             "min-h-0 min-w-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
             showList ? "flex flex-col" : "hidden",
-            hasDetail && "max-lg:hidden",
+            hasDetail && (breakpoint === "md" ? "max-md:hidden" : "max-lg:hidden"),
           )}
         >
           {list}
@@ -115,7 +127,7 @@ export function MasterDetail({
           data-slot="master-detail-detail"
           className={cn(
             "min-h-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-agent-line-focus",
-            showList && !hasDetail && "max-lg:hidden",
+            showList && !hasDetail && (breakpoint === "md" ? "max-md:hidden" : "max-lg:hidden"),
           )}
         >
           {hasDetail ? detail : hasEmpty ? empty : null}

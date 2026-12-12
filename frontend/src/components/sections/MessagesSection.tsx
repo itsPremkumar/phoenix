@@ -109,6 +109,7 @@ export function MessagesSection(props: {
           }
         />
         <MasterDetail
+          breakpoint="md"
           listLabel="Conversations"
           listWidth={320}
           list={<ConversationList model={model} />}
@@ -128,9 +129,10 @@ export function MessagesSection(props: {
             </div>
           }
         />
-        {/* 768-1023: the inbox slides in from the left. The Sheet traps focus
-            and returns it to the header control that opened it; its close
-            button is the way out besides the backdrop and Escape. */}
+        {/* Legacy list-sheet layout: the inbox slides in from the left. The
+            Sheet traps focus and returns it to the header control that
+            opened it; its close button is the way out besides the backdrop
+            and Escape. (At >=768px the list is a permanent column now.) */}
         <Sheet
           open={listSheet}
           onClose={() => setListSheetOpen(false)}

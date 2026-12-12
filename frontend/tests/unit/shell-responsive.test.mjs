@@ -49,7 +49,7 @@ function effectKeyedOn(source, deps) {
   return source.slice(start, end);
 }
 
-test("AppRail sizes for coarse pointers, guards motion, and closes on an external view change", () => {
+test("AppRail sizes for coarse pointers, guards motion, and keeps the active row visible", () => {
   assert.match(
     APP_RAIL_SRC,
     /\[@media\(pointer:coarse\)\]:min-h-11/,
@@ -63,12 +63,12 @@ test("AppRail sizes for coarse pointers, guards motion, and closes on an externa
   assert.match(APP_RAIL_SRC, /motion-safe:/, "transitions must be gated on motion-safe");
   assert.match(APP_RAIL_SRC, /motion-reduce:/, "transitions must be neutralised on motion-reduce");
 
-  const closeEffect = effectKeyedOn(APP_RAIL_SRC, "activeView");
-  assert.ok(closeEffect, "AppRail must key an effect on activeView");
+  const activeEffect = effectKeyedOn(APP_RAIL_SRC, "activeView");
+  assert.ok(activeEffect, "AppRail must key an effect on activeView");
   assert.match(
-    closeEffect,
-    /setOpenGroup\(null\)/,
-    "the activeView effect must close the open group menu",
+    activeEffect,
+    /scrollIntoView/,
+    "the activeView effect must keep the active row visible in the flat list",
   );
 });
 

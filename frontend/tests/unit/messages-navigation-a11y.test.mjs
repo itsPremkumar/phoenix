@@ -303,10 +303,12 @@ test("one openConversation routes a room and a thread", () => {
 test("the responsive helper returns the right layout at every boundary", () => {
   assert.equal(layout.messagesLayout(1279), "rail-drawer");
   assert.equal(layout.messagesLayout(1280), "three-column");
-  assert.equal(layout.messagesLayout(1023), "list-sheet");
+  // Two-pane from 768px: the inbox stays beside the conversation instead
+  // of hiding behind a sheet at ordinary window widths.
+  assert.equal(layout.messagesLayout(1023), "rail-drawer");
   assert.equal(layout.messagesLayout(1024), "rail-drawer");
   assert.equal(layout.messagesLayout(767), "single");
-  assert.equal(layout.messagesLayout(768), "list-sheet");
+  assert.equal(layout.messagesLayout(768), "rail-drawer");
   assert.equal(layout.messagesLayout(1920), "three-column");
 });
 

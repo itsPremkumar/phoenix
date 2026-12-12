@@ -1,7 +1,8 @@
 // app-shell-rail.test.mjs - Phase 2B: the grouped app rail and command palette.
 //
-// The new shell is opt-in behind the `ui.shell_v2` server preference, so the
-// classic UI must stay intact when it is off. The rail metadata is the single
+// The grouped shell is default-on behind the `ui.shell_v2` server preference
+// (an explicit `enabled: false` or a failed read keeps the classic UI). The
+// rail metadata is the single
 // registry in workspace-view.ts: this suite executes that module and pins the
 // locked grouping from the design plan id-for-id. The components have no page
 // of their own to drive yet, so their contracts are pinned as source facts:
@@ -128,31 +129,25 @@ test("RAIL_GROUPS declares the eight rail groups in order", () => {
   assert.deepEqual(view.RAIL_GROUPS, RAIL_GROUP_LABELS);
 });
 
-test("AppRail is a keyboard-aware grouped rail menu", () => {
+test("AppRail is a flat grouped list, keyboard-aware, every view visible", () => {
+  // Flat beats popover: with all 43 views on screen in one scrollable column
+  // there is no menu to open, hunt through, or lose under a clip boundary.
   assert.match(APP_RAIL_SRC, /aria-label="Workspace"/);
-  assert.match(APP_RAIL_SRC, /aria-expanded=/);
-  assert.match(APP_RAIL_SRC, /aria-controls=/);
-  assert.match(APP_RAIL_SRC, /role="menu"/);
-  assert.match(APP_RAIL_SRC, /role="menuitem"/);
-  assert.match(APP_RAIL_SRC, /"Escape"/);
+  assert.match(APP_RAIL_SRC, /data-rail-item=/);
+  assert.match(APP_RAIL_SRC, /aria-current=/);
   assert.match(APP_RAIL_SRC, /"ArrowDown"/);
   assert.match(APP_RAIL_SRC, /"ArrowUp"/);
   assert.match(APP_RAIL_SRC, /aria-describedby=/);
+  assert.match(APP_RAIL_SRC, /badge\?/, "measured counts ride on their rows");
+  assert.match(APP_RAIL_SRC, /footer/, "the vitals footer slot exists");
+  assert.doesNotMatch(APP_RAIL_SRC, /role="menu"/, "a flat list is not a menu");
   assert.doesNotMatch(APP_RAIL_SRC, /\btitle=/, "tooltips must never be a native title");
 });
 
-test("the rail popover is portalled and placed against the viewport", () => {
-  // The rail sits inside the shell's `overflow-hidden` workspace row. An
-  // in-place absolute popover is clipped there: the Platform group is the 7th
-  // of 8 buttons and holds 17 views, so on a short laptop its lower rows fall
-  // off the row while still being arrow-focused. The panel must escape the
-  // clip (portal), be placed against the measured viewport with a height cap
-  // (the shared geometry), and scroll internally when the cap binds.
-  assert.match(APP_RAIL_SRC, /createPortal/);
-  assert.match(APP_RAIL_SRC, /placeFloatingPanel/);
-  assert.match(APP_RAIL_SRC, /position: "fixed"/);
-  assert.match(APP_RAIL_SRC, /maxHeight/);
+test("the rail list scrolls inside its column and pins the footer", () => {
   assert.match(APP_RAIL_SRC, /overflow-y-auto/);
+  assert.match(APP_RAIL_SRC, /mt-auto/);
+  assert.doesNotMatch(APP_RAIL_SRC, /createPortal/, "the flat list never escapes its column");
 });
 
 test("CommandPalette is a searchable listbox dialog with full key handling", () => {
@@ -181,14 +176,20 @@ test("CommandPaletteHost registers the exact chord and spares editable targets",
   assert.match(COMMAND_PALETTE_HOST_SRC, /preventDefault/);
 });
 
-test("ChatView gates the grouped shell behind ui.shell_v2 and keeps NavTabs", () => {
+test("ChatView defaults the grouped shell on and keeps the classic fallback", () => {
   assert.match(CHAT_SRC, /ui\.shell_v2/);
   assert.match(CHAT_SRC, /readServerPreference/);
+  // Default-on: an unset preference turns the rail on; only an explicit
+  // `enabled: false` (or a failed read) keeps the classic shell.
+  assert.match(CHAT_SRC, /result\.value\?\.\enabled !== false/);
   assert.match(CHAT_SRC, /<NavTabs\b/);
   assert.match(CHAT_SRC, /<AppRail\b/);
   assert.match(CHAT_SRC, /<CommandPaletteHost\b/);
   assert.match(CHAT_SRC, /shellV2 && \(\s*<AppRail/);
   assert.match(CHAT_SRC, /shellV2 && <CommandPaletteHost/);
+  assert.match(CHAT_SRC, /railMode=\{shellV2\}/, "the rail replaces the header's tab/vitals rows");
+  assert.match(CHAT_SRC, /if \(railMode\) return null;/, "rail mode renders no header row at all — no Free/Settings at the page top");
+  assert.match(CHAT_SRC, /<WorkspaceVitals compact/, "compact vitals ride in the rail footer");
 });
 
 test("the shell barrel exports the rail and the palette", () => {

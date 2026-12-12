@@ -39,6 +39,7 @@ import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
 import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
 import { AppRail, CommandPaletteHost } from "@/components/shell";
+import { WorkspaceVitals } from "@/components/WorkspaceVitals";
 import {
   workspaceViewFromSearch,
   workspaceViewUrlFor,
@@ -434,20 +435,23 @@ export default function ChatView({
     );
   }, [initialView, applyView]);
   /**
-   * `ui.shell_v2` - the opt-in grouped shell.
+   * `ui.shell_v2` - the grouped rail shell.
    *
-   * Default off, and read after mount rather than during render: the server
-   * cannot see the stored preference, so a render-time read would make the
-   * first client paint disagree with the server tree and discard it (the same
-   * hydration failure the view seed above documents). A failed read keeps the
-   * classic shell; only a server-confirmed `enabled: true` turns it on.
+   * Default **on**: the rail is the easy-to-navigate shell, so an unset
+   * preference (a server-confirmed read with no stored value) turns it on;
+   * only an explicit `enabled: false` opts back into the classic shell.
+   * Read after mount rather than during render: the server cannot see the
+   * stored preference, so a render-time read would make the first client
+   * paint disagree with the server tree and discard it (the same hydration
+   * failure the view seed above documents). A failed read keeps the classic
+   * shell rather than presenting a default as the server's choice.
    */
   const [shellV2, setShellV2] = useState(false);
   useEffect(() => {
     let cancelled = false;
     void readServerPreference<{ enabled?: boolean }>("ui.shell_v2").then((result) => {
       if (cancelled || !result.ok) return;
-      if (result.value?.enabled === true) setShellV2(true);
+      if (result.value?.enabled !== false) setShellV2(true);
     });
     return () => {
       cancelled = true;
@@ -3397,7 +3401,14 @@ export default function ChatView({
 
       <div className="relative flex flex-1 overflow-hidden min-h-0">
         {shellV2 && (
-          <AppRail activeView={view} onOpen={handleViewChange} />
+          <AppRail
+            activeView={view}
+            onOpen={handleViewChange}
+            badge={{ bots: bots.length, projects: projects.length }}
+            footer={
+              <WorkspaceVitals compact onOpenVitals={() => setView("vitals")} />
+            }
+          />
         )}
         {view === "chat" && (
           <ThreadSidebar
@@ -3464,6 +3475,7 @@ export default function ChatView({
           {/* Workspace navigation for non-chat views */}
           {view !== "chat" && (
             <WorkspaceNavHeader
+              railMode={shellV2}
               view={view}
               handleViewChange={handleViewChange}
               bots={bots}

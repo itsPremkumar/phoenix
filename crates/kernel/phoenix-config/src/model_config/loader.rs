@@ -451,8 +451,10 @@ mod tests {
 
         assert_eq!(models.schema_version, 1);
         // The tracked authority is the source of truth for this count; it
-        // grows when the catalog does (8,875 as of 2026-12-07).
-        assert_eq!(models.models.len(), 8_875);
+        // grows when the catalog does (9,049 as of 2026-12-12, after the
+        // free-lane additions — keep in step with
+        // config/spec/model-config-invariants.json counts).
+        assert_eq!(models.models.len(), 9_049);
         let first = models
             .models
             .first()

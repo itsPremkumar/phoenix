@@ -654,7 +654,7 @@ async fn free_catalog(
     // Keyless authority providers (`auth_type: none` in
     // config/providers.toml) are configuration facts whether or not any
     // legacy provider block declared them; union them in so the catalog
-    // is not empty on a authority-only deployment. A keyed provider whose
+    // is not empty on an authority-only deployment. A keyed provider whose
     // env var is merely unset must never be reported keyless — that is
     // why this keys on the authority auth declaration, not key emptiness.
     let authority_keyless = state.config.keyless_authority_providers();

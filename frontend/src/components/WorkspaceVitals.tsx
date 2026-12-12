@@ -308,6 +308,7 @@ function Cluster({
 export function WorkspaceVitals({
   className = "",
   onOpenVitals,
+  compact = false,
 }: {
   className?: string;
   /**
@@ -316,6 +317,12 @@ export function WorkspaceVitals({
    * and the page behind it holds every measurement the strip summarises.
    */
   onOpenVitals?: (() => void) | undefined;
+  /**
+   * One-line form for the rail footer: gateway state, version and subsystem
+   * readiness only — still labelled, per the legibility contract below.
+   * The full totals stay on the Vitals page this cluster opens.
+   */
+  compact?: boolean;
 }) {
   const [vitals, setVitals] = useState<Vitals | null>(null);
   const [loading, setLoading] = useState(true);
@@ -395,6 +402,7 @@ export function WorkspaceVitals({
       onRetryConnectivity={onRetryConnectivity}
       rechecking={rechecking}
       recheckError={recheckError}
+      compact={compact}
     />
   );
 }
@@ -459,6 +467,7 @@ export function VitalsStrip({
   onRetryConnectivity,
   rechecking = false,
   recheckError = null,
+  compact = false,
 }: {
   vitals: Vitals;
   className?: string;
@@ -467,6 +476,8 @@ export function VitalsStrip({
   onRetryConnectivity?: (() => void) | undefined;
   rechecking?: boolean | undefined;
   recheckError?: string | null | undefined;
+  /** Rail-footer form: gateway + version + readiness on one line. */
+  compact?: boolean;
 }) {
   const s = vitals.stats;
   const host = vitals.host;
@@ -482,6 +493,49 @@ export function VitalsStrip({
   const failingSubsystems = subsystems.filter((p) => !p.ok);
   const cost = costView(s ? s.cost : null, s ? s.currency : null);
   const link = connectivityView(vitals.connectivity ?? null, vitals.connectivityFailed);
+
+  // Compact (rail footer): the three answers a glance needs — is the gateway
+  // there, what build, are subsystems answering — still labelled, one line.
+  // Totals and host load live on the Vitals page this cluster opens.
+  if (compact) {
+    return (
+      <Cluster
+        label="Backend connection"
+        onOpen={onOpenVitals}
+        title="Gateway state, Phoenix version and subsystem readiness, measured live. Open the Vitals page for totals, host load and per-subsystem rows."
+      >
+        <span className="inline-flex items-center px-2.5">
+          <Badge tone={vitals.probesFailed ? "gray" : vitals.online ? "green" : "red"}>
+            <Server className="size-3" />
+            {vitals.probesFailed
+              ? "Gateway status unavailable"
+              : vitals.online
+                ? "Gateway online"
+                : "Gateway offline"}
+          </Badge>
+        </span>
+        <Metric
+          icon={<Cpu className="size-3" />}
+          value={`v${vitals.version}`}
+          label="Phoenix"
+          title={`Phoenix version ${vitals.version}, reported by GET /api/ops/version.`}
+        />
+        <Metric
+          icon={<Layers className="size-3" />}
+          value={vitals.probesFailed || subsystems.length === 0 ? "—" : `${readyCount}/${subsystems.length}`}
+          label={vitals.probesFailed ? "ready unavailable" : subsystems.length === 0 ? "ready, none to probe" : "ready"}
+          emphasis={subsystems.length > 0 && readyCount < subsystems.length}
+          title={
+            vitals.probesFailed
+              ? "Subsystem readiness: UNKNOWN. The probe request failed, so no subsystem was measured."
+              : subsystems.length === 0
+                ? "Subsystem readiness: the Gateway reported no subsurfaces to probe."
+                : `${readyCount} of ${subsystems.length} probed subsystems answered successfully.`
+          }
+        />
+      </Cluster>
+    );
+  }
 
   return (
     <div className={`flex flex-wrap items-center gap-1.5 text-[11px] ${className}`}>

@@ -6,8 +6,7 @@
  * | width      | layout        | what the operator sees                          |
  * |------------|---------------|-------------------------------------------------|
  * | >= 1280    | three-column  | inbox, conversation and context rail side by side |
- * | 1024-1279  | rail-drawer   | inbox + conversation; the rail is a right sheet  |
- * | 768-1023   | list-sheet    | the conversation; the inbox is a left sheet      |
+ * | 768-1279   | rail-drawer   | inbox + conversation; the rail is a right sheet  |
  * | < 768      | single        | one pane at a time, with a back control          |
  *
  * The component tree reads these flags instead of re-stating breakpoints in
@@ -21,6 +20,9 @@
 export type MessagesLayout =
   | "three-column"
   | "rail-drawer"
+  // Retained for the flags/copy plumbing below; no width produces it since
+  // the two-pane breakpoint moved down to 768px (the inbox stays visible
+  // beside the conversation instead of hiding behind a sheet).
   | "list-sheet"
   | "single";
 
@@ -28,8 +30,8 @@ export type MessagesLayout =
 export const MESSAGES_BREAKPOINTS = {
   /** Below this the inbox and the conversation share one column. */
   list: 768,
-  /** Below this the inbox is a column; above it the rail is a drawer. */
-  rail: 1024,
+  /** At/above this the inbox is a column beside the conversation. */
+  rail: 768,
   /** The rail becomes a third column only here. */
   columns: 1280,
 } as const;
@@ -71,11 +73,11 @@ export function layoutFlags(layout: MessagesLayout): MessagesLayoutFlags {
 /**
  * Whether one mounted inbox copy should render.
  *
- * At 768-1023 the inbox is a sheet over the conversation: the sheet holds the
- * visible copy and the MasterDetail column behind it must yield, or the list
- * would be mounted twice with duplicate ids. `inSheet` is what tells the two
- * copies apart - both read the same model, so the flag cannot be derived from
- * it.
+ * When the inbox is a sheet over the conversation (the legacy list-sheet
+ * layout), the sheet holds the visible copy and the MasterDetail column
+ * behind it must yield, or the list would be mounted twice with duplicate
+ * ids. `inSheet` is what tells the two copies apart - both read the same
+ * model, so the flag cannot be derived from it.
  */
 export function inboxCopyVisible(input: {
   inSheet: boolean;

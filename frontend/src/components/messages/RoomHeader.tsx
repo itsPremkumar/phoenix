@@ -124,16 +124,17 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         <button
           type="button"
           onClick={() => {
-            // At 768-1023 the inbox is a sheet: open it instead of dropping
-            // the conversation. Below 768 one pane is all there is, so back
-            // returns to the list.
+            // Below 768px one pane is all there is, so back returns to the
+            // list. (The legacy list-sheet layout opens the sheet instead;
+            // no width produces it any more.)
             if (listIsSheet) setListSheetOpen(true);
             else setSel(null);
           }}
-          className={`lg:hidden p-1.5 rounded-lg hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
+          className={`md:hidden inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold hover:bg-muted motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
           aria-label={listIsSheet ? "Open the conversation list" : "Back to chats"}
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
+          <span>Chats</span>
         </button>
         <Avatar
           name={titleIdentity.key}

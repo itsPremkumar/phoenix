@@ -29,9 +29,7 @@ import { resolveIdentity } from "./identity";
 import { presenceDotClass, resolvePresence } from "./roster";
 import {
   ATTENTION_LABELS,
-  INBOX_FILTERS,
   INBOX_FILTER_LABELS,
-  INBOX_SCOPES,
   SCOPE_LABELS,
   inboxEmptyState,
   orderedSections,
@@ -104,7 +102,7 @@ export function ConversationList({
   inSheet = false,
 }: {
   model: MessagesModel;
-  /** This copy is the one inside the 768-1023 inbox sheet. */
+  /** This copy is the one inside the legacy inbox sheet. */
   inSheet?: boolean;
 }) {
   const {
@@ -199,9 +197,9 @@ export function ConversationList({
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [moreFilters, setMoreFilters] = useState(false);
 
-  // At 768-1023 the inbox lives in the left sheet while it is open. The
-  // MasterDetail copy behind it yields so the list is not mounted twice; the
-  // sheet's own copy (`inSheet`) is the visible one.
+  // In the legacy list-sheet layout the inbox lives in the left sheet while
+  // it is open. The MasterDetail copy behind it yields so the list is not
+  // mounted twice; the sheet's own copy (`inSheet`) is the visible one.
   if (!inboxCopyVisible({ inSheet, listIsSheet, listSheetOpen })) return null;
 
   // The kind partition is the shared one (`sectionConversations`), never a
@@ -750,83 +748,97 @@ export function ConversationList({
                 </button>
               )}
             </div>
-            {/* Two chip rows, one inbox: scope says which family of the
-                workspace's own lists is in view, filter says which slice of
-                it. Each chip counts what IT would show under the other row
-                and the current search - measured from the same predicates the
-                list renders with. A chip that reads `0` is the useful answer:
-                nothing to see. */}
+            {/* One chip row: four presets over the existing scope+lens
+                state (All / Unread / Groups / Direct), each counting what
+                it would show under the current search. Everything else —
+                Needs you, A→U, Decisions, Blockers and the project/company
+                scopes — lives behind More, still measured by the same
+                predicates the list renders with. A chip that reads `0` is
+                the useful answer: nothing to see. */}
             <div
               className="flex gap-1 overflow-x-auto flex-nowrap -mx-0.5 px-0.5 pb-0.5"
               role="group"
-              aria-label="Scope"
+              aria-label="Conversations filter"
             >
-              {INBOX_SCOPES.map((s) => {
-                const active = scope === s;
-                const count = scopeCounts[s];
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setScope(s)}
-                    aria-pressed={active}
-                    className={`${CHIP_CLASS} ${
-                      active
-                        ? "bg-primary text-primary-foreground elev-1"
-                        : count === 0
-                          ? "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
-                          : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
-                    }`}
+              {(
+                [
+                  {
+                    key: "all",
+                    label: "All",
+                    count: scopeCounts.all,
+                    active: scope === "all" && inboxFilter === "all",
+                    onClick: () => {
+                      setScope("all");
+                      setInboxFilter("all");
+                    },
+                  },
+                  {
+                    key: "unread",
+                    label: "Unread",
+                    count: inboxFilterCounts.unread,
+                    active: inboxFilter === "unread",
+                    onClick: () => {
+                      setScope("all");
+                      setInboxFilter("unread");
+                    },
+                  },
+                  {
+                    key: "groups",
+                    label: "Groups",
+                    count: scopeCounts.groups,
+                    active: scope === "groups" && inboxFilter === "all",
+                    onClick: () => {
+                      setScope("groups");
+                      setInboxFilter("all");
+                    },
+                  },
+                  {
+                    key: "direct",
+                    label: "Direct",
+                    count: inboxFilterCounts.a2a,
+                    active: inboxFilter === "a2a",
+                    onClick: () => {
+                      setScope("direct");
+                      setInboxFilter("a2a");
+                    },
+                  },
+                ]
+              ).map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={chip.onClick}
+                  aria-pressed={chip.active}
+                  className={`${CHIP_CLASS} ${
+                    chip.active
+                      ? "bg-primary text-primary-foreground elev-1"
+                      : chip.count === 0
+                        ? "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
+                        : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
+                  }`}
+                >
+                  {chip.label}
+                  <span
+                    className={`text-xs font-bold tabular-nums ${chip.active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
                   >
-                    {SCOPE_LABELS[s]}
-                    <span
-                      className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <div
-              className="flex gap-1 overflow-x-auto flex-nowrap -mx-0.5 px-0.5 pb-0.5"
-              role="group"
-              aria-label="Filter"
-            >
-              {INBOX_FILTERS.map((f) => {
-                const active = inboxFilter === f;
-                const count = inboxFilterCounts[f];
-                return (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setInboxFilter(f)}
-                    aria-pressed={active}
-                    className={`${CHIP_CLASS} ${
-                      active
-                        ? "bg-primary text-primary-foreground elev-1"
-                        : count === 0
-                          ? "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
-                          : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    {INBOX_FILTER_LABELS[f]}
-                    <span
-                      className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-              {/* The workspace's older filter vocabulary stays reachable
-                  instead of being deleted: More discloses the same chips that
-                  used to be the only row. */}
+                    {chip.count}
+                  </span>
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => setMoreFilters((value) => !value)}
                 aria-expanded={moreFilters}
                 aria-controls="messages-more-filters"
+                aria-pressed={
+                  inboxFilter === "needs-you" ||
+                  inboxFilter === "a2u" ||
+                  filter === "decisions" ||
+                  filter === "blockers" ||
+                  scope === "projects" ||
+                  scope === "companies" ||
+                  scope === "archived"
+                }
                 className={`${CHIP_CLASS} text-muted-foreground hover:text-foreground hover:bg-muted/60`}
               >
                 More
@@ -841,44 +853,102 @@ export function ConversationList({
               >
                 {(
                   [
-                    "all",
-                    "unread",
-                    "groups",
-                    "direct",
-                    "a2u",
-                    "decisions",
-                    "blockers",
-                  ] as Filter[]
-                ).map((f) => {
-                  const active = filter === f;
-                  const count = chipCounts[f];
-                  const label = FILTER_LABELS[f];
-                  return (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setFilter(f)}
-                      aria-pressed={active}
-                      className={`${CHIP_CLASS} ${
-                        active
-                          ? "bg-primary text-primary-foreground elev-1"
-                          : count === 0
-                            ? // An empty chip is dimmed so it reads as "none", not as
-                              // a filter waiting to be tried — but never hidden: a
-                              // chip that disappears would take the zero with it.
-                              "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
-                            : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
-                      }`}
+                    {
+                      key: "needs-you",
+                      label: INBOX_FILTER_LABELS["needs-you"],
+                      count: inboxFilterCounts["needs-you"],
+                      active: inboxFilter === "needs-you",
+                      onClick: () => {
+                        setScope("all");
+                        setInboxFilter("needs-you");
+                      },
+                    },
+                    {
+                      key: "a2u",
+                      label: FILTER_LABELS.a2u,
+                      count: inboxFilterCounts.a2u,
+                      active: inboxFilter === "a2u",
+                      onClick: () => {
+                        setScope("all");
+                        setInboxFilter("a2u");
+                      },
+                    },
+                    {
+                      key: "decisions",
+                      label: FILTER_LABELS.decisions,
+                      count: chipCounts.decisions,
+                      active: filter === "decisions",
+                      onClick: () => {
+                        setScope("all");
+                        setFilter("decisions");
+                      },
+                    },
+                    {
+                      key: "blockers",
+                      label: FILTER_LABELS.blockers,
+                      count: chipCounts.blockers,
+                      active: filter === "blockers",
+                      onClick: () => {
+                        setScope("all");
+                        setFilter("blockers");
+                      },
+                    },
+                    {
+                      key: "projects",
+                      label: SCOPE_LABELS.projects,
+                      count: scopeCounts.projects,
+                      active: scope === "projects" && inboxFilter === "all",
+                      onClick: () => {
+                        setScope("projects");
+                        setInboxFilter("all");
+                      },
+                    },
+                    {
+                      key: "companies",
+                      label: SCOPE_LABELS.companies,
+                      count: scopeCounts.companies,
+                      active: scope === "companies" && inboxFilter === "all",
+                      onClick: () => {
+                        setScope("companies");
+                        setInboxFilter("all");
+                      },
+                    },
+                    {
+                      key: "archived",
+                      label: SCOPE_LABELS.archived,
+                      count: scopeCounts.archived,
+                      active: scope === "archived" && inboxFilter === "all",
+                      onClick: () => {
+                        setScope("archived");
+                        setInboxFilter("all");
+                      },
+                    },
+                  ]
+                ).map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={chip.onClick}
+                    aria-pressed={chip.active}
+                    className={`${CHIP_CLASS} ${
+                      chip.active
+                        ? "bg-primary text-primary-foreground elev-1"
+                        : chip.count === 0
+                          ? // An empty chip is dimmed so it reads as "none", not as
+                            // a filter waiting to be tried — but never hidden: a
+                            // chip that disappears would take the zero with it.
+                            "bg-muted/40 text-muted-foreground/70 hover:text-foreground hover:bg-muted/60"
+                          : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {chip.label}
+                    <span
+                      className={`text-xs font-bold tabular-nums ${chip.active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
                     >
-                      {label}
-                      <span
-                        className={`text-xs font-bold tabular-nums ${active ? "text-primary-foreground/80" : "text-muted-foreground/80"}`}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
+                      {chip.count}
+                    </span>
+                  </button>
+                ))}
               </div>
             )}
             {/* What the filter/search and then the scope hid. The body renders

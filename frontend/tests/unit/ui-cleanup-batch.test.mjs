@@ -59,8 +59,8 @@ test("AppRail reflows to the icon-only rail below md and keeps every group", () 
   );
   assert.match(
     APP_RAIL_SRC,
-    /aria-label=\{iconOnly \? group\.label : undefined\}/,
-    "the icon-only rail must keep the group label as its accessible name",
+    /aria-label=\{iconOnly \? entry\.label : undefined\}/,
+    "the icon-only rail must keep each view's label as its accessible name",
   );
   assert.match(
     APP_RAIL_SRC,
@@ -68,7 +68,7 @@ test("AppRail reflows to the icon-only rail below md and keeps every group", () 
     "the visible label must only render when the rail has room for it",
   );
   assert.match(APP_RAIL_SRC, /\{iconOnly && \(/, "the described tooltip must render when icon-only");
-  assert.match(APP_RAIL_SRC, /groups\.map\(\(group\) => \{/, "every group must still render");
+  assert.match(APP_RAIL_SRC, /groups\.map\(\(group\) => \(/, "every group must still render");
 });
 
 test("CommandPalette ignores auto-repeat before the chord toggles", () => {
@@ -92,7 +92,7 @@ test("MasterDetail moves focus to the visible pane when a detail closes below lg
   );
   assert.match(
     MASTER_DETAIL_SRC,
-    /window\.matchMedia\(NARROW_VIEWPORT\)\.matches/,
+    /window\.matchMedia\(NARROW_VIEWPORTS\[breakpoint\]\)\.matches/,
     "the focus move must be guarded by the breakpoint where one pane is hidden",
   );
   assert.match(
