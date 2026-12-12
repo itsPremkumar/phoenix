@@ -302,3 +302,129 @@ function Stop-TestStore {
     if ($null -eq $Store -or -not $Store.Started) { return }
     Stop-TestStoreProcess -Process $Store.Process
 }
+
+# ---------------------------------------------------------------------------
+# Stale isolated-database cleanup
+# ---------------------------------------------------------------------------
+# Isolated test databases are named test_<pid>_<unix-nanos>_<sequence> by
+# SurrealConfig::isolated_for_tests(). A database carries no creation
+# timestamp, so the embedded creation time is the only age evidence: a test_*
+# database whose name cannot be dated is kept. Every statement is issued in
+# the test namespace only, and only names matching that exact pattern are
+# removed, so the production namespace and the live phoenix database are out
+# of reach.
+$script:TestStoreNamespace = 'phoenix_test'
+$script:StaleTestDatabaseAgeSeconds = 3600
+$script:TestDatabaseNamePattern = '^test_\d+_(\d+)_\d+$'
+
+# Runs one statement through `surreal sql` in the test namespace and returns
+# its text output. No database is selected: selecting one would create it.
+function Invoke-TestStoreSql {
+    param(
+        [Parameter(Mandatory = $true)][string]$SurrealExe,
+        [Parameter(Mandatory = $true)][string]$Endpoint,
+        [Parameter(Mandatory = $true)][string]$Query,
+        [string]$Username = '',
+        [string]$Password = ''
+    )
+    $arguments = @(Get-SurrealCommandPrefix -SurrealExe $SurrealExe) + @(
+        'sql', '--endpoint', $Endpoint,
+        '--namespace', $script:TestStoreNamespace,
+        '--json', '--hide-welcome'
+    )
+
+    # Credentials go through the environment (the CLI reads SURREAL_USER and
+    # SURREAL_PASS), never argv; an unauthenticated test store must not inherit
+    # production credentials from the caller's shell.
+    $saved = @{
+        SURREAL_USER = [Environment]::GetEnvironmentVariable('SURREAL_USER')
+        SURREAL_PASS = [Environment]::GetEnvironmentVariable('SURREAL_PASS')
+    }
+    try {
+        if ([string]::IsNullOrWhiteSpace($Username)) { Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue }
+        else { $env:SURREAL_USER = $Username }
+        if ([string]::IsNullOrWhiteSpace($Password)) { Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue }
+        else { $env:SURREAL_PASS = $Password }
+
+        $previousPreference = $ErrorActionPreference
+        try {
+            # Native stderr becomes an error record under 'Stop'; capture it in
+            # the output instead and decide from the exit code below.
+            $ErrorActionPreference = 'Continue'
+            $output = $Query | & $SurrealExe @arguments 2>&1 | Out-String
+            $exitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previousPreference
+        }
+    }
+    finally {
+        foreach ($name in @('SURREAL_USER', 'SURREAL_PASS')) {
+            if ($null -eq $saved[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+            else { Set-Item "Env:$name" $saved[$name] }
+        }
+    }
+    if ($exitCode -ne 0) {
+        throw "surreal sql failed against $Endpoint in namespace $($script:TestStoreNamespace) with exit code $exitCode`: $($output.Trim())"
+    }
+    return $output
+}
+
+# Returns the test_* database names older than MinimumAge. A name without the
+# embedded creation time is never returned: its age cannot be proven.
+function Get-StaleTestDatabaseNames {
+    param(
+        [string[]]$Names = @(),
+        [TimeSpan]$MinimumAge = [TimeSpan]::FromSeconds($script:StaleTestDatabaseAgeSeconds)
+    )
+    $cutoffSeconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]($MinimumAge.TotalSeconds)
+    $stale = @()
+    foreach ($name in $Names) {
+        $match = [regex]::Match($name, $script:TestDatabaseNamePattern)
+        if (-not $match.Success) { continue }
+        $nanos = [double]$match.Groups[1].Value
+        $createdSeconds = [long][math]::Floor($nanos / 1000000000)
+        if ($createdSeconds -lt $cutoffSeconds) { $stale += $name }
+    }
+    return $stale
+}
+
+# Removes age-bounded test_* databases left in the test namespace by earlier
+# runs, before a new run starts. A concurrently running run owns databases
+# younger than MinimumAge, so they are never touched. -WhatIf previews the
+# removals; the namespace is not a parameter on purpose.
+function Remove-StaleTestDatabases {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)][string]$Endpoint,
+        [string]$SurrealExe = '',
+        [string]$Username = '',
+        [string]$Password = '',
+        [TimeSpan]$MinimumAge = [TimeSpan]::FromSeconds($script:StaleTestDatabaseAgeSeconds)
+    )
+    $SurrealExe = Assert-SurrealExe -SurrealExe $SurrealExe
+    $listing = Invoke-TestStoreSql -SurrealExe $SurrealExe -Endpoint $Endpoint -Query 'INFO FOR NS;' -Username $Username -Password $Password
+
+    $databases = @()
+    foreach ($line in ($listing -split "`r?`n")) {
+        $trimmed = $line.Trim()
+        if ($trimmed -notmatch '^[\[{]') { continue }
+        $document = $trimmed | ConvertFrom-Json
+        # Windows PowerShell returns a top-level JSON array as one Object[].
+        $info = if ($document -is [System.Array]) { $document[0] } else { $document }
+        if ($null -ne $info -and $null -ne $info.PSObject.Properties['databases']) {
+            $databases += @($info.databases.PSObject.Properties.Name)
+        }
+    }
+
+    $removed = @()
+    foreach ($name in (Get-StaleTestDatabaseNames -Names $databases -MinimumAge $MinimumAge)) {
+        if (-not $PSCmdlet.ShouldProcess("$($script:TestStoreNamespace)/$name", 'Remove stale isolated test database')) { continue }
+        Invoke-TestStoreSql -SurrealExe $SurrealExe -Endpoint $Endpoint -Query "REMOVE DATABASE $name;" -Username $Username -Password $Password | Out-Null
+        $removed += $name
+    }
+    if ($removed.Count -gt 0) {
+        Write-Info "Reclaimed $($removed.Count) stale isolated test database(s) in $($script:TestStoreNamespace): $($removed -join ', ')"
+    }
+    return $removed
+}

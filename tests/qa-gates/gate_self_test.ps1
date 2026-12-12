@@ -167,6 +167,43 @@ exit 1
     New-Item -ItemType Directory -Force -Path $emptySkSchema | Out-Null
     & $skGate -SchemaProject $skProject -SchemaDir $emptySkSchema -SurrealKitExe $stubPass | Out-Null
     Assert-Exit 'SurrealKit gate rejects an empty schema dir' 1 $LASTEXITCODE 'zero .surql files was accepted as a pass'
+
+    # --- test-store hygiene: only stale test_* databases in phoenix_test are removed
+    . (Join-Path $repo 'powershell/shared/Phoenix.Config.ps1')
+    . (Join-Path $repo 'powershell/shared/Phoenix.Console.ps1')
+    . (Join-Path $repo 'powershell/shared/Phoenix.Surreal.ps1')
+    . (Join-Path $repo 'powershell/tests/TestStore.ps1')
+    $surrealRemovals = Join-Path $tmp 'surreal-removals.log'
+    $oldNanos = [string](([DateTimeOffset]::UtcNow.AddHours(-2)).ToUnixTimeSeconds() * 1000000000)
+    $freshNanos = [string](([DateTimeOffset]::UtcNow).ToUnixTimeSeconds() * 1000000000)
+    $surrealStub = Join-Path $tmp 'stub-surreal.ps1'
+    $stubText = @'
+if ($args -contains '--version') { '4.1.0'; exit 0 }
+if ($args -contains 'start' -and $args -contains '--help') { 'Usage: surreal start'; exit 0 }
+if ($args -contains 'sql') {
+    $query = ($input | Out-String)
+    if ($query -match 'INFO FOR NS') {
+        '[{"databases":{"test_111___OLD___0":"DEFINE DATABASE","test_222___FRESH___0":"DEFINE DATABASE","test_333_undated_0":"DEFINE DATABASE","phoenix":"DEFINE DATABASE","other_keep":"DEFINE DATABASE"}}]'
+        exit 0
+    }
+    if ($query -match 'REMOVE DATABASE\s+(\S+);') {
+        Add-Content -LiteralPath '__LOG__' -Value $Matches[1]
+        '[null]'
+        exit 0
+    }
+}
+exit 1
+'@
+    Set-Content -LiteralPath $surrealStub -Value ($stubText.Replace('__OLD__', $oldNanos).Replace('__FRESH__', $freshNanos).Replace('__LOG__', $surrealRemovals))
+    Remove-StaleTestDatabases -Endpoint 'ws://127.0.0.1:1' -SurrealExe $surrealStub | Out-Null
+    $removedNames = @()
+    if (Test-Path -LiteralPath $surrealRemovals) { $removedNames = @(Get-Content -LiteralPath $surrealRemovals) }
+    if ($removedNames.Count -eq 1 -and $removedNames[0] -eq "test_111_${oldNanos}_0") {
+        Write-Output 'PASS  test-store cleanup reclaims only the stale phoenix_test database'
+    } else {
+        $script:failures += "test-store cleanup removed [$($removedNames -join ', ')], expected only test_111_${oldNanos}_0"
+        Write-Output "FAIL  test-store cleanup removed [$($removedNames -join ', ')]"
+    }
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

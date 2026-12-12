@@ -4,10 +4,12 @@
 
 .DESCRIPTION
     Starts (or reuses) a SECOND SurrealDB instance on 127.0.0.1:18000 with its
-    data under %TEMP%\phoenix-test-store, exports the endpoint variables the
-    tests read, runs -Command, and always tears the store down in a finally
-    block. The production store (config/endpoints.json port, data under
-    %APPDATA%\phoenix\surreal-data) is never a test host and is never stopped.
+    data under %TEMP%\phoenix-test-store, removes age-bounded test_* databases
+    left in the isolated phoenix_test namespace by earlier runs, exports the
+    endpoint variables the tests read, runs -Command, and always tears the
+    store down in a finally block. The production store (config/endpoints.json
+    port, data under %APPDATA%\phoenix\surreal-data) is never a test host and
+    is never stopped.
 
     This wrapper does not take the shared build lock itself: the -Command it
     runs (normally cargo) is responsible for whatever locking it needs.
@@ -23,6 +25,11 @@
     Leave a store started by this run alive for a follow-up command. The next
     run on the same port reuses it.
 
+.PARAMETER SkipDatabaseCleanup
+    Keep stale test_* databases in the phoenix_test namespace instead of
+    reclaiming them before the run. Use only to inspect them; a normal run
+    always cleans up after itself.
+
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File powershell/tests/Run-IsolatedDbTests.ps1 `
         -Command "cargo test -p phoenix-storage-surrealdb --test backup_restore a_surreal_kv_backup_restores_records_into_a_new_store -j 1"
@@ -31,7 +38,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Command,
     [int]$Port = 0,
-    [switch]$KeepStore
+    [switch]$KeepStore,
+    [switch]$SkipDatabaseCleanup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +55,9 @@ $savedEnvironment = $null
 $exitCode = 1
 try {
     $store = Start-TestStore -Port $Port
+    if (-not $SkipDatabaseCleanup) {
+        [void](Remove-StaleTestDatabases -Endpoint $store.Endpoint -Username $store.Username -Password $store.Password)
+    }
     $savedEnvironment = Set-TestStoreEnvironment -Store $store
 
     Write-Info "Test store endpoint: $($store.Endpoint)"
