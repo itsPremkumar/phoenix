@@ -51,3 +51,6 @@ http = ["dep:reqwest"]
 [dev-dependencies]
 tempfile.workspace = true
 tower = { workspace = true, features = ["util"] }
+# DB-backed tests open one isolated database on the external test service via
+# SurrealEngine::open_isolated() (never an embedded engine).
+phoenix-surreal-engine.workspace = true

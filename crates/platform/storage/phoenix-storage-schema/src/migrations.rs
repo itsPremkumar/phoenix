@@ -409,6 +409,8 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 111, name: "0111_search_text_defaults", content: include_str!("../migrations/0111_search_text_defaults.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 112, name: "0112_memory_fact_schemafull", content: include_str!("../migrations/0112_memory_fact_schemafull.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 113, name: "0113_memory_item_defaults", content: include_str!("../migrations/0113_memory_item_defaults.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 114, name: "0114_subagent_tables", content: include_str!("../migrations/0114_subagent_tables.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 115, name: "0115_swarm_tables", content: include_str!("../migrations/0115_swarm_tables.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1051,7 +1053,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 240 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 246 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1059,8 +1061,9 @@ mod tests {
     /// keyset index, the 0107 index cleanup, the
     /// 0108 gap fill, the four 0109 permission-hardening groups, the 0110
     /// schema typing groups, the 0111 search_text redefinition plus backfill,
-    /// the 0112 memory_fact schemafull repair and the 0113 memory_item
-    /// defaults backfill) plus one
+    /// the 0112 memory_fact schemafull repair, the 0113 memory_item
+    /// defaults backfill and the three 0114 subagent plus three 0115 swarm
+    /// table groups) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1070,7 +1073,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 240);
+        assert_eq!(migration_statements().len(), 246);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1141,7 +1144,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -2261,12 +2264,28 @@ mod tests {
         // 0109 restates every table that existed when it was authored. Two
         // kinds of table are legitimately absent from it: migration_attestation
         // only exists when the staged 0026 runs (and 0026 defines it with
-        // PERMISSIONS NONE), and 0105's agent workspace tables are version 105
-        // but were authored after 0109. Name the reviewed exceptions so the
-        // exact-count guarantee stays, and require an explicit NONE posture
-        // for each: nothing may keep SurrealDB's implicit FULL default.
-        const NOT_RESTATED_BY_0109: [&str; 3] =
-            ["bot_roster", "bot_section", "migration_attestation"];
+        // PERMISSIONS NONE), and later-authored migrations (0105's agent
+        // workspace tables, 0114's subagent journal and 0115's swarm store) are
+        // versioned after 0109 but did not exist when it was written. Name the
+        // reviewed exceptions so the exact-count guarantee stays, and require
+        // an explicit NONE posture for each: nothing may keep SurrealDB's
+        // implicit FULL default.
+        const NOT_RESTATED_BY_0109: [&str; 14] = [
+            "bot_roster",
+            "bot_section",
+            "migration_attestation",
+            "phoenix_subagent_run",
+            "phoenix_subagent_event",
+            "phoenix_subagent_event_cursor",
+            "phoenix_swarm_credential",
+            "phoenix_swarm_session",
+            "phoenix_swarm_task_lease",
+            "phoenix_swarm_message",
+            "phoenix_swarm_swarm_event",
+            "phoenix_swarm_note",
+            "phoenix_swarm_proposal",
+            "phoenix_swarm_schema_version",
+        ];
         assert_eq!(
             definitions.len(),
             effective_before.len() - NOT_RESTATED_BY_0109.len(),

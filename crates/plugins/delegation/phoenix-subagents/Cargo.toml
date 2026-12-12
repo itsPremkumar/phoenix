@@ -29,3 +29,8 @@ surrealdb = { workspace = true, optional = true }
 [features]
 default = []
 surreal = ["dep:surrealdb"]
+
+[dev-dependencies]
+# DB-backed tests use an isolated database on the external test service
+# (never an embedded engine).
+phoenix-surreal-engine.workspace = true

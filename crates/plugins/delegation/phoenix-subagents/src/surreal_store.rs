@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use surrealdb::engine::any::Any;
-use surrealdb::types::{Datetime, RecordId};
+use surrealdb::types::Datetime;
 use surrealdb::Surreal;
 
 use crate::error::{SubagentError, SubagentResult};
@@ -41,27 +41,11 @@ impl SurrealSubagentStore {
         Self::wrap(db)
     }
 
+    /// The durable subagent schema is owned by the central migration ledger
+    /// (`phoenix-storage-schema` 0114) and applied when the primary database
+    /// opens, so there is no plugin-local DDL left to install here.
     pub async fn migrate(&self) -> SubagentResult<()> {
-        self.execute(
-            "DEFINE INDEX IF NOT EXISTS phoenix_subagent_run_parent ON TABLE phoenix_subagent_run FIELDS parent_run_id;
-             DEFINE INDEX IF NOT EXISTS phoenix_subagent_run_owner ON TABLE phoenix_subagent_run FIELDS owner;
-             DEFINE INDEX IF NOT EXISTS phoenix_subagent_run_state ON TABLE phoenix_subagent_run FIELDS state;
-             DEFINE TABLE IF NOT EXISTS phoenix_subagent_event_cursor SCHEMAFULL PERMISSIONS NONE;
-             DEFINE FIELD IF NOT EXISTS run ON TABLE phoenix_subagent_event_cursor TYPE record<phoenix_subagent_run>;
-             DEFINE FIELD IF NOT EXISTS owner ON TABLE phoenix_subagent_event_cursor TYPE string;
-             DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_subagent_event_cursor TYPE number;
-             DEFINE INDEX IF NOT EXISTS phoenix_subagent_event_cursor_run ON TABLE phoenix_subagent_event_cursor FIELDS run UNIQUE;
-             DEFINE TABLE IF NOT EXISTS phoenix_subagent_event SCHEMAFULL PERMISSIONS NONE;
-             DEFINE FIELD IF NOT EXISTS run ON TABLE phoenix_subagent_event TYPE record<phoenix_subagent_run>;
-             DEFINE FIELD IF NOT EXISTS owner ON TABLE phoenix_subagent_event TYPE string;
-             DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_subagent_event TYPE number;
-             DEFINE FIELD IF NOT EXISTS event ON TABLE phoenix_subagent_event TYPE object;
-             DEFINE FIELD IF NOT EXISTS recorded_at ON TABLE phoenix_subagent_event TYPE datetime;
-             DEFINE INDEX IF NOT EXISTS phoenix_subagent_event_run_seq ON TABLE phoenix_subagent_event FIELDS run, seq UNIQUE;
-             DEFINE INDEX IF NOT EXISTS phoenix_subagent_event_owner_run_seq ON TABLE phoenix_subagent_event FIELDS owner, run, seq;",
-            vec![],
-        )
-        .await
+        Ok(())
     }
 
     pub fn event_sink(&self) -> Arc<SurrealSubagentEventSink> {
@@ -69,10 +53,6 @@ impl SurrealSubagentStore {
             db: self.db.clone(),
             scope: self.scope.clone(),
         })
-    }
-
-    fn rid(run_id: &str) -> RecordId {
-        RecordId::new(TABLE, run_id.to_string())
     }
 
     async fn query_rows(
@@ -538,15 +518,144 @@ mod tests {
     use crate::budget::Budget;
     use crate::lineage::Lineage;
 
+    const CURSOR_TABLE: &str = "phoenix_subagent_event_cursor";
+
     async fn store() -> SurrealSubagentStore {
-        let store = SurrealSubagentStore::connect("memory")
+        let engine = phoenix_surreal_engine::SurrealEngine::open_isolated()
             .await
             .expect("the isolated engine opens");
+        let store = SurrealSubagentStore::from_primary_database(engine.db().clone());
         store
             .migrate()
             .await
-            .expect("the subagent schema is installed");
+            .expect("the schema check against the primary database passes");
         store
+    }
+
+    async fn info(
+        engine: &phoenix_surreal_engine::SurrealEngine,
+        statement: &str,
+    ) -> Option<String> {
+        let mut response = engine
+            .db()
+            .query(statement)
+            .await
+            .expect("the info query runs")
+            .check()
+            .expect("the info query succeeds");
+        response.take(0).expect("the info query returns a value")
+    }
+
+    async fn table_definition(
+        engine: &phoenix_surreal_engine::SurrealEngine,
+        table: &str,
+    ) -> String {
+        info(engine, &format!("RETURN (INFO FOR DB).tables.{table};"))
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn schema_snapshot(engine: &phoenix_surreal_engine::SurrealEngine) -> Vec<String> {
+        let mut snapshot = Vec::new();
+        for table in [TABLE, EVENT_TABLE, CURSOR_TABLE] {
+            snapshot.push(table_definition(engine, table).await);
+        }
+        snapshot
+    }
+
+    #[tokio::test]
+    async fn subagent_tables_come_from_the_central_migration_set() {
+        let engine = phoenix_surreal_engine::SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated engine opens");
+        let store = SurrealSubagentStore::from_primary_database(engine.db().clone());
+
+        for table in [TABLE, EVENT_TABLE, CURSOR_TABLE] {
+            let definition = table_definition(&engine, table).await;
+            assert!(
+                definition.contains("PERMISSIONS NONE"),
+                "{table} is not defined with PERMISSIONS NONE: {definition}"
+            );
+        }
+
+        let before = schema_snapshot(&engine).await;
+        store
+            .migrate()
+            .await
+            .expect("the schema check against the primary database passes");
+        assert_eq!(
+            schema_snapshot(&engine).await,
+            before,
+            "migrate() must not install schema: the central migration ledger owns it"
+        );
+
+        engine
+            .db()
+            .query(format!(
+                "REMOVE INDEX IF EXISTS phoenix_subagent_run_owner ON TABLE {TABLE};"
+            ))
+            .await
+            .expect("the index removal runs")
+            .check()
+            .expect("the index removal succeeds");
+        store
+            .migrate()
+            .await
+            .expect("the schema check against the primary database passes");
+        let index = info(
+            &engine,
+            &format!("RETURN (INFO FOR TABLE {TABLE}).indexes.phoenix_subagent_run_owner;"),
+        )
+        .await;
+        assert!(
+            index.is_none(),
+            "migrate() recreated an index the central migration ledger owns: {index:?}"
+        );
+    }
+
+    /// The plugin used to create these tables itself, so a deployed database can
+    /// already hold them with FULL permissions (the implicit/default posture of
+    /// older servers). 0114 uses `DEFINE TABLE OVERWRITE` to replace that
+    /// posture; a from-scratch store cannot prove it. The pre-state is created
+    /// explicitly with `PERMISSIONS FULL` because 4.1's own default for an
+    /// explicit DEFINE is NONE, then the real central migration set runs on the
+    /// same database.
+    #[tokio::test]
+    async fn the_central_migration_overwrites_legacy_subagent_tables_to_permissions_none() {
+        let config = phoenix_surreal_engine::SurrealConfig::isolated_for_tests()
+            .expect("the isolated test configuration resolves");
+        let legacy = phoenix_surreal_engine::SurrealEngine::open_for_verification(&config)
+            .await
+            .expect("the un-migrated database opens");
+        legacy
+            .db()
+            .query(
+                "DEFINE TABLE OVERWRITE phoenix_subagent_run SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_subagent_event SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_subagent_event_cursor SCHEMALESS PERMISSIONS FULL;",
+            )
+            .await
+            .expect("the legacy tables are created")
+            .check()
+            .expect("the legacy tables are created");
+        for table in [TABLE, EVENT_TABLE, CURSOR_TABLE] {
+            let definition = table_definition(&legacy, table).await;
+            assert!(
+                definition.contains("PERMISSIONS FULL"),
+                "the simulation must start with the legacy posture: {definition}"
+            );
+        }
+
+        let upgraded = phoenix_surreal_engine::SurrealEngine::open(&config)
+            .await
+            .expect("the central migration set applies");
+        for table in [TABLE, EVENT_TABLE, CURSOR_TABLE] {
+            let definition = table_definition(&upgraded, table).await;
+            assert!(
+                definition.contains("PERMISSIONS NONE"),
+                "{table} kept the legacy permissions: {definition}"
+            );
+        }
     }
 
     fn sample(run_id: &str, owner: &str) -> SubagentRunRecord {

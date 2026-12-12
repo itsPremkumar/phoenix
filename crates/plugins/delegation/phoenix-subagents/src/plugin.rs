@@ -216,19 +216,15 @@ mod surreal_store_plugin_tests {
     use super::*;
     use crate::{budget::Budget, lineage::Lineage, store::SubagentRunRecord};
     use phoenix_plugins::{PluginActivation, PluginHost, PluginSet};
-    use surrealdb::engine::any::Any;
-    use surrealdb::Surreal;
 
     #[tokio::test]
     async fn activation_migrates_and_exposes_the_shared_primary_run_store() {
-        let db: Surreal<Any> = surrealdb::engine::any::connect("memory")
+        let engine = phoenix_surreal_engine::SurrealEngine::open_isolated()
             .await
             .expect("the isolated SurrealDB engine opens");
-        db.use_ns("phoenix")
-            .use_db("primary")
-            .await
-            .expect("the primary database is selected");
-        let store = Arc::new(SurrealSubagentStore::from_primary_database(db));
+        let store = Arc::new(SurrealSubagentStore::from_primary_database(
+            engine.db().clone(),
+        ));
         let mut plugins = PluginSet::new();
         plugins
             .register(Arc::new(SurrealSubagentStorePlugin::new(store)))

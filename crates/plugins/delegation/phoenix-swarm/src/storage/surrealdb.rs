@@ -23,10 +23,6 @@ impl SurrealSwarmStore {
     fn table(&self, name: &str) -> String {
         super::surreal_common::prefixed(self.table_prefix, name)
     }
-
-    fn index(&self, name: &str) -> String {
-        super::surreal_common::prefixed(self.table_prefix, name)
-    }
 }
 
 impl std::fmt::Debug for SurrealSwarmStore {
@@ -105,20 +101,10 @@ macro_rules! impl_swarm_store_for {
         #[async_trait]
         impl SwarmStore for SurrealSwarmStore {
             async fn migrate(&self) -> Result<()> {
-                let credential = self.table("credential");
-                let session = self.table("session");
-                let lease = self.table("task_lease");
-                let message = self.table("message");
-                let event = self.table("swarm_event");
+                // The durable schema is owned by the central migration ledger
+                // (`phoenix-storage-schema` 0115); only the downgrade guard is
+                // kept here.
                 let schema_version = self.table("schema_version");
-                let note = self.table("note");
-                let proposal = self.table("proposal");
-                let response = self
-                    .db
-                    .query(format!("DEFINE TABLE IF NOT EXISTS {schema_version} SCHEMALESS;"))
-                    .await
-                    .map_err(surr)?;
-                response.check().map_err(surr)?;
                 let response = self
                     .db
                     .query(format!("SELECT * FROM {schema_version}:current;"))
@@ -134,32 +120,6 @@ macro_rules! impl_swarm_store_for {
                         )));
                     }
                 }
-                let stmts = [
-                    format!("DEFINE TABLE IF NOT EXISTS {credential} SCHEMALESS;"),
-                    format!("DEFINE TABLE IF NOT EXISTS {session} SCHEMALESS;"),
-                    format!("DEFINE TABLE IF NOT EXISTS {lease} SCHEMALESS;"),
-                    format!("DEFINE TABLE IF NOT EXISTS {message} SCHEMALESS;"),
-                    format!("DEFINE TABLE IF NOT EXISTS {event} SCHEMALESS;"),
-                    format!("DEFINE TABLE IF NOT EXISTS {note} SCHEMALESS;"),
-                    format!("DEFINE TABLE IF NOT EXISTS {proposal} SCHEMALESS;"),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {credential} FIELDS swarm_id;", self.index("cred_swarm")),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {session} FIELDS swarm_id, worker_id;", self.index("sess_worker")),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {lease} FIELDS task_id;", self.index("lease_task")),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {event} FIELDS seq;", self.index("event_seq")),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {event} FIELDS swarm_id, seq;", self.index("event_swarm_seq")),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {note} FIELDS swarm_id;", self.index("note_swarm")),
-                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {proposal} FIELDS swarm_id;", self.index("prop_swarm")),
-                ];
-                for s in stmts {
-                    let response = self.db.query(s).await.map_err(surr)?;
-                    response.check().map_err(surr)?;
-                }
-                let version_statement = format!(
-                    "UPSERT {schema_version}:current CONTENT {{ version: {}, applied_at: time::now() }}",
-                    crate::storage::migrate::CURRENT_SCHEMA_VERSION,
-                );
-                let response = self.db.query(version_statement).await.map_err(surr)?;
-                response.check().map_err(surr)?;
                 Ok(())
             }
 
@@ -570,3 +530,149 @@ macro_rules! impl_swarm_store_for {
 }
 
 impl_swarm_store_for!(Any);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SWARM_TABLES: [&str; 8] = [
+        "phoenix_swarm_credential",
+        "phoenix_swarm_session",
+        "phoenix_swarm_task_lease",
+        "phoenix_swarm_message",
+        "phoenix_swarm_swarm_event",
+        "phoenix_swarm_note",
+        "phoenix_swarm_proposal",
+        "phoenix_swarm_schema_version",
+    ];
+
+    async fn info(
+        engine: &phoenix_surreal_engine::SurrealEngine,
+        statement: &str,
+    ) -> Option<String> {
+        let mut response = engine
+            .db()
+            .query(statement)
+            .await
+            .expect("the info query runs")
+            .check()
+            .expect("the info query succeeds");
+        response.take(0).expect("the info query returns a value")
+    }
+
+    async fn table_definition(
+        engine: &phoenix_surreal_engine::SurrealEngine,
+        table: &str,
+    ) -> String {
+        info(engine, &format!("RETURN (INFO FOR DB).tables.{table};"))
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn schema_snapshot(engine: &phoenix_surreal_engine::SurrealEngine) -> Vec<String> {
+        let mut snapshot = Vec::new();
+        for table in SWARM_TABLES {
+            snapshot.push(table_definition(engine, table).await);
+        }
+        snapshot
+    }
+
+    #[tokio::test]
+    async fn swarm_tables_come_from_the_central_migration_set() {
+        let engine = phoenix_surreal_engine::SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated engine opens");
+        let store = SurrealSwarmStore::from_shared_database(engine.db().clone());
+
+        for table in SWARM_TABLES {
+            let definition = table_definition(&engine, table).await;
+            assert!(
+                definition.contains("PERMISSIONS NONE"),
+                "{table} is not defined with PERMISSIONS NONE: {definition}"
+            );
+        }
+
+        let before = schema_snapshot(&engine).await;
+        store
+            .migrate()
+            .await
+            .expect("the schema version check against the primary database passes");
+        assert_eq!(
+            schema_snapshot(&engine).await,
+            before,
+            "migrate() must not install schema: the central migration ledger owns it"
+        );
+
+        engine
+            .db()
+            .query(
+                "REMOVE INDEX IF EXISTS phoenix_swarm_event_seq ON TABLE phoenix_swarm_swarm_event;",
+            )
+            .await
+            .expect("the index removal runs")
+            .check()
+            .expect("the index removal succeeds");
+        store
+            .migrate()
+            .await
+            .expect("the schema version check against the primary database passes");
+        let index = info(
+            &engine,
+            "RETURN (INFO FOR TABLE phoenix_swarm_swarm_event).indexes.phoenix_swarm_event_seq;",
+        )
+        .await;
+        assert!(
+            index.is_none(),
+            "migrate() recreated an index the central migration ledger owns: {index:?}"
+        );
+    }
+
+    /// The plugin used to create these tables itself with FULL permissions
+    /// (the implicit/default posture of older servers), so 0115 must use
+    /// `DEFINE TABLE OVERWRITE` to replace it on an already-deployed database.
+    /// The pre-state is created explicitly with `PERMISSIONS FULL` because
+    /// 4.1's own default for an explicit DEFINE is NONE, then the real central
+    /// migration set runs on the same database.
+    #[tokio::test]
+    async fn the_central_migration_overwrites_legacy_swarm_tables_to_permissions_none() {
+        let config = phoenix_surreal_engine::SurrealConfig::isolated_for_tests()
+            .expect("the isolated test configuration resolves");
+        let legacy = phoenix_surreal_engine::SurrealEngine::open_for_verification(&config)
+            .await
+            .expect("the un-migrated database opens");
+        legacy
+            .db()
+            .query(
+                "DEFINE TABLE OVERWRITE phoenix_swarm_credential SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_session SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_task_lease SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_message SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_swarm_event SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_note SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_proposal SCHEMALESS PERMISSIONS FULL;
+                 DEFINE TABLE OVERWRITE phoenix_swarm_schema_version SCHEMALESS PERMISSIONS FULL;",
+            )
+            .await
+            .expect("the legacy tables are created")
+            .check()
+            .expect("the legacy tables are created");
+        for table in SWARM_TABLES {
+            let definition = table_definition(&legacy, table).await;
+            assert!(
+                definition.contains("PERMISSIONS FULL"),
+                "the simulation must start with the legacy posture: {definition}"
+            );
+        }
+
+        let upgraded = phoenix_surreal_engine::SurrealEngine::open(&config)
+            .await
+            .expect("the central migration set applies");
+        for table in SWARM_TABLES {
+            let definition = table_definition(&upgraded, table).await;
+            assert!(
+                definition.contains("PERMISSIONS NONE"),
+                "{table} kept the legacy permissions: {definition}"
+            );
+        }
+    }
+}
