@@ -12,7 +12,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use phoenix_storage_surrealdb::{SurrealConfig, SurrealRepositories};
+use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -22,7 +22,6 @@ struct Fixture {
     app: Router,
     repositories: SurrealRepositories,
     database: String,
-    surreal: SurrealConfig,
 }
 
 /// Open one isolated external database and build the composed host router
@@ -94,7 +93,6 @@ async fn external_app(auth: bool) -> Fixture {
         app,
         repositories,
         database,
-        surreal,
     }
 }
 
@@ -405,7 +403,8 @@ async fn sections_and_roster_patch_round_trip() {
 }
 
 /// Requirement 3: a failed roster read is an error with its reason, never an
-/// empty roster. The connection is shut down so every repository read fails.
+/// empty roster. A stored section row the repository cannot decode forces the
+/// read to fail without taking the whole datastore down.
 #[tokio::test]
 async fn a_failed_roster_read_returns_an_error_not_an_empty_roster() {
     let fixture = external_app(false).await;
@@ -415,12 +414,24 @@ async fn a_failed_roster_read_returns_an_error_not_an_empty_roster() {
         "failure-worker",
     )
     .await;
+    // Redefine one section field to a type the repository row cannot read,
+    // then store a row of that type: `list_sections` now fails to decode.
     fixture
         .repositories
         .engine
-        .shutdown()
+        .execute("DEFINE FIELD OVERWRITE sort_order ON bot_section TYPE string;")
         .await
-        .expect("shut down the datastore connection");
+        .expect("redefine the section sort_order field");
+    fixture
+        .repositories
+        .engine
+        .execute(
+            "CREATE bot_section:undecodable SET record_id = 'undecodable', \
+             owner_id = 'local-user', name = 'Undecodable', sort_order = 'not-a-number', \
+             created_at = time::now(), updated_at = time::now();",
+        )
+        .await
+        .expect("store an undecodable section row");
 
     let response = request(&fixture.app, "GET", "/api/bots/roster", None, None).await;
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
@@ -434,19 +445,7 @@ async fn a_failed_roster_read_returns_an_error_not_an_empty_roster() {
         "a failed read must not answer an empty roster: {body}"
     );
 
-    // Reopen only to clean up the isolated database the shut-down engine
-    // can no longer touch.
-    let reopened = SurrealRepositories::open(
-        &fixture.surreal,
-        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-    )
-    .await
-    .expect("reopen the external database for cleanup");
-    reopened
-        .engine
-        .remove_database(&fixture.database)
-        .await
-        .expect("remove isolated test database");
+    cleanup(fixture).await;
 }
 
 /// Requirement 4: owner scoping is per request - two principals never see each
