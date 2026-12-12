@@ -715,9 +715,9 @@ fn index_directory(
             index_directory(&path, limits, graph, depth + 1);
             continue;
         }
-        let Some(language) = Language::of(&path.to_string_lossy()) else {
+        if Language::of(&path.to_string_lossy()).is_none() {
             continue;
-        };
+        }
         let Ok(metadata) = std::fs::metadata(&path) else {
             continue;
         };

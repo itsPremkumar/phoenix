@@ -1,4 +1,3 @@
-use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -157,9 +156,8 @@ pub async fn serve_as_child(command: &str, args: &[String]) -> Result<()> {
         .spawn()
         .with_context(|| format!("cannot start `{command}`"))?;
     let mut stdin = child.stdin.take().context("no stdin")?;
-    let mut stdout = child.stdout.take().context("no stdout")?;
+    let stdout = child.stdout.take().context("no stdout")?;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let tx_incoming = tx.clone();
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -169,13 +167,15 @@ pub async fn serve_as_child(command: &str, args: &[String]) -> Result<()> {
         }
     });
     let mut incoming = BufReader::new(tokio::io::stdin()).lines();
-    let (response_tx, mut response_rx) = oneshot::channel::<()>();
+    let (response_tx, response_rx) = oneshot::channel::<()>();
     tokio::spawn(async move {
         while let Ok(Some(line)) = incoming.next_line().await {
             if line.trim().is_empty() {
                 continue;
             }
-            if tx_incoming.send(line).is_err() {
+            if stdin.write_all(line.as_bytes()).await.is_err()
+                || stdin.write_all(b"\n").await.is_err()
+            {
                 break;
             }
         }

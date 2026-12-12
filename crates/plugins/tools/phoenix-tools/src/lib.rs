@@ -2256,8 +2256,6 @@ impl ToolRegistry {
         let is_code_mode_execute = code_mode::is_code_mode_tool(&spec.name)
             && arguments.get("operation").and_then(Value::as_str)
                 == Some(code_mode::OPERATION_EXECUTE);
-        #[cfg(not(feature = "code-mode"))]
-        let is_code_mode_execute = false;
         #[cfg(feature = "code-mode")]
         if is_code_mode_execute {
             return strictest_decision(self.code_mode_decision(arguments), base);

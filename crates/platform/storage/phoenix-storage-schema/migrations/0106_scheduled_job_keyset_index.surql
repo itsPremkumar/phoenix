@@ -5,4 +5,4 @@
 -- page is an index range scan instead of Limit -> Sort -> IndexScan.
 -- @phoenix-statement
 
-    DEFINE INDEX IF NOT EXISTS scheduled_job_owner_created ON TABLE scheduled_job FIELDS owner_id, created_at, record_id;
+DEFINE INDEX IF NOT EXISTS scheduled_job_owner_created ON TABLE scheduled_job FIELDS owner_id, created_at, record_id;

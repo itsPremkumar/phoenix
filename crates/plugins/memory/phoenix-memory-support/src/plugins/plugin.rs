@@ -657,7 +657,7 @@ impl PhoenixPlugin for MemoryPlugin {
 mod tests {
     use std::sync::Arc;
 
-    use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost, PluginSet};
+    use phoenix_plugins::{PluginActivation, PluginHost, PluginSet};
 
     use super::*;
 

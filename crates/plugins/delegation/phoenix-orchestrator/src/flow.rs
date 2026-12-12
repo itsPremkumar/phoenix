@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
-use crate::graph::{collect_paths, MAX_REPORTED_PATHS};
+use crate::graph::collect_paths;
 
 pub const MAX_FLOW_BYTES: usize = 4096;
 pub const MAX_FLOW_STAGES: usize = 32;
@@ -307,6 +307,7 @@ fn invalid(message: impl Into<String>) -> PhoenixError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::MAX_REPORTED_PATHS;
 
     fn definitions(names: &[&str]) -> BTreeMap<String, FlowTaskDefinition> {
         names

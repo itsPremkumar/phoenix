@@ -140,7 +140,7 @@ pub fn decide(
             answer: answer.clone(),
             reason: "the decision abstained, which is a decision".to_string(),
         }),
-        (DecisionModel::Noul, other) => Err(DecisionRefusal::AbstainedWithAnswer),
+        (DecisionModel::Noul, _) => Err(DecisionRefusal::AbstainedWithAnswer),
         (DecisionModel::Choice { options }, DecisionAnswer::Choice(option)) => {
             let options = options
                 .iter()

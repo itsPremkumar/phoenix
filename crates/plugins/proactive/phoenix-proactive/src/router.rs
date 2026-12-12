@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, post},
     Json, Router,
 };
 use chrono::{Duration, Timelike, Utc};

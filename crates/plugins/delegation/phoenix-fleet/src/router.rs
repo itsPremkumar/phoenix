@@ -3,7 +3,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 
 pub fn create_router() -> Router {
     Router::new()

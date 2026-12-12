@@ -1,12 +1,12 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::compute::InProcessGraph;
-use crate::drift_watcher::{DriftReport, SourceDriftWatcher};
+use crate::drift_watcher::SourceDriftWatcher;
 use crate::got::ThoughtGraph;
-use crate::proactive::{ChangefeedEvent, ProactiveChangefeedWatcher, ProactiveSuggestion};
+use crate::proactive::{ProactiveChangefeedWatcher, ProactiveSuggestion};
 use crate::service::GraphEngine;
 use crate::workflow_dag::DurableWorkflowManager;
 use phoenix_storage_surrealdb::GraphScope;

@@ -362,7 +362,7 @@ impl Debouncer {
                 self.pending = Some((observed, now));
                 DebounceAction::Wait
             }
-            Some((previous, since)) if previous != observed => {
+            Some((previous, _)) if previous != observed => {
                 // Metadata moved again: restart the window.
                 self.pending = Some((observed, now));
                 DebounceAction::Wait

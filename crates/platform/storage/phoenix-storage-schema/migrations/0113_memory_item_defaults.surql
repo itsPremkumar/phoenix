@@ -8,7 +8,11 @@
 -- (`phoenix db migrate`, or PHOENIX_SCHEMA_DATA_BACKFILLS=1).
 -- @phoenix-statement
 
-    UPDATE memory_item SET pillar = pillar ?? 'experiential',
-        category = category ?? 'knowledge',
-        trust = trust ?? 0.5
-    WHERE pillar IS NONE OR category IS NONE OR trust IS NONE;
+UPDATE memory_item SET
+  pillar = pillar ?? 'experiential',
+  category = category ?? 'knowledge',
+  trust = trust ?? 0.5
+WHERE
+  pillar IS NONE
+  OR category IS NONE
+  OR trust IS NONE;

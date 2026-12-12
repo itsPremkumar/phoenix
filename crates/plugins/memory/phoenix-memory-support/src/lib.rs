@@ -11,7 +11,6 @@ pub use phoenix_memory_service::service::{
     cosine, truncate_utf8, Embedder, MemoryItem, MemoryService, MemoryWrite, SearchHit,
 };
 pub use phoenix_memory_service::MemoryServiceBinding;
-pub use phoenix_memory_service::*;
 pub use phoenix_memory_service::{
     agentic_router, consolidation, content_hash, context, decay, grounding, lifecycle_jobs,
     retrieval, MemoryError,

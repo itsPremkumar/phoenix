@@ -220,7 +220,6 @@ impl UsageSink for StoreUsageSink {
 mod tests {
     use super::*;
     use phoenix_core::{RunId, ThreadId, Usage};
-    use phoenix_storage_surrealdb::Store;
 
     #[tokio::test]
     async fn sink_persists_observations_and_folds_them_into_the_run() {

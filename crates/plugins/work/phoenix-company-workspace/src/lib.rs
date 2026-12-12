@@ -4285,7 +4285,7 @@ mod tests {
     #[tokio::test]
     async fn dependency_gate_parity_workspace_checks_every_status() {
         let (workspace, company_id) = standalone_workspace().await;
-        let (blocker, target) = {
+        let (_, target) = {
             let mut state = workspace.state.lock().unwrap_or_else(|error| error.into_inner());
             let board = state.boards.get_mut(&company_id).unwrap();
             let blocker = board.cards[0].id.clone();

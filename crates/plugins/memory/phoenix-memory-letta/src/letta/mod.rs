@@ -180,7 +180,6 @@ pub fn surreal_config(config: &phoenix_config::Config) -> SurrealConfig {
         database: surreal.database.clone(),
         username: surreal.username.clone(),
         password: surreal.password.clone(),
-        tuning: Default::default(),
     }
 }
 

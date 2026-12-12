@@ -1951,7 +1951,7 @@ mod tests {
             (4, 35, "UPDATE mcp_task SET notification_dispatch_attempt = 0"),
             (16, 0, "UPDATE capability_doc SET thread_id"),
             (101, 0, "UPDATE task SET priority = priority ?? 0"),
-            (113, 0, "UPDATE memory_item SET pillar = pillar ?? 'experiential'"),
+            (113, 0, "pillar = pillar ?? 'experiential'"),
         ];
         assert_eq!(
             DATA_BACKFILL_GROUPS,

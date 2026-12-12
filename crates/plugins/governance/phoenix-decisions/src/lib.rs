@@ -240,7 +240,7 @@ impl DecisionCache {
     ) -> Result<ToolOutput> {
         match self.lookup(key) {
             Lookup::Serve(decision) => Ok(decision.to_output()),
-            Lookup::ShadowHit(decision) => {
+            Lookup::ShadowHit(_) => {
                 let output = work()?;
                 self.store(key.clone(), &output.content, output.is_error, 0);
                 Ok(output)

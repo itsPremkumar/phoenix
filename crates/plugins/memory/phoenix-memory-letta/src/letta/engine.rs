@@ -68,7 +68,6 @@ impl SurrealEngine {
             database: isolated_database_name(),
             username: non_empty_env("PHOENIX_SURREAL_USERNAME"),
             password: non_empty_env("PHOENIX_SURREAL_PASSWORD"),
-            tuning: Default::default(),
         })
         .await
     }

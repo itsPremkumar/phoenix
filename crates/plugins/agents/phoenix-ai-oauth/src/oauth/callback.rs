@@ -262,6 +262,7 @@ fn error_page(message: &str) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use tokio::io::AsyncWriteExt as _;
 
     async fn live(state: &str) -> (CodexCallbackServer, u16) {
         let server = CodexCallbackServer::bind("127.0.0.1", 0, state)

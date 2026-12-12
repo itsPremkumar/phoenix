@@ -452,7 +452,6 @@ pub fn audit_citations(report: &str, recorded_calls: &[String]) -> CitationAudit
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     fn task(id: &str) -> QualityTask {
         QualityTask {

@@ -1,4 +1,4 @@
-﻿-- Phoenix schema migration: 0110_schema_typing.surql
+-- Phoenix schema migration: 0110_schema_typing.surql
 -- Schema typing and tenant invariants from the survey (docs/consolidation/audits/).
 -- Append-only: no applied migration is edited. Every statement is idempotent
 -- (backfills are guarded by their WHERE clause, definitions use OVERWRITE or

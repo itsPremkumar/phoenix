@@ -327,7 +327,7 @@ mod tests {
                 "knowledge",
                 T1,
             );
-            let mut b = state.insert(
+            let b = state.insert(
                 "b",
                 "identical text",
                 Some("topic"),

@@ -1,6 +1,6 @@
 use axum::{
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
     Json, Router,
 };
 use serde_json::json;

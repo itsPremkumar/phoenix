@@ -39,6 +39,13 @@
     { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0101_task_legacy_defaults.surql", "status": "unformatted" },
     { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0102_bot_settings.surql", "status": "unformatted" },
     { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0103_runtime_config.surql", "status": "unformatted" },
-    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0104_index_optimization.surql", "status": "unformatted" }
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0104_index_optimization.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0105_agent_workspace.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0107_index_cleanup.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0108_index_gap_fill.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0109_permissions_hardening.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0110_schema_typing.surql", "status": "unparseable" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0111_search_text_defaults.surql", "status": "unformatted" },
+    { "file": "crates/platform/storage/phoenix-storage-schema/migrations/0112_memory_fact_schemafull.surql", "status": "unparseable" }
   ]
 }
