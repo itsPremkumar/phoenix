@@ -104,7 +104,7 @@ jobs:
 
       - name: Model config TOML authority check (blocking)
         # Single gate for the I1-I10 invariants in
-        # docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md §8: check-model-config.mjs
+        # docs/ARCHITECTURE.md §§6 and 8: check-model-config.mjs
         # validates the TOML authority, generate-model-config.mjs --check enforces
         # that generated JSON is byte-reproducible, generate-model-rules.mjs --check
         # proves the checked-in Rust constants still match the invariant spec, and
@@ -115,6 +115,12 @@ jobs:
           node scripts/model-config/check-model-config.mjs
           node scripts/model-config/model-config.mjs check
           node --test tests/qa-gates/model-config.test.mjs
+
+      - name: Endpoint and version centralization check (blocking)
+        # Classifies every host/port and toolchain-version literal against the
+        # authorities and the reviewed exception list in
+        # config/centralization-exceptions.json.
+        run: node scripts/centralization/inventory-literals.mjs --check
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:

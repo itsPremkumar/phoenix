@@ -204,6 +204,37 @@ exit 1
         $script:failures += "test-store cleanup removed [$($removedNames -join ', ')], expected only test_111_${oldNanos}_0"
         Write-Output "FAIL  test-store cleanup removed [$($removedNames -join ', ')]"
     }
+
+    # --- endpoint drift: a hardcoded topology port must fail, a clean tree must pass
+    $driftRoot = Join-Path $tmp 'endpoint-drift-repo'
+    New-Item -ItemType Directory -Force -Path (Join-Path $driftRoot 'config') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'config/versions.json') -Destination (Join-Path $driftRoot 'config/versions.json')
+    Copy-Item -LiteralPath (Join-Path $repo 'config/endpoints.json') -Destination (Join-Path $driftRoot 'config/endpoints.json')
+    $endpoints = Get-Content -LiteralPath (Join-Path $driftRoot 'config/endpoints.json') -Raw | ConvertFrom-Json
+    @(
+        "PHOENIX_HOST=`"`${PHOENIX_HOST:-$($endpoints.host)}`""
+        "PHOENIX_PORT=`"`${PHOENIX_PORT:-$($endpoints.phoenix)}`""
+    ) | Set-Content -LiteralPath (Join-Path $driftRoot 'install.sh')
+    Push-Location $driftRoot
+    try {
+        git init -q
+        git config user.email 'gate@example.invalid'
+        git config user.name 'qa-gate'
+        git add -A
+        git commit -qm 'fixture'
+        & (Join-Path $repo 'powershell/qa/gates/check-endpoint-drift.ps1') -Root $driftRoot | Out-Null
+        Assert-Exit 'endpoint drift accepts a clean tree' 0 $LASTEXITCODE 'a clean tree was rejected'
+        Set-Content -LiteralPath (Join-Path $driftRoot 'bad.rs') -Value 'const URL: &str = "http://127.0.0.1:8181";'
+        git add -A
+        git commit -qm 'bad literal'
+        & (Join-Path $repo 'powershell/qa/gates/check-endpoint-drift.ps1') -Root $driftRoot | Out-Null
+        Assert-Exit 'endpoint drift rejects a hardcoded port' 1 $LASTEXITCODE 'a hardcoded port was accepted'
+        & (Join-Path $repo 'powershell/qa/gates/check-endpoint-drift.ps1') -Root $driftRoot -ReportOnly | Out-Null
+        Assert-Exit 'endpoint drift report-only does not fail' 0 $LASTEXITCODE 'report-only failed the build'
+    }
+    finally {
+        Pop-Location
+    }
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

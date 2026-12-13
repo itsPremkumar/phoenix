@@ -1,10 +1,15 @@
 # Blocking static gate for install-specific literals in tracked source.
 #   powershell -File powershell/qa/gates/check-endpoint-drift.ps1
 # Use -ReportOnly only for local triage; CI never uses it.
-param([switch]$ReportOnly)
+# -Root points the gate at another checkout (used by the negative-control test).
+param([switch]$ReportOnly, [string]$Root = '')
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
+$root = if (-not [string]::IsNullOrWhiteSpace($Root)) {
+  (Resolve-Path -LiteralPath $Root).Path
+} else {
+  Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
+}
 Set-Location $root
 
 # Read the pins from the documented source of truth instead of duplicating
