@@ -40,7 +40,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # Major version documented in config/versions.json (node 24.21.0).
+          # Major version documented in config/versions.json.
           node-version: '24'
 
       - name: Generated facts are current

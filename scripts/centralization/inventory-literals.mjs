@@ -35,6 +35,8 @@ const GENERATED = [
   '.endpoints.env',
 ];
 const HOST_PATTERN = /(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d{2,5})/g;
+const MACHINE_PATH_PATTERN = /\b[A-Za-z]:(?:\/(?!\/)[^\s"'`]*|\\\\[^\s"'`]*|\\(?!(?:n|t|r|0)(?![A-Za-z0-9]))[^\s"'`]*)|(?:\/(?:home|Users)\/[A-Za-z0-9._-]+\/)/g;
+const SECRET_PATTERN = /\b(?:sk-or-v1-[0-9a-fA-F]{20,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/g;
 const VERSION_KEYS = ['rust', 'node', 'bun', 'surrealdb'];
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -138,6 +140,9 @@ export function testRanges(text) {
 
 function classify(relPath, kind, value, index, ranges, allowlist) {
   if (AUTHORITY.has(relPath)) return 'authority';
+  if (kind === 'connect' && relPath === 'crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs') {
+    return 'authority';
+  }
   if (isGenerated(relPath)) return 'generated';
   if (isTestPath(relPath)) return 'intentional';
   if (ranges.some(([start, end]) => index >= start && index <= end)) return 'intentional';
@@ -184,6 +189,29 @@ export function scanText(relPath, text, { versions = {}, allowlist = [] } = {}) 
       });
     }
   }
+  for (const match of text.matchAll(/surrealdb::engine::any::connect/g)) {
+    entries.push({
+      file: relPath,
+      line: lineAt(match.index),
+      kind: 'connect',
+      value: 'surrealdb::engine::any::connect',
+      classification: classify(relPath, 'connect', match[0], match.index, ranges, allowlist),
+    });
+  }
+  for (const [kind, pattern] of [
+    ['machine-path', MACHINE_PATH_PATTERN],
+    ['secret', SECRET_PATTERN],
+  ]) {
+    for (const match of text.matchAll(pattern)) {
+      entries.push({
+        file: relPath,
+        line: lineAt(match.index),
+        kind,
+        value: match[0],
+        classification: classify(relPath, kind, match[0], match.index, ranges, allowlist),
+      });
+    }
+  }
   return entries;
 }
 
@@ -193,7 +221,7 @@ function walk(dir, filter, acc = []) {
   if (!fs.existsSync(path.join(ROOT, dir))) return acc;
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
     const rel = path.posix.join(dir, entry.name);
-    if (rel.includes('/vendor/') || rel.includes('node_modules')) continue;
+    if (rel.includes('/vendor/') || rel.includes('node_modules') || rel.includes('/target/')) continue;
     if (entry.isDirectory()) walk(rel, filter, acc);
     else if (filter(rel)) acc.push(rel);
   }
@@ -206,11 +234,21 @@ function scanPaths() {
     ...walk('powershell', (p) => p.endsWith('.ps1')),
     ...walk('scripts', (p) => p.endsWith('.mjs')),
     ...walk('frontend/src', (p) => /\.(ts|tsx|js|mjs)$/.test(p)),
+    ...walk('frontend/public', (p) => /\.(html|xml|css|json)$/.test(p)),
     ...walk('config', (p) => /\.(json|toml)$/.test(p)),
+    ...walk('.github', (p) => /\.(yml|yaml)$/.test(p)),
+    ...walk('deploy', (p) => /\.(yml|yaml|toml|sh|json)$/.test(p)),
+    ...walk('apps', (p) => /\.(cs|ps1|rs|toml)$/.test(p)),
     'Cargo.toml',
     'rust-toolchain.toml',
     'frontend/package.json',
     'phoenix.toml.example',
+    'install.sh',
+    'setup.sh',
+    'setup.ps1',
+    'start.ps1',
+    'dev-backend.ps1',
+    'package-windows.ps1',
   ].filter((rel) => fs.existsSync(path.join(ROOT, rel)));
 }
 
@@ -222,7 +260,7 @@ function main() {
     : [];
   const entries = [];
   for (const rel of scanPaths()) {
-    if (rel === ALLOWLIST_PATH) continue;
+    if (rel === ALLOWLIST_PATH || rel.startsWith('scripts/centralization/')) continue;
     const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     entries.push(...scanText(rel, text, { versions: parsedVersions, allowlist }));
   }
