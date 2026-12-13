@@ -108,6 +108,10 @@ database = "phoenix"
 # username = "root"
 # password = "env:PHOENIX_SURREAL_PASSWORD"
 #
+# `path` is the data directory of a SurrealDB server the Phoenix CLI supervises
+# as a separate process. Set either `path` or `endpoint`, never both:
+# path = "C:/Users/you/AppData/Roaming/phoenix/surreal-data"
+#
 # A non-loopback endpoint requires `wss://`, a username and a password; a plaintext
 # remote connection is refused. Inline credentials, query strings and fragments in
 # `endpoint` are refused as well, so the password never lands in a URL or a log.

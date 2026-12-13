@@ -106,6 +106,30 @@ catalog. See [`MODEL_PROVIDERS.md`](MODEL_PROVIDERS.md).
 requires the external server; a local datastore path is not opened by the
 client (the CLI supervises the server as a separate process).
 
+| Field | Meaning | Default |
+|---|---|---|
+| `endpoint` | `ws://` or `wss://` URL of the external server | `ws://<host>:<surreal>` from `config/endpoints.json` |
+| `path` | Data directory of the CLI-supervised server (XOR `endpoint`) | none |
+| `namespace` / `database` | SurrealDB identity | `phoenix` / `phoenix` |
+| `username` / `password` | Credentials, password as a secret reference | none |
+
+Connection tuning (query timeout, retries, live reconnect, retention) has
+validated defaults in `ConnectionTuning::default()` in
+`phoenix-surreal-engine`; it is not yet exposed in `phoenix.toml`.
+
+### Production checklist
+
+1. Run an external SurrealDB server and confirm `phoenix db status`.
+2. For any non-loopback endpoint use `wss://` with a username and a password
+   reference; plaintext remote connections are refused.
+3. Keep the password in `.env` (or a credential store) and reference it
+   (`env:NAME` / `file:PATH`); never inline it in the URL.
+4. Back up before schema changes (`phoenix backup`).
+5. For controlled upgrades set `PHOENIX_SCHEMA_MIGRATE_ON_START=validate`,
+   run `phoenix db migrate` deliberately, then restart.
+6. Keep `namespace`/`database` stable: changing them points Phoenix at a
+   different (empty) database.
+
 ## Plugins
 
 Plugin settings live under `[plugins.<plugin-id>]`, and plugin enablement is
