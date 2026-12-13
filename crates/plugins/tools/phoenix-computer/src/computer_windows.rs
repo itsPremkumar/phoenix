@@ -1,5 +1,10 @@
 use crate::computer::{ElementAction, Observation, ObservedElement};
 
+#[cfg(windows)]
+use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+#[cfg(windows)]
+use xcap::Monitor;
+
 #[derive(Debug, Default, Clone)]
 pub struct CaptureHandles {
     pub handles: Vec<isize>,
@@ -117,97 +122,40 @@ pub fn capture(
 
 #[cfg(windows)]
 fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
-    // SAFETY: `GetSystemMetrics` has no pointer preconditions.
-    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    // SAFETY: `GetSystemMetrics` has no pointer preconditions.
-    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    if screen_width <= 0 || screen_height <= 0 {
+    // `xcap` owns the Win32 capture calls now; errors are folded into the three
+    // documented messages this function has always returned, because the test
+    // contract is environment-independent and must not change.
+    let monitors =
+        Monitor::all().map_err(|_| "could not access the desktop device context".to_string())?;
+    // The old GDI path captured the primary screen; xcap enumerates every
+    // display, so prefer the primary monitor and fall back to the first one.
+    let monitor = monitors
+        .iter()
+        .find(|monitor| monitor.is_primary().unwrap_or(false))
+        .or_else(|| monitors.first())
+        .ok_or_else(|| "the desktop has no measurable size".to_string())?;
+    let image = monitor
+        .capture_image()
+        .map_err(|_| "the desktop capture returned no pixels".to_string())?;
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
         return Err("the desktop has no measurable size".into());
     }
-    // SAFETY: `GetDC` has no pointer preconditions; a null window requests the
-    // desktop context and the result is checked for null next.
-    let desktop = unsafe { GetDC(Hwnd::default()) };
-    if desktop.is_null() {
-        return Err("could not access the desktop device context".into());
-    }
-    // SAFETY: `desktop` is a live device context; the memory DC is compatible with it.
-    let memory = unsafe { CreateCompatibleDC(desktop) };
-    // SAFETY: `desktop` is live; the bitmap is created compatible with it at the
-    // measured screen size.
-    let bitmap = unsafe { CreateCompatibleBitmap(desktop, screen_width, screen_height) };
-    // SAFETY: `memory` is a live DC and `bitmap` is a valid bitmap; the previous object
-    // is restored below.
-    let previous = unsafe { SelectObject(memory, bitmap) };
-    // SAFETY: `memory` holds the selected bitmap and `desktop` is the source DC; both
-    // are live and the requested rectangle is the bitmap's size.
-    let copied = unsafe {
-        BitBlt(
-            memory,
-            0,
-            0,
-            screen_width,
-            screen_height,
-            desktop,
-            0,
-            0,
-            SRCCOPY | CAPTUREBLT,
-        )
-    };
-    let mut pixels: Vec<u8> = Vec::new();
-    if copied != 0 {
-        let mut info = BitmapInfo {
-            bmi_header: BitmapInfoHeader {
-                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
-                bi_width: screen_width,
-                bi_height: -screen_height,
-                bi_planes: 1,
-                bi_bit_count: 24,
-                bi_compression: 0,
-                bi_size_image: 0,
-                bi_x_pels_per_meter: 0,
-                bi_y_pels_per_meter: 0,
-                bi_clr_used: 0,
-                bi_clr_important: 0,
-            },
-            bmi_colors: [RgbQuad {
-                rgb_blue: 0,
-                rgb_green: 0,
-                rgb_red: 0,
-                rgb_reserved: 0,
-            }],
-        };
-        let row = (screen_width as usize * 3).div_ceil(4) * 4;
-        let mut buffer = vec![0u8; row * screen_height as usize];
-        // SAFETY: `memory`/`bitmap` are live, `info` describes the 24-bit layout, and
-        // `buffer` is exactly the destination size for the requested scan lines.
-        if unsafe {
-            GetDIBits(
-                memory,
-                bitmap,
-                0,
-                screen_height as u32,
-                buffer.as_mut_ptr().cast(),
-                &mut info,
-                DIB_RGB_COLORS,
-            )
-        } != 0
-        {
-            pixels = buffer;
+    // Convert RGBA rows to the 24-bit BGR rows (padded to four bytes) that
+    // `bmp_bytes` writes.
+    let mut pixels = Vec::new();
+    let stride = width as usize * 4;
+    for row in image.as_raw().chunks_exact(stride) {
+        for pixel in row.chunks_exact(4) {
+            pixels.push(pixel[2]);
+            pixels.push(pixel[1]);
+            pixels.push(pixel[0]);
+        }
+        while !pixels.len().is_multiple_of(4) {
+            pixels.push(0);
         }
     }
-    // SAFETY: `bitmap` is the object selected above; restoring `previous` releases it
-    // from the DC.
-    unsafe { SelectObject(memory, previous) };
-    // SAFETY: `bitmap` is no longer selected and is deleted exactly once here.
-    unsafe { DeleteObject(bitmap) };
-    // SAFETY: `memory` is the DC created above and is deleted exactly once here.
-    unsafe { DeleteDC(memory) };
-    // SAFETY: `desktop` is the DC obtained above and is released exactly once here.
-    unsafe { ReleaseDC(Hwnd::default(), desktop) };
-    if pixels.is_empty() {
-        return Err("the desktop capture returned no pixels".into());
-    }
-    Ok(bmp_bytes(pixels, screen_width as u32, screen_height as u32))
+    Ok(bmp_bytes(pixels, width, height))
 }
 
 #[cfg(windows)]
@@ -246,105 +194,56 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
     };
     let x = (rect.left + rect.right) / 2;
     let y = (rect.top + rect.bottom) / 2;
+    let mut enigo = input_backend()?;
     match action {
         ElementAction::Hover { .. } => {
-            move_cursor(x, y)?;
+            move_cursor(&mut enigo, x, y)?;
         }
         ElementAction::Click { .. } | ElementAction::Focus { .. } => {
             focus_window(window);
-            send_mouse(x, y, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)?;
+            click(&mut enigo, x, y, Button::Left)?;
         }
         ElementAction::RightClick { .. } => {
-            send_mouse(x, y, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)?;
+            click(&mut enigo, x, y, Button::Right)?;
         }
         ElementAction::Scroll { notches, .. } => {
-            move_cursor(x, y)?;
-            let input = Input {
-                type_: INPUT_MOUSE,
-                anonymous: Input0 {
-                    mi: MouseInput {
-                        dx: 0,
-                        dy: 0,
-                        mouse_data: (-*notches) * WHEEL_DELTA,
-                        dw_flags: MOUSEEVENTF_WHEEL,
-                        time: 0,
-                        dw_extra_info: 0,
-                    },
-                },
-            };
-            if send_inputs(&[input]) != 1 {
-                return Err("the scroll was not delivered".into());
-            }
+            move_cursor(&mut enigo, x, y)?;
+            enigo
+                .scroll(-*notches, Axis::Vertical)
+                .map_err(|_| "the scroll was not delivered".to_string())?;
         }
         ElementAction::PasteClipboard { .. } => {
             if focus_window(window) == 0 {
                 return Err("could not focus the window for the paste".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(80));
-            send_key(0x11, true)?;
-            send_key(0x56, true)?;
-            send_key(0x56, false)?;
-            send_key(0x11, false)?;
+            press(&mut enigo, Key::Control, Direction::Press)?;
+            press(&mut enigo, Key::Unicode('v'), Direction::Click)?;
+            press(&mut enigo, Key::Control, Direction::Release)?;
         }
     }
     Ok(())
 }
 
+/// Creates the synthetic-input backend for one action.
 #[cfg(windows)]
-fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
-    move_cursor(x, y)?;
-    let press = Input {
-        type_: INPUT_MOUSE,
-        anonymous: Input0 {
-            mi: MouseInput {
-                dx: 0,
-                dy: 0,
-                mouse_data: 0,
-                dw_flags: down | MOUSEEVENTF_ABSOLUTE,
-                time: 0,
-                dw_extra_info: 0,
-            },
-        },
-    };
-    let release = Input {
-        type_: INPUT_MOUSE,
-        anonymous: Input0 {
-            mi: MouseInput {
-                dx: 0,
-                dy: 0,
-                mouse_data: 0,
-                dw_flags: up,
-                time: 0,
-                dw_extra_info: 0,
-            },
-        },
-    };
-    let inputs = [press, release];
-    let delivered = send_inputs(&inputs);
-    if delivered != 2 {
-        return Err("the click was not delivered".into());
-    }
-    Ok(())
+fn input_backend() -> Result<Enigo, String> {
+    Enigo::new(&Settings::default()).map_err(|_| "the input backend is unavailable".to_string())
 }
 
 #[cfg(windows)]
-fn send_key(virtual_key: u16, down: bool) -> Result<(), String> {
-    let input = Input {
-        type_: INPUT_KEYBOARD,
-        anonymous: Input0 {
-            ki: KeybdInput {
-                w_vk: virtual_key,
-                w_scan: 0,
-                dw_flags: if down { 0 } else { KEYEVENTF_KEYUP },
-                time: 0,
-                dw_extra_info: 0,
-            },
-        },
-    };
-    if send_inputs(&[input]) != 1 {
-        return Err("the keystroke was not delivered".into());
-    }
-    Ok(())
+fn click(enigo: &mut Enigo, x: i32, y: i32, button: Button) -> Result<(), String> {
+    move_cursor(enigo, x, y)?;
+    enigo
+        .button(button, Direction::Click)
+        .map_err(|_| "the click was not delivered".to_string())
+}
+
+#[cfg(windows)]
+fn press(enigo: &mut Enigo, key: Key, direction: Direction) -> Result<(), String> {
+    enigo
+        .key(key, direction)
+        .map_err(|_| "the keystroke was not delivered".to_string())
 }
 
 #[cfg(windows)]
@@ -359,12 +258,10 @@ fn window_rect(window: Hwnd) -> Option<Rect> {
 }
 
 #[cfg(windows)]
-fn move_cursor(x: i32, y: i32) -> Result<(), String> {
-    // SAFETY: `SetCursorPos` has no pointer preconditions.
-    if unsafe { SetCursorPos(x, y) } == 0 {
-        return Err("could not move the pointer".into());
-    }
-    Ok(())
+fn move_cursor(enigo: &mut Enigo, x: i32, y: i32) -> Result<(), String> {
+    enigo
+        .move_mouse(x, y, Coordinate::Abs)
+        .map_err(|_| "could not move the pointer".to_string())
 }
 
 #[cfg(windows)]
@@ -372,19 +269,6 @@ fn focus_window(window: Hwnd) -> Bool {
     // SAFETY: `window` is a top-level window handle supplied by the caller; the call
     // takes no pointers and has no memory-safety preconditions.
     unsafe { SetForegroundWindow(window) }
-}
-
-#[cfg(windows)]
-fn send_inputs(inputs: &[Input]) -> u32 {
-    let Ok(count) = u32::try_from(inputs.len()) else {
-        return 0;
-    };
-    let Ok(size) = i32::try_from(std::mem::size_of::<Input>()) else {
-        return 0;
-    };
-    // SAFETY: `inputs` is a live slice of fully initialized `Input` values; the
-    // pointer/length pair describes exactly that slice and `SendInput` only reads it.
-    unsafe { SendInput(count, inputs.as_ptr(), size) }
 }
 
 #[cfg(windows)]
@@ -403,9 +287,6 @@ fn truncate_chars(text: &str, max: usize) -> String {
 mod ffi {
     pub type Bool = i32;
     pub type Hwnd = *mut core::ffi::c_void;
-    pub type Hdc = *mut core::ffi::c_void;
-    pub type Hbitmap = *mut core::ffi::c_void;
-    pub type Hgdiobj = *mut core::ffi::c_void;
     #[repr(C)]
     pub struct Lparam(pub isize);
     #[repr(C)]
@@ -416,82 +297,10 @@ mod ffi {
         pub right: i32,
         pub bottom: i32,
     }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct RgbQuad {
-        pub rgb_blue: u8,
-        pub rgb_green: u8,
-        pub rgb_red: u8,
-        pub rgb_reserved: u8,
-    }
-    #[repr(C)]
-    pub struct BitmapInfoHeader {
-        pub bi_size: u32,
-        pub bi_width: i32,
-        pub bi_height: i32,
-        pub bi_planes: u16,
-        pub bi_bit_count: u16,
-        pub bi_compression: u32,
-        pub bi_size_image: u32,
-        pub bi_x_pels_per_meter: i32,
-        pub bi_y_pels_per_meter: i32,
-        pub bi_clr_used: u32,
-        pub bi_clr_important: u32,
-    }
-    #[repr(C)]
-    pub struct BitmapInfo {
-        pub bmi_header: BitmapInfoHeader,
-        pub bmi_colors: [RgbQuad; 1],
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct MouseInput {
-        pub dx: i32,
-        pub dy: i32,
-        pub mouse_data: i32,
-        pub dw_flags: u32,
-        pub time: u32,
-        pub dw_extra_info: usize,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct KeybdInput {
-        pub w_vk: u16,
-        pub w_scan: u16,
-        pub dw_flags: u32,
-        pub time: u32,
-        pub dw_extra_info: usize,
-    }
-    #[repr(C)]
-    pub union Input0 {
-        pub mi: MouseInput,
-        pub ki: KeybdInput,
-    }
-    #[repr(C)]
-    pub struct Input {
-        pub type_: u32,
-        pub anonymous: Input0,
-    }
-
-    pub const SM_CXSCREEN: i32 = 0;
-    pub const SM_CYSCREEN: i32 = 1;
-    pub const SRCCOPY: u32 = 0x00CC_0020;
-    pub const CAPTUREBLT: u32 = 0x4000_0000;
-    pub const DIB_RGB_COLORS: u32 = 0;
-    pub const INPUT_MOUSE: u32 = 0;
-    pub const INPUT_KEYBOARD: u32 = 1;
-    pub const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
-    pub const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
-    pub const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
-    pub const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
-    pub const MOUSEEVENTF_WHEEL: u32 = 0x0800;
-    pub const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
-    pub const KEYEVENTF_KEYUP: u32 = 0x0002;
-    pub const WHEEL_DELTA: i32 = 120;
 
     #[link(name = "user32")]
     // SAFETY: Every declaration matches the documented Win32 C ABI; call sites pass
-    // valid handles, initialized structures and buffers with their exact lengths.
+    // valid window handles and initialized out-parameters with their exact lengths.
     extern "system" {
         pub fn EnumWindows(
             callback: Option<extern "system" fn(Hwnd, Lparam) -> Bool>,
@@ -502,41 +311,6 @@ mod ffi {
         pub fn GetWindowRect(window: Hwnd, rect: *mut Rect) -> Bool;
         pub fn GetForegroundWindow() -> Hwnd;
         pub fn SetForegroundWindow(window: Hwnd) -> Bool;
-        pub fn SetCursorPos(x: i32, y: i32) -> Bool;
-        pub fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
-        pub fn GetSystemMetrics(index: i32) -> i32;
-        pub fn GetDC(window: Hwnd) -> Hdc;
-        pub fn ReleaseDC(window: Hwnd, context: Hdc) -> i32;
-    }
-    #[link(name = "gdi32")]
-    // SAFETY: Every declaration matches the documented GDI C ABI; call sites pass
-    // valid device-context/bitmap handles and buffers with their exact lengths.
-    extern "system" {
-        pub fn CreateCompatibleDC(context: Hdc) -> Hdc;
-        pub fn DeleteDC(context: Hdc) -> Bool;
-        pub fn CreateCompatibleBitmap(context: Hdc, width: i32, height: i32) -> Hbitmap;
-        pub fn SelectObject(context: Hdc, object: Hgdiobj) -> Hgdiobj;
-        pub fn DeleteObject(object: Hgdiobj) -> Bool;
-        pub fn BitBlt(
-            target: Hdc,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-            source: Hdc,
-            source_x: i32,
-            source_y: i32,
-            operation: u32,
-        ) -> Bool;
-        pub fn GetDIBits(
-            context: Hdc,
-            bitmap: Hbitmap,
-            start: u32,
-            lines: u32,
-            buffer: *mut u8,
-            info: *mut BitmapInfo,
-            usage: u32,
-        ) -> i32;
     }
 }
 

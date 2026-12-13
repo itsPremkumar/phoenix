@@ -14,7 +14,12 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 use uuid::Uuid;
 
 use crate::engine::{optional, value, SurrealEngine};
+use crate::repositories::common::{conflict_retry_decision, storage_error, RetryDecision};
 use crate::{SurrealError, SurrealResult, TaskRecord, TaskRouteRecord};
+
+/// Attempts before a repeatedly conflicting write is reported instead of
+/// retried. Bounded so a persistent conflict can never loop forever.
+const RETRY_ATTEMPTS: u32 = 4;
 
 /// High-water mark of one owner's event stream. These replace the single
 /// global source cursor, which allowed a busy owner to advance past another
@@ -847,7 +852,7 @@ impl SurrealProactiveCandidateRepository {
             })).await;
             match result {
                 Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
+                    if attempt < 3 && error.is_conflict() =>
                 {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
                 }
@@ -1868,7 +1873,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
     async fn upsert(&self, input: &ProactiveCandidateInput) -> Result<ProactiveCandidateUpsert> {
         validate_candidate_input(input)?;
         let input = input.clone();
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let engine = self.engine.clone();
             let attempt_input = input.clone();
             let result = engine
@@ -2057,15 +2063,20 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .await;
             match result {
                 Ok(value) => return Ok(value),
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
-                    tokio::task::yield_now().await;
-                }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => match conflict_retry_decision(
+                    "upserting a proactive candidate",
+                    attempt,
+                    RETRY_ATTEMPTS,
+                    error,
+                ) {
+                    RetryDecision::RetryAfter(delay) => {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    }
+                    RetryDecision::Return(error) => return Err(storage_error(error)),
+                },
             }
         }
-        unreachable!("bounded SurrealDB transaction retry always returns")
     }
 
     async fn list(
@@ -2369,7 +2380,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             created_at: now.clone(),
             updated_at: now,
         };
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let engine = self.engine.clone();
             let candidate = record.clone();
             let result = engine
@@ -2406,15 +2418,20 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 Ok((record, deduplicated)) => {
                     return Ok(Self::signal_row(record, deduplicated));
                 }
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
-                    tokio::task::yield_now().await;
-                }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => match conflict_retry_decision(
+                    "enqueueing a proactive signal",
+                    attempt,
+                    RETRY_ATTEMPTS,
+                    error,
+                ) {
+                    RetryDecision::RetryAfter(delay) => {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    }
+                    RetryDecision::Return(error) => return Err(storage_error(error)),
+                },
             }
         }
-        unreachable!("bounded SurrealDB transaction retry always returns")
     }
 
     async fn list_signals(
@@ -2461,7 +2478,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
     ) -> Result<Option<ProactiveSignalReceipt>> {
         let owner_id = owner_id.to_owned();
         let id = id.to_owned();
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let now = Datetime::now();
             let engine = self.engine.clone();
             let owner_id = owner_id.clone();
@@ -2519,15 +2537,20 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             }).await;
             match result {
                 Ok(value) => return Ok(value),
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
-                    tokio::task::yield_now().await;
-                }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => match conflict_retry_decision(
+                    "retrying a proactive signal",
+                    attempt,
+                    RETRY_ATTEMPTS,
+                    error,
+                ) {
+                    RetryDecision::RetryAfter(delay) => {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    }
+                    RetryDecision::Return(error) => return Err(storage_error(error)),
+                },
             }
         }
-        unreachable!("bounded SurrealDB transaction retry always returns")
     }
 
     async fn signal_events(
@@ -4065,5 +4088,22 @@ mod tests {
             owners.iter().any(|owner| owner == "zeta"),
             "zeta owns events past the 10 000-row window and must still be enumerated: {owners:?}"
         );
+    }
+
+    #[test]
+    fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let decision = conflict_retry_decision(
+            "retrying a proactive signal",
+            RETRY_ATTEMPTS - 1,
+            RETRY_ATTEMPTS,
+            SurrealError::Query("Transaction conflict".into()),
+        );
+        match decision {
+            RetryDecision::Return(SurrealError::Transaction(message)) => assert!(
+                message.contains("retry budget exhausted for retrying a proactive signal"),
+                "{message}"
+            ),
+            other => panic!("expected an exhausted-retry error, got {other:?}"),
+        }
     }
 }

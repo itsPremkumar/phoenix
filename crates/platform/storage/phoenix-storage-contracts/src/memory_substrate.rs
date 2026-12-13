@@ -1201,7 +1201,7 @@ impl MemorySubstrate {
                         source_kind, <string> created_at AS created_at, about, covers \
                  FROM memory_item \
                  WHERE owner_id = $owner AND scope = $scope AND state != 'forgotten' \
-                 VERSION $at LIMIT $limit;",
+                 LIMIT $limit VERSION $at;",
                 vec![
                     ("owner", value(owner_id.to_string())),
                     ("scope", value(scope.to_string())),

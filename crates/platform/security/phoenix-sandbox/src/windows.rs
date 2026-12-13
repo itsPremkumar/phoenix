@@ -1183,6 +1183,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let error = ensure_root_writable("not-a-sid", dir.path()).expect_err("invalid SID");
         assert!(
+            matches!(error, SandboxError::Backend(_)),
+            "an invalid SID must map to `SandboxError::Backend`: {error:?}"
+        );
+        assert!(
             error
                 .to_string()
                 .contains("cannot turn `not-a-sid` into a SID"),
@@ -1199,6 +1203,10 @@ mod tests {
         let error = ensure_root_writable(&random_sid_string(), &missing)
             .expect_err("a missing root has no DACL to extend");
         assert!(
+            matches!(error, SandboxError::Backend(_)),
+            "a missing root must map to `SandboxError::Backend`: {error:?}"
+        );
+        assert!(
             error.to_string().contains("GetNamedSecurityInfoW failed"),
             "unexpected error: {error}"
         );
@@ -1209,6 +1217,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("removed");
         revoke_root_writable("not-a-sid", &missing).expect("a missing root is a no-op");
+    }
+
+    #[test]
+    fn revoking_with_an_invalid_sid_on_an_existing_root_reports_a_backend_error() {
+        // The missing-root short-circuit must not hide SID validation: an existing
+        // root still converts the SID before the DACL is rewritten.
+        let dir = tempfile::tempdir().unwrap();
+        let error = revoke_root_writable("not-a-sid", dir.path()).expect_err("invalid SID");
+        assert!(
+            matches!(error, SandboxError::Backend(_)),
+            "an invalid SID must map to `SandboxError::Backend`: {error:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("cannot turn `not-a-sid` into a SID"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn spawning_with_an_invalid_restricting_sid_creates_no_process() {
+        // `spawn_restricted` converts every restricting SID before it opens a token
+        // or calls `CreateProcessAsUserW`; an unparsable SID must return the
+        // conversion error instead of running the command.
+        let command = vec![
+            "cmd.exe".to_string(),
+            "/c".to_string(),
+            "exit 0".to_string(),
+        ];
+        let error = spawn_restricted(&command, &["not-a-sid".to_string()], false, &[])
+            .expect_err("an invalid restricting SID cannot be enforced");
+        assert!(
+            matches!(error, SandboxError::Backend(_)),
+            "an invalid SID must map to `SandboxError::Backend`: {error:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("cannot turn `not-a-sid` into a SID"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

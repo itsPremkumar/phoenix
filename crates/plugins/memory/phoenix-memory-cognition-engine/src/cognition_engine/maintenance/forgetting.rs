@@ -311,9 +311,10 @@ pub async fn capacity_eviction(
             continue;
         }
         let overflow = count - cap;
-        repo.engine()
-            .execute_with(
-                "UPDATE memory_item SET state = 'archived', updated_at = $now \
+        let ids: Vec<RecordId> = repo
+            .engine()
+            .query_with(
+                "SELECT VALUE id FROM memory_item \
                  WHERE owner_id = $owner AND scope = $scope AND memory_type = $type \
                  AND state = 'active' ORDER BY accessed_at ASC, created_at ASC LIMIT $overflow;",
                 vec![
@@ -321,12 +322,23 @@ pub async fn capacity_eviction(
                     ("scope", value(owner.scope.clone())),
                     ("type", value(*memory_type)),
                     ("overflow", value(overflow)),
-                    ("now", value(Datetime::now())),
                 ],
             )
             .await
             .map_err(storage)?;
-        archived += overflow as usize;
+        if ids.is_empty() {
+            continue;
+        }
+        let evicted = ids.len();
+        repo.engine()
+            .execute_with(
+                "UPDATE memory_item SET state = 'archived', updated_at = $now \
+                 WHERE id IN $ids;",
+                vec![("ids", value(ids)), ("now", value(Datetime::now()))],
+            )
+            .await
+            .map_err(storage)?;
+        archived += evicted;
     }
     Ok(archived)
 }

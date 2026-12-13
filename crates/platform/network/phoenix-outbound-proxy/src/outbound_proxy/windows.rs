@@ -61,7 +61,9 @@ fn resolve_with_winhttp_options(
     };
     // SAFETY: `session` owns a live WinHTTP handle, `request_url` is a null-terminated
     // wide string that outlives the call, and `options`/`proxy_info` are valid
-    // initialized out-parameters.
+    // initialized out-parameters. On success WinHTTP allocates the returned wide
+    // strings with `GlobalAlloc` and transfers ownership to the caller, which
+    // `ProxyInfo::from_raw` adopts and frees exactly once.
     let ok = unsafe {
         WinHttpGetProxyForUrl(
             session.0,
@@ -158,6 +160,8 @@ impl ProxyInfo {
     }
 }
 
+/// Owns a null-terminated UTF-16 string allocated by a WinHTTP API with
+/// `GlobalAlloc`, or a null pointer when WinHTTP returned no string.
 struct GlobalWideString(PWSTR);
 
 impl GlobalWideString {
@@ -182,11 +186,17 @@ impl GlobalWideString {
             std::slice::from_raw_parts(self.0, len)
         };
         let string = String::from_utf16_lossy(slice);
-        if string.is_empty() {
-            None
-        } else {
-            Some(string)
-        }
+        non_empty(string)
+    }
+}
+
+/// WinHTTP reports "no value" as a null pointer or as an empty string; both
+/// normalize to `None` so callers never observe an empty `Some`.
+fn non_empty(text: String) -> Option<String> {
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
     }
 }
 

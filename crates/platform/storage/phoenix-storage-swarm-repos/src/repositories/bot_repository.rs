@@ -1387,4 +1387,62 @@ mod tests {
             .await
             .unwrap();
     }
+
+    /// Two patches of different fields on the same bot must both land. The
+    /// loser of the version race retries against the winner's row instead of
+    /// applying a patch computed from a stale read.
+    #[tokio::test]
+    async fn concurrent_bot_patches_do_not_drop_fields() {
+        let engine = crate::SurrealEngine::open_isolated().await.unwrap();
+        let shared = engine.clone();
+        let owner = SurrealBotRepository::new(SurrealCoreStore::new(engine), "local");
+        let bot = owner
+            .create_bot(BotSpec {
+                name: "racer",
+                display_name: None,
+                role: "coder",
+                soul: Some("first"),
+                model: Some("model-a"),
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
+            .await
+            .unwrap();
+        let first = owner.clone();
+        let second = owner.clone();
+        let (soul, model) = tokio::join!(
+            first.patch_bot(
+                &bot.id,
+                BotPatch {
+                    soul: Some("second".into()),
+                    ..BotPatch::default()
+                },
+                "operator",
+            ),
+            second.patch_bot(
+                &bot.id,
+                BotPatch {
+                    model: Some("model-b".into()),
+                    ..BotPatch::default()
+                },
+                "operator",
+            )
+        );
+        soul.unwrap();
+        model.unwrap();
+        let stored = owner.get_bot(&bot.id).await.unwrap().unwrap();
+        assert_eq!(stored.soul.as_deref(), Some("second"));
+        assert_eq!(stored.model.as_deref(), Some("model-b"));
+        assert_eq!(
+            shared.transactions_started(),
+            3,
+            "two patches plus exactly one retry of the raced transaction"
+        );
+    }
 }

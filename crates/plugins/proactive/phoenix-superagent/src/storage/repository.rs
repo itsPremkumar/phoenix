@@ -840,7 +840,7 @@ impl SuperagentRepository {
             match result {
                 Ok(created) => return Ok(created),
                 Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") => {}
+                    if attempt < 3 && error.is_conflict() => {}
                 Err(error) => return Err(error.to_string()),
             }
         }
@@ -1415,7 +1415,7 @@ impl SuperagentRepository {
             match result {
                 Ok(()) => return Ok(()),
                 Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") => {}
+                    if attempt < 3 && error.is_conflict() => {}
                 Err(error) => return Err(error.to_string()),
             }
         }

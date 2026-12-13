@@ -93,11 +93,6 @@ fn parse_rows<T: DeserializeOwned>(rows: Vec<SurrealDbValue>) -> DurableResult<V
     Ok(parsed)
 }
 
-fn is_conflict(error: &SurrealError) -> bool {
-    let text = error.to_string().to_ascii_lowercase();
-    text.contains("conflict") || text.contains("already exists")
-}
-
 fn content_value<T: serde::Serialize>(record: &T) -> DurableResult<JsonValue> {
     let mut json = serde_json::to_value(record)
         .map_err(|error| format!("failed to encode superagent record: {error}"))?;
@@ -477,7 +472,7 @@ impl DurableStore {
                 .await;
             match outcome {
                 Ok(pair) => return Ok(pair),
-                Err(error) if attempt < 3 && is_conflict(&error) => {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10 << attempt)).await;
                 }
                 Err(error) => return Err(error.to_string()),

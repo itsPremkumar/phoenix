@@ -43,7 +43,7 @@ impl ProcessTree {
         #[cfg(unix)]
         if let Some(pgid) = self.pgid {
             if pgid > 0 {
-                if let Err(error) = signal_process_group(pgid, libc::SIGKILL) {
+                if let Err(error) = kill_process_group(pgid, rustix::process::Signal::KILL) {
                     if error.raw_os_error() != Some(libc::ESRCH) {
                         tracing::warn!(pgid, %error, "could not terminate the process group");
                     }
@@ -54,14 +54,22 @@ impl ProcessTree {
 }
 
 #[cfg(unix)]
-fn signal_process_group(pgid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
-    // SAFETY: `kill` has no memory-safety preconditions; a negative `pgid` addresses
-    // the process group and `signal` is a plain signal number. The result is checked.
-    if unsafe { libc::kill(-pgid, signal) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+fn kill_process_group(pgid: i32, signal: rustix::process::Signal) -> io::Result<()> {
+    if pgid <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a process group id must be positive",
+        ));
     }
+    // A negative pid addresses the process group; `Pid` is non-zero, so this
+    // only fails if `-pgid` were zero, which the positive check above rules out.
+    let group = rustix::process::Pid::from_raw(-pgid).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a process group id must fit in a non-zero pid",
+        )
+    })?;
+    rustix::process::kill_process(group, signal).map_err(std::io::Error::from)
 }
 
 #[cfg(windows)]
@@ -183,6 +191,12 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn process_group_zero_is_rejected() {
+        assert!(kill_process_group(0, rustix::process::Signal::KILL).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn terminate_kills_every_process_in_the_group() {
         use std::os::unix::process::CommandExt;
 
@@ -199,10 +213,11 @@ mod tests {
             wait_for_exit(&mut child),
             "the shell survived the process-group kill"
         );
-        // The process-group kill through the crate helper must report the group as
-        // gone; signal 0 only probes existence.
-        let result = signal_process_group(child.id() as libc::pid_t, 0);
-        assert!(result.is_err());
+        // The process-group kill must report the group as gone; rustix's
+        // test-kill only probes existence.
+        let result = rustix::process::Pid::from_raw(child.id() as i32)
+            .map(rustix::process::test_kill_process_group);
+        assert!(matches!(result, Some(Err(_))));
     }
 
     #[cfg(windows)]

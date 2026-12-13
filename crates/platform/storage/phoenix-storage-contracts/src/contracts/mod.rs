@@ -19,7 +19,6 @@ pub use crate::records::bot_led;
 pub mod bot_repository;
 pub mod bot_roster_repository;
 pub use crate::records::brain;
-pub use crate::records::browser_runs;
 pub use crate::records::capability;
 pub mod capability_ledger;
 pub mod capability_repository;

@@ -2,18 +2,19 @@
 // original inline module name: fragile_glyph_tests
 
     use super::*;
-    use std::sync::Mutex;
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    fn temp_env_scope(vars: &[(&str, Option<&str>)], body: impl FnOnce()) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let saved: Vec<(String, Option<String>)> = vars
-            .iter()
-            .map(|(k, _)| ((*k).to_string(), std::env::var(k).ok()))
-            .collect();
-        for (k, v) in vars {
-            match v {
-                Some(val) => unsafe { std::env::set_var(k, val) },
-                None => unsafe { std::env::remove_var(k) },
-            }
+    /// Pure environment lookup for the tests below: `vars` maps a variable
+    /// name to the value the test wants it to have (`None` = unset). Nothing
+    /// mutates the process environment.
+    fn temp_env_scope(
+        vars: &[(&str, Option<&str>)],
+        body: impl FnOnce(&dyn Fn(&str) -> Option<String>),
+    ) {
+        let lookup = |key: &str| {
+            vars.iter()
+                .find(|(name, _)| *name == key)
+                .and_then(|(_, value)| *value)
+                .map(str::to_owned)
+        };
+        body(&lookup);
+    }

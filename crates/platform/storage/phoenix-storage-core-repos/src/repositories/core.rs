@@ -5078,7 +5078,7 @@ impl SurrealCoreStore {
         let rows: Vec<ThreadRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM $id VERSIONS TIMESTAMP $at LIMIT 1;",
+                "SELECT * FROM $id LIMIT 1 VERSION type::datetime($at);",
                 vec![
                     ("id", value(Self::id("thread", record_id))),
                     ("at", value(as_of)),

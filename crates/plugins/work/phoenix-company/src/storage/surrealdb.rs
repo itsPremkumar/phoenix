@@ -191,3 +191,30 @@ impl CompanyPluginRepository for SurrealCompanyStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hydrate_failure_does_not_mark_the_store_hydrated() {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
+        let company = SurrealCompanyStore::new(store.clone());
+        store
+            .repositories()
+            .engine
+            .shutdown()
+            .await
+            .expect("test datastore shuts down");
+
+        assert!(
+            company.hydrate().await.is_err(),
+            "a failed datastore read must surface as an error"
+        );
+        assert!(
+            !company.hydrated.load(Ordering::Acquire),
+            "a failed hydrate must not mark the store hydrated"
+        );
+    }
+}

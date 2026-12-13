@@ -1,12 +1,7 @@
-pub fn cap_thread_arenas() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: `mallopt` only tunes glibc's allocator with integer arguments; it takes
-    // no pointers and has no caller-side memory-safety preconditions. This is the only
-    // call site and the result is intentionally ignored.
-    unsafe {
-        libc::mallopt(libc::M_ARENA_MAX, 8);
-    }
-}
+//! Allocator release helpers for long-running terminal processes.
+//!
+//! glibc arena count is configured at process start with `MALLOC_ARENA_MAX`;
+//! Phoenix does not tune it at runtime.
 
 pub fn trim_freed_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -37,10 +32,14 @@ mod tests {
         trim_freed_heap_if_large((1 << 20) - 1);
     }
 
+    #[test]
+    fn extreme_sizes_remain_safe() {
+        trim_freed_heap_if_large(usize::MAX);
+    }
+
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
     fn trimming_the_heap_is_safe_at_and_above_the_threshold() {
-        cap_thread_arenas();
         trim_freed_heap();
         trim_freed_heap_if_large(1 << 20);
     }

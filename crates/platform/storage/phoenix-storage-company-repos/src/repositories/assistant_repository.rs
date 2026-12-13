@@ -224,7 +224,7 @@ impl AssistantRepository for SurrealAssistantRepository {
 
     async fn delete_assistant(&self, compat_id: &str) -> Result<bool> {
         let rows: Vec<AssistantRecord> = self.engine.query_with(
-            "UPDATE assistant_compat SET state = 'deleted', deleted_at = string::from(time::now()) WHERE owner_id = $owner AND id = $id AND state = 'active' RETURN AFTER;",
+            "UPDATE assistant_compat SET state = 'deleted', deleted_at = type::string(time::now()) WHERE owner_id = $owner AND id = $id AND state = 'active' RETURN AFTER;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
         ).await.map_err(Self::storage_error)?;
         Ok(!rows.is_empty())

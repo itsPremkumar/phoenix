@@ -25,6 +25,17 @@ fn a_missing_winhttp_string_is_none_and_frees_nothing() {
 }
 
 #[test]
+fn empty_winhttp_content_is_reported_as_absent() {
+    // WinHTTP reports "no value" as a null pointer or as an empty string; the
+    // conversion normalizes both to `None` so a proxy list is never `Some("")`.
+    assert_eq!(non_empty(String::new()), None);
+    assert_eq!(
+        non_empty("proxy.corp:8080".to_string()),
+        Some("proxy.corp:8080".to_string())
+    );
+}
+
+#[test]
 fn proxy_info_without_strings_reports_no_proxy_values() {
     let info = ProxyInfo::from_raw(WINHTTP_PROXY_INFO {
         dwAccessType: WINHTTP_ACCESS_TYPE_NO_PROXY,

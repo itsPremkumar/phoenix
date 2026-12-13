@@ -52,10 +52,10 @@ struct CFStreamClientContext {
 type CFProxyAutoConfigurationResultCallback = extern "C" fn(*mut c_void, CFArrayRef, CFErrorRef);
 
 #[link(name = "CFNetwork", kind = "framework")]
-// Every declaration matches the documented C ABI; the statics are immutable
-// globals that are safe to read, and each function is called with valid
-// CoreFoundation objects. `kCFRunLoopDefaultMode` is a CoreFoundation export
-// that is already linked in this binary through the SystemConfiguration
+// SAFETY: Every declaration matches the documented C ABI; the statics are
+// immutable globals that are safe to read, and each function is called with
+// valid CoreFoundation objects. `kCFRunLoopDefaultMode` is a CoreFoundation
+// export that is already linked in this binary through the SystemConfiguration
 // dependency graph.
 unsafe extern "C" {
     safe static kCFRunLoopDefaultMode: CFStringRef;
@@ -499,6 +499,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn pac_failures_map_to_entry_decisions() {
         let target = cf_url("https://example.com/").expect("a valid CFURL");
         let origin = RequestOrigin {

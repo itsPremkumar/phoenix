@@ -379,6 +379,87 @@ mod tests {
         assert_eq!(restored.phase, project.phase);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn partial_project_migration_is_retried_on_the_next_hydrate() {
+        use std::sync::atomic::Ordering;
+
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
+        let plugin = SurrealProjectStore::new(store.clone());
+
+        let migrated = Project::new("project-migrated", "Shared Name", "owner-a");
+        let blocked = Project::new("project-blocked", "Conflicting Name", "owner-a");
+        let legacy = serde_json::to_string(&vec![migrated, blocked]).expect("legacy projects serialize");
+        store
+            .kv_set(SurrealProjectStore::PROJECTS_KEY, &legacy)
+            .await
+            .expect("legacy projects seed");
+
+        // A row owned by this store already holds the second project's unique
+        // (owner, name) key, so its migration write fails halfway through.
+        let conflicting = SurrealProjectStore::row(&Project::new(
+            "project-conflict",
+            "Conflicting Name",
+            "owner-a",
+        ));
+        store
+            .repositories()
+            .projects
+            .upsert_project(&conflicting)
+            .await
+            .expect("conflicting row seeds");
+
+        assert!(
+            plugin.hydrate().await.is_err(),
+            "a failed migration write must surface as an error"
+        );
+        assert!(
+            !plugin.migrated.load(Ordering::Acquire),
+            "a partial migration must not mark the store migrated"
+        );
+        assert!(
+            store
+                .kv_get(SurrealProjectStore::MIGRATED_KEY)
+                .await
+                .expect("migration marker read")
+                .is_none(),
+            "the marker is only written after every row migrates"
+        );
+
+        store
+            .repositories()
+            .projects
+            .remove_project("project-conflict")
+            .await
+            .expect("conflicting row removed");
+        plugin
+            .hydrate()
+            .await
+            .expect("the retry completes the migration");
+
+        assert_eq!(
+            store
+                .kv_get(SurrealProjectStore::MIGRATED_KEY)
+                .await
+                .expect("migration marker read")
+                .as_deref(),
+            Some("1")
+        );
+        assert!(store
+            .repositories()
+            .projects
+            .get_project("project-migrated")
+            .await
+            .expect("migrated project read")
+            .is_some());
+        assert!(store
+            .repositories()
+            .projects
+            .get_project("project-blocked")
+            .await
+            .expect("migrated project read")
+            .is_some());
+    }
+
     #[test]
     fn older_project_json_uses_the_historical_defaults() {
         let raw = r#"{"id":"p2","name":"Legacy","instructions":"","presentation":{},

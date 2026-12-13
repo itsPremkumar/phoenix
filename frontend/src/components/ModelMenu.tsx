@@ -225,7 +225,7 @@ export function ModelMenu(props: ModelMenuProps) {
                 className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
               />
               {filtered.truncated ? (
-                <p className="px-1 text-[10px] leading-relaxed text-muted-foreground">
+                <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
                   Showing {filtered.models.length} of {filtered.total} models — search to narrow.
                 </p>
               ) : null}
@@ -267,7 +267,7 @@ export function ModelMenu(props: ModelMenuProps) {
                         <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
                         {refreshing ? "Probing free providers…" : "Find & probe today's free models"}
                       </button>
-                      <p className="px-1 text-[10px] leading-relaxed text-muted-foreground">{note ?? summary}</p>
+                      <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">{note ?? summary}</p>
                     </>
                   ) : null}
 
@@ -321,7 +321,7 @@ export function ModelMenu(props: ModelMenuProps) {
                       </button>
                     </div>
                     {keyStatusMsg ? (
-                      <p className={`text-[10px] leading-relaxed ${keyStatusMsg.startsWith("Saved") ? "text-primary" : "text-red-400"}`}>{keyStatusMsg}</p>
+                      <p className={`text-[11px] leading-relaxed ${keyStatusMsg.startsWith("Saved") ? "text-primary" : "text-red-400"}`}>{keyStatusMsg}</p>
                     ) : null}
                   </div>
                 ) : null}

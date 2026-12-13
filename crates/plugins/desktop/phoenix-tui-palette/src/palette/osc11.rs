@@ -230,7 +230,7 @@ fn query_terminal_inner(
 ) -> Option<Vec<u8>> {
     use std::io::IsTerminal;
     use std::io::Write;
-    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::fd::AsFd;
 
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
@@ -248,9 +248,8 @@ fn query_terminal_inner(
 
     // A duplicated descriptor reads the terminal without consuming stdin's buffer.
     let mut reader = std::fs::File::from(stdin.as_fd().try_clone_to_owned().ok()?);
-    let in_fd = reader.as_raw_fd();
     let (answered, reply, carried) =
-        read_terminal_reply(&mut reader, in_fd, query, timeout, stop_at_csi_final);
+        read_terminal_reply(&mut reader, query, timeout, stop_at_csi_final);
     carry_typed_ahead(&carried);
     if !answered {
         note_consumed_unreplayable(&reply);
@@ -260,9 +259,8 @@ fn query_terminal_inner(
 }
 
 #[cfg(unix)]
-fn read_terminal_reply<R: std::io::Read>(
+fn read_terminal_reply<R: std::io::Read + std::os::fd::AsFd>(
     reader: &mut R,
-    in_fd: std::os::fd::RawFd,
     query: &[u8],
     timeout: std::time::Duration,
     stop_at_csi_final: bool,
@@ -272,7 +270,7 @@ fn read_terminal_reply<R: std::io::Read>(
     let deadline = Instant::now() + timeout;
     let mut split = ProbeSplit::for_query(query, stop_at_csi_final);
     let answered = loop {
-        let Some(byte) = read_terminal_byte(reader, in_fd, deadline) else {
+        let Some(byte) = read_terminal_byte(reader, deadline) else {
             break false;
         };
         match split.feed(byte) {
@@ -281,7 +279,7 @@ fn read_terminal_reply<R: std::io::Read>(
             ProbeStep::Overflow => break false,
             ProbeStep::AwaitStringTerminator => {
                 let terminator_deadline = Instant::now() + std::time::Duration::from_millis(5);
-                if let Some(byte) = read_terminal_byte(reader, in_fd, terminator_deadline) {
+                if let Some(byte) = read_terminal_byte(reader, terminator_deadline) {
                     split.finish_string_terminator(byte);
                 }
                 break true;
@@ -294,14 +292,13 @@ fn read_terminal_reply<R: std::io::Read>(
 }
 
 #[cfg(unix)]
-fn read_terminal_byte<R: std::io::Read>(
+fn read_terminal_byte<R: std::io::Read + std::os::fd::AsFd>(
     reader: &mut R,
-    fd: std::os::fd::RawFd,
     deadline: std::time::Instant,
 ) -> Option<u8> {
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() || !wait_readable(fd, remaining) {
+        if remaining.is_zero() || !wait_readable(reader.as_fd(), remaining) {
             return None;
         }
         let mut byte = [0u8; 1];
@@ -314,24 +311,29 @@ fn read_terminal_byte<R: std::io::Read>(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "osc11_tests.rs"]
 mod tests;
 
-#[cfg(unix)]
-fn wait_readable(fd: std::os::fd::RawFd, timeout: std::time::Duration) -> bool {
-    let mut pollfd = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let millis = i32::try_from(timeout.as_millis())
+#[cfg(any(unix, test))]
+fn poll_timeout_millis(timeout: std::time::Duration) -> i32 {
+    i32::try_from(timeout.as_millis())
         .unwrap_or(i32::MAX)
-        .max(1);
-    // SAFETY: `pollfd` is a live, initialized one-element array and `poll` only reads
-    // and writes within that single element for the duration of the call.
-    let rc = unsafe { libc::poll(std::ptr::addr_of_mut!(pollfd), 1, millis) };
-    rc > 0 && (pollfd.revents & libc::POLLIN) != 0
+        .max(1)
+}
+
+#[cfg(unix)]
+fn wait_readable(fd: std::os::fd::BorrowedFd<'_>, timeout: std::time::Duration) -> bool {
+    let mut pollfds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+    let millis = poll_timeout_millis(timeout);
+    // rustix 1.1.6: `Timespec { tv_sec: Secs, tv_nsec: Nsecs }`, and
+    // `PollFd::new`/`poll`/`revents` are safe functions.
+    let timespec = rustix::event::Timespec {
+        tv_sec: i64::from(millis / 1000),
+        tv_nsec: rustix::event::Nsecs::try_from(i64::from(millis % 1000) * 1_000_000).unwrap_or(0),
+    };
+    rustix::event::poll(&mut pollfds, Some(&timespec))
+        .is_ok_and(|ready| ready > 0 && pollfds[0].revents().contains(rustix::event::PollFlags::IN))
 }
 
 #[cfg(not(unix))]

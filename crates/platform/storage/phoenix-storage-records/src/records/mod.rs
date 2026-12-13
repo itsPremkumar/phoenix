@@ -8,7 +8,6 @@ pub mod audit;
 pub mod board;
 pub mod bot_led;
 pub mod brain;
-pub mod browser_runs;
 pub mod capability;
 pub mod channels;
 pub mod cognitive;

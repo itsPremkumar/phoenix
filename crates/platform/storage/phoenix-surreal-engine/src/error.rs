@@ -22,6 +22,54 @@ pub enum SurrealError {
     Other(String),
 }
 
+impl SurrealError {
+    /// Coarse, static kind of the error, independent of its payload.
+    ///
+    /// The variant is the type-level fact; the message may embed statement
+    /// text or server detail and must never be used to classify an error.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Connect(_) => "connect",
+            Self::Locked(_) => "locked",
+            Self::Query(_) => "query",
+            Self::Transaction(_) => "transaction",
+            Self::Record(_) => "record",
+            Self::Health(_) => "health",
+            Self::Backup(_) => "backup",
+            Self::Other(_) => "other",
+        }
+    }
+
+    /// Whether this error is a retryable write/transaction conflict.
+    ///
+    /// The SDK error is flattened to text at the engine boundary, so the
+    /// conflict classification is centralized here instead of repeated in
+    /// every retry loop. It is deliberately conservative:
+    ///
+    /// - only `query` and `transaction` kinds can be conflicts; a connection,
+    ///   record or backup error is never retried as one;
+    /// - only the phrasings the server uses for a concurrent write are
+    ///   matched, plus the unique-key "already exists" race that idempotent
+    ///   create paths resolve by re-reading the winning row;
+    /// - validation, syntax and constraint failures are never conflicts.
+    pub fn is_conflict(&self) -> bool {
+        if !matches!(self.kind(), "query" | "transaction") {
+            return false;
+        }
+        let message = self.to_string().to_ascii_lowercase();
+        [
+            "write conflict",
+            "transaction conflict",
+            "can be retried",
+            "concurrent transaction",
+            "too many concurrent",
+            "already exists",
+        ]
+        .iter()
+        .any(|needle| message.contains(needle))
+    }
+}
+
 impl From<SurrealError> for PhoenixError {
     fn from(error: SurrealError) -> Self {
         match error {
@@ -40,5 +88,28 @@ impl From<SurrealError> for PhoenixError {
 impl From<PhoenixError> for SurrealError {
     fn from(error: PhoenixError) -> Self {
         SurrealError::Other(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_detection_is_typed_not_string_based() {
+        // A lost write race is a conflict whether it surfaces from a statement
+        // or from the transaction wrapper.
+        let transaction = SurrealError::Transaction("cannot commit: Transaction conflict".into());
+        assert_eq!(transaction.kind(), "transaction");
+        assert!(transaction.is_conflict());
+        assert!(SurrealError::Query("Write conflict: can be retried".into()).is_conflict());
+
+        // The same text on a non-conflict kind is not a conflict: the kind is
+        // part of the classification, not just the message.
+        assert!(!SurrealError::Connect("write conflict".into()).is_conflict());
+        assert!(!SurrealError::Record("already exists".into()).is_conflict());
+
+        // Ordinary failures are never retried as conflicts.
+        assert!(!SurrealError::Query("syntax error: unexpected token".into()).is_conflict());
     }
 }

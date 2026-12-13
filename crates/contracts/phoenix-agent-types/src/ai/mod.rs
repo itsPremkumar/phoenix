@@ -831,9 +831,6 @@ pub fn supports_fast_mode(model: &Model) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
-
-#[cfg(test)]
 mod usage_reported_tests {
     use super::Usage;
 

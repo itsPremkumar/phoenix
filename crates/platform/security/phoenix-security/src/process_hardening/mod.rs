@@ -36,14 +36,10 @@ const SET_RLIMIT_CORE_FAILED_EXIT_CODE: i32 = 7;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn disable_dumping() -> std::io::Result<()> {
-    // SAFETY: `prctl(PR_SET_DUMPABLE, 0)` only changes process-wide kernel state; all
-    // arguments are plain integers with no pointer or lifetime requirements.
-    let ret_code = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    if ret_code == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    // `set_dumpable(false)` issues the same `prctl(PR_SET_DUMPABLE, 0)` kernel
+    // request; nix owns the FFI boundary and converts errors for us.
+    nix::sys::prctl::set_dumpable(false)?;
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -90,21 +86,24 @@ pub(crate) fn pre_main_hardening_macos() {
 
 #[cfg(unix)]
 fn set_core_file_size_limit_to_zero() {
-    let rlim = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-
-    // SAFETY: `rlim` is a fully initialized `libc::rlimit` on this stack frame and
-    // `setrlimit` only reads it for the duration of the call.
-    let ret_code = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &rlim) };
-    if ret_code != 0 {
-        eprintln!(
-            "ERROR: setrlimit(RLIMIT_CORE) failed: {}",
-            std::io::Error::last_os_error()
-        );
+    if let Err(error) = limit_core_size() {
+        eprintln!("ERROR: setrlimit(RLIMIT_CORE) failed: {error}");
         std::process::exit(SET_RLIMIT_CORE_FAILED_EXIT_CODE);
     }
+}
+
+#[cfg(unix)]
+fn limit_core_size() -> std::io::Result<()> {
+    use nix::sys::resource::{getrlimit, setrlimit, Resource};
+
+    // Read the current limits first so an already-hardened process is left
+    // untouched; otherwise apply the hardening policy of zero core dumps.
+    let (soft_limit, hard_limit) = getrlimit(Resource::RLIMIT_CORE)?;
+    if soft_limit == 0 && hard_limit == 0 {
+        return Ok(());
+    }
+    setrlimit(Resource::RLIMIT_CORE, 0, 0)?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -143,6 +142,13 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn hardening_helpers_report_success() {
+        assert!(disable_dumping().is_ok());
+        assert!(limit_core_size().is_ok());
+    }
 
     #[test]
     fn env_keys_with_prefix_handles_non_utf8_entries() {

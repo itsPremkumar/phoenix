@@ -307,6 +307,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resolve_errors_when_the_referenced_bucket_object_is_missing() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let mut store = SurrealAttachmentStore::from_engine(engine.clone())
+            .await
+            .expect("attachment table prepares");
+        let bucket_name = format!("test_bucket_{}", uuid::Uuid::new_v4().simple());
+        engine
+            .execute(&format!(
+                "DEFINE BUCKET IF NOT EXISTS {bucket_name} BACKEND \"memory\";"
+            ))
+            .await
+            .expect("memory bucket is defined");
+        store.bucket = Some(SurrealBucketStore::with_bucket(engine.clone(), bucket_name));
+
+        // The row references a bucket object that was never written.
+        let file_id = "file_bucket_missing";
+        let record = AttachmentRecord {
+            file_id: file_id.to_string(),
+            thread_id: "thread-1".to_string(),
+            ephemeral: false,
+            file_name: Some("missing.png".to_string()),
+            tags_json: "{}".to_string(),
+            data: String::new(),
+            file_ref: Some(format!("test_bucket:/thread-1/{file_id}")),
+            size_bytes: 4,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+        };
+        let id = RecordId::new(ATTACHMENT_TABLE, file_id);
+        let _: Option<AttachmentRecord> = engine
+            .db()
+            .upsert(id)
+            .content(record)
+            .await
+            .expect("attachment row stored");
+
+        let error = store
+            .resolve(ResolveRequest {
+                file_id,
+                tags: HashMap::new(),
+                download_url_ttl: Some(std::time::Duration::from_secs(60)),
+            })
+            .await
+            .expect_err("a missing bucket object must not resolve to empty bytes");
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+    }
+
+    #[tokio::test]
+    async fn upload_propagates_bucket_failures() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let mut store = SurrealAttachmentStore::from_engine(engine.clone())
+            .await
+            .expect("attachment table prepares");
+        // The bucket was never defined, so every write into it fails.
+        store.bucket = Some(SurrealBucketStore::with_bucket(
+            engine.clone(),
+            format!("test_bucket_{}", uuid::Uuid::new_v4().simple()),
+        ));
+
+        let error = store
+            .upload(upload_request(b"bucket payload"))
+            .await
+            .expect_err("a bucket write failure must surface instead of falling back");
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+    }
+
+    #[tokio::test]
     async fn resolving_an_unknown_file_id_reports_not_found() {
         let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let store = SurrealAttachmentStore::from_engine(engine)

@@ -15,6 +15,15 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+# The desktop backend is Windows-only (`src/computer_windows.rs`); these safe
+# wrappers replace the plugin's direct Win32 capture/input FFI on that target
+# only, so other platforms keep the small decision-layer build. Both crates were
+# audited through `deny.toml` (licenses, advisories, sources, bans) before
+# adoption.
+[target.'cfg(windows)'.dependencies]
+enigo = "0.6.1"
+xcap = "0.10.0"
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

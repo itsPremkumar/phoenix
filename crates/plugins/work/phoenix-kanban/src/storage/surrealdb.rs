@@ -431,6 +431,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn event_flush_and_list_propagate_datastore_errors() {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
+        let repo = SurrealKanbanStore::new(store.clone());
+        let reader = SurrealKanbanStore::new(store.clone());
+        repo.log_event(&BoardEvent::new("card_moved", "tester", "first event"))
+            .await
+            .expect("the first event persists");
+        store
+            .repositories()
+            .engine
+            .shutdown()
+            .await
+            .expect("test datastore shuts down");
+
+        assert!(
+            repo.log_event(&BoardEvent::new("card_moved", "tester", "second event"))
+                .await
+                .is_err(),
+            "a failed event flush must surface as an error"
+        );
+        assert!(
+            reader.list_events(10).await.is_err(),
+            "a failed event read must surface instead of empty data"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_board_is_a_scope() {
         let store = Store::new(std::path::Path::new(":memory:")).unwrap();
         let repo = SurrealKanbanStore::new(store);

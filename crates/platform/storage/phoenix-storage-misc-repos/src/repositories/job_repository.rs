@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::engine::{optional, value};
+use crate::repositories::common::{conflict_retry_decision, storage_error, RetryDecision};
 use crate::{SurrealEngine, SurrealError};
 
 #[derive(Clone, SurrealValue)]
@@ -68,6 +69,10 @@ impl Receipt {
 fn query_error(error: impl std::fmt::Display) -> SurrealError {
     SurrealError::Query(error.to_string())
 }
+
+/// Attempts before a repeatedly conflicting write is reported instead of
+/// retried. Bounded so a persistent conflict can never loop forever.
+const RETRY_ATTEMPTS: u32 = 4;
 
 #[derive(Clone)]
 pub struct SurrealJobRepository {
@@ -241,22 +246,24 @@ impl JobRepository for SurrealJobRepository {
             "execution_delivery",
             format!("{:x}", Sha256::digest(identity)),
         );
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             match self.receipt_once(receipt.clone(), id.clone()).await {
-                Err(error)
-                    if attempt < 3
-                        && (error.to_string().to_ascii_lowercase().contains("conflict")
-                            || error
-                                .to_string()
-                                .to_ascii_lowercase()
-                                .contains("already exists")) =>
-                {
-                    tokio::time::sleep(std::time::Duration::from_millis(10 << attempt)).await;
-                }
-                outcome => return outcome.map_err(Into::into),
+                Ok(delivery) => return Ok(delivery),
+                Err(error) => match conflict_retry_decision(
+                    "recording a job delivery receipt",
+                    attempt,
+                    RETRY_ATTEMPTS,
+                    error,
+                ) {
+                    RetryDecision::RetryAfter(delay) => {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    }
+                    RetryDecision::Return(error) => return Err(storage_error(error)),
+                },
             }
         }
-        unreachable!("bounded receipt retry returns")
     }
 
     async fn deliveries(&self, run_id: RunId) -> Result<Vec<Delivery>> {
@@ -269,5 +276,27 @@ impl JobRepository for SurrealJobRepository {
             ));
         }
         Ok(rows.into_iter().map(Receipt::row).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let decision = conflict_retry_decision(
+            "recording a job delivery receipt",
+            RETRY_ATTEMPTS - 1,
+            RETRY_ATTEMPTS,
+            SurrealError::Query("Transaction conflict".into()),
+        );
+        match decision {
+            RetryDecision::Return(SurrealError::Transaction(message)) => assert!(
+                message.contains("retry budget exhausted for recording a job delivery receipt"),
+                "{message}"
+            ),
+            other => panic!("expected an exhausted-retry error, got {other:?}"),
+        }
     }
 }

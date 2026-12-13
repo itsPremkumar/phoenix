@@ -325,7 +325,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
             ));
         }
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
-            "UPDATE mcp_task SET status = $status, result_json = $result, error = $error, updated_at = string::from(time::now()) WHERE owner_id = $owner AND thread_id = $thread AND record_id = $id RETURN AFTER;",
+            "UPDATE mcp_task SET status = $status, result_json = $result, error = $error, updated_at = type::string(time::now()) WHERE owner_id = $owner AND thread_id = $thread AND record_id = $id RETURN AFTER;",
             vec![
                 ("owner", value(self.owner_id.clone())),
                 ("thread", value(thread_id.to_owned())),
@@ -340,7 +340,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
 
     async fn request_cancel(&self, thread_id: &str, task_id: &str) -> Result<bool> {
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
-            "UPDATE mcp_task SET cancel_requested = true, next_cancel_at = string::from(time::now()), lease_owner = NONE, lease_expires_at = NONE, updated_at = string::from(time::now()) WHERE owner_id = $owner AND thread_id = $thread AND record_id = $id AND cancel_requested = false AND status NOT IN ['completed', 'failed', 'cancelled'] RETURN AFTER;",
+            "UPDATE mcp_task SET cancel_requested = true, next_cancel_at = type::string(time::now()), lease_owner = NONE, lease_expires_at = NONE, updated_at = type::string(time::now()) WHERE owner_id = $owner AND thread_id = $thread AND record_id = $id AND cancel_requested = false AND status NOT IN ['completed', 'failed', 'cancelled'] RETURN AFTER;",
             vec![
                 ("owner", value(self.owner_id.clone())),
                 ("thread", value(thread_id.to_owned())),
@@ -653,7 +653,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
     ) -> Result<bool> {
         let bounded = error.chars().take(4_000).collect::<String>();
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
-            "UPDATE mcp_task SET next_poll_at = $next_poll_at, last_poll_error = $error, consecutive_poll_error_count += 1, lease_owner = NONE, lease_expires_at = NONE, updated_at = string::from(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= string::from(time::now()) RETURN AFTER;",
+            "UPDATE mcp_task SET next_poll_at = $next_poll_at, last_poll_error = $error, consecutive_poll_error_count += 1, lease_owner = NONE, lease_expires_at = NONE, updated_at = type::string(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= type::string(time::now()) RETURN AFTER;",
             vec![
                 ("owner", value(self.owner_id.clone())),
                 ("id", value(task_id.to_owned())),
@@ -781,7 +781,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
     ) -> Result<bool> {
         let bounded = error.chars().take(4_000).collect::<String>();
         let rows: Vec<McpTaskRecord> = self.engine.query_with(
-            "UPDATE mcp_task SET next_cancel_at = $next_cancel_at, last_cancel_error = $error, lease_owner = NONE, lease_expires_at = NONE, updated_at = string::from(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= string::from(time::now()) RETURN AFTER;",
+            "UPDATE mcp_task SET next_cancel_at = $next_cancel_at, last_cancel_error = $error, lease_owner = NONE, lease_expires_at = NONE, updated_at = type::string(time::now()) WHERE owner_id = $owner AND record_id = $id AND lease_owner = $lease_owner AND lease_expires_at >= type::string(time::now()) RETURN AFTER;",
             vec![
                 ("owner", value(self.owner_id.clone())),
                 ("id", value(task_id.to_owned())),

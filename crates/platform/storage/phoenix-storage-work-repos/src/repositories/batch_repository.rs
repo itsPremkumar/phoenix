@@ -6,6 +6,7 @@ use phoenix_core::{GoalId, PhoenixError, Result};
 use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::engine::{optional, value};
+use crate::repositories::common::{conflict_retry_decision, storage_error, RetryDecision};
 use crate::{SurrealEngine, SurrealError};
 
 #[derive(Clone, SurrealValue)]
@@ -85,6 +86,10 @@ struct Count {
 fn query_error(error: impl std::fmt::Display) -> SurrealError {
     SurrealError::Query(error.to_string())
 }
+
+/// Attempts before a repeatedly conflicting write is reported instead of
+/// retried. Bounded so a persistent conflict can never loop forever.
+const RETRY_ATTEMPTS: u32 = 4;
 
 #[derive(Clone)]
 pub struct SurrealBatchRepository {
@@ -325,18 +330,24 @@ impl BatchRepository for SurrealBatchRepository {
                 "batch result or error exceeds its size limit".into(),
             ));
         }
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             match self.finish_once(id, batch_id, result, failed, error).await {
-                Err(error)
-                    if attempt < 3
-                        && error.to_string().to_ascii_lowercase().contains("conflict") =>
-                {
-                    tokio::time::sleep(std::time::Duration::from_millis(10 << attempt)).await;
-                }
-                outcome => return outcome.map_err(Into::into),
+                Ok(finished) => return Ok(finished),
+                Err(error) => match conflict_retry_decision(
+                    "finishing a batch task",
+                    attempt,
+                    RETRY_ATTEMPTS,
+                    error,
+                ) {
+                    RetryDecision::RetryAfter(delay) => {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    }
+                    RetryDecision::Return(error) => return Err(storage_error(error)),
+                },
             }
         }
-        unreachable!("bounded batch retry returns")
     }
 
     async fn list(&self, state: Option<&str>, limit: usize) -> Result<Vec<SubagentBatch>> {
@@ -355,5 +366,27 @@ impl BatchRepository for SurrealBatchRepository {
             )
             .await?;
         Ok(rows.into_iter().next().map(Batch::row))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let decision = conflict_retry_decision(
+            "finishing a batch task",
+            RETRY_ATTEMPTS - 1,
+            RETRY_ATTEMPTS,
+            SurrealError::Query("Write conflict: can be retried".into()),
+        );
+        match decision {
+            RetryDecision::Return(SurrealError::Transaction(message)) => assert!(
+                message.contains("retry budget exhausted for finishing a batch task"),
+                "{message}"
+            ),
+            other => panic!("expected an exhausted-retry error, got {other:?}"),
+        }
     }
 }

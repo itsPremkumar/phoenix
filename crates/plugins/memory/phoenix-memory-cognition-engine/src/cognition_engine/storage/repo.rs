@@ -2458,7 +2458,7 @@ impl CognitionRepo {
             .engine
             .query_with(
                 "SELECT * FROM memory_blackboard \
-                 WHERE owner_id = $owner AND swarm_id = $swarm VERSION $at LIMIT $limit;",
+                 WHERE owner_id = $owner AND swarm_id = $swarm LIMIT $limit VERSION $at;",
                 vec![
                     ("owner", value(owner.owner_id.clone())),
                     ("swarm", value(swarm_id.to_string())),

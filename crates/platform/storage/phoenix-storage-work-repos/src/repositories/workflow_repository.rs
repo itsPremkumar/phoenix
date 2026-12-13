@@ -601,3 +601,58 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         Ok(!updated.is_empty())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_row(id: &str) -> WorkflowRunRow {
+        WorkflowRunRow {
+            id: id.to_owned(),
+            workflow_id: "workflow-1".to_owned(),
+            plan_version: 1,
+            project_id: None,
+            state: "running".to_owned(),
+            current_node: None,
+            results: "[]".to_owned(),
+            signals: "[]".to_owned(),
+            events: "[]".to_owned(),
+            drift: "[]".to_owned(),
+            error: None,
+            created_at: "2026-12-12T00:00:00Z".to_owned(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+        }
+    }
+
+    /// Two tasks update different fields of the same run at the same time.
+    /// The guarded update must retry the loser against the fresh row instead
+    /// of writing its stale copy back over the winner's field.
+    #[tokio::test]
+    async fn concurrent_run_updates_never_lose_a_field() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealWorkflowRepository::new(engine);
+        let run = run_row("run-race");
+        repository.insert_workflow_run(&run).await.unwrap();
+        let first = repository.clone();
+        let second = repository.clone();
+        let (results, signals) = tokio::join!(
+            first.update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                results: Some("[\"first\"]"),
+                ..WorkflowRunUpdate::default()
+            }),
+            second.update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                signals: Some("[\"second\"]"),
+                ..WorkflowRunUpdate::default()
+            })
+        );
+        assert!(results.unwrap());
+        assert!(signals.unwrap());
+        let stored = repository.get_workflow_run(&run.id).await.unwrap().unwrap();
+        assert_eq!(stored.results, "[\"first\"]");
+        assert_eq!(stored.signals, "[\"second\"]");
+    }
+}

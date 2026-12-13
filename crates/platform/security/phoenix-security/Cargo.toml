@@ -37,6 +37,8 @@ base64.workspace = true
 # keyring_store module (per-OS keyring backends; base + target feature
 # supersets exactly as the original phoenix-keyring-store declared them)
 keyring = { version = "3.6", default-features = false, features = ["crypto-rust"] }
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["process", "resource"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["crypto-rust", "linux-native-async-persistent"] }
 secret-service = "4"

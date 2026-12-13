@@ -306,6 +306,14 @@ mod tests {
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         }
     }
+
+    #[test]
+    #[cfg(unix)]
+    fn pid_zero_and_out_of_range_are_rejected_before_signalling() {
+        assert!(checked_pid(0).is_err());
+        assert!(checked_pid(u32::MAX).is_err());
+        assert!(checked_pid(1).is_ok());
+    }
 }
 
 #[cfg(all(test, windows))]
