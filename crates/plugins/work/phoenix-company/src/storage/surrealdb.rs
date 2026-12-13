@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use phoenix_core::Result;
+use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::Store;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -41,41 +41,42 @@ impl SurrealCompanyStore {
         if self.hydrated.load(Ordering::Acquire) {
             return Ok(());
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::COMPANIES_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<CompanySpec>>(&raw) {
-                *self.companies.write().await = parsed;
-            }
+        if let Some(raw) = self.store.kv_get(Self::COMPANIES_KEY).await? {
+            *self.companies.write().await = Self::decode(Self::COMPANIES_KEY, &raw)?;
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::DIRECTIVES_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<ApexDirective>>(&raw) {
-                *self.directives.write().await = parsed;
-            }
+        if let Some(raw) = self.store.kv_get(Self::DIRECTIVES_KEY).await? {
+            *self.directives.write().await = Self::decode(Self::DIRECTIVES_KEY, &raw)?;
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::RELEASES_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<ReleaseTracker>>(&raw) {
-                *self.releases.write().await = parsed;
-            }
+        if let Some(raw) = self.store.kv_get(Self::RELEASES_KEY).await? {
+            *self.releases.write().await = Self::decode(Self::RELEASES_KEY, &raw)?;
         }
+        // Only a complete read marks the store hydrated: a failure above leaves
+        // the flag clear so the next call retries instead of serving empty state.
         self.hydrated.store(true, Ordering::Release);
         Ok(())
     }
 
-    async fn flush_companies(&self, companies: &[CompanySpec]) {
-        if let Ok(serialized) = serde_json::to_string(companies) {
-            let _ = self.store.kv_set(Self::COMPANIES_KEY, &serialized).await;
-        }
+    fn decode<T: serde::de::DeserializeOwned>(key: &str, raw: &str) -> Result<T> {
+        serde_json::from_str(raw)
+            .map_err(|error| PhoenixError::Storage(format!("{key} could not be decoded: {error}")))
     }
 
-    async fn flush_directives(&self, directives: &[ApexDirective]) {
-        if let Ok(serialized) = serde_json::to_string(directives) {
-            let _ = self.store.kv_set(Self::DIRECTIVES_KEY, &serialized).await;
-        }
+    async fn flush_companies(&self, companies: &[CompanySpec]) -> Result<()> {
+        let serialized = serde_json::to_string(companies)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        self.store.kv_set(Self::COMPANIES_KEY, &serialized).await
     }
 
-    async fn flush_releases(&self, releases: &[ReleaseTracker]) {
-        if let Ok(serialized) = serde_json::to_string(releases) {
-            let _ = self.store.kv_set(Self::RELEASES_KEY, &serialized).await;
-        }
+    async fn flush_directives(&self, directives: &[ApexDirective]) -> Result<()> {
+        let serialized = serde_json::to_string(directives)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        self.store.kv_set(Self::DIRECTIVES_KEY, &serialized).await
+    }
+
+    async fn flush_releases(&self, releases: &[ReleaseTracker]) -> Result<()> {
+        let serialized = serde_json::to_string(releases)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        self.store.kv_set(Self::RELEASES_KEY, &serialized).await
     }
 }
 
@@ -106,7 +107,7 @@ impl CompanyPluginRepository for SurrealCompanyStore {
             }
             list.clone()
         };
-        self.flush_companies(&snapshot).await;
+        self.flush_companies(&snapshot).await?;
         Ok(())
     }
 
@@ -118,7 +119,7 @@ impl CompanyPluginRepository for SurrealCompanyStore {
             list.retain(|c| c.company_id != id_or_slug && c.slug != id_or_slug);
             (list.len() < prev_len, list.clone())
         };
-        self.flush_companies(&snapshot).await;
+        self.flush_companies(&snapshot).await?;
         Ok(removed)
     }
 
@@ -145,7 +146,7 @@ impl CompanyPluginRepository for SurrealCompanyStore {
             }
             list.clone()
         };
-        self.flush_companies(&snapshot).await;
+        self.flush_companies(&snapshot).await?;
         Ok(())
     }
 
@@ -166,7 +167,7 @@ impl CompanyPluginRepository for SurrealCompanyStore {
             list.push(directive.clone());
             list.clone()
         };
-        self.flush_directives(&snapshot).await;
+        self.flush_directives(&snapshot).await?;
         Ok(())
     }
 
@@ -187,7 +188,51 @@ impl CompanyPluginRepository for SurrealCompanyStore {
             list.push(release.clone());
             list.clone()
         };
-        self.flush_releases(&snapshot).await;
+        self.flush_releases(&snapshot).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `Store` whose connection is already shut down: every datastore call
+    /// fails, which is how these tests prove that errors are not swallowed.
+    async fn store_with_a_closed_connection() -> Store {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        store.repositories().engine.shutdown().await.unwrap();
+        store
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hydrate_failure_does_not_mark_the_store_hydrated() {
+        let repo = SurrealCompanyStore::new(store_with_a_closed_connection().await);
+
+        assert!(
+            repo.hydrate().await.is_err(),
+            "a failed hydrate must report the datastore error"
+        );
+        // A failed hydrate must not latch: the next call retries the
+        // datastore instead of reporting an empty, "hydrated" store.
+        assert!(repo.hydrate().await.is_err());
+        assert!(repo.list_companies().await.is_err());
+
+        let company = CompanySpec::new("co-1", "Acme", "software");
+        assert!(repo.save_company(&company).await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn flush_failure_is_reported() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealCompanyStore::new(store.clone());
+        repo.hydrate().await.unwrap();
+        store.repositories().engine.shutdown().await.unwrap();
+
+        let company = CompanySpec::new("co-1", "Acme", "software");
+        assert!(
+            repo.save_company(&company).await.is_err(),
+            "a failed write-back must not be reported as a successful save"
+        );
     }
 }
