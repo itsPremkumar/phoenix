@@ -529,9 +529,10 @@ test("every room, thread and control the list had before is still reachable", ()
   for (const control of RETAINED_LIST_CONTROLS) {
     assert.ok(code.includes(control), `${control} must still be wired`);
   }
-  // The two chips the workspace vocabulary owns keep their exact words.
-  assert.match(LIST, /direct: "A2A"/);
-  assert.match(LIST, /a2u: "A→U"/);
+  // The two chips the workspace vocabulary owns keep their exact words, in
+  // the one label map both the filter bar and the list header read.
+  assert.match(INBOX, /direct: "A2A"/);
+  assert.match(INBOX, /a2u: "A→U"/);
   // The open conversation's header still offers its controls.
   assert.match(HEADER, /Back to chats/);
   assert.match(HEADER, /Toggle details/);

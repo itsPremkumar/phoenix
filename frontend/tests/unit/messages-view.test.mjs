@@ -434,23 +434,34 @@ test("an empty A→U list explains that an unreported recipient is not counted",
   assert.match(section, /no\s+reported\s+recipient\s+is\s+not\s+counted/);
 });
 
-test("every chip in the single row and the More panel carries a measured count", () => {
-  // One primary row (All/Unread/Groups/Direct) plus a More disclosure. A chip
-  // with no count source renders label-only, with no number — and a count
-  // that was never taken reads exactly like a zero. Pin each chip to the
-  // count map its preset reads, so the row and the counter cannot drift.
-  assert.match(section, /aria-label="Conversations filter"/);
-  assert.match(section, /count: scopeCounts\.all/);
-  assert.match(section, /count: inboxFilterCounts\.unread/);
-  assert.match(section, /count: scopeCounts\.groups/);
-  assert.match(section, /count: inboxFilterCounts\.a2a/);
-  assert.match(section, /count: inboxFilterCounts\["needs-you"\]/);
-  assert.match(section, /count: inboxFilterCounts\.a2u/, "the A→U chip is offered and counted");
-  assert.match(section, /count: chipCounts\.decisions/);
-  assert.match(section, /count: chipCounts\.blockers/);
-  assert.match(section, /count: scopeCounts\.projects/);
-  assert.match(section, /count: scopeCounts\.companies/);
-  assert.match(section, /count: scopeCounts\.archived/);
+test("the top filter bar offers every filter, in two labelled composing rows", () => {
+  // Where = the six scopes, Focus = the six lenses. Every chip is visible
+  // (no More panel), carries its measured count from `filterBarCounts`
+  // (which applies the other row's active choice), and both rows default to
+  // All. The list column keeps no second filter control.
+  const bar = section.match(/data-messages-filter-bar[\s\S]*?<\/div>\s*\);\s*\}/)?.[0] ?? "";
+  assert.ok(bar, "expected the MessagesFilterBar component");
+  assert.match(bar, /INBOX_SCOPES\.map/);
+  assert.match(bar, /FOCUS\.map/);
+  // The focus vocabulary, complete and in order. A2A (the `direct` key) sits
+  // beside A→U: the pair names the two directions of the same mailbox.
+  const focusBlock = section.match(/const FOCUS: readonly Filter\[\] = \[([\s\S]*?)\];/)?.[1] ?? "";
+  assert.deepEqual(
+    [...focusBlock.matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1]),
+    ["all", "unread", "needs-you", "direct", "a2u", "decisions", "blockers"],
+  );
+  assert.match(bar, /filterBarCounts\.where\[s\]/);
+  assert.match(bar, /filterBarCounts\.focus\[f\]/);
+  assert.match(bar, /active=\{scope === s\}/);
+  assert.match(bar, /active=\{filter === f\}/);
+  assert.match(bar, /label="Where"/);
+  assert.match(bar, /label="Focus"/);
+  // Mounted once, at the top, through the page header's tabs slot.
+  assert.match(section, /tabs=\{<MessagesFilterBar model=\{model\} \/>\}/);
+  // The old preset row + More disclosure are gone from the list column.
+  assert.doesNotMatch(section, /aria-label="Conversations filter"/);
+  assert.doesNotMatch(section, /messages-more-filters/);
+  assert.doesNotMatch(section, /setMoreFilters/);
 });
 
 test("the unread pill is the shared label, not an inline copy of the cap", () => {

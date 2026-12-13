@@ -120,7 +120,12 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
 
   return (
     <>
-      <header className="shrink-0 px-4 py-2.5 border-b border-border/60 bg-card/60 backdrop-blur flex items-center gap-3">
+      {/* Two rows by design: the detail column can be ~360px wide even on a
+          desktop viewport (list + rail), and the identity plus attention plus
+          four controls cannot share one line there. Identity first, actions
+          second - never overlapping. */}
+      <header className="shrink-0 px-4 py-2.5 border-b border-border/60 bg-card/60 backdrop-blur flex flex-col gap-1.5">
+        <div className="flex w-full items-center gap-3 min-w-0">
         <button
           type="button"
           onClick={() => {
@@ -157,15 +162,21 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
           )}
           <p className="flex items-center gap-1.5 min-w-0 text-sm font-semibold leading-tight">
             <span className="truncate">{contract.title}</span>
+          </p>
+          {/* Badge, mode and meta share one truncating line. They used to ride
+              on the title line: the title could shrink to a few pixels while
+              the shrink-0 pills could not, so they overflowed the paragraph
+              and drew on top of the members pill beside it. */}
+          <p className="flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground">
             <span
               data-room-badge={contract.kind}
-              className="shrink-0 rounded-full border border-border/60 bg-secondary/60 px-1.5 py-0.5 text-xs font-semibold text-muted-foreground"
+              className="shrink-0 rounded-full border border-border/60 bg-secondary/60 px-1.5 py-0.5 font-semibold"
             >
               {contract.badge}
             </span>
             <span
               data-room-mode={contract.mode}
-              className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold ${
+              className={`shrink-0 rounded-full px-1.5 py-0.5 font-semibold ${
                 contract.observeOnly
                   ? "border border-agent-status-attention/40 bg-agent-status-attention/10 text-agent-status-attention"
                   : "text-muted-foreground"
@@ -173,9 +184,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
             >
               {contract.mode}
             </span>
-          </p>
-          <p className="text-xs text-muted-foreground truncate">
-            {contract.meta}
+            <span className="truncate">{contract.meta}</span>
           </p>
           {contract.chips.length > 0 && (
             <div className="mt-0.5 flex items-center gap-1 flex-wrap">
@@ -211,6 +220,8 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
             </div>
           )}
         </div>
+        </div>
+        <div className="flex w-full items-center gap-1.5 justify-end">
         {/* Why this conversation is in the attention list, from the same model
             the rows and sections read. */}
         {activeAttention && (
@@ -227,7 +238,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         <button
           type="button"
           onClick={() => setShowDetails(true, "members")}
-          className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
+          className={`inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold px-2.5 py-1 rounded-full bg-secondary/60 border border-border/50 hover:bg-secondary text-muted-foreground shrink-0 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
           title="Show who is in this group"
           aria-label={`Show the ${activeMembers.length} members of this group`}
         >
@@ -301,6 +312,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
               </button>
             </div>
           )}
+        </div>
         </div>
       </header>
 

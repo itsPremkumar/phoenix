@@ -1435,6 +1435,51 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // `matchesFilter` closes over roomMsgs/dms, which are allConvs' own deps.
   }, [allConvs, query, roomMsgs, dms, attentionByConv]);
 
+  /**
+   * What each chip of the top filter bar would show.
+   *
+   * The two rows compose, so each chip is counted with the OTHER row's
+   * current choice applied: a Where chip counts rows the active Focus
+   * leaves, a Focus chip counts rows the active Where leaves. That is what
+   * pressing it would actually show - the separate `chipCounts` /
+   * `scopeCounts` maps above each assume the other dimension is unset.
+   */
+  const filterBarCounts = useMemo(() => {
+    const where = {} as Record<InboxScope, number>;
+    for (const s of INBOX_SCOPES) {
+      where[s] = allConvs.filter(
+        (c) => matchesScope(inboxItem(c), s) && matchesFilter(c, filter, query),
+      ).length;
+    }
+    const focus = {} as Record<Filter, number>;
+    for (const f of [
+      "all",
+      "unread",
+      "needs-you",
+      // The A2A chip's key is the workspace's wire word for the direct
+      // mailbox; the copy is "A2A" (see FILTER_LABELS).
+      "direct",
+      "a2u",
+      "decisions",
+      "blockers",
+    ] as Filter[]) {
+      focus[f] = allConvs.filter(
+        (c) => matchesFilter(c, f, query) && matchesScope(inboxItem(c), scope),
+      ).length;
+    }
+    return { where, focus };
+  }, [
+    allConvs,
+    filter,
+    scope,
+    query,
+    attentionByConv,
+    roomMsgs,
+    dms,
+    membersByRoom,
+    activityByRoom,
+  ]);
+
   /** What each scope chip would show under the active filter and search. */
   const scopeCounts = useMemo(() => {
     const counts = {} as Record<InboxScope, number>;
@@ -2240,6 +2285,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     events,
     eventsError,
     filter,
+    filterBarCounts,
     fmtTime,
     forwarding,
     forwardingBusy,

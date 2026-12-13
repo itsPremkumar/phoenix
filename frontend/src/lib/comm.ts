@@ -431,6 +431,11 @@ export async function groupTree(): Promise<TreeNode[]> {
 
 function toTreeNode(n: Record<string, unknown>): TreeNode {
   const rawScope = (n.scope ?? {}) as Record<string, unknown>;
+  // The tree endpoint reports the lifecycle word at the node's top level
+  // (`state`/`status`); only the per-room scope route nests it under `scope`.
+  // Without this fallback every node read as scope-unknown, so the Archived
+  // scope could never match and archived rooms stayed inside All.
+  const scopeState = rawScope.state ?? n.state ?? n.status;
   return {
     room_id: String(pick(n, ["room_id"], "")),
     name: String(pick(n, ["name"], "")),
@@ -442,7 +447,9 @@ function toTreeNode(n: Record<string, unknown>): TreeNode {
     message_count: Number(pick(n, ["message_count"], 0)) || 0,
     created_at: asTime(pick<unknown>(n, ["created_at"], null)),
     updated_at: asTime(pick<unknown>(n, ["updated_at"], null)),
-    scope: toScope(rawScope),
+    scope: toScope(
+      scopeState === undefined ? rawScope : { ...rawScope, state: scopeState },
+    ),
     child_count: Number(pick(n, ["child_count"], 0)) || 0,
     // Absent stays null: a tree node without both counts must not render as 0.
     direct_count: pick<number | null>(n, ["direct_count"], null),

@@ -494,46 +494,48 @@ export function VitalsStrip({
   const cost = costView(s ? s.cost : null, s ? s.currency : null);
   const link = connectivityView(vitals.connectivity ?? null, vitals.connectivityFailed);
 
-  // Compact (rail footer): the three answers a glance needs — is the gateway
-  // there, what build, are subsystems answering — still labelled, one line.
-  // Totals and host load live on the Vitals page this cluster opens.
+  // Compact (rail footer): the three answers a glance needs - is the gateway
+  // there, what build, are subsystems answering - still labelled.
+  //
+  // Stacked, not a strip: the rail column is ~163px wide, and the horizontal
+  // cluster is ~450px, so it used to overflow the rail and paint over the
+  // page content beside it (where a failed read's error box sits). Every line
+  // is width-bound and truncates instead. Totals and host load live on the
+  // Vitals page this control opens.
   if (compact) {
+    const readiness = vitals.probesFailed
+      ? "readiness unavailable"
+      : subsystems.length === 0
+        ? "none to probe"
+        : `${readyCount}/${subsystems.length} ready`;
     return (
-      <Cluster
-        label="Backend connection"
-        onOpen={onOpenVitals}
+      <button
+        type="button"
+        onClick={onOpenVitals}
+        data-slot="vitals-compact"
         title="Gateway state, Phoenix version and subsystem readiness, measured live. Open the Vitals page for totals, host load and per-subsystem rows."
+        className="flex w-full min-w-0 max-w-full flex-col items-start gap-0.5 text-left text-[11px] text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded"
       >
-        <span className="inline-flex items-center px-2.5">
-          <Badge tone={vitals.probesFailed ? "gray" : vitals.online ? "green" : "red"}>
-            <Server className="size-3" />
-            {vitals.probesFailed
-              ? "Gateway status unavailable"
-              : vitals.online
-                ? "Gateway online"
-                : "Gateway offline"}
-          </Badge>
+        <Badge tone={vitals.probesFailed ? "gray" : vitals.online ? "green" : "red"}>
+          <Server className="size-3" />
+          {vitals.probesFailed
+            ? "Gateway status unavailable"
+            : vitals.online
+              ? "Gateway online"
+              : "Gateway offline"}
+        </Badge>
+        <span className="w-full min-w-0 truncate">Phoenix v{vitals.version}</span>
+        <span
+          className={`w-full min-w-0 truncate ${
+            !vitals.probesFailed && subsystems.length > 0 && readyCount < subsystems.length
+              ? "text-agent-status-attention"
+              : ""
+          }`}
+        >
+          <Layers className="mr-1 inline size-3 align-[-2px]" aria-hidden="true" />
+          {readiness}
         </span>
-        <Metric
-          icon={<Cpu className="size-3" />}
-          value={`v${vitals.version}`}
-          label="Phoenix"
-          title={`Phoenix version ${vitals.version}, reported by GET /api/ops/version.`}
-        />
-        <Metric
-          icon={<Layers className="size-3" />}
-          value={vitals.probesFailed || subsystems.length === 0 ? "—" : `${readyCount}/${subsystems.length}`}
-          label={vitals.probesFailed ? "ready unavailable" : subsystems.length === 0 ? "ready, none to probe" : "ready"}
-          emphasis={subsystems.length > 0 && readyCount < subsystems.length}
-          title={
-            vitals.probesFailed
-              ? "Subsystem readiness: UNKNOWN. The probe request failed, so no subsystem was measured."
-              : subsystems.length === 0
-                ? "Subsystem readiness: the Gateway reported no subsurfaces to probe."
-                : `${readyCount} of ${subsystems.length} probed subsystems answered successfully.`
-          }
-        />
-      </Cluster>
+      </button>
     );
   }
 

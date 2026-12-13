@@ -17,6 +17,7 @@
 //   server did not report is `null` - never `0`, which would claim "read".
 
 import { isInboundToUser, unreadLabel } from "@/lib/messages-view";
+import type { Filter } from "./types";
 
 /* ---------------- the two chip rows ---------------- */
 
@@ -56,6 +57,23 @@ export const SCOPE_LABELS: Record<InboxScope, string> = {
   projects: "Projects",
   companies: "Companies",
   archived: "Archived",
+};
+
+/**
+ * The focus vocabulary -> copy, one place.
+ *
+ * `direct` is labelled **A2A** and `a2u` **A→U**: the pair names the two
+ * directions of the same mailbox. The keys stay the wire/state words.
+ */
+export const FILTER_LABELS: Record<Filter, string> = {
+  all: "All",
+  unread: "Unread",
+  groups: "Groups",
+  direct: "A2A",
+  a2u: "A→U",
+  decisions: "Decisions",
+  blockers: "Blockers",
+  "needs-you": "Needs you",
 };
 
 export const INBOX_FILTER_LABELS: Record<InboxFilter, string> = {

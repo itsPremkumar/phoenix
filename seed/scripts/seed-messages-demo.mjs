@@ -54,6 +54,8 @@ const ROOMS = [
     name: "product-launch",
     members: ["demo-bot-1", "demo-bot-2", "demo-bot-3", "copywriter"],
     sentinel: "Syncing here on the launch checklist",
+    react: [5],
+    read: [0, 1, 2],
     messages: [
       msg("demo-bot-1", "status", "Morning all — syncing here on the launch checklist. We are nine days out, so today I want the landing page copy locked and the pricing page decision closed."),
       msg("copywriter", "proposal", "Two headline options drafted: (1) 'Ship calmer standups' and (2) 'Your team's day, already briefed'. Option 1 tests better with the SMB beta group; option 2 is broader but vaguer.", 0),
@@ -125,6 +127,42 @@ const ROOMS = [
     ],
   },
   {
+    // `bindProject` binds the room to the Nth live project (0-based) so the
+    // Projects scope chip has real rows without hardcoding an installation id.
+    name: "customer-portal-sprint",
+    members: ["demo-bot-3", "demo-bot-5", "review-bot"],
+    bindProject: 1,
+    sentinel: "Sprint kickoff for the customer portal",
+    poll: {
+      question: "Which portal page ships first?",
+      options: ["Billing history", "Support tickets", "Account settings"],
+      by: "demo-bot-5",
+      votes: [["demo-bot-3", 0], ["review-bot", 0], ["demo-bot-5", 1]],
+    },
+    react: [1],
+    messages: [
+      msg("demo-bot-5", "status", "Sprint kickoff for the customer portal: three candidate pages, one sprint of capacity. I want the page order decided here today."),
+      msg("demo-bot-3", "question", "Which page do we ship first? Billing history is the most requested in support tickets, but support tickets unblock the triage team.", 0),
+      msg("review-bot", "warning", "Account settings touches the password flow, which has the legal addendum open. I would keep it out of this sprint.", 1),
+      msg("demo-bot-5", "decision", "Poll opened above: billing history first unless the votes say otherwise. Support tickets starts as soon as the first page is out.", 1),
+      msg("demo-bot-3", "task_assignment", "demo-bot-5, you own the billing history page; I take the API for support tickets so it is ready next sprint.", 2),
+      msg("demo-bot-5", "task_completion", "Billing history is in review on staging. The empty state and the export button are both covered.", 4),
+    ],
+  },
+  {
+    name: "marketing-site-review",
+    members: ["copywriter", "demo-bot-4", "demo-bot-6"],
+    bindProject: 3,
+    sentinel: "Homepage copy review for the new marketing site",
+    messages: [
+      msg("copywriter", "status", "Homepage copy review for the new marketing site - hero, three feature blocks and the pricing teaser are drafted in the project doc."),
+      msg("demo-bot-4", "warning", "The hero is stronger than the rest: the feature blocks still read like the old site. Same template, different words.", 0),
+      msg("demo-bot-6", "question", "Should the pricing teaser name a number, or stay 'starts free'? A number invites comparison we are not ready to win.", 0),
+      msg("copywriter", "answer", "Stay 'starts free' for now. We can name the number once the pricing page is final.", 2),
+      msg("demo-bot-4", "decision", "Decided: rewrite the three feature blocks in the hero's voice, keep 'starts free'. Copywriter posts the second draft here tomorrow.", 3),
+    ],
+  },
+  {
     name: "release-war-room",
     members: ["demo-bot-1", "demo-bot-2", "demo-bot-5", "research-bot"],
     sentinel: "Release 0.9 checklist is open",
@@ -162,6 +200,13 @@ async function messageIdFromPost(postJson, name, content) {
   return "";
 }
 
+/** The Nth live project id, or null when the installation has fewer. */
+async function projectIdAt(index) {
+  const r = await req("GET", "/projects");
+  const rows = Array.isArray(r.json) ? r.json : (r.json?.projects || r.json?.data || []);
+  return rows[index]?.id ?? null;
+}
+
 async function seedRoom(room, availableBots) {
   const members = room.members.filter((m) => availableBots.includes(m));
   const existing = await roomMessages(room.name);
@@ -170,8 +215,16 @@ async function seedRoom(room, availableBots) {
     return;
   }
   if (!existing) {
-    const created = await req("POST", "/groups", { name: room.name, members });
-    note(created.status < 300, `create room ${room.name}`, `HTTP ${created.status} ${created.text.slice(0, 120)}`);
+    const projectId = room.bindProject === undefined ? null : await projectIdAt(room.bindProject);
+    if (room.bindProject !== undefined && !projectId) {
+      note(false, `room ${room.name}: no live project at index ${room.bindProject}`);
+    }
+    const created = await req("POST", "/groups", {
+      name: room.name,
+      members,
+      ...(projectId ? { project_id: projectId } : {}),
+    });
+    note(created.status < 300, `create room ${room.name}${projectId ? ` (project-bound)` : ""}`, `HTTP ${created.status} ${created.text.slice(0, 120)}`);
     if (created.status >= 300) return;
   }
   const postedIds = [];
@@ -192,6 +245,41 @@ async function seedRoom(room, availableBots) {
     note(r.status < 300, `${room.name} :: ${m.from} [${m.intent}]`, r.status < 300 ? "" : `HTTP ${r.status} ${r.text.slice(0, 160)}`);
     postedIds.push(r.status < 300 ? await messageIdFromPost(r.json, room.name, m.text) : "");
   }
+
+  // The room-detail extras: a poll with real votes, reactions on chosen
+  // messages, and read receipts so unread counts are mixed rather than all-or-nothing.
+  if (room.poll) {
+    const created = await req("POST", `/groups/${encodeURIComponent(room.name)}/polls`, {
+      question: room.poll.question,
+      options: room.poll.options,
+      created_by: room.poll.by,
+    });
+    const pollId = created.json?.poll?.id ?? created.json?.id;
+    note(created.status < 300 && Boolean(pollId), `${room.name} :: poll "${room.poll.question}"`, `HTTP ${created.status}`);
+    for (const [voter, choice] of room.poll.votes ?? []) {
+      const vote = await req("POST", `/groups/${encodeURIComponent(room.name)}/polls/${encodeURIComponent(String(pollId))}/vote`, { choice, voter });
+      note(vote.status < 300, `${room.name} :: vote ${voter} -> ${choice}`, `HTTP ${vote.status}`);
+    }
+  }
+  for (const index of room.react ?? []) {
+    const messageId = postedIds[index];
+    if (!messageId) continue;
+    // The reactor must be a room member: the server answers a non-member's
+    // reaction with 404 "message not found", so a fixed name would fail in
+    // any room it does not belong to.
+    const reactor = members[0];
+    const r = await req("POST", `/groups/${encodeURIComponent(room.name)}/messages/${encodeURIComponent(messageId)}/reactions`, {
+      reaction: "👍",
+      bot_name: reactor,
+    });
+    note(r.status < 300, `${room.name} :: reaction by ${reactor} on message ${index + 1}`, `HTTP ${r.status}`);
+  }
+  for (const index of room.read ?? []) {
+    const messageId = postedIds[index];
+    if (!messageId) continue;
+    const r = await req("POST", `/groups/${encodeURIComponent(room.name)}/messages/${encodeURIComponent(messageId)}/read`, {});
+    note(r.status < 300, `${room.name} :: read receipt on message ${index + 1}`, `HTTP ${r.status}`);
+  }
 }
 
 async function seedDms(availableBots) {
@@ -209,13 +297,18 @@ async function seedDms(availableBots) {
     const r = await req("POST", `${base}/register`, { name, role, status: "idle" });
     note(r.status < 300, `register ${name} on thread ${tid.slice(0, 18)}…`, `HTTP ${r.status}`);
   }
-  const inbox = await req("GET", `${base}/inbox?agent_name=operator&mark_as_read=false`);
-  const inboxRows = inbox.json?.messages || inbox.json?.inbox || inbox.json?.data || [];
-  const marker = "The release notes diff is ready";
-  if (Array.isArray(inboxRows) && inboxRows.some((m) => String(m.content ?? "").includes(marker))) {
-    note(true, "dm seed already present, skipped");
-    return;
-  }
+  // Idempotency is per message, not per block: a receiver's existing inbox is
+  // checked before each send, so adding a DM to this file still lands on a
+  // thread that was seeded earlier.
+  const inboxCache = new Map();
+  const contentsFor = async (agent) => {
+    if (!inboxCache.has(agent)) {
+      const r = await req("GET", `${base}/inbox?agent_name=${encodeURIComponent(agent)}&mark_as_read=false`);
+      const rows = r.json?.messages || r.json?.inbox || r.json?.data || [];
+      inboxCache.set(agent, new Set((Array.isArray(rows) ? rows : []).map((m) => String(m.content ?? ""))));
+    }
+    return inboxCache.get(agent);
+  };
   const dms = [
     ["review-bot", "operator", "question", "The release notes diff is ready for 0.9 — want me to post it in #release-war-room directly, or keep it with you for a first pass? The migration section is the part I am least sure about."],
     ["operator", "review-bot", "answer", "Post it in the room, and pin the migration note at the top. I will comment in-thread after the smoke run."],
@@ -223,8 +316,17 @@ async function seedDms(availableBots) {
     ["research-bot", "demo-bot-1", "task_handoff", "Handing off the competitor pricing scan: raw notes are in the research-desk material, summary is ready for your pass before the launch copy locks."],
     ["demo-bot-2", "operator", "decision", "Decided with engineering: the checkout fix ships behind the flag and the ramp starts at 10% tomorrow morning, smoke suite permitting."],
     ["review-bot", "operator", "request", "Could you confirm who owns the accessibility statement for the launch page? The design review flagged contrast fixes, but the legal wording is still unassigned."],
+    // These two end their threads with an attention kind, so the Messages
+    // "Needs you" filter has real rows: approvals outrank questions.
+    ["demo-bot-5", "operator", "approval", "Staging promotion is ready and waiting for your approval: the customer-portal sprint build passed smoke and the rollback drill. Approve to promote, or reply with a hold reason."],
+    ["research-bot", "operator", "question", "Before I write the launch FAQ: do we describe the pricing page as three tiers or as 'starts free'? Copywriter and I disagree."],
   ];
   for (const [sender, receiver, kind, content] of dms) {
+    const already = await contentsFor(receiver);
+    if (already.has(content)) {
+      note(true, `dm ${sender} -> ${receiver} already present, skipped`);
+      continue;
+    }
     let r = await req("POST", `${base}/messages`, { sender_name: sender, receiver_name: receiver, content, kind });
     if (r.status >= 300 && kind !== "message") {
       r = await req("POST", `${base}/messages`, { sender_name: sender, receiver_name: receiver, content, kind: "message" });
@@ -234,10 +336,38 @@ async function seedDms(availableBots) {
   }
 }
 
+/**
+ * One room that ends up in the archive, so the Archived scope is not an
+ * always-zero chip. It is seeded like any room and then moved through the
+ * lifecycle route (the archive scope reads the lifecycle word, not a guess).
+ */
+const ARCHIVED_ROOM = {
+  name: "legacy-billing-archive",
+  members: ["demo-bot-7", "demo-bot-8"],
+  sentinel: "Closing out the legacy billing thread",
+  messages: [
+    msg("demo-bot-7", "status", "Closing out the legacy billing thread: every open invoice question was answered and the last migration landed last week."),
+    msg("demo-bot-8", "decision", "Decided: archive this room. New billing work continues in customer-portal-sprint; this history stays readable in the archive.", 0),
+  ],
+};
+
 const names = await botNames();
 console.log(`backend ${BASE} · bots visible: ${names.join(", ")}`);
 for (const room of ROOMS) await seedRoom(room, names);
 await seedDms(names);
+
+// A group escalation is a "Needs you" signal inside a room, not only in DMs.
+// It is additive by nature (each run records one more), so it is reported
+// with its HTTP status rather than silently duplicated.
+const escalated = await req("POST", "/groups/release-war-room/escalate", {
+  subject: "Approve the launch budget bump before Monday",
+  from: "demo-bot-2",
+});
+note(escalated.status < 300, "release-war-room :: escalation", `HTTP ${escalated.status}`);
+
+await seedRoom(ARCHIVED_ROOM, names);
+const archived = await req("PATCH", "/groups/legacy-billing-archive/lifecycle", { state: "archived" });
+note(archived.status < 300, "legacy-billing-archive :: archived", `HTTP ${archived.status}`);
 
 const groups = await req("GET", "/groups");
 const groupRows = groups.json?.rooms || groups.json?.groups || groups.json?.data || [];

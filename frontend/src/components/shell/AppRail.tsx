@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import type { LucideIcon } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, type LucideIcon } from "lucide-react";
 import {
   VIEW_REGISTRY,
   railGroups,
@@ -17,6 +17,11 @@ export interface AppRailProps {
   badge?: Partial<Record<WorkspaceView, number>>;
   /** Pinned at the rail foot (compact vitals). Hidden in icon-only form. */
   footer?: React.ReactNode;
+  /**
+   * Collapse/expand the labelled rail. Omitted means the rail has no toggle
+   * (it still collapses by itself below `md`).
+   */
+  onToggleCollapse?: () => void;
 }
 
 /** The one focus treatment every control in the rail shares. */
@@ -67,6 +72,7 @@ export function AppRail({
   collapsed = false,
   badge,
   footer,
+  onToggleCollapse,
 }: AppRailProps): React.ReactElement {
   const railRef = useRef<HTMLElement>(null);
   const itemRefs = useRef<Partial<Record<WorkspaceView, HTMLButtonElement | null>>>({});
@@ -105,6 +111,29 @@ export function AppRail({
         iconOnly ? "w-12" : "w-12 md:w-44"
       }`}
     >
+      {/* The collapse control. Below `md` the rail is icon-only by itself, so
+          the toggle is pointless there and stays hidden. */}
+      {onToggleCollapse && !narrow && (
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          aria-label={collapsed ? "Expand the navigation" : "Collapse the navigation"}
+          aria-expanded={!collapsed}
+          className={`mb-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary motion-safe:transition-colors motion-safe:duration-fast motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING} ${
+            iconOnly ? "[@media(pointer:coarse)]:min-w-11" : ""
+          }`}
+        >
+          {collapsed ? (
+            <ChevronsRight aria-hidden="true" className="size-4 shrink-0" />
+          ) : (
+            <>
+              <ChevronsLeft aria-hidden="true" className="size-4 shrink-0" />
+              <span className="truncate">Collapse</span>
+            </>
+          )}
+        </button>
+      )}
+
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
         {groups.map((group) => (
           <div key={group.id}>
@@ -174,7 +203,9 @@ export function AppRail({
       </div>
 
       {footer && !iconOnly ? (
-        <div className="mt-auto shrink-0 border-t border-agent-line-subtle pt-2">
+        // `overflow-hidden`: a footer wider than the rail must truncate, not
+        // paint over the page content beside it.
+        <div className="mt-auto w-full min-w-0 shrink-0 overflow-hidden border-t border-agent-line-subtle pt-2">
           {footer}
         </div>
       ) : null}

@@ -465,6 +465,32 @@ export default function ChatView({
    * for the same hydration reason as `ui.shell_v2`, and a failed read keeps the
    * classic gallery rather than presenting a default as the server's choice.
    */
+  /**
+   * `ui.app_rail` - whether the labelled rail is collapsed to icons.
+   *
+   * Default expanded, read after mount for the same hydration reason as
+   * `ui.shell_v2`. A failed read keeps the default; a failed write rolls the
+   * toggle back rather than showing a state the server did not keep.
+   */
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readServerPreference<{ collapsed?: boolean }>("ui.app_rail").then((result) => {
+      if (cancelled || !result.ok) return;
+      if (result.value?.collapsed === true) setRailCollapsed(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const toggleRail = () => {
+    const next = !railCollapsed;
+    setRailCollapsed(next);
+    void writeServerPreference("ui.app_rail", { collapsed: next }).catch((error: unknown) => {
+      setRailCollapsed(!next);
+      flash(`The rail preference was not saved. ${errMsg(error)}`);
+    });
+  };
   const [agentsWorkspaceV2, setAgentsWorkspaceV2] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -3404,6 +3430,8 @@ export default function ChatView({
           <AppRail
             activeView={view}
             onOpen={handleViewChange}
+            collapsed={railCollapsed}
+            onToggleCollapse={toggleRail}
             badge={{ bots: bots.length, projects: projects.length }}
             footer={
               <WorkspaceVitals compact onOpenVitals={() => setView("vitals")} />

@@ -188,6 +188,13 @@ test("ChatView defaults the grouped shell on and keeps the classic fallback", ()
   assert.match(CHAT_SRC, /shellV2 && \(\s*<AppRail/);
   assert.match(CHAT_SRC, /shellV2 && <CommandPaletteHost/);
   assert.match(CHAT_SRC, /railMode=\{shellV2\}/, "the rail replaces the header's tab/vitals rows");
+  // The rail can be collapsed and expanded, and the choice is a server
+  // preference that survives a reload (rolled back if the write fails).
+  assert.match(APP_RAIL_SRC, /onToggleCollapse/, "the rail renders a collapse control");
+  assert.match(APP_RAIL_SRC, /aria-expanded=\{!collapsed\}/);
+  assert.match(CHAT_SRC, /readServerPreference<\{ collapsed\?: boolean \}>\("ui\.app_rail"\)/);
+  assert.match(CHAT_SRC, /writeServerPreference\("ui\.app_rail", \{ collapsed: next \}\)/);
+  assert.match(CHAT_SRC, /collapsed=\{railCollapsed\}/);
   assert.match(CHAT_SRC, /if \(railMode\) return null;/, "rail mode renders no header row at all — no Free/Settings at the page top");
   assert.match(CHAT_SRC, /<WorkspaceVitals compact/, "compact vitals ride in the rail footer");
 });

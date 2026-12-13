@@ -13,6 +13,7 @@ import { MasterDetail, PageHeader } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Sheet } from "@/components/primitives/overlays/Sheet";
 import { ConversationList } from "@/components/messages/ConversationList";
+import { MessagesFilterBar } from "@/components/messages/MessagesFilterBar";
 import { RoomSwitcher } from "@/components/messages/RoomSwitcher";
 import { RoomView } from "@/components/messages/RoomView";
 import { SearchResults } from "@/components/messages/SearchResults";
@@ -107,6 +108,7 @@ export function MessagesSection(props: {
               </button>
             </>
           }
+          tabs={<MessagesFilterBar model={model} />}
         />
         <MasterDetail
           breakpoint="md"

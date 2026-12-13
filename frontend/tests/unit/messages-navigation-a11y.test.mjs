@@ -46,6 +46,7 @@ const PALETTE = moduleSource("palette.ts");
 const SWITCHER = moduleSource("RoomSwitcher.tsx");
 const HELP = moduleSource("ShortcutHelp.tsx");
 const LIST = moduleSource("ConversationList.tsx");
+const FILTER_BAR = moduleSource("MessagesFilterBar.tsx");
 const RAIL = moduleSource("ContextRail.tsx");
 const HEADER = moduleSource("RoomHeader.tsx");
 const COMPOSER = moduleSource("MessageComposer.tsx");
@@ -404,8 +405,9 @@ test("focus is visible on the touched controls", () => {
 const COARSE_HIT = /\[@media\(pointer:coarse\)\]:min-h-11/;
 
 test("the named controls reach 44px on coarse pointers", () => {
-  // Chips, rows and the group tabs each carry the rule in their shared class.
-  assert.match(LIST, /const CHIP_CLASS =[\s\S]{0,600}?\[@media\(pointer:coarse\)\]:min-h-11/);
+  // Chips (the top filter bar), rows and the group tabs each carry the rule in
+  // their shared class.
+  assert.match(FILTER_BAR, /const CHIP_CLASS =[\s\S]{0,600}?\[@media\(pointer:coarse\)\]:min-h-11/);
   assert.match(LIST, /const ROW_CLASS =[\s\S]{0,600}?\[@media\(pointer:coarse\)\]:min-h-11/);
   assert.match(LIST, /const GROUP_TAB_CLASS =[\s\S]{0,600}?\[@media\(pointer:coarse\)\]:min-h-11/);
   // Rail tabs.
