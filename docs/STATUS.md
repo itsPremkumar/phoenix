@@ -2,15 +2,15 @@
 
 # Phoenix - generated status
 
-Generated: 2026-12-13T06:04:59.586Z
-Commit: 3268f55bdef5d748553c368b187ac9b65752f022
+Generated: 2026-12-13T08:49:25.889Z
+Commit: 9ca32c790ee9a3f0ec628a2e32dfe51ffd24a71e
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 
 ## Summary
 
-- workspace_packages: unknown
-- rust_files_inspected: unknown
+- workspace_packages: 168
+- rust_files_inspected: 2313
 - gate_reports_present: 6
 - plugin_definitions: 86
 - reachable_plugins: 36
@@ -26,8 +26,8 @@ Commit: 3268f55bdef5d748553c368b187ac9b65752f022
 
 ## Source hashes
 
-- rust_source_fingerprint: absent
-- verification_input_fingerprint: absent
+- rust_source_fingerprint: 4d6659bd5130810b1f440d18cb560843d05f19dd78a6c60119ed97b320aabd3f
+- verification_input_fingerprint: 23af6a5fdcf49f298080962298f9a59fa82c3cc8a001175c1d10e617858aae6a
 
 ## Machine reports
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/social/phoenix-hero.svg" alt="Phoenix — open-source self-hosted AI agent platform in Rust with SurrealDB durable memory and 90 plugin crates" width="100%">
+  <img src="assets/social/phoenix-hero.svg" alt="Phoenix — open-source self-hosted AI agent platform in Rust with SurrealDB durable memory and 88 plugin crates" width="100%">
 </p>
 
 # Phoenix
@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust 1.99.1](https://img.shields.io/badge/rust-1.99.1-orange.svg)](config/versions.json)
 [![SurrealDB 4.1.0](https://img.shields.io/badge/SurrealDB-4.1.0-ff00a8.svg)](config/versions.json)
-[![Plugin crates](https://img.shields.io/badge/plugin_crates-90-blue.svg)](crates/plugins)
+[![Plugin crates](https://img.shields.io/badge/plugin_crates-88-blue.svg)](crates/plugins)
 
 **Phoenix is a free, open-source, self-hosted AI agent platform.** It runs
 long-lived autonomous AI agents on your own machine — with durable memory,
@@ -34,8 +34,8 @@ durable store.
 | **Runs** | Self-hosted on your machine — Windows, Linux or macOS; loopback-only by default |
 | **Agents** | Long-running agent runtime, persona-bot fleet, proactive engine (watch rules, briefs, approval-gated actions), scheduled jobs/automations and subagent delegation |
 | **Memory** | Durable agent memory in an external SurrealDB database (the only durable store) |
-| **Tools** | Browser, code, web, documents, voice, MCP and 90 plugin crates in total |
-| **Models** | 8,875 models / 232 providers in the shipped catalog (`config/models.toml` + `config/providers.toml`); you pick via `operator.toml` |
+| **Tools** | Browser, code, web, documents, voice, MCP and 88 plugin crates in total |
+| **Models** | 9,049 model entries (9,023 enabled) / 260 providers in the shipped catalog (`config/models.toml` + `config/providers.toml`); you pick via `operator.toml` |
 | **Interfaces** | Web UI, CLI, TUI and a local HTTP API, supervised as an always-on service |
 | **License** | MIT — free to use, modify and self-host |
 
@@ -48,11 +48,11 @@ durable store.
 ## Key features
 
 - **Autonomous agent runtime** — long-lived supervised service (`phoenix service`), agent turns from the UI, CLI (`phoenix exec`) or TUI.
-- **Plugin-first architecture** — every feature is a plugin crate (90 in total: tools, memory, agents, models, proactive/scheduling, protocols, workspaces, governance, desktop) composed by the host through the plugin host + SDK; the host itself stays generic infrastructure with no provider-specific branches (see [Plugin-first architecture](#plugin-first-architecture)).
+- **Plugin-first architecture** — every feature is a plugin crate (88 in total: tools, memory, agents, models, proactive/scheduling, protocols, workspaces, governance, desktop) composed by the host through the plugin host + SDK; the host itself stays generic infrastructure with no provider-specific branches (see [Plugin-first architecture](#plugin-first-architecture)).
 - **Proactive agents** — a proactive engine turns signals into judgment, watch rules and briefs, and only takes **approval-gated actions**; the superagent adds autopilot with a cost ledger and decision reuse, and the scheduler runs durable scheduled jobs and automations (see [Proactive agents, scheduling and automations](#proactive-agents-scheduling-and-automations)).
 - **Durable memory** — dedicated memory crates (brain memory, cognition, Letta memory, retrieval, code graph, graph engine, journal) backed by SurrealDB over `ws://`; nothing is embedded or in-process.
 - **Tools & protocols** — browser, code-mode, unified-exec, apply-patch, filesystem/file-search, documents/office, voice/multimodal, Python, skills and computer tools, plus MCP (client + tasks), A2A, ACP, channels and Phoenix Link.
-- **Multi-provider models** — 8,875 models / 232 providers cataloged; OpenRouter is the default key (`OPENROUTER_API_KEY`), selections change without recompiling.
+- **Multi-provider models** — 9,049 model entries / 260 providers cataloged; OpenRouter is the default key (`OPENROUTER_API_KEY`), selections change without recompiling.
 - **Workspaces for people + bots** — persona bots, company/workspace, group chat, kanban, messages, projects and a ticket worker in one UI.
 - **Governed, observable execution** — decisions/hooks/evals governance plugins, platform sandbox/security crates, structured tracing with OTLP export (port `4318`).
 - **Web UI + CLI/TUI + HTTP API** — projects, kanban, messaging, bots and company-OS surfaces in the browser at `127.0.0.1:8181`.
@@ -74,7 +74,7 @@ How the pieces fit:
   events, manifest, plan, plugin).
 - **Composition** — `phoenix-host-composition` assembles the linked plugin host,
   tool policy and tool registry from your operator configuration at startup.
-- **90 plugin crates**, by area: agents (`phoenix-agent`, AI providers/types/
+- **88 plugin crates**, by area: agents (`phoenix-agent`, AI providers/types/
   oauth, context management), delegation (`phoenix-goal-engine`,
   `phoenix-orchestrator`, `phoenix-subagents`, `phoenix-swarm`, `phoenix-fleet`,
   `phoenix-workforce`), memory (brain, cognition, Letta, retrieval, codegraph,
@@ -143,7 +143,7 @@ Two things are **yours to do**; neither installer can guess them:
    `phoenix config models explain <id-or-alias>` and `phoenix config models status`.
 
 `config/models.toml` + `config/providers.toml` are the shipped, machine-scale
-authorities (8,875 models / 232 providers); you never need to edit them for
+authorities (9,049 model entries / 260 providers); you never need to edit them for
 normal use — the operator file points into them, and secret values stay in
 `.env`. See `docs/ARCHITECTURE.md` §2–§3 for the full authority map.
 
@@ -215,8 +215,8 @@ Governance rules that CI enforces: no plugin surface is removed without a
 
 ## Architecture and docs
 
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) is the canonical architecture
-document. `docs/index.json` drives generated doc stubs; `docs/STATUS.md` is the
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) is the canonical model/provider configuration architecture
+document; the whole-system architecture set starts at [`docs/ARCHITECTURE_OVERVIEW.md`](docs/ARCHITECTURE_OVERVIEW.md). `docs/index.json` drives generated doc stubs; `docs/STATUS.md` is the
 generated status. Dated plan/audit documents under `docs/` are point-in-time
 records (they carry a historical banner); `ARCHITECTURE.md` and the generated
 `STATUS.md` are the current-state authorities.
@@ -243,7 +243,7 @@ own provider keys and model choices.
 
 ### Which AI models and providers does Phoenix support?
 
-The shipped catalog lists 8,875 models from 232 providers
+The shipped catalog lists 9,049 model entries (9,023 enabled) from 260 providers
 (`config/models.toml`, `config/providers.toml`). OpenRouter is the default
 (`OPENROUTER_API_KEY` in `.env`); your default model is selected in
 `operator.toml` and can change without recompiling.
@@ -281,7 +281,7 @@ above.
 ### What does "plugin-first" mean in Phoenix?
 
 Every feature — agents, models, tools, memory, scheduling, integrations —
-is a plugin crate (90 in total) running behind the plugin host/SDK, while
+is a plugin crate (88 in total) running behind the plugin host/SDK, while
 the CLI/API hosts stay generic composition infrastructure. See
 [Plugin-first architecture](#plugin-first-architecture).
 

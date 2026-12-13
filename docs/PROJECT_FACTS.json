@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "project_name": "Phoenix",
+  "repository_url": "https://github.com/itsPremkumar/phoenix",
+  "project_description": "Open-source, self-hosted AI agent platform written in Rust, with durable memory in an external SurrealDB server, a plugin-first backend, a proactive engine, a web UI, a CLI/TUI and a local HTTP API.",
+  "license": "MIT",
+  "primary_language": "Rust",
+  "database": {
+    "engine": "SurrealDB",
+    "deployment": "external server only; no embedded storage engine",
+    "client_pin": "=4.1.0",
+    "default_endpoint": "ws://127.0.0.1:8000",
+    "namespace": "phoenix",
+    "database": "phoenix",
+    "schema": {
+      "migration_files": 46,
+      "latest_migration_version": 116,
+      "unique_table_names": 291,
+      "hnsw_indexes": 9,
+      "diskann_indexes": 5,
+      "fulltext_indexes": 26,
+      "embedding_dimension": 384
+    }
+  },
+  "toolchain": {
+    "rust": "1.99.1",
+    "node": "24.21.0",
+    "bun": "1.4.4",
+    "surrealdb": "4.1.0",
+    "authority": "config/versions.json"
+  },
+  "workspace": {
+    "crate_manifests_under_crates": 169,
+    "phoenix_crates": 167,
+    "vendored_crates": 2,
+    "explicit_members": 151,
+    "effective_members": 168,
+    "kernel_crates": 7,
+    "contracts_crates": 10,
+    "platform_crates": 39,
+    "storage_crates": 21,
+    "host_crates": 23,
+    "plugin_crates": 88
+  },
+  "plugins": {
+    "definitions": 86,
+    "registered": 19,
+    "reachable": 36,
+    "library_only": 47,
+    "unreachable": 0,
+    "unresolved_registration_sites": 12,
+    "source": "qa/plugin-format-ledger.json, qa/plugin-reachability.json"
+  },
+  "models": {
+    "catalog_entries": 9049,
+    "enabled_entries": 9023,
+    "disabled_entries": 26,
+    "case_insensitive_unique_ids": 9047,
+    "providers": 260,
+    "source": "config/models.toml, config/providers.toml"
+  },
+  "endpoints": {
+    "manifest_endpoint_count": 1578,
+    "api_unique_host_paths": 1341,
+    "source": "qa/endpoint-manifest.json, crates/hosts route registrations"
+  },
+  "frontend": {
+    "framework": "React 19",
+    "build": "Vite 6",
+    "language": "TypeScript 5.7",
+    "workspace_views": 43,
+    "unit_test_files": 271,
+    "unit_test_declarations": 3977,
+    "playwright_specs": 3
+  },
+  "supported_platforms": ["Windows", "Linux", "macOS"],
+  "supported_protocols": [
+    "MCP (client, stdio JSON-RPC)",
+    "A2A (compatibility subset)",
+    "ACP",
+    "OpenAI Assistants-compatible /v1 subset"
+  ],
+  "interfaces": ["Web UI", "CLI", "TUI", "HTTP/SSE/WebSocket API", "supervised service"],
+  "current_version": "0.1.0",
+  "release_status": "under active development; not production-ready",
+  "production_ready": false,
+  "release_gates_open": 7,
+  "status_source": "docs/STATUS.md",
+  "last_verified_commit": "3268f55bdef5d748553c368b187ac9b65752f022",
+  "generated_at": "2026-12-13",
+  "count_semantics": {
+    "crate_manifests_under_crates": "Every Cargo.toml found under crates/, including vendored Swiftide crates and the excluded phoenix-workflow crate.",
+    "phoenix_crates": "crate_manifests_under_crates minus the 2 vendored Swiftide crates.",
+    "explicit_members": "Entries listed in the root Cargo.toml [workspace] members array.",
+    "effective_members": "What cargo metadata resolves, including path dependencies auto-added inside the workspace directory.",
+    "plugin_crates": "Phoenix crates under crates/plugins/ (includes the excluded phoenix-workflow).",
+    "definitions": "Types implementing the plugin contracts, per the plugin-format ledger: not equal to crate count.",
+    "reachable": "Plugin definitions whose activate() contribution reaches a runtime seam or call site, per the reachability gate.",
+    "catalog_entries": "[[models]] blocks in config/models.toml.",
+    "case_insensitive_unique_ids": "Distinct canonical ids after case folding; 2 ids collide only by case and violate invariant I1.",
+    "providers": "[[providers]] blocks / unique ids in config/providers.toml.",
+    "manifest_endpoint_count": "Endpoints recorded in qa/endpoint-manifest.json; a different metric from unique Axum route paths.",
+    "api_unique_host_paths": "Unique .route() paths across crates/hosts, including test-only registrations."
+  },
+  "notes": [
+    "All counts are static source measurements as of the working tree at last_verified_commit plus local changes; no build or test command was run to produce them.",
+    "Headline documents quoting 8,875 models / 232 providers are stale.",
+    "The strict workspace lint matrix is opted into by 1 of 169 crate manifests."
+  ]
+}

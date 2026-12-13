@@ -16,5 +16,5 @@
   <rect x="490" y="282" width="300" height="8" rx="4" fill="url(#accent)"/>
   <text x="640" y="352" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="42" fill="#cbd5e1">Open-source self-hosted AI agent platform</text>
   <text x="640" y="408" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#94a3b8">Autonomous agents · durable memory · web UI, CLI and API</text>
-  <text x="640" y="520" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#e2e8f0">Rust 1.99.1 • SurrealDB 4.0.1 • 90 plugin crates • MIT</text>
+  <text x="640" y="520" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="26" fill="#e2e8f0">Rust 1.99.1 • SurrealDB 4.1.0 • 88 plugin crates • MIT</text>
 </svg>

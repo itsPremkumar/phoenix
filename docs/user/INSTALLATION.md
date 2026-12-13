@@ -1,0 +1,131 @@
+# Installation
+
+## Prerequisites
+
+Pinned in [`config/versions.json`](../../config/versions.json):
+
+| Tool | Version | Notes |
+|---|---|---|
+| Rust (rustup) | 1.99.1 | MSVC toolchain on Windows |
+| Node.js | 24.21.0 | `>=24 <25` |
+| Bun | 1.4.4 | Frontend tooling |
+| SurrealDB | 4.1.0 | External server; installed by setup |
+
+You also need a model provider API key (OpenRouter by default:
+`OPENROUTER_API_KEY`).
+
+## Automated setup
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/itsPremkumar/phoenix
+cd phoenix
+./powershell/entrypoints/setup.ps1
+```
+
+Linux/macOS (or Git Bash):
+
+```bash
+git clone https://github.com/itsPremkumar/phoenix
+cd phoenix
+bash setup.sh
+```
+
+The setup script verifies the toolchain, copies `.env.example` and
+`phoenix.toml.example` when missing, builds the frontend, installs the pinned
+SurrealDB, builds and installs `phoenix-cli`, runs `phoenix doctor`, and starts
+the always-on service. Use `-NoLaunch` to skip starting the service.
+
+When it finishes, open `http://127.0.0.1:8181`.
+
+## Two things you must do yourself
+
+1. **Provider credentials** — copy `.env.example` to `.env` and set the key for
+   your provider (OpenRouter is the default). Names and providers are in
+   `config/providers.toml`.
+2. **Model choice** — edit `%APPDATA%\phoenix\operator.toml` (installed from
+   `config/operator/models.example.toml`) and set `default_model` by alias
+   (`chat`) or canonical id. The running service picks up the change in ~1 s.
+   Inspect it with `phoenix config models explain <id-or-alias>` and
+   `phoenix config models status`.
+
+## Manual build (advanced)
+
+```powershell
+$env:CARGO_TARGET_DIR = "C:\phx-t"   # short, space-free path on Windows
+cargo build --release -p phoenix-cli -j 1
+```
+
+On Windows keep the target directory short: the command line is limited to
+32,767 characters.
+
+## Ports
+
+From [`config/endpoints.json`](../../config/endpoints.json):
+
+| Service | Port |
+|---|---|
+| Gateway / API / web UI | 8181 |
+| Dev UI (Vite) | 3000 |
+| SurrealDB | 8000 |
+| OTLP | 4318 |
+
+Everything binds `127.0.0.1` by default.
+
+## Verify
+
+```powershell
+phoenix doctor
+phoenix capabilities --deep
+phoenix exec "Say hello and list the tools you have"
+```
+
+## Service management
+
+```powershell
+phoenix service install     # register as a user service
+phoenix service start
+phoenix service status
+phoenix service logs
+phoenix service restart
+phoenix service stop
+phoenix service uninstall
+```
+
+On Linux/macOS the service is registered with systemd/launchd; on Windows with
+Task Scheduler.
+
+## Database
+
+The database is an external SurrealDB server. `setup` installs and starts it;
+if you manage it yourself:
+
+```powershell
+phoenix db status
+phoenix db migrate
+```
+
+The connection is configured in `phoenix.toml` under `[database.surreal]`
+(endpoint `ws://127.0.0.1:8000`, namespace/database `phoenix` by default).
+
+## Upgrading
+
+```powershell
+git pull
+./powershell/entrypoints/setup.ps1 -NoLaunch
+phoenix service restart
+```
+
+Migrations run on start (or validate-only if configured). Back up first:
+`phoenix backup`.
+
+## Uninstalling
+
+```powershell
+phoenix service uninstall
+```
+
+Then remove `%APPDATA%\phoenix` (or `$PHOENIX_HOME`) if you also want to delete
+configuration and data. Database data lives in the SurrealDB data directory,
+not in the Phoenix install directory.

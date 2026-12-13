@@ -16,7 +16,7 @@
 #     prefix; no endpoint is fabricated for them.
 #   - 3 curated ids absent from the canonical catalog were folded into the
 #     aliases below (nemotron, nemotron-ultra, qwen local pointer).
-# FREE-LANE ADDITIONS (2026-12-12, +87 models -> 8,962): keyless lanes
+# FREE-LANE ADDITIONS (2026-12-12; the running totals in this header are historical - see docs/PROJECT_FACTS.json for current counts): keyless lanes
 # ai-horde/blockrun/kilo-anonymous/ovhcloud-anonymous/pollinations-classic
 # (cost 0 + "free" tag), keyed pollinations, disabled llm7/vlm-run/
 # opencode jev-1.13-free, and missing Dec-2026 free models under

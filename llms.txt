@@ -1,27 +1,37 @@
 # Phoenix
 
-> Phoenix is a free, open-source, self-hosted AI agent platform written in Rust. It runs long-lived autonomous AI agents on your own machine — with durable memory in an external SurrealDB database, a plugin-first architecture (90 plugin crates for tools, memory, agents, MCP and scheduling, composed by a generic host + plugin SDK), a proactive engine (watch rules, briefs, approval-gated actions, scheduled jobs and automations), a fleet of persona bots, and a web UI, CLI/TUI and local HTTP API. You bring your own model-provider key; the shipped catalog covers 8,875 models from 232 providers. MIT licensed. Under active development toward production readiness — see the generated status roll-up for current gates.
+> Phoenix is a free, open-source, self-hosted AI agent platform written in Rust. It runs long-lived autonomous AI agents on your own machine — with durable memory in an external SurrealDB server (pinned 4.1.0, over ws://), a plugin-first architecture (88 plugin crates composed by a generic host + plugin SDK), a proactive engine (watch rules, briefs, approval-gated actions, scheduled jobs and automations), a fleet of persona bots, and a web UI, CLI/TUI and local HTTP API. You bring your own model-provider key; the shipped catalog currently holds 9,049 model entries (9,023 enabled) from 260 providers. MIT licensed. Under active development toward production readiness — see the generated status roll-up for current gates.
 
-Phoenix is for developers, power users and small teams who want an always-on AI assistant/workspace on their own infrastructure instead of a hosted chatbot. Every listener binds to 127.0.0.1 by default. SurrealDB (pinned 4.0.1, over ws://) is the only durable store; nothing is embedded in-process.
+Phoenix is for developers, power users and small teams who want an always-on AI assistant/workspace on their own infrastructure instead of a hosted chatbot. Every listener binds to 127.0.0.1 by default. SurrealDB is the only durable store; nothing is embedded in-process.
 
 ## Documentation
 
 - [README](https://github.com/itsPremkumar/phoenix/blob/main/README.md): what Phoenix is, feature table, quickstart (Windows/Linux/macOS), everyday commands, FAQ, verification gates and license.
-- [Architecture](https://github.com/itsPremkumar/phoenix/blob/main/docs/ARCHITECTURE.md): canonical architecture document — crate boundaries, plugin host/SDK contracts, model-config authority map (8,875 models / 232 providers), runtime loader and invariants I1–I10.
-- [Configuration](https://github.com/itsPremkumar/phoenix/blob/main/docs/CONFIGURATION.md): generated pointer stub to the configuration guide appendix (ports, keys, catalogs, limits, database definitions).
+- [Getting started](https://github.com/itsPremkumar/phoenix/blob/main/docs/GETTING_STARTED.md): install, configure, verify, first agent run.
+- [Architecture overview](https://github.com/itsPremkumar/phoenix/blob/main/docs/ARCHITECTURE_OVERVIEW.md): the system map and layer responsibilities.
+- [Architecture index](https://github.com/itsPremkumar/phoenix/blob/main/docs/architecture/ARCHITECTURE_INDEX.md): every architecture document.
+- [SurrealDB architecture](https://github.com/itsPremkumar/phoenix/blob/main/docs/architecture/SURREALDB_ARCHITECTURE.md): connection lifecycle, schema/migrations, indexes, backup/restore, isolation.
+- [Agent runtime](https://github.com/itsPremkumar/phoenix/blob/main/docs/architecture/AGENT_RUNTIME.md): execution loop, lifecycle, cancellation, approvals, recovery.
+- [Plugin system](https://github.com/itsPremkumar/phoenix/blob/main/docs/architecture/PLUGIN_SYSTEM.md): SDK contracts, host lifecycle, trust model, ecosystem state.
+- [Memory system](https://github.com/itsPremkumar/phoenix/blob/main/docs/architecture/MEMORY_SYSTEM.md): memory types, retrieval, consolidation, embeddings.
+- [Feature matrix](https://github.com/itsPremkumar/phoenix/blob/main/docs/FEATURE_MATRIX.md): implemented vs partial vs experimental, with evidence.
 - [Generated status](https://github.com/itsPremkumar/phoenix/blob/main/docs/STATUS.md): machine-generated roll-up of workspace counts and QA gate reports; the source of truth for verified items and open release gates. Never hand-edited.
-- [Rust developer tooling](https://github.com/itsPremkumar/phoenix/blob/main/docs/RUST_DEVELOPER_TOOLING.md): pinned toolchain, stable/nightly tools and local diagnostic commands.
-- [Production packaging](https://github.com/itsPremkumar/phoenix/blob/main/docs/implementation/PRODUCTION_PACKAGING.md): checksummed production package contents, install/start, containers and continuous checks.
+- [Project facts](https://github.com/itsPremkumar/phoenix/blob/main/docs/PROJECT_FACTS.json): machine-readable metadata with count semantics.
+- [Developer guide](https://github.com/itsPremkumar/phoenix/blob/main/docs/development/DEVELOPER_GUIDE.md): build, test and lint commands.
+- [Installation](https://github.com/itsPremkumar/phoenix/blob/main/docs/user/INSTALLATION.md) and [configuration](https://github.com/itsPremkumar/phoenix/blob/main/docs/user/CONFIGURATION.md): operator setup.
+- [FAQ](https://github.com/itsPremkumar/phoenix/blob/main/docs/FAQ.md): direct answers.
+- [Model/configuration architecture](https://github.com/itsPremkumar/phoenix/blob/main/docs/ARCHITECTURE.md): canonical authority map and invariants I1–I10.
 
 ## Project
 
-- [Contributing](https://github.com/itsPremkumar/phoenix/blob/main/CONTRIBUTING.md): setup, ground rules (no weakened gates, no silent plugin-surface removal), verification before pushing.
-- [Security policy](https://github.com/itsPremkumar/phoenix/blob/main/SECURITY.md): vulnerability reporting and the security ground rules baked into the repo.
+- [Contributing](https://github.com/itsPremkumar/phoenix/blob/main/CONTRIBUTING.md): setup, ground rules, verification before pushing.
+- [Security policy](https://github.com/itsPremkumar/phoenix/blob/main/SECURITY.md): vulnerability reporting and security ground rules.
 - [License (MIT)](https://github.com/itsPremkumar/phoenix/blob/main/LICENSE): free to use, modify and self-host.
 
 ## Key facts
 
-- Language/runtime: Rust 1.99.1 workspace (169 crates, 90 of them plugin crates), Node 24.21.0 + Bun 1.4.4 frontend, SurrealDB 4.0.1 external server.
-- Providers/models: OpenRouter default (`OPENROUTER_API_KEY`); catalog of 8,875 models / 232 providers in `config/models.toml` + `config/providers.toml`; default model selected in `operator.toml`.
-- Interfaces: web UI at http://127.0.0.1:8181, CLI (`phoenix exec`, `phoenix tui`, `phoenix service`), local HTTP API; dev UI on port 3000, SurrealDB on 8000.
-- Status: under active development toward production readiness; open release gates are tracked in the generated `docs/STATUS.md`.
+- Language/runtime: Rust 1.99.1 workspace (167 Phoenix crates under `crates/`; 88 plugin crates; 168 effective workspace members), Node 24.21.0 + Bun 1.4.4 frontend, external SurrealDB 4.1.0 server.
+- Providers/models: OpenRouter default (`OPENROUTER_API_KEY`); 9,049 model entries (9,023 enabled; 9,047 unique after case folding) / 260 providers in `config/models.toml` + `config/providers.toml`; default model selected in `operator.toml`. Two ids collide only by case (I1 violation, being resolved).
+- Interfaces: web UI at http://127.0.0.1:8181, CLI (`phoenix exec`, `phoenix tui`, `phoenix service`), local HTTP API; dev UI on port 3000, SurrealDB on 8000, OTLP on 4318.
+- Database: external SurrealDB server only (`ws://127.0.0.1:8000` by default); no embedded storage engine.
+- Status: not production-ready. `docs/STATUS.md` reports `production_ready: false` with 7 open release gates.
