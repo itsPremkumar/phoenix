@@ -123,8 +123,6 @@ pub struct DatabaseSettings {
     pub password: Option<String>,
     pub path: Option<String>,
     pub endpoint: Option<String>,
-    #[serde(default)]
-    pub diskann_cache_size_mb: Option<usize>,
     /// Client-side tuning (`[database.surreal.tuning]`). Absent means the
     /// documented defaults.
     pub tuning: ConnectionTuning,
@@ -139,7 +137,6 @@ impl Default for DatabaseSettings {
             password: None,
             path: None,
             endpoint: None,
-            diskann_cache_size_mb: Some(64),
             tuning: ConnectionTuning::default(),
         }
     }

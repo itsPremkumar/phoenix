@@ -127,10 +127,14 @@ mod parity_reexport_contract_tests {
             fn(&mut serde_json::Value) -> Result<(), axum::response::Response>,
             fn(&serde_json::Value) -> serde_json::Value,
         >;
+        // Functions whose argument is `impl Trait` are wrapped in a closure
+        // that fixes the argument type: a bare fn item leaves the type
+        // parameter unconstrained, and any new `Into<String>`/`AsRef<str>`
+        // impl in the dependency graph would make the tuple ambiguous.
         let _ = (
-            kernel_bad,
+            |message: &str| kernel_bad(message),
             kernel_browser_body,
-            kernel_conflict,
+            |message: &str| kernel_conflict(message),
             kernel_created,
             kernel_body,
             kernel_event_json,
@@ -142,16 +146,16 @@ mod parity_reexport_contract_tests {
             kernel_map_error_with,
             kernel_mcp_ledger,
             kernel_new_id,
-            kernel_not_found,
+            |what: &str| kernel_not_found(what),
             kernel_ok,
             kernel_owner,
             kernel_record_json,
             kernel_record_with_events_json,
             kernel_require_state,
             kernel_required_str,
-            kernel_unavailable,
+            |message: &str| kernel_unavailable(message),
             kernel_unavailable_with,
-            kernel_unprocessable,
+            |message: &str| kernel_unprocessable(message),
             kernel_validate_credential_reference,
         );
         let _ = kernel_mutate::<fn(&mut serde_json::Value) -> Result<(), axum::response::Response>>;

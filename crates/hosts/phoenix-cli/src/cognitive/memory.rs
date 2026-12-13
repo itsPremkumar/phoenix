@@ -57,7 +57,7 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
                 engine.health_check().await?;
                 println!(
                     "SurrealDB {} is ready (namespace={}, database={})",
-                    phoenix_storage_surrealdb::ENGINE_VERSION,
+                    phoenix_config::versions::surrealdb_version(),
                     surreal.namespace,
                     surreal.database
                 );
