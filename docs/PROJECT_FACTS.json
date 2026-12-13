@@ -60,7 +60,7 @@
     "source": "config/models.toml, config/providers.toml"
   },
   "endpoints": {
-    "manifest_endpoint_count": 1578,
+    "manifest_endpoint_count": 1594,
     "api_unique_host_paths": 1341,
     "source": "qa/endpoint-manifest.json, crates/hosts route registrations"
   },
@@ -73,20 +73,30 @@
     "unit_test_declarations": 3977,
     "playwright_specs": 3
   },
-  "supported_platforms": ["Windows", "Linux", "macOS"],
+  "supported_platforms": [
+    "Windows",
+    "Linux",
+    "macOS"
+  ],
   "supported_protocols": [
     "MCP (client, stdio JSON-RPC)",
     "A2A (compatibility subset)",
     "ACP",
     "OpenAI Assistants-compatible /v1 subset"
   ],
-  "interfaces": ["Web UI", "CLI", "TUI", "HTTP/SSE/WebSocket API", "supervised service"],
+  "interfaces": [
+    "Web UI",
+    "CLI",
+    "TUI",
+    "HTTP/SSE/WebSocket API",
+    "supervised service"
+  ],
   "current_version": "0.1.0",
   "release_status": "under active development; not production-ready",
   "production_ready": false,
   "release_gates_open": 7,
   "status_source": "docs/STATUS.md",
-  "last_verified_commit": "3268f55bdef5d748553c368b187ac9b65752f022",
+  "last_verified_commit": "daa237501f6c94e1d8637856b45e6bf735ee7dfc",
   "generated_at": "2026-12-13",
   "count_semantics": {
     "crate_manifests_under_crates": "Every Cargo.toml found under crates/, including vendored Swiftide crates and the excluded phoenix-workflow crate.",

@@ -1,0 +1,4 @@
+{
+  "$comment": "Frontend API paths not served by qa/endpoint-manifest.json. Regenerate with node scripts/api/frontend-contract-baseline.mjs after reviewing every change.",
+  "unmatched": []
+}

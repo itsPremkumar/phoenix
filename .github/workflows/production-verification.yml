@@ -76,6 +76,11 @@ jobs:
         shell: pwsh
         run: ./powershell/qa/gates/check-endpoint-drift.ps1
 
+      - name: Check API endpoint manifest (blocking)
+        # The frontend/API contract test and the status roll-up read this file.
+        # Regenerate deliberately with: node scripts/api/endpoint-manifest.mjs --write
+        run: node scripts/api/endpoint-manifest.mjs --check
+
       - name: Validate Cargo workspace metadata
         run: cargo metadata --locked --format-version 1 --no-deps
       - name: Reject unreviewed Rust bypasses (blocking)

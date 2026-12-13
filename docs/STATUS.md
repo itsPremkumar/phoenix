@@ -2,8 +2,8 @@
 
 # Phoenix - generated status
 
-Generated: 2026-12-13T09:38:14.045Z
-Commit: a01a2876976bd81b8e6e3d7c101abe266200b340
+Generated: 2026-12-13T13:24:27.678Z
+Commit: daa237501f6c94e1d8637856b45e6bf735ee7dfc
 
 **Not production-ready.** This is a generated roll-up of machine reports, not proof of build, activation or end-to-end behavior.
 
@@ -21,13 +21,13 @@ Commit: a01a2876976bd81b8e6e3d7c101abe266200b340
 - mirror_manifest_triaged: 93
 - delete_gate_candidates: 0
 - delete_gate_failed_candidates: 0
-- endpoint_count: 1578
+- endpoint_count: 1594
 - production_ready: false
 
 ## Source hashes
 
-- rust_source_fingerprint: 957e18acb344a25c83df06c9953ba033e54c8ad1a20f9979bdaff31246d7d878
-- verification_input_fingerprint: 4be5781b486cb68eb554f04849ba3c6f0c2338ed5f694cd807e5b9f6428ba4dd
+- rust_source_fingerprint: 878e09b893bbb5fb9ff362d7d0b24b27c5bbb55db9739a9c90036fe49be9b195
+- verification_input_fingerprint: e3a8e1d553dcb5da2112a4ba3ecd668be208315117ff779bd89e8ee1b3bc5eee
 
 ## Machine reports
 
@@ -37,7 +37,7 @@ Commit: a01a2876976bd81b8e6e3d7c101abe266200b340
 | plugin_format | yes | cf678eb27adf84917bf5fc90d4e06073060c52d04412e04d60402926e2fd26bc | {"plugin_definitions":86,"snapshot_items":162,"baseline_items":162,"removed_items":0,"failures":0} |
 | mirror_manifest | yes | 8ad0b6fe52c22c626d2e9fe72c609271089a56b93c29416cdd06531699737ca3 | {"mirror_files":93,"owned_mirrors":8,"at_risk_mirrors":10,"triaged_items":93,"triage_counts":{"M1":0,"M2":0,"M3":11,"M4":68,"M5":14}} |
 | delete_gate | yes | 6ebb1cf37ed587663aa1d34b406a469ed0d203a637b8b86a0cb5e2e39bc397ae | {"candidates":0,"failed_candidates":0,"results":0} |
-| endpoint_manifest | yes | 387a2462d1b31f50ba40b8b33b1458252fa5d282819e25be17099c60cd4add74 | {"endpoint_count":1578} |
+| endpoint_manifest | yes | 66133435c3fd75b69ea343cc9f9bdd151f57779a61a859e3df23141e83ebd0ef | {"endpoint_count":1594} |
 | baseline_get | yes | aff364cc0c14e98b88fcac48202ca492c08489ac1e8b8251122048557bacfdae | {"result_count":322} |
 
 ## Unverified release gates

@@ -236,7 +236,7 @@ Measured on the current tree (2026-12-13), covering frontend, backend, storage a
 | Area | Evidence | Verdict |
 |---|---|---|
 | Database table names in queries | 58 table constants exist in `phoenix-storage-schema::schema`, but storage crates alone contain 887 raw-SQL table references (1,046 across all crates, 268 distinct names) | **Yes - Task 9** |
-| Frontend/API contract | 1,714 distinct `"/..."` literals in frontend source; the 1,578-endpoint manifest is never referenced by the frontend | **Yes - Task 10** |
+| Frontend/API contract | 1,714 distinct `"/..."` literals in frontend source; the 1,594-endpoint manifest is never referenced by the frontend | **Yes - Task 10** |
 | Timeout literals | `from_secs(5)` x101, `from_secs(2)` x72, `from_secs(30)` x70, `from_secs(10)` x47, `from_secs(1)` x46, `from_secs(60)` x41, `from_millis(100)` x35, ... | **Triage - Task 11** |
 | Header/cookie names | `x-request-id` in two frontend files and the Rust middleware; `config/protocol.json` is the declared wire contract | **Yes (small) - Task 12** |
 | Containers | `Dockerfile.production` uses `ARG PHOENIX_PORT` + `EXPOSE ${PHOENIX_PORT}`; compose relies on host networking | No - already dynamic |
