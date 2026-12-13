@@ -77,10 +77,45 @@ impl SurrealProjectStore {
             }
             if let Some(raw) = self.store.kv_get(Self::EVENTS_KEY).await? {
                 let events = Self::decode::<Vec<ProjectEvent>>(Self::EVENTS_KEY, &raw)?;
+                // Event rows are created (not upserted) with a sequence number,
+                // and the table is unique per (owner, project, record id). A
+                // retry after a partial migration must therefore skip the ids
+                // the failed attempt already wrote instead of re-creating them.
+                let project_ids: std::collections::BTreeSet<&str> = events
+                    .iter()
+                    .map(|event| event.project_id.as_str())
+                    .collect();
+                let mut migrated: std::collections::HashMap<
+                    String,
+                    std::collections::HashSet<String>,
+                > = std::collections::HashMap::new();
+                for project_id in project_ids {
+                    let ids = self
+                        .projects
+                        .list_domain_rows("events", project_id)
+                        .await?
+                        .iter()
+                        .filter_map(|row| {
+                            row.get("id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .collect();
+                    migrated.insert(project_id.to_string(), ids);
+                }
                 for event in events.iter().rev() {
+                    if migrated
+                        .get(&event.project_id)
+                        .is_some_and(|ids| ids.contains(&event.id))
+                    {
+                        continue;
+                    }
                     let value = serde_json::to_value(event)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                     self.projects.put_domain_row("events", value).await?;
+                    if let Some(ids) = migrated.get_mut(&event.project_id) {
+                        ids.insert(event.id.clone());
+                    }
                 }
             }
             if let Some(raw) = self.store.kv_get(Self::LOCKS_KEY).await? {
@@ -423,6 +458,58 @@ mod tests {
             events.len(),
             1,
             "the retried migration must carry the events over"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn retried_event_migration_does_not_recreate_event_rows() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let owner = store.owner_id().to_string();
+        let project = Project::new("p1", "Demo", owner.as_str());
+        store
+            .kv_set(
+                SurrealProjectStore::PROJECTS_KEY,
+                &serde_json::to_string(&vec![project]).unwrap(),
+            )
+            .await
+            .unwrap();
+        let event = ProjectEvent::new("p1", "created", owner.as_str(), serde_json::json!({}));
+        store
+            .kv_set(
+                SurrealProjectStore::EVENTS_KEY,
+                &serde_json::to_string(&vec![event]).unwrap(),
+            )
+            .await
+            .unwrap();
+        // The locks section is migrated after the events: this failure happens
+        // once the event rows exist but before the migrated marker is written.
+        store
+            .kv_set(SurrealProjectStore::LOCKS_KEY, "not a lock list")
+            .await
+            .unwrap();
+        let repo = SurrealProjectStore::new(store.clone());
+
+        assert!(repo.hydrate().await.is_err());
+        assert!(store
+            .kv_get(SurrealProjectStore::MIGRATED_KEY)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            repo.list_events("p1", 10).await.unwrap().len(),
+            1,
+            "the failed attempt already migrated the event"
+        );
+
+        store
+            .kv_set(SurrealProjectStore::LOCKS_KEY, "[]")
+            .await
+            .unwrap();
+        repo.hydrate().await.unwrap();
+        assert_eq!(
+            repo.list_events("p1", 10).await.unwrap().len(),
+            1,
+            "the retry must not duplicate the migrated event"
         );
     }
 
