@@ -21,8 +21,8 @@ const SCHEMA_STATEMENTS: &[&str] = &[
     "DEFINE FIELD IF NOT EXISTS ephemeral ON TABLE attachment TYPE bool DEFAULT false;",
     "DEFINE FIELD IF NOT EXISTS file_name ON TABLE attachment TYPE option<string>;",
     "DEFINE FIELD IF NOT EXISTS tags_json ON TABLE attachment TYPE string DEFAULT '{}';",
-    // Bytes live in a durable file bucket; `data` is kept as a base64 fallback
-    // for old rows and for in-memory/test engines without a bucket.
+    // Bytes live in a durable file bucket; `data` is a base64 fallback that
+    // only serves rows written before the bucket existed.
     "DEFINE FIELD IF NOT EXISTS data ON TABLE attachment TYPE string DEFAULT '';",
     "DEFINE FIELD IF NOT EXISTS file_ref ON TABLE attachment TYPE option<string>;",
     "DEFINE FIELD IF NOT EXISTS size_bytes ON TABLE attachment TYPE number;",
@@ -53,7 +53,7 @@ struct AttachmentRecord {
 #[derive(Clone)]
 pub struct SurrealAttachmentStore {
     engine: SurrealEngine,
-    bucket: Option<SurrealBucketStore>,
+    bucket: SurrealBucketStore,
 }
 
 impl SurrealAttachmentStore {
@@ -66,14 +66,14 @@ impl SurrealAttachmentStore {
                 )
             })?;
         }
-        // File buckets need `SURREAL_BUCKET_FOLDER_ALLOWLIST` on the server.
-        // If it is not configured (e.g. in-memory test engines), uploads fall
-        // back to the legacy base64 `data` column instead of failing.
+        let backend = durable_backend();
         let bucket = SurrealBucketStore::new(engine.clone());
-        let bucket = match bucket.ensure_bucket(&durable_backend()).await {
-            Ok(()) => Some(bucket),
-            Err(_) => None,
-        };
+        bucket.ensure_bucket(&backend).await.map_err(|error| {
+            AttachmentStoreError::new(
+                AttachmentStoreErrorKind::Backend,
+                format!("cannot prepare the attachment bucket at `{backend}`: {error}"),
+            )
+        })?;
         Ok(Self { engine, bucket })
     }
 
@@ -106,23 +106,21 @@ impl AttachmentStore for SurrealAttachmentStore {
             let now = Datetime::now();
             let size_bytes = i64::try_from(request.data.len()).unwrap_or(i64::MAX);
 
-            // Write bytes to the durable bucket when one is available. Keep
-            // the base64 column only as a fallback for isolated engines and
-            // as a rollback path for existing rows.
+            // Bytes are written to the durable bucket. The base64 column is
+            // kept empty for new rows and only serves rows written before the
+            // bucket existed; a bucket failure is reported, never hidden by
+            // inlining the bytes.
             let bucket_key = format!("{}/{}", request.thread_id, file_id);
-            let (file_ref, data) = match &self.bucket {
-                Some(bucket) => match bucket.put_bytes(&bucket_key, &request.data).await {
-                    Ok(pointer) => (Some(pointer), String::new()),
-                    Err(_) => (
-                        None,
-                        base64::engine::general_purpose::STANDARD.encode(&request.data),
-                    ),
-                },
-                None => (
-                    None,
-                    base64::engine::general_purpose::STANDARD.encode(&request.data),
-                ),
-            };
+            let file_ref = self
+                .bucket
+                .put_bytes(&bucket_key, &request.data)
+                .await
+                .map_err(|error| {
+                    AttachmentStoreError::new(
+                        AttachmentStoreErrorKind::Backend,
+                        format!("cannot store the bytes of attachment `{file_id}`: {error}"),
+                    )
+                })?;
 
             let record = AttachmentRecord {
                 file_id: file_id.clone(),
@@ -135,10 +133,10 @@ impl AttachmentStore for SurrealAttachmentStore {
                         format!("attachment tags could not be serialized: {error}"),
                     )
                 })?,
-                data,
-                file_ref,
+                data: String::new(),
+                file_ref: Some(file_ref),
                 size_bytes,
-                created_at: now.clone(),
+                created_at: now,
                 updated_at: now,
             };
 
@@ -183,19 +181,32 @@ impl AttachmentStore for SurrealAttachmentStore {
 
             let file_url = match request.download_url_ttl {
                 Some(_) => {
-                    // Prefer durable bucket bytes; fall back to the legacy
-                    // base64 column for old rows and isolated engines.
+                    // A row with a bucket reference must be read from the
+                    // bucket: the legacy base64 column is only for rows that
+                    // predate the bucket, so a failed read is an error instead
+                    // of an empty file.
                     let encoded = if record.file_ref.is_some() {
                         let key = format!("{}/{}", record.thread_id, request.file_id);
-                        match &self.bucket {
-                            Some(bucket) => match bucket.get_bytes(&key).await {
-                                Ok(Some(bytes)) => {
-                                    base64::engine::general_purpose::STANDARD.encode(&bytes)
-                                }
-                                _ => record.data,
-                            },
-                            None => record.data,
-                        }
+                        let bytes = self.bucket.get_bytes(&key).await.map_err(|error| {
+                            AttachmentStoreError::new(
+                                AttachmentStoreErrorKind::Backend,
+                                format!(
+                                    "cannot read the bytes of attachment `{}`: {error}",
+                                    request.file_id
+                                ),
+                            )
+                        })?;
+                        let bytes = bytes.ok_or_else(|| {
+                            AttachmentStoreError::new(
+                                AttachmentStoreErrorKind::NotFound,
+                                format!(
+                                    "attachment `{}` references bucket object `{key}` \
+                                     which does not exist",
+                                    request.file_id
+                                ),
+                            )
+                        })?;
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
                     } else {
                         record.data
                     };
@@ -219,8 +230,33 @@ impl AttachmentStore for SurrealAttachmentStore {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::time::Duration;
+
+    use crate::bucket_store::DEFAULT_BUCKET;
 
     use super::*;
+
+    /// The isolated test store does not allowlist a folder for `file:` buckets
+    /// (`SURREAL_BUCKET_FOLDER_ALLOWLIST`), so a durable bucket cannot be
+    /// defined there. Tests that need working bucket I/O pre-define the default
+    /// bucket with the non-durable `memory` backend: `from_engine`'s
+    /// `DEFINE BUCKET IF NOT EXISTS` leaves that definition untouched, and the
+    /// attachment put/get path under test is the same.
+    async fn isolated_engine_with_bucket() -> SurrealEngine {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        SurrealBucketStore::new(engine.clone())
+            .ensure_bucket("memory")
+            .await
+            .expect("the test bucket is defined");
+        engine
+    }
+
+    async fn store_for_test() -> SurrealAttachmentStore {
+        let engine = isolated_engine_with_bucket().await;
+        SurrealAttachmentStore::from_engine(engine)
+            .await
+            .expect("attachment table prepares")
+    }
 
     fn upload_request(data: &[u8]) -> UploadRequest {
         UploadRequest {
@@ -232,12 +268,47 @@ mod tests {
         }
     }
 
+    fn resolve_request(file_id: &str) -> ResolveRequest<'_> {
+        ResolveRequest {
+            file_id,
+            tags: HashMap::new(),
+            download_url_ttl: Some(Duration::from_secs(60)),
+        }
+    }
+
+    fn attachment_record(
+        file_id: &str,
+        file_ref: Option<String>,
+        data: String,
+    ) -> AttachmentRecord {
+        AttachmentRecord {
+            file_id: file_id.to_string(),
+            thread_id: "thread-1".to_string(),
+            ephemeral: false,
+            file_name: Some("payload.bin".to_string()),
+            tags_json: "{}".to_string(),
+            data,
+            file_ref,
+            size_bytes: 0,
+            created_at: Datetime::now(),
+            updated_at: Datetime::now(),
+        }
+    }
+
+    async fn insert_attachment(store: &SurrealAttachmentStore, record: AttachmentRecord) {
+        let id = RecordId::new(ATTACHMENT_TABLE, record.file_id.clone());
+        let _: Option<AttachmentRecord> = store
+            .engine()
+            .db()
+            .upsert(id)
+            .content(record)
+            .await
+            .expect("the attachment row is inserted");
+    }
+
     #[tokio::test]
     async fn uploaded_attachments_round_trip_through_the_table() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let store = SurrealAttachmentStore::from_engine(engine)
-            .await
-            .expect("attachment table prepares");
+        let store = store_for_test().await;
 
         let payload = b"\x89PNG\r\n\x1a\n binary payload";
         let result = store
@@ -261,11 +332,7 @@ mod tests {
         assert_eq!(metadata.file_url, None);
 
         let metadata = store
-            .resolve(ResolveRequest {
-                file_id: &file_id,
-                tags: HashMap::new(),
-                download_url_ttl: Some(std::time::Duration::from_secs(60)),
-            })
+            .resolve(resolve_request(&file_id))
             .await
             .expect("resolve finds the attachment");
         let url = metadata.file_url.expect("ttl requests a file url");
@@ -280,10 +347,7 @@ mod tests {
 
     #[tokio::test]
     async fn ephemeral_uploads_stay_inline_and_unstored() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let store = SurrealAttachmentStore::from_engine(engine)
-            .await
-            .expect("attachment table prepares");
+        let store = store_for_test().await;
 
         let request = UploadRequest {
             ephemeral: true,
@@ -308,10 +372,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolving_an_unknown_file_id_reports_not_found() {
-        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
-        let store = SurrealAttachmentStore::from_engine(engine)
-            .await
-            .expect("attachment table prepares");
+        let store = store_for_test().await;
 
         let error = store
             .resolve(ResolveRequest {
@@ -322,5 +383,75 @@ mod tests {
             .await
             .expect_err("unknown attachment");
         assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+    }
+
+    #[tokio::test]
+    async fn resolve_errors_when_the_referenced_bucket_object_is_missing() {
+        let store = store_for_test().await;
+        let file_id = "file_missing_bucket_object";
+        // The row references a bucket object that was never written. Its
+        // `data` column still holds bytes: a row with a bucket reference must
+        // never fall back to it.
+        insert_attachment(
+            &store,
+            attachment_record(
+                file_id,
+                Some(format!("{DEFAULT_BUCKET}:/thread-1/{file_id}")),
+                base64::engine::general_purpose::STANDARD.encode(b"stale fallback bytes"),
+            ),
+        )
+        .await;
+
+        let error = store.resolve(resolve_request(file_id)).await.expect_err(
+            "a referenced bucket object that cannot be read must not resolve to the \
+                 stale base64 column",
+        );
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::NotFound);
+    }
+
+    #[tokio::test]
+    async fn upload_propagates_bucket_failures() {
+        // The bucket is defined when the store prepares it, then the store is
+        // handed a bucket that does not exist, so the next write fails.
+        let engine = isolated_engine_with_bucket().await;
+        let store = SurrealAttachmentStore {
+            engine: engine.clone(),
+            bucket: SurrealBucketStore::with_bucket(engine, "missing_bucket"),
+        };
+
+        let error = store
+            .upload(upload_request(b"payload"))
+            .await
+            .expect_err("a failed bucket write must not be reported as a successful upload");
+        assert_eq!(error.kind(), AttachmentStoreErrorKind::Backend);
+    }
+
+    #[tokio::test]
+    async fn rows_without_a_bucket_reference_resolve_from_the_base64_column() {
+        let store = store_for_test().await;
+        let file_id = "file_legacy_base64";
+        let payload = b"legacy bytes";
+        insert_attachment(
+            &store,
+            attachment_record(
+                file_id,
+                None,
+                base64::engine::general_purpose::STANDARD.encode(payload),
+            ),
+        )
+        .await;
+
+        let metadata = store
+            .resolve(resolve_request(file_id))
+            .await
+            .expect("legacy rows resolve from the base64 column");
+        let url = metadata.file_url.expect("ttl requests a file url");
+        let encoded = url
+            .strip_prefix("data:application/octet-stream;base64,")
+            .expect("data url prefix");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("data url payload decodes");
+        assert_eq!(decoded, payload);
     }
 }
