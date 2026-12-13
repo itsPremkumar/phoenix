@@ -38,13 +38,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read the pinned Node version
+        id: versions
+        shell: pwsh
+        run: |
+          $v = Get-Content -Raw config/versions.json | ConvertFrom-Json
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "node=$($v.node)`n")
+
       - uses: actions/setup-node@v4
         with:
-          # Major version documented in config/versions.json.
-          node-version: '24'
+          node-version: ${{ steps.versions.outputs.node }}
 
       - name: Generated facts are current
         run: node scripts/docs/generate-facts.mjs --check
 
       - name: Documentation links, JSON, versions and index targets
         run: node scripts/docs/check-docs.mjs
+
+      - name: Environment variables are documented or baselined
+        run: node scripts/docs/check-env-vars.mjs --check
