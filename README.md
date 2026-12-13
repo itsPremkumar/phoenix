@@ -190,7 +190,9 @@ reachability/format/parity gates with their negative-control self-test,
 `cargo nextest run --profile ci --workspace --locked -j 1`,
 `cargo test --workspace --doc --locked -j 1`, an isolated-runtime Playwright
 browser-to-database E2E, the Windows release package build and a Linux
-container build. (`hardcode-check.yml` runs on Windows only.)
+container build. (`hardcode-check.yml` runs on Windows only;
+`docs-check.yml` validates documentation links, JSON, version claims and
+generated facts when documentation changes.)
 
 Locally, the fast subset:
 

@@ -109,7 +109,9 @@ rg -o 'tracing::(info|warn|error|debug|trace)!' crates --glob '*.rs' |
 
 Summary of the output:
 
-- **784 matches across 196 files** (recomputed 2026-12-10 with Command A).
+- **Snapshot 2026-12-10: 784 matches across 196 files.** This inventory is known
+  stale; the maintained level census lives in [`level-matrix.md`](level-matrix.md)
+  (2026-12-13: 917 macro sites). Rerun Command A to refresh the per-file figures.
 - Top files: `crates\hosts\phoenix-cli\src\server\serve.rs` 79,
   `crates\plugins\agents\phoenix-agent\src\lib.rs` 71,
   `crates\hosts\phoenix-supervisor\src\supervisor.rs` 31,
@@ -126,7 +128,7 @@ rg -o 'tracing::(info|warn|error|debug|trace)!' crates --glob '*.rs' |
   Group-Object | Sort-Object Count -Descending
 ```
 
-- **784 matches** (earlier baseline: 748 matches, 83 distinct crate directories;
+- **Snapshot 2026-12-10: 784 matches** (earlier baseline: 748 matches, 83 distinct crate directories;
   the crate split below was not re-run — rerun Command B for current counts).
 - Counts include `#[cfg(test)]` modules and vendored code
   (`swiftide-indexing` 15 and `swiftide-core` 3 under
@@ -178,15 +180,11 @@ rg -o 'tracing::(info|warn|error|debug|trace)!' crates --glob '*.rs' |
 | phoenix-scheduler | 5 | phoenix-memory-support | 1 |
 | | | phoenix-api-core | 1 |
 
-### Level distribution of the 784 sites (rerun Command A to refresh)
+### Level distribution
 
-| Level | Sites | Share |
-|---|---:|---:|
-| `WARN` | 355 | 45% |
-| `INFO` | 215 | 27% |
-| `ERROR` | 113 | 14% |
-| `DEBUG` | 94 | 12% |
-| `TRACE` | 7 | 1% |
+Maintained in exactly one place: [`level-matrix.md`](level-matrix.md#current-level-distribution)
+(2026-12-13: `WARN` 402, `INFO` 279, `ERROR` 120, `DEBUG` 99, `TRACE` 18; 917
+total macro sites). Rerun Command A if you need a per-file inventory.
 
 `WARN` being the most common level is the baseline the plan's warning-storm
 review focus refers to. A new site must justify its level against

@@ -942,7 +942,8 @@ max_steps = 6
 
 # Plugin enablement is a runtime-config section. An entry here is the workspace
 # default; PHOENIX_ENABLE_PLUGINS / PHOENIX_DISABLE_PLUGINS and the admin API
-# override it without a restart. `[plugin_composition]` is the declarative layer
+# override it. The plugin host is mounted once at server startup, so composition
+# changes require a restart. `[plugin_composition]` is the declarative layer
 # over this map: bundles group patches and overlays apply single patches.
 [plugins."phoenix.tools.filesystem"]
 enabled = true

@@ -249,7 +249,7 @@ covers every feature configuration, not just the default.
 | Guard and independence | Modifying the guard policy without authorization, disabling the guard or replacing its executable, weakening protected CI workflows, self-approving exceptions; any exception requires independent verification by another agent or a human |
 | Final rule | Block by default; a legitimate exception requires explicit human approval |
 
-Phoenix Guard is an agent-prohibition policy, not a claim that each listed Rust operation is inherently unsafe. The strict profile starts at zero new unsafe and zero new suppressions, with the current audited baseline recorded in the unsafe register (91 operations / 117 literal occurrences at the 2026-12-09 recount; 109 literal occurrences on the 2026-12-10 tree after `6f71e0d2`, operations re-read pending, all OS/FFI boundaries) as the only permitted starting point. The guard blocks by default, and the agent may never approve its own exception.
+Phoenix Guard is an agent-prohibition policy, not a claim that each listed Rust operation is inherently unsafe. The strict profile starts at zero new unsafe and zero new suppressions, with the current baseline (75 literal occurrences at the 2026-12-13 recount; the unsafe register holds the per-operation record, all OS/FFI boundaries) as the only permitted starting point. The guard blocks by default, and the agent may never approve its own exception.
 
 ## Agent development skills
 
