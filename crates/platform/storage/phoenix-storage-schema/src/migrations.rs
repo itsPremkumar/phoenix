@@ -411,6 +411,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 113, name: "0113_memory_item_defaults", content: include_str!("../migrations/0113_memory_item_defaults.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 114, name: "0114_subagent_tables", content: include_str!("../migrations/0114_subagent_tables.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 115, name: "0115_swarm_tables", content: include_str!("../migrations/0115_swarm_tables.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 116, name: "0116_evolution_decision_audit", content: include_str!("../migrations/0116_evolution_decision_audit.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1053,7 +1054,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 246 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 247 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1062,8 +1063,8 @@ mod tests {
     /// 0108 gap fill, the four 0109 permission-hardening groups, the 0110
     /// schema typing groups, the 0111 search_text redefinition plus backfill,
     /// the 0112 memory_fact schemafull repair, the 0113 memory_item
-    /// defaults backfill and the three 0114 subagent plus three 0115 swarm
-    /// table groups) plus one
+    /// defaults backfill, the three 0114 subagent plus three 0115 swarm
+    /// table groups and the 0116 evolution decision audit columns) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1073,7 +1074,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 246);
+        assert_eq!(migration_statements().len(), 247);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1144,7 +1145,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {

@@ -1,33 +1,36 @@
-use phoenix_storage::EvolutionRepository;
-use phoenix_storage_surrealdb::SurrealRepositories;
+use phoenix_storage_surrealdb::{
+    EvolutionCandidateSpec, EvolutionCandidateTransition, EvolutionCommitSpec,
+    EvolutionDecisionSpec, EvolutionEvaluationSpec, EvolutionRepository, EvolutionVersionChange,
+    SurrealRepositories,
+};
 
 #[tokio::test]
 async fn experiments_candidates_and_promotions_round_trip_in_surreal() {
     let repositories = SurrealRepositories::open_isolated("evolution-storage-test")
         .await
         .unwrap();
-    let repository = &repositories.evolution;
+    let repository = repositories.evolution.scoped_to("owner");
     let experiment = repository
         .create_evolution_experiment("exp-1", "prompt", "system", "{}", None, Some("owner"))
         .await
         .unwrap();
     assert_eq!(experiment.id, "exp-1");
     repository
-        .insert_evolution_candidate(
-            "candidate-1",
-            "exp-1",
-            1,
-            "prompt",
-            "system",
-            "new prompt",
-            None,
-            "proposed",
-            None,
-            None,
-            "[]",
-            None,
-            Some("test candidate"),
-        )
+        .insert_evolution_candidate(EvolutionCandidateSpec {
+            id: "candidate-1",
+            experiment_id: "exp-1",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "system",
+            body: "new prompt",
+            parent_id: None,
+            state: "proposed",
+            score_json: None,
+            composite: None,
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: Some("test candidate"),
+        })
         .await
         .unwrap();
     repository
@@ -85,35 +88,35 @@ async fn evolution_records_are_isolated_by_repository_owner() {
         .await
         .unwrap();
     owner_a
-        .insert_evolution_candidate(
-            "private-candidate",
-            "private-exp",
-            1,
-            "prompt",
-            "secret",
-            "private body",
-            None,
-            "proposed",
-            None,
-            None,
-            "[]",
-            None,
-            None,
-        )
+        .insert_evolution_candidate(EvolutionCandidateSpec {
+            id: "private-candidate",
+            experiment_id: "private-exp",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "secret",
+            body: "private body",
+            parent_id: None,
+            state: "proposed",
+            score_json: None,
+            composite: None,
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: None,
+        })
         .await
         .unwrap();
     owner_a
-        .insert_evolution_evaluation(
-            "private-evaluation",
-            "private-exp",
-            Some("private-candidate"),
-            "golden",
-            "test",
-            1,
-            0.8,
-            "{}",
-            None,
-        )
+        .insert_evolution_evaluation(EvolutionEvaluationSpec {
+            id: "private-evaluation",
+            experiment_id: "private-exp",
+            candidate_id: Some("private-candidate"),
+            dataset_name: "golden",
+            split: "test",
+            examples: 1,
+            score: 0.8,
+            metrics_json: "{}",
+            report_json: None,
+        })
         .await
         .unwrap();
     owner_a
@@ -146,14 +149,22 @@ async fn evolution_records_are_isolated_by_repository_owner() {
         .await
         .unwrap();
     owner_a
-        .insert_evolution_decision(
-            "private-decision",
-            "private-exp",
-            Some("private-candidate"),
-            "approved",
-            None,
-            None,
-        )
+        .commit_evolution_decision(EvolutionCommitSpec {
+            decision: EvolutionDecisionSpec {
+                id: "private-decision".into(),
+                experiment_id: "private-exp".into(),
+                candidate_id: Some("private-candidate".into()),
+                decision: "approved".into(),
+                reason: None,
+                decided_by: None,
+                actor_role: None,
+                baseline_version: Some(0),
+                candidate_digest: None,
+            },
+            version_change: None,
+            candidate: None,
+            expected_live_version: None,
+        })
         .await
         .unwrap();
     owner_a
@@ -232,4 +243,137 @@ async fn evolution_records_are_isolated_by_repository_owner() {
             .unwrap()[0]
             .live
     );
+}
+
+#[tokio::test]
+async fn a_commit_publishes_the_version_and_the_audit_together() {
+    let repositories = SurrealRepositories::open_isolated("evolution-commit-test")
+        .await
+        .unwrap();
+    let repository = repositories.evolution.scoped_to("owner-commit");
+    repository
+        .create_evolution_experiment("exp-commit", "prompt", "commit", "{}", None, None)
+        .await
+        .unwrap();
+    repository
+        .insert_evolution_candidate(EvolutionCandidateSpec {
+            id: "candidate-commit",
+            experiment_id: "exp-commit",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "commit",
+            body: "the candidate",
+            parent_id: None,
+            state: "approved",
+            score_json: None,
+            composite: Some(0.9),
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: None,
+        })
+        .await
+        .unwrap();
+    repository
+        .push_evolution_version("version-1", "prompt", "commit", "v1", None, None)
+        .await
+        .unwrap();
+
+    let outcome = repository
+        .commit_evolution_decision(EvolutionCommitSpec {
+            decision: EvolutionDecisionSpec {
+                id: "decision-commit".into(),
+                experiment_id: "exp-commit".into(),
+                candidate_id: Some("candidate-commit".into()),
+                decision: "promoted".into(),
+                reason: Some("it improved".into()),
+                decided_by: Some("usr_reviewer".into()),
+                actor_role: Some("operator".into()),
+                baseline_version: Some(1),
+                candidate_digest: Some("digest".into()),
+            },
+            version_change: Some(EvolutionVersionChange::Publish {
+                id: "version-2".into(),
+                target_kind: "prompt".into(),
+                target_name: "commit".into(),
+                body: "v2".into(),
+                note: Some("it improved".into()),
+            }),
+            candidate: Some(EvolutionCandidateTransition {
+                candidate_id: "candidate-commit".into(),
+                expected_state: "approved".into(),
+                next_state: "promoted".into(),
+            }),
+            expected_live_version: Some(1),
+        })
+        .await
+        .unwrap();
+
+    let version = outcome.version.unwrap();
+    assert_eq!(version.version, 2);
+    assert!(version.live);
+    assert_eq!(outcome.decision.decided_by.as_deref(), Some("usr_reviewer"));
+    assert_eq!(outcome.decision.actor_role.as_deref(), Some("operator"));
+    assert_eq!(outcome.decision.baseline_version, Some(1));
+    assert_eq!(outcome.decision.result_version, Some(2));
+    assert_eq!(outcome.decision.candidate_digest.as_deref(), Some("digest"));
+    assert_eq!(
+        repository.list_evolution_candidates("exp-commit").await.unwrap()[0].state,
+        "promoted"
+    );
+}
+
+#[tokio::test]
+async fn a_stale_baseline_commit_writes_nothing() {
+    let repositories = SurrealRepositories::open_isolated("evolution-stale-test")
+        .await
+        .unwrap();
+    let repository = repositories.evolution.scoped_to("owner-stale");
+    repository
+        .create_evolution_experiment("exp-stale", "prompt", "stale", "{}", None, None)
+        .await
+        .unwrap();
+    repository
+        .push_evolution_version("version-1", "prompt", "stale", "v1", None, None)
+        .await
+        .unwrap();
+
+    let error = repository
+        .commit_evolution_decision(EvolutionCommitSpec {
+            decision: EvolutionDecisionSpec {
+                id: "decision-stale".into(),
+                experiment_id: "exp-stale".into(),
+                candidate_id: None,
+                decision: "promoted".into(),
+                reason: None,
+                decided_by: Some("usr_reviewer".into()),
+                actor_role: Some("operator".into()),
+                baseline_version: Some(0),
+                candidate_digest: None,
+            },
+            version_change: Some(EvolutionVersionChange::Publish {
+                id: "version-2".into(),
+                target_kind: "prompt".into(),
+                target_name: "stale".into(),
+                body: "v2".into(),
+                note: None,
+            }),
+            candidate: None,
+            expected_live_version: Some(0),
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("moved from 0 to 1"), "{error}");
+    assert_eq!(
+        repository
+            .list_evolution_versions("prompt", "stale")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(repository
+        .list_evolution_decisions("exp-stale")
+        .await
+        .unwrap()
+        .is_empty());
 }

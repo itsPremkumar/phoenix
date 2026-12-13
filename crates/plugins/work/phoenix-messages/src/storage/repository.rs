@@ -1,10 +1,18 @@
 use async_trait::async_trait;
 use phoenix_core::Result;
+use std::sync::Arc;
 
 use crate::domain::{ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity};
 
 #[async_trait]
 pub trait MessagesPluginRepository: Send + Sync {
+    /// Return a view of this repository scoped to one owner.
+    ///
+    /// HTTP handlers resolve the caller's owner from the authenticated
+    /// `Principal` and must call every room operation through the scoped view,
+    /// so a tenant can never read or write another owner's room.
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn MessagesPluginRepository>;
+
     async fn list_rooms(&self) -> Result<Vec<GroupRoom>>;
     async fn get_room(&self, name: &str) -> Result<Option<GroupRoom>>;
     async fn save_room(&self, room: &GroupRoom) -> Result<()>;
@@ -14,6 +22,22 @@ pub trait MessagesPluginRepository: Send + Sync {
     async fn get_message(&self, room: &str, message_id: &str) -> Result<Option<ChatMessage>>;
     async fn save_message(&self, message: &ChatMessage) -> Result<()>;
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool>;
+
+    /// Persist one bot reply for `(room, source message, bot target)` at most
+    /// once. Returns the stored reply on the first admission and `None` when
+    /// the same admission is replayed.
+    ///
+    /// The ledger key is written before the reply message: a crash in between
+    /// loses one reply (retryable) but can never produce a duplicate. The
+    /// reply id is derived from the admission, so even a lost claim race
+    /// upserts the same row.
+    async fn admit_room_bot_reply(
+        &self,
+        room: &str,
+        source_message_id: &str,
+        bot_target: &str,
+        message: ChatMessage,
+    ) -> Result<Option<ChatMessage>>;
 
     async fn list_dm_threads(&self, participant: &str) -> Result<Vec<DmThread>>;
     async fn save_dm_message(&self, message: &ChatMessage) -> Result<()>;

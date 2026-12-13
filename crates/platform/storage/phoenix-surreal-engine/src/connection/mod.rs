@@ -616,10 +616,33 @@ impl SurrealEngine {
     }
 
     pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
+        let db = Self::connect_client(config).await?;
+        Ok(Self {
+            db: Arc::new(db),
+            endpoint: config.endpoint.clone(),
+            namespace: config.namespace.clone(),
+            database: config.database.clone(),
+            username: config.username.clone(),
+            password: config.password.clone(),
+            transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            tuning: config.tuning,
+            query_latency: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
+        })
+    }
+
+    /// Open a client connection to the external SurrealDB server without
+    /// applying the Phoenix schema: validate the connection, connect with
+    /// retry, sign in when credentials are configured, and select the
+    /// namespace/database.
+    ///
+    /// Subsystems that own their own tables (durable execution, Letta memory)
+    /// use this instead of opening a raw `surrealdb` client themselves.
+    pub async fn connect_client(
+        config: &SurrealConfig,
+    ) -> SurrealResult<surrealdb::Surreal<surrealdb::engine::any::Any>> {
         config
-            .tuning
             .validate()
-            .map_err(|error| SurrealError::Connect(format!("invalid database tuning: {error}")))?;
+            .map_err(|error| SurrealError::Connect(format!("invalid database connection: {error}")))?;
         let db = connect_with_retry(&config.endpoint, &config.tuning).await?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
@@ -638,17 +661,7 @@ impl SurrealEngine {
                 SurrealError::Connect(format!("cannot select the database: {error}"))
             })?;
 
-        Ok(Self {
-            db: Arc::new(db),
-            endpoint: config.endpoint.clone(),
-            namespace: config.namespace.clone(),
-            database: config.database.clone(),
-            username: config.username.clone(),
-            password: config.password.clone(),
-            transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            tuning: config.tuning,
-            query_latency: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
-        })
+        Ok(db)
     }
 
     /// Open one isolated database on the external SurrealDB test service

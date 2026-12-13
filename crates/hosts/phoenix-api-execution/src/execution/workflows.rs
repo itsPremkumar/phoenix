@@ -12,6 +12,9 @@ use phoenix_storage_surrealdb::{
 };
 
 use phoenix_api_kernel::AppState;
+use phoenix_core::PhoenixError;
+
+use crate::execution::workflow_approvals;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -787,71 +790,65 @@ async fn approve_node(
     Path((run_id, node_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state
-        .workflows()
-        .get_workflow_run(&run_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return api_error(StatusCode::NOT_FOUND, "run not found");
+    let decision = match workflow_approvals::parse_decision(&body) {
+        Ok(decision) => decision,
+        Err(error) => return approval_error(error),
     };
-    let decision = body
-        .get("decision")
+    let expected_revision = match body.get("expected_revision") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let Some(revision) = value.as_i64() else {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "`expected_revision` must be an integer waiting-step revision",
+                );
+            };
+            Some(revision)
+        }
+    };
+    let note = body
+        .get("note")
         .and_then(Value::as_str)
-        .unwrap_or("approved");
-    let _ = state
-        .workflows()
-        .append_workflow_run_event(&WorkflowRunEventRow {
-            id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
-            run_id: run.id.clone(),
-            seq: 0,
-            kind: "node.approved".into(),
-            node: Some(node_id.clone()),
-            message: Some(decision.to_string()),
-            payload: body.to_string(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        })
-        .await;
-    // The decision gates the run: an approval unblocks the node, a rejection
-    // fails the run — an approval node that silently ignored "rejected" would
-    // be a gate that only ever opens.
-    let mut results = serde_json::from_str::<Value>(&run.results).unwrap_or_else(|_| json!({}));
-    let approved = matches!(decision, "approved" | "approve" | "accept" | "yes");
-    if let Some(map) = results.as_object_mut() {
-        map.insert(node_id.clone(), json!({"approved": approved, "decision": decision}));
+        .or_else(|| body.get("feedback").and_then(Value::as_str));
+    let workflows = state.workflows();
+    match workflow_approvals::decide_approval(
+        workflows.as_ref(),
+        &run_id,
+        &node_id,
+        decision,
+        expected_revision,
+        note,
+    )
+    .await
+    {
+        Ok(outcome) => {
+            if outcome.decision.approved() {
+                maybe_advance(&state, &outcome.run_id);
+            }
+            Json(json!({
+                "id": outcome.run_id,
+                "node": outcome.node,
+                "decision": outcome.decision.as_str(),
+                "approved": outcome.decision.approved(),
+                "awaiting_seq": outcome.awaiting_seq,
+            }))
+            .into_response()
+        }
+        Err(error) => approval_error(error),
     }
-    if approved {
-        let _ = state
-            .workflows()
-            .update_workflow_run(WorkflowRunUpdate {
-                id: &run.id,
-                state: Some("running"),
-                current_node: Some(node_id.as_str()),
-                results: Some(&results.to_string()),
-                ..Default::default()
-            })
-            .await;
-        maybe_advance(&state, &run.id);
-    } else {
-        let now = chrono::Utc::now().to_rfc3339();
-        let _ = state
-            .workflows()
-            .update_workflow_run(WorkflowRunUpdate {
-                id: &run.id,
-                state: Some("failed"),
-                current_node: Some(node_id.as_str()),
-                results: Some(&results.to_string()),
-                error: Some(Some(&format!(
-                    "node `{node_id}` was rejected by the owner ({decision})"
-                ))),
-                ended_at: Some(Some(&now)),
-                ..Default::default()
-            })
-            .await;
-    }
-    Json(json!({"id": run.id, "node": node_id, "decision": decision, "approved": approved}))
-        .into_response()
+}
+
+/// Map an approval failure to the route family's `{"error": ...}` contract:
+/// unknown runs are 404, a decision that no longer applies is 409, a malformed
+/// decision is 400, and everything else is a server failure.
+fn approval_error(error: PhoenixError) -> Response {
+    let status = match &error {
+        PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
+        PhoenixError::Conflict(_) => StatusCode::CONFLICT,
+        PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    api_error(status, error.to_string())
 }
 
 async fn bind_project(

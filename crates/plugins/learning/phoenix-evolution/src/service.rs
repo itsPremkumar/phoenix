@@ -2,17 +2,82 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use phoenix_models::ModelRouter;
+use phoenix_security::identity::Role;
+use phoenix_storage_surrealdb::{
+    EvolutionCandidateTransition, EvolutionCommitSpec, EvolutionDecisionSpec, EvolutionVersionChange,
+};
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::candidate::{select_best, Candidate, CandidateState};
+use crate::candidate::{candidate_digest, select_best, Candidate, CandidateState};
 use crate::config::{EvolutionConfig, EvolutionTarget, TargetKind};
 use crate::dataset::{DatasetSource, EvalDataset};
 use crate::engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionStage};
 use crate::error::{EvolutionError, Result};
 use crate::promotion::PromotionGate;
-use crate::registry::CandidateRegistry;
+use crate::registry::{CandidateRegistry, StoredVersion};
 use crate::scheduler::{EvolutionScheduler, JobHandle, JobState};
 use crate::skill;
+
+/// The authenticated reviewer recorded on an evolution decision.
+///
+/// The API boundary builds this from the request principal; the decision
+/// endpoints never accept an actor from the request body. `role` is the RBAC
+/// role the permission check ran against, so the audit record states both who
+/// decided and with what authority.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionActor {
+    /// Stable id of the authenticated user or service.
+    pub id: String,
+    /// RBAC role the actor acted with.
+    pub role: Role,
+}
+
+impl DecisionActor {
+    pub fn new(id: impl Into<String>, role: Role) -> Self {
+        Self {
+            id: id.into(),
+            role,
+        }
+    }
+
+    /// The OS-local CLI operator: trusted local access, no HTTP principal.
+    pub fn local_operator() -> Self {
+        Self::new("local-operator", Role::Owner)
+    }
+}
+
+/// The live version number of a target, or 0 when nothing is live yet.
+fn live_version(versions: &[StoredVersion]) -> i64 {
+    versions
+        .iter()
+        .find(|version| version.live)
+        .map(|version| version.version)
+        .unwrap_or(0)
+}
+
+/// Refuse a decision made against a baseline that is no longer live.
+fn require_expected_baseline(expected: Option<i64>, actual: i64) -> Result<()> {
+    match expected {
+        Some(expected) if expected != actual => Err(EvolutionError::StaleBaseline { expected, actual }),
+        _ => Ok(()),
+    }
+}
+
+/// Refuse a decision made about candidate content that has since changed.
+fn require_expected_digest(expected: Option<&str>, actual: &str) -> Result<()> {
+    match expected {
+        Some(expected) if expected != actual => Err(EvolutionError::DecisionConflict(
+            "the candidate content changed since it was read; re-read and review it again".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// SHA-256 of a version body, recorded when a revert restores it.
+fn content_digest(body: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(body.as_bytes()))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PromotionResult {
@@ -20,12 +85,16 @@ pub struct PromotionResult {
     pub target: EvolutionTarget,
     pub version: i64,
     pub decided_by: String,
+    /// Digest of the exact candidate content the decision was made about.
+    pub candidate_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApprovalResult {
     pub candidate_id: String,
     pub decided_by: String,
+    /// Digest of the exact candidate content the decision was made about.
+    pub candidate_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -366,13 +435,21 @@ impl EvolutionService {
         Ok(())
     }
 
+    /// Approve a candidate and record the authenticated reviewer.
+    ///
+    /// `expected_version` is the live version the caller observed; when it is
+    /// supplied and the target moved, nothing is written and a typed
+    /// [`EvolutionError::StaleBaseline`] is returned.
     pub async fn approve(
         &self,
         experiment_id: &str,
         candidate_id: Option<&str>,
-        decided_by: &str,
+        actor: &DecisionActor,
         reason: Option<&str>,
+        expected_version: Option<i64>,
+        expected_digest: Option<&str>,
     ) -> Result<ApprovalResult> {
+        let experiment = self.experiment(experiment_id).await?;
         let candidates = self.registry.candidates(experiment_id).await?;
         if candidates.is_empty() {
             return Err(EvolutionError::TargetNotFound(format!(
@@ -398,41 +475,57 @@ impl EvolutionService {
                 chosen.id
             )));
         }
+        let versions = self.registry.versions(&experiment.target).await?;
+        let baseline = live_version(&versions);
+        require_expected_baseline(expected_version, baseline)?;
+        let digest = candidate_digest(chosen);
+        require_expected_digest(expected_digest, &digest)?;
         self.registry
-            .store_decision(
-                &format!("dec_{}", phoenix_core::EventId::new().simple()),
-                experiment_id,
-                Some(&chosen.id),
-                "approved",
-                reason,
-                Some(decided_by),
-            )
-            .await?;
-        self.registry
-            .set_candidate_state(&chosen.id, CandidateState::Approved, None, None)
+            .commit_decision(EvolutionCommitSpec {
+                decision: EvolutionDecisionSpec {
+                    id: format!("dec_{}", phoenix_core::EventId::new().simple()),
+                    experiment_id: experiment_id.to_owned(),
+                    candidate_id: Some(chosen.id.clone()),
+                    decision: "approved".into(),
+                    reason: reason.map(str::to_owned),
+                    decided_by: Some(actor.id.clone()),
+                    actor_role: Some(actor.role.as_str().into()),
+                    baseline_version: Some(baseline),
+                    candidate_digest: Some(digest.clone()),
+                },
+                version_change: None,
+                candidate: Some(EvolutionCandidateTransition {
+                    candidate_id: chosen.id.clone(),
+                    expected_state: chosen.state.as_str().into(),
+                    next_state: CandidateState::Approved.as_str().into(),
+                }),
+                expected_live_version: None,
+            })
             .await?;
         Ok(ApprovalResult {
             candidate_id: chosen.id.clone(),
-            decided_by: decided_by.to_string(),
+            decided_by: actor.id.clone(),
+            candidate_digest: digest,
         })
     }
 
+    /// Promote an approved candidate in one compare-and-set commit.
+    ///
+    /// The live version observed here is the expected baseline: the version
+    /// pointer, the decision audit row and the candidate state all commit
+    /// together, or nothing does. A concurrent promotion is retried and then
+    /// refused with [`EvolutionError::StaleBaseline`] / a decision conflict, so
+    /// exactly one promotion can win a baseline.
     pub async fn promote(
         &self,
         experiment_id: &str,
         candidate_id: Option<&str>,
-        decided_by: &str,
+        actor: &DecisionActor,
         reason: Option<&str>,
+        expected_version: Option<i64>,
+        expected_digest: Option<&str>,
     ) -> Result<PromotionResult> {
-        let experiment = self
-            .registry
-            .experiment(experiment_id)
-            .await?
-            .ok_or_else(|| {
-                EvolutionError::TargetNotFound(format!(
-                    "the experiment {experiment_id} does not exist"
-                ))
-            })?;
+        let experiment = self.experiment(experiment_id).await?;
         let candidates = self.registry.candidates(experiment_id).await?;
         let chosen: Candidate = match candidate_id {
             Some(id) => candidates
@@ -478,66 +571,87 @@ impl EvolutionService {
             }
             _ => chosen.body.clone(),
         };
-        let version = self
+        let versions = self.registry.versions(&experiment.target).await?;
+        let baseline = live_version(&versions);
+        require_expected_baseline(expected_version, baseline)?;
+        let digest = candidate_digest(&chosen);
+        require_expected_digest(expected_digest, &digest)?;
+        let outcome = self
             .registry
-            .push_version(
-                &format!("ver_{}", phoenix_core::EventId::new().simple()),
-                &experiment.target,
-                &body,
-                Some(&chosen.id),
-                reason,
-            )
+            .commit_decision(EvolutionCommitSpec {
+                decision: EvolutionDecisionSpec {
+                    id: format!("dec_{}", phoenix_core::EventId::new().simple()),
+                    experiment_id: experiment_id.to_owned(),
+                    candidate_id: Some(chosen.id.clone()),
+                    decision: "promoted".into(),
+                    reason: reason.map(str::to_owned),
+                    decided_by: Some(actor.id.clone()),
+                    actor_role: Some(actor.role.as_str().into()),
+                    baseline_version: Some(baseline),
+                    candidate_digest: Some(digest.clone()),
+                },
+                version_change: Some(EvolutionVersionChange::Publish {
+                    id: format!("ver_{}", phoenix_core::EventId::new().simple()),
+                    target_kind: experiment.target.kind.as_str().into(),
+                    target_name: experiment.target.name.clone(),
+                    body,
+                    note: reason.map(str::to_owned),
+                }),
+                candidate: Some(EvolutionCandidateTransition {
+                    candidate_id: chosen.id.clone(),
+                    expected_state: chosen.state.as_str().into(),
+                    next_state: CandidateState::Promoted.as_str().into(),
+                }),
+                expected_live_version: Some(baseline),
+            })
             .await?;
-        self.registry
-            .store_decision(
-                &format!("dec_{}", phoenix_core::EventId::new().simple()),
-                experiment_id,
-                Some(&chosen.id),
-                "promoted",
-                reason,
-                Some(decided_by),
-            )
-            .await?;
-        self.registry
-            .set_candidate_state(&chosen.id, CandidateState::Promoted, None, None)
-            .await?;
+        let version = outcome.version.ok_or_else(|| {
+            EvolutionError::Storage("the promotion committed without a version row".into())
+        })?;
         tracing::info!(
             experiment = experiment_id,
             candidate = %chosen.id,
             target = %experiment.target.key(),
             version = version.version,
-            decided_by,
+            baseline,
+            decided_by = %actor.id,
+            role = actor.role.as_str(),
             "promoted a candidate"
         );
         Ok(PromotionResult {
             candidate_id: chosen.id,
             target: experiment.target,
             version: version.version,
-            decided_by: decided_by.to_string(),
+            decided_by: actor.id.clone(),
+            candidate_digest: digest,
         })
     }
 
+    /// Restore an earlier live version and record the authenticated reviewer.
+    ///
+    /// The pointer move and the decision row commit together, guarded by the
+    /// live version observed when the request was read.
     pub async fn rollback(
         &self,
         experiment_id: &str,
         version: Option<i64>,
-        decided_by: &str,
+        actor: &DecisionActor,
         reason: Option<&str>,
     ) -> Result<RollbackResult> {
-        let experiment = self
-            .registry
-            .experiment(experiment_id)
-            .await?
-            .ok_or_else(|| {
-                EvolutionError::TargetNotFound(format!(
-                    "the experiment {experiment_id} does not exist"
-                ))
-            })?;
+        let experiment = self.experiment(experiment_id).await?;
         let versions = self.registry.versions(&experiment.target).await?;
+        let baseline = live_version(&versions);
         let version = match version {
             Some(version) => version,
             None => match versions.iter().position(|entry| entry.live) {
-                Some(index) if index > 0 => versions[index - 1].version,
+                Some(index) if index > 0 => versions
+                    .get(index - 1)
+                    .map(|entry| entry.version)
+                    .ok_or_else(|| {
+                        EvolutionError::InvalidTransition(
+                            "there is no earlier version to roll back to".into(),
+                        )
+                    })?,
                 _ => {
                     return Err(EvolutionError::InvalidTransition(
                         "there is no earlier version to roll back to".into(),
@@ -545,29 +659,68 @@ impl EvolutionService {
                 }
             },
         };
-        let restored = self.registry.rollback(&experiment.target, version).await?;
-        self.registry
-            .store_decision(
-                &format!("dec_{}", phoenix_core::EventId::new().simple()),
-                experiment_id,
-                restored.source_candidate_id.as_deref(),
-                "rolled_back",
-                reason,
-                Some(decided_by),
-            )
+        let restored = versions
+            .iter()
+            .find(|entry| entry.version == version)
+            .ok_or_else(|| {
+                EvolutionError::TargetNotFound(format!(
+                    "there is no version {version} of {}",
+                    experiment.target.key()
+                ))
+            })?;
+        let digest = content_digest(&restored.body);
+        let outcome = self
+            .registry
+            .commit_decision(EvolutionCommitSpec {
+                decision: EvolutionDecisionSpec {
+                    id: format!("dec_{}", phoenix_core::EventId::new().simple()),
+                    experiment_id: experiment_id.to_owned(),
+                    candidate_id: restored.source_candidate_id.clone(),
+                    decision: "rolled_back".into(),
+                    reason: reason.map(str::to_owned),
+                    decided_by: Some(actor.id.clone()),
+                    actor_role: Some(actor.role.as_str().into()),
+                    baseline_version: Some(baseline),
+                    candidate_digest: Some(digest),
+                },
+                version_change: Some(EvolutionVersionChange::Activate {
+                    target_kind: experiment.target.kind.as_str().into(),
+                    target_name: experiment.target.name.clone(),
+                    version,
+                }),
+                candidate: None,
+                expected_live_version: Some(baseline),
+            })
             .await?;
+        let restored = outcome.version.ok_or_else(|| {
+            EvolutionError::Storage("the revert committed without a version row".into())
+        })?;
         tracing::info!(
             experiment = experiment_id,
             target = %experiment.target.key(),
             version = restored.version,
-            decided_by,
+            baseline,
+            decided_by = %actor.id,
+            role = actor.role.as_str(),
             "restored an earlier version"
         );
         Ok(RollbackResult {
             target: experiment.target,
             version: restored.version,
-            decided_by: decided_by.to_string(),
+            decided_by: actor.id.clone(),
         })
+    }
+
+    /// The experiment or a typed not-found error.
+    async fn experiment(&self, experiment_id: &str) -> Result<crate::registry::ExperimentRecord> {
+        self.registry
+            .experiment(experiment_id)
+            .await?
+            .ok_or_else(|| {
+                EvolutionError::TargetNotFound(format!(
+                    "the experiment {experiment_id} does not exist"
+                ))
+            })
     }
 
     /// Count real candidates and promotions from the registry, bounded by an
@@ -702,5 +855,240 @@ mod tests {
         assert_eq!(summary.promoted_variants, 1);
         assert_eq!(summary.running_jobs, 0);
         assert_eq!(summary.max_concurrent_jobs, 2);
+    }
+
+    /// One isolated database on the external SurrealDB test service.
+    async fn isolated_registry() -> CandidateRegistry {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        CandidateRegistry::new(Arc::new(repositories.store_for_owner(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )))
+    }
+
+    fn actor() -> DecisionActor {
+        DecisionActor::new("usr_reviewer", Role::Operator)
+    }
+
+    async fn approved_candidate(
+        registry: &CandidateRegistry,
+        experiment_id: &str,
+        target: &EvolutionTarget,
+        candidate_id: &str,
+    ) {
+        registry
+            .create_experiment(experiment_id, target, "{}", None, None)
+            .await
+            .unwrap();
+        let mut candidate = Candidate::proposed(
+            candidate_id,
+            experiment_id,
+            0,
+            target.kind,
+            target.name.clone(),
+            "the candidate body",
+        );
+        candidate.composite = Some(0.9);
+        candidate.state = CandidateState::Approved;
+        registry.store_candidate(&candidate).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stale_baseline_is_refused_and_writes_nothing() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "stale");
+        approved_candidate(&registry, "exp-stale", &target, "cand-stale").await;
+        registry
+            .push_version("ver-1", &target, "one", None, None)
+            .await
+            .unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .promote("exp-stale", Some("cand-stale"), &actor(), None, Some(0), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, EvolutionError::StaleBaseline { expected: 0, actual: 1 }),
+            "{error}"
+        );
+        assert_eq!(registry.versions(&target).await.unwrap().len(), 1);
+        assert!(registry.decisions("exp-stale").await.unwrap().is_empty());
+        assert_eq!(
+            registry.candidates("exp-stale").await.unwrap()[0].state,
+            CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_promotions_admit_one_winner() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "race");
+        approved_candidate(&registry, "exp-race", &target, "cand-a").await;
+        let mut second = Candidate::proposed(
+            "cand-b",
+            "exp-race",
+            0,
+            TargetKind::Prompt,
+            "race",
+            "the second body",
+        );
+        second.composite = Some(0.8);
+        second.state = CandidateState::Approved;
+        registry.store_candidate(&second).await.unwrap();
+        registry
+            .push_version("ver-1", &target, "one", None, None)
+            .await
+            .unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let (left, right) = tokio::join!(
+            service.promote("exp-race", Some("cand-a"), &actor(), None, Some(1), None),
+            service.promote("exp-race", Some("cand-b"), &actor(), None, Some(1), None),
+        );
+        let winners = [&left, &right].iter().filter(|result| result.is_ok()).count();
+        assert_eq!(winners, 1, "left: {left:?}, right: {right:?}");
+        let loser = if left.is_err() { &left } else { &right };
+        assert!(
+            matches!(
+                loser,
+                Err(EvolutionError::StaleBaseline { .. })
+                    | Err(EvolutionError::DecisionConflict(_))
+            ),
+            "{loser:?}"
+        );
+        let versions = registry.versions(&target).await.unwrap();
+        assert_eq!(versions.len(), 2, "exactly one version was published");
+        assert_eq!(versions.iter().filter(|row| row.live).count(), 1);
+        let decisions = registry.decisions("exp-race").await.unwrap();
+        assert_eq!(
+            decisions
+                .iter()
+                .filter(|decision| decision.decision == "promoted")
+                .count(),
+            1
+        );
+        let states: Vec<CandidateState> = registry
+            .candidates("exp-race")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.state)
+            .collect();
+        assert_eq!(
+            states
+                .iter()
+                .filter(|state| **state == CandidateState::Promoted)
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_records_the_authenticated_actor_and_digest() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "approve");
+        approved_candidate(&registry, "exp-approve", &target, "cand-approve").await;
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+        let candidate = registry.candidates("exp-approve").await.unwrap().remove(0);
+
+        let result = service
+            .approve(
+                "exp-approve",
+                Some("cand-approve"),
+                &actor(),
+                Some("reviewed"),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.decided_by, "usr_reviewer");
+
+        let decisions = registry.decisions("exp-approve").await.unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].decision, "approved");
+        assert_eq!(decisions[0].decided_by.as_deref(), Some("usr_reviewer"));
+        assert_eq!(decisions[0].actor_role.as_deref(), Some("operator"));
+        assert_eq!(decisions[0].baseline_version, Some(0));
+        let expected_digest = candidate_digest(&candidate);
+        assert_eq!(
+            decisions[0].candidate_digest.as_deref(),
+            Some(expected_digest.as_str())
+        );
+        assert_eq!(
+            registry.candidates("exp-approve").await.unwrap()[0].state,
+            CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_candidate_digest_is_refused() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "digest");
+        approved_candidate(&registry, "exp-digest", &target, "cand-digest").await;
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .approve(
+                "exp-digest",
+                Some("cand-digest"),
+                &actor(),
+                None,
+                None,
+                Some("not-the-digest"),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, EvolutionError::DecisionConflict(_)), "{error}");
+        assert!(registry.decisions("exp-digest").await.unwrap().is_empty());
+        assert_eq!(
+            registry.candidates("exp-digest").await.unwrap()[0].state,
+            CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn a_revert_restores_the_baseline_revision() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "revert");
+        registry
+            .create_experiment("exp-revert", &target, "{}", None, None)
+            .await
+            .unwrap();
+        registry
+            .push_version("ver-1", &target, "one", None, None)
+            .await
+            .unwrap();
+        registry
+            .push_version("ver-2", &target, "two", None, None)
+            .await
+            .unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let result = service
+            .rollback("exp-revert", None, &actor(), Some("it regressed"))
+            .await
+            .unwrap();
+        assert_eq!(result.version, 1);
+        let live = registry.live_version(&target).await.unwrap().unwrap();
+        assert_eq!(live.version, 1);
+        assert_eq!(live.body, "one");
+
+        let decisions = registry.decisions("exp-revert").await.unwrap();
+        let decision = decisions.last().unwrap();
+        assert_eq!(decision.decision, "rolled_back");
+        assert_eq!(decision.decided_by.as_deref(), Some("usr_reviewer"));
+        assert_eq!(decision.actor_role.as_deref(), Some("operator"));
+        assert_eq!(decision.baseline_version, Some(2));
+        assert_eq!(decision.result_version, Some(1));
+        let expected_digest = content_digest("one");
+        assert_eq!(
+            decision.candidate_digest.as_deref(),
+            Some(expected_digest.as_str())
+        );
     }
 }

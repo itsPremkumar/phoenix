@@ -113,6 +113,45 @@ impl Candidate {
     }
 }
 
+/// Stable SHA-256 digest of a candidate's content.
+///
+/// The digest is compare-and-set evidence: a reviewer records the digest of
+/// the candidate it inspected, and a later reader can recompute it from the
+/// immutable candidate row to prove the decision was made about exactly that
+/// content. Mutable fields (state, rejection reason) are deliberately excluded.
+pub fn candidate_digest(candidate: &Candidate) -> String {
+    use sha2::{Digest, Sha256};
+
+    let score = candidate
+        .score
+        .as_ref()
+        .and_then(|score| serde_json::to_string(score).ok())
+        .unwrap_or_default();
+    let constraints = serde_json::to_string(&candidate.constraints).unwrap_or_default();
+    let composite = candidate
+        .composite
+        .map(|value| value.to_bits().to_string())
+        .unwrap_or_default();
+    let iteration = candidate.iteration.to_string();
+    let mut hasher = Sha256::new();
+    for field in [
+        candidate.id.as_str(),
+        candidate.experiment_id.as_str(),
+        candidate.target_kind.as_str(),
+        candidate.target_name.as_str(),
+        candidate.body.as_str(),
+        candidate.parent_id.as_deref().unwrap_or_default(),
+        score.as_str(),
+        constraints.as_str(),
+        composite.as_str(),
+        iteration.as_str(),
+    ] {
+        hasher.update(format!("{}:", field.len()).as_bytes());
+        hasher.update(field.as_bytes());
+    }
+    format!("{:x}", hasher.finalize())
+}
+
 pub fn select_best(candidates: &[Candidate]) -> Option<&Candidate> {
     candidates
         .iter()

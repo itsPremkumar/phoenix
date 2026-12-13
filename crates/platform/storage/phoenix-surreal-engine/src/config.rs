@@ -301,6 +301,39 @@ impl SurrealEndpoint {
             Self::Remote { url } => url.clone(),
         }
     }
+
+    /// Validate this endpoint for a **client** connection.
+    ///
+    /// The pinned client has no embedded storage engine, so a local datastore
+    /// is rejected; a remote URL must be a WebSocket URL without inline
+    /// credentials, query or fragment. Credential requirements for
+    /// non-loopback hosts are checked by [`SurrealConfig::validate`], which
+    /// knows the configured username.
+    pub fn validate_client(&self) -> Result<(), String> {
+        match self {
+            Self::Local { .. } => Err(
+                "the client connects to an external SurrealDB server; local datastores are not supported"
+                    .into(),
+            ),
+            Self::Remote { url } => {
+                let parsed = url::Url::parse(url)
+                    .map_err(|_| "invalid SurrealDB endpoint URL".to_string())?;
+                if !matches!(parsed.scheme(), "ws" | "wss")
+                    || parsed.host_str().is_none()
+                    || !parsed.username().is_empty()
+                    || parsed.password().is_some()
+                    || parsed.query().is_some()
+                    || parsed.fragment().is_some()
+                {
+                    return Err(
+                        "SurrealDB endpoint must be a WebSocket URL without inline credentials, query, or fragment"
+                            .into(),
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -370,6 +403,34 @@ fn default_namespace() -> String {
 
 fn default_database() -> String {
     "phoenix".to_string()
+}
+
+/// Validate a remote endpoint URL: it must be a WebSocket URL without inline
+/// credentials, query or fragment, and a non-loopback host requires TLS and a
+/// configured username (the password is resolved separately and never in the URL).
+fn validate_remote_url(raw: &str, has_username: bool) -> Result<(), String> {
+    let url = url::Url::parse(raw).map_err(|_| "invalid SurrealDB endpoint URL".to_string())?;
+    if !matches!(url.scheme(), "ws" | "wss")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "SurrealDB endpoint must be a WebSocket URL without inline credentials, query, or fragment"
+                .into(),
+        );
+    }
+    let loopback = url.host_str() == Some("localhost")
+        || url
+            .host_str()
+            .and_then(|host| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+            .is_some_and(|ip| ip.is_loopback());
+    if !loopback && (url.scheme() != "wss" || !has_username) {
+        return Err("non-loopback SurrealDB connections require TLS and credentials".into());
+    }
+    Ok(())
 }
 
 /// The environment variable naming the isolated external SurrealDB test
@@ -482,31 +543,7 @@ impl SurrealConfig {
             },
             (Some(_), None) => return Err("database directory must not be empty".into()),
             (None, Some(raw)) => {
-                let url = url::Url::parse(raw)
-                    .map_err(|_| "invalid SurrealDB endpoint URL".to_string())?;
-                if !matches!(url.scheme(), "ws" | "wss")
-                    || url.host_str().is_none()
-                    || !url.username().is_empty()
-                    || url.password().is_some()
-                    || url.query().is_some()
-                    || url.fragment().is_some()
-                {
-                    return Err("SurrealDB endpoint must be a WebSocket URL without inline credentials, query, or fragment".into());
-                }
-                let loopback = url.host_str() == Some("localhost")
-                    || url
-                        .host_str()
-                        .and_then(|host| {
-                            host.trim_matches(['[', ']'])
-                                .parse::<std::net::IpAddr>()
-                                .ok()
-                        })
-                        .is_some_and(|ip| ip.is_loopback());
-                if !loopback && (url.scheme() != "wss" || settings.username.is_none()) {
-                    return Err(
-                        "non-loopback SurrealDB connections require TLS and credentials".into(),
-                    );
-                }
+                validate_remote_url(raw, settings.username.is_some())?;
                 SurrealEndpoint::Remote { url: raw.clone() }
             }
             (None, None) => SurrealEndpoint::from_environment().ok_or_else(|| {
@@ -524,6 +561,43 @@ impl SurrealConfig {
             password: settings.password.clone(),
             tuning: settings.tuning,
         })
+    }
+
+    /// Validate the complete connection: endpoint URL rules, namespace and
+    /// database bounds, the credential pair, and the tuning.
+    ///
+    /// `from_settings` applies the same rules while constructing the config,
+    /// but `SurrealConfig` also derives `Deserialize`, so a config loaded
+    /// directly must be validated before a connection opens.
+    pub fn validate(&self) -> Result<(), String> {
+        self.endpoint.validate_client()?;
+        if let SurrealEndpoint::Remote { url } = &self.endpoint {
+            let parsed =
+                url::Url::parse(url).map_err(|_| "invalid SurrealDB endpoint URL".to_string())?;
+            let loopback = parsed.host_str() == Some("localhost")
+                || parsed
+                    .host_str()
+                    .and_then(|host| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+                    .is_some_and(|ip| ip.is_loopback());
+            if !loopback && (parsed.scheme() != "wss" || self.username.is_none()) {
+                return Err("non-loopback SurrealDB connections require TLS and credentials".into());
+            }
+        }
+        for (name, raw) in [("namespace", &self.namespace), ("database", &self.database)] {
+            if raw.trim().is_empty() || raw.len() > 128 {
+                return Err(format!("database {name} must contain 1..128 bytes"));
+            }
+        }
+        match (&self.username, &self.password) {
+            (None, None) => {}
+            (Some(user), Some(password)) if !user.trim().is_empty() && !password.is_empty() => {}
+            _ => {
+                return Err(
+                    "database username and password must both be present and nonempty".into(),
+                )
+            }
+        }
+        self.tuning.validate()
     }
 }
 
@@ -547,6 +621,43 @@ mod tests {
         );
         assert_eq!(config.namespace, "phoenix");
         assert_eq!(config.database, "phoenix");
+    }
+
+    fn remote_config(url: &str) -> SurrealConfig {
+        SurrealConfig {
+            endpoint: SurrealEndpoint::Remote { url: url.to_string() },
+            namespace: "phoenix".into(),
+            database: "phoenix".into(),
+            username: None,
+            password: None,
+            tuning: ConnectionTuning::default(),
+        }
+    }
+
+    #[test]
+    fn validate_enforces_the_endpoint_rules_for_deserialized_configs() {
+        assert!(remote_config("ws://db.example.com:8000").validate().is_err());
+        assert!(remote_config("ws://root:secret@127.0.0.1:8000").validate().is_err());
+        assert!(remote_config("ws://127.0.0.1:8000").validate().is_ok());
+        let mut secure = remote_config("wss://db.example.com:8000");
+        secure.username = Some("root".into());
+        secure.password = Some("env:PHOENIX_SURREAL_PASSWORD".into());
+        assert!(secure.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_identity_credential_and_tuning_problems() {
+        let mut config = remote_config("ws://127.0.0.1:8000");
+        config.namespace = String::new();
+        assert!(config.validate().is_err());
+
+        let mut config = remote_config("ws://127.0.0.1:8000");
+        config.username = Some("root".into());
+        assert!(config.validate().is_err());
+
+        let mut config = remote_config("ws://127.0.0.1:8000");
+        config.tuning.slow_query_threshold_ms = config.tuning.query_timeout_ms + 1;
+        assert!(config.validate().is_err());
     }
 
     #[test]

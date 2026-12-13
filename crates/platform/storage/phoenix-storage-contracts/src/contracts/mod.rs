@@ -158,7 +158,9 @@ pub use self::delegation_repository::{
 pub use self::epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use self::estop_repository::EstopRepository;
 pub use self::evolution_repository::{
-    EvolutionCandidateSpec, EvolutionEvaluationSpec, EvolutionRepository,
+    EvolutionCandidateSpec, EvolutionCandidateTransition, EvolutionCommitOutcome,
+    EvolutionCommitSpec, EvolutionDecisionSpec, EvolutionEvaluationSpec, EvolutionRepository,
+    EvolutionVersionChange,
 };
 pub use self::expert_repository::ExpertCatalogRow;
 pub use self::expert_repository::ExpertRepository;

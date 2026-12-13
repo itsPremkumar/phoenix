@@ -3,7 +3,8 @@ use crate::{
         EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,
         EvolutionExperimentRow, EvolutionVersionRow,
     },
-    EvolutionCandidateSpec, EvolutionEvaluationSpec, EvolutionRepository,
+    EvolutionCandidateSpec, EvolutionCandidateTransition, EvolutionCommitOutcome,
+    EvolutionCommitSpec, EvolutionEvaluationSpec, EvolutionRepository, EvolutionVersionChange,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -12,7 +13,7 @@ use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::{
     engine::{optional, value},
-    SurrealEngine,
+    SurrealEngine, SurrealError,
 };
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -112,6 +113,10 @@ struct Decision {
     decision: String,
     reason: Option<String>,
     decided_by: Option<String>,
+    actor_role: Option<String>,
+    baseline_version: Option<i64>,
+    candidate_digest: Option<String>,
+    result_version: Option<i64>,
     created_at: String,
 }
 
@@ -209,6 +214,10 @@ impl From<Decision> for EvolutionDecisionRow {
             decision: r.decision,
             reason: r.reason,
             decided_by: r.decided_by,
+            actor_role: r.actor_role,
+            baseline_version: r.baseline_version,
+            candidate_digest: r.candidate_digest,
+            result_version: r.result_version,
             created_at: r.created_at,
         }
     }
@@ -636,31 +645,352 @@ impl EvolutionRepository for SurrealEvolutionRepository {
             .map_err(Self::storage)?;
         Ok(rows.into_iter().next().map(Into::into))
     }
-    async fn insert_evolution_decision(
+    async fn commit_evolution_decision(
         &self,
-        id: &str,
-        exp: &str,
-        candidate: Option<&str>,
-        decision: &str,
-        reason: Option<&str>,
-        actor: Option<&str>,
-    ) -> Result<EvolutionDecisionRow> {
-        self.require_owned_experiment(exp).await?;
-        let r = Decision {
-            record_id: id.into(),
-            experiment_id: exp.into(),
-            owner_id: self.owner_id.clone(),
-            candidate_id: candidate.map(str::to_owned),
-            decision: decision.into(),
-            reason: reason.map(str::to_owned),
-            decided_by: actor.map(str::to_owned),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
-        self.create("evolution_decision", id, r.clone()).await?;
-        Ok(r.into())
+        spec: EvolutionCommitSpec,
+    ) -> Result<EvolutionCommitOutcome> {
+        self.require_owned_experiment(&spec.decision.experiment_id)
+            .await?;
+        let owner_id = self.owner_id.clone();
+        let attempt = self
+            .engine
+            .transaction_with_retry(move || {
+                let spec = spec.clone();
+                let owner_id = owner_id.clone();
+                move |transaction| {
+                    let spec = spec.clone();
+                    let owner_id = owner_id.clone();
+                    Box::pin(async move {
+                        commit_in_transaction(transaction, &spec, owner_id.as_deref()).await
+                    })
+                }
+            })
+            .await
+            .map_err(Self::storage)?;
+        match attempt {
+            CommitAttempt::Committed(outcome) => Ok(outcome),
+            CommitAttempt::Conflict(reason) => Err(PhoenixError::Conflict(reason)),
+        }
     }
     async fn list_evolution_decisions(&self, exp: &str) -> Result<Vec<EvolutionDecisionRow>> {
         let rows:Vec<Decision>=self.engine.query_with("SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
+}
+
+/// The live-version pointer as read inside a commit transaction.
+#[derive(Debug, Clone, SurrealValue)]
+struct VersionPointer {
+    version: i64,
+    live: bool,
+}
+
+/// One attempt of a commit transaction. A refused guard is a committed no-op,
+/// not an error, so the engine's retry wrapper can re-run it after a write
+/// conflict and the caller receives a typed conflict instead of a storage fault.
+enum CommitAttempt {
+    Committed(EvolutionCommitOutcome),
+    Conflict(String),
+}
+
+fn query_error(error: impl std::fmt::Display) -> SurrealError {
+    SurrealError::Query(error.to_string())
+}
+
+/// The guarded read of the live-version pointer before a version change.
+enum VersionGuard {
+    Ready {
+        next_version: i64,
+        result_version: Option<i64>,
+    },
+    Conflict(String),
+}
+
+/// The body of [`EvolutionRepository::commit_evolution_decision`], run inside
+/// one retrying SurrealDB transaction. Nothing is written before every guard
+/// passes, and the guards re-run on retry, so a concurrent promotion is either
+/// retried into a clean conflict or rejected by the unique version index.
+async fn commit_in_transaction(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner_id: Option<&str>,
+) -> crate::SurrealResult<CommitAttempt> {
+    let owner = optional(owner_id.map(str::to_owned));
+    let (next_version, result_version) = match guard_version(transaction, spec, &owner).await? {
+        VersionGuard::Ready {
+            next_version,
+            result_version,
+        } => (next_version, result_version),
+        VersionGuard::Conflict(reason) => return Ok(CommitAttempt::Conflict(reason)),
+    };
+    if let Some(reason) = guard_candidate(transaction, spec, &owner).await? {
+        return Ok(CommitAttempt::Conflict(reason));
+    }
+    let record = write_decision(transaction, spec, owner_id, result_version).await?;
+    let version = write_version(transaction, spec, owner_id, next_version).await?;
+    write_candidate_state(transaction, spec, &owner).await?;
+    Ok(CommitAttempt::Committed(EvolutionCommitOutcome {
+        decision: record.into(),
+        version,
+    }))
+}
+
+async fn guard_version(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner: &surrealdb::types::Value,
+) -> crate::SurrealResult<VersionGuard> {
+    let Some(change) = &spec.version_change else {
+        return Ok(VersionGuard::Ready {
+            next_version: 0,
+            result_version: None,
+        });
+    };
+    let (kind, name) = match change {
+        EvolutionVersionChange::Publish {
+            target_kind,
+            target_name,
+            ..
+        }
+        | EvolutionVersionChange::Activate {
+            target_kind,
+            target_name,
+            ..
+        } => (target_kind.as_str(), target_name.as_str()),
+    };
+    let mut response = transaction
+        .query(
+            "SELECT version, live FROM evolution_version \
+             WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+             ORDER BY version DESC;",
+        )
+        .bind(("owner", owner.clone()))
+        .bind(("kind", value(kind.to_owned())))
+        .bind(("name", value(name.to_owned())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let versions: Vec<VersionPointer> = response.take(0).map_err(query_error)?;
+    let live = versions
+        .iter()
+        .find(|row| row.live)
+        .map(|row| row.version)
+        .unwrap_or(0);
+    if let Some(expected) = spec.expected_live_version {
+        if expected != live {
+            return Ok(VersionGuard::Conflict(format!(
+                "the live version of `{kind}/{name}` moved from {expected} to {live}; \
+                 re-read the target and review again"
+            )));
+        }
+    }
+    let next_version = versions
+        .iter()
+        .map(|row| row.version)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let result_version = match change {
+        EvolutionVersionChange::Publish { .. } => Some(next_version),
+        EvolutionVersionChange::Activate { version, .. } => {
+            if !versions.iter().any(|row| row.version == *version) {
+                return Ok(VersionGuard::Conflict(format!(
+                    "there is no version {version} of `{kind}/{name}` to restore"
+                )));
+            }
+            Some(*version)
+        }
+    };
+    Ok(VersionGuard::Ready {
+        next_version,
+        result_version,
+    })
+}
+
+/// Returns a conflict message when the candidate moved since the caller read it.
+async fn guard_candidate(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner: &surrealdb::types::Value,
+) -> crate::SurrealResult<Option<String>> {
+    let Some(transition) = &spec.candidate else {
+        return Ok(None);
+    };
+    let mut response = transaction
+        .query(
+            "SELECT VALUE state FROM evolution_candidate \
+             WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) LIMIT 1;",
+        )
+        .bind(("id", value(transition.candidate_id.to_owned())))
+        .bind(("owner", owner.clone()))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let states: Vec<String> = response.take(0).map_err(query_error)?;
+    if states.first().map(String::as_str) != Some(transition.expected_state.as_str()) {
+        return Ok(Some(format!(
+            "the candidate `{}` is no longer in state `{}`",
+            transition.candidate_id, transition.expected_state
+        )));
+    }
+    Ok(None)
+}
+
+async fn write_decision(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner_id: Option<&str>,
+    result_version: Option<i64>,
+) -> crate::SurrealResult<Decision> {
+    let decision = &spec.decision;
+    let record = Decision {
+        record_id: decision.id.clone(),
+        experiment_id: decision.experiment_id.clone(),
+        owner_id: owner_id.map(str::to_owned),
+        candidate_id: decision.candidate_id.clone(),
+        decision: decision.decision.clone(),
+        reason: decision.reason.clone(),
+        decided_by: decision.decided_by.clone(),
+        actor_role: decision.actor_role.clone(),
+        baseline_version: decision.baseline_version,
+        candidate_digest: decision.candidate_digest.clone(),
+        result_version,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    transaction
+        .query("CREATE type::record('evolution_decision', $id) CONTENT $record;")
+        .bind(("id", value(decision.id.clone())))
+        .bind(("record", value(record.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    Ok(record)
+}
+
+async fn write_version(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner_id: Option<&str>,
+    next_version: i64,
+) -> crate::SurrealResult<Option<EvolutionVersionRow>> {
+    let now = chrono::Utc::now().to_rfc3339();
+    match &spec.version_change {
+        Some(EvolutionVersionChange::Publish {
+            id,
+            target_kind,
+            target_name,
+            body,
+            note,
+        }) => {
+            clear_live_version(transaction, target_kind, target_name, owner_id).await?;
+            let row = Version {
+                record_id: id.clone(),
+                owner_id: owner_id.map(str::to_owned),
+                target_kind: target_kind.clone(),
+                target_name: target_name.clone(),
+                version: next_version,
+                body: body.clone(),
+                live: true,
+                source_candidate_id: spec.decision.candidate_id.clone(),
+                note: note.clone(),
+                created_at: now,
+            };
+            transaction
+                .query("CREATE type::record('evolution_version', $id) CONTENT $record;")
+                .bind(("id", value(id.clone())))
+                .bind(("record", value(row.clone())))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            Ok(Some(row.into()))
+        }
+        Some(EvolutionVersionChange::Activate {
+            target_kind,
+            target_name,
+            version,
+        }) => {
+            clear_live_version(transaction, target_kind, target_name, owner_id).await?;
+            transaction
+                .query(
+                    "UPDATE evolution_version SET live = true \
+                     WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+                     AND version = $version;",
+                )
+                .bind(("owner", optional(owner_id.map(str::to_owned))))
+                .bind(("kind", value(target_kind.clone())))
+                .bind(("name", value(target_name.clone())))
+                .bind(("version", value(*version)))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            let mut response = transaction
+                .query(
+                    "SELECT * FROM evolution_version \
+                     WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name \
+                     AND version = $version LIMIT 1;",
+                )
+                .bind(("owner", optional(owner_id.map(str::to_owned))))
+                .bind(("kind", value(target_kind.clone())))
+                .bind(("name", value(target_name.clone())))
+                .bind(("version", value(*version)))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            let rows: Vec<Version> = response.take(0).map_err(query_error)?;
+            Ok(rows.into_iter().next().map(Into::into))
+        }
+        None => Ok(None),
+    }
+}
+
+async fn clear_live_version(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    target_kind: &str,
+    target_name: &str,
+    owner_id: Option<&str>,
+) -> crate::SurrealResult<()> {
+    transaction
+        .query(
+            "UPDATE evolution_version SET live = false \
+             WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name;",
+        )
+        .bind(("owner", optional(owner_id.map(str::to_owned))))
+        .bind(("kind", value(target_kind.to_owned())))
+        .bind(("name", value(target_name.to_owned())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    Ok(())
+}
+
+async fn write_candidate_state(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    spec: &EvolutionCommitSpec,
+    owner: &surrealdb::types::Value,
+) -> crate::SurrealResult<()> {
+    let Some(transition) = &spec.candidate else {
+        return Ok(());
+    };
+    transaction
+        .query(
+            "UPDATE evolution_candidate SET state = $next \
+             WHERE record_id = $id AND state = $expected \
+             AND ($owner = NONE OR owner_id = $owner);",
+        )
+        .bind(("next", value(transition.next_state.to_owned())))
+        .bind(("id", value(transition.candidate_id.to_owned())))
+        .bind(("expected", value(transition.expected_state.to_owned())))
+        .bind(("owner", owner.clone()))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    Ok(())
 }

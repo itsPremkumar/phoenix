@@ -50,6 +50,11 @@ impl VoiceTickets {
         self
     }
 
+    /// Lifetime of an issued ticket; session responses advertise it.
+    pub fn lifetime(&self) -> Duration {
+        self.lifetime
+    }
+
     pub fn contains_plaintext(&self, token: &str) -> bool {
         self.entries
             .lock()

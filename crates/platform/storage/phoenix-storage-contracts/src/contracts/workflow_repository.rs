@@ -18,6 +18,11 @@ pub struct WorkflowRunUpdate<'a> {
     pub error: Option<Option<&'a str>>,
     /// Stamp the terminal timestamp; `Some(None)` clears it (e.g. a replay).
     pub ended_at: Option<Option<&'a str>>,
+    /// Compare-and-set fence: when set, the update applies only if the run's
+    /// current revision (`updated_at`, or `created_at` before the first
+    /// update) still equals this value. A stale writer gets `Ok(false)`
+    /// instead of overwriting a newer state.
+    pub expected_updated_at: Option<&'a str>,
 }
 
 #[async_trait]

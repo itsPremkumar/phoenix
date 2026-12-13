@@ -1,0 +1,18 @@
+{
+  "$comment": "Table-name literals per file in storage crates (outside tests). Only ratchets down: migrate a literal to schema::<NAME>_TABLE and rewrite this baseline.",
+  "files": {
+    "crates/platform/storage/phoenix-storage-continuity/src/continuity/plugin.rs": 1,
+    "crates/platform/storage/phoenix-storage-continuity/src/continuity/router.rs": 2,
+    "crates/platform/storage/phoenix-storage-contracts/src/contracts/cross_session.rs": 1,
+    "crates/platform/storage/phoenix-storage-contracts/src/memory_substrate.rs": 10,
+    "crates/platform/storage/phoenix-storage-evolution-repos/src/repositories/learning_repository.rs": 9,
+    "crates/platform/storage/phoenix-storage-governance-repos/src/repositories/identity.rs": 2,
+    "crates/platform/storage/phoenix-storage-memory-records/src/repositories/cross_session.rs": 17,
+    "crates/platform/storage/phoenix-storage-memory-records/src/repositories/memory.rs": 2,
+    "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/session_snapshot.rs": 8,
+    "crates/platform/storage/phoenix-storage-misc-repos/src/repositories/usage_repository.rs": 2,
+    "crates/platform/storage/phoenix-storage-swarm-repos/src/repositories/peer_repository.rs": 31,
+    "crates/platform/storage/phoenix-storage-work-repos/src/repositories/project_repository.rs": 5,
+    "crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs": 1
+  }
+}

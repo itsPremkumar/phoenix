@@ -6987,6 +6987,8 @@ impl AgentRunner {
                     .await;
             }
         }
+        let memory_context_budget =
+            std::time::Duration::from_millis(self.config.agent.memory_recall_budget_ms);
         let memory_context = if self.config.memory.retrieval_enabled {
             let query = history
                 .iter()
@@ -6998,7 +7000,7 @@ impl AgentRunner {
             let retrieval = tokio::select! {
                 _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                 result = tokio::time::timeout(
-                    std::time::Duration::from_millis(1500),
+                    memory_context_budget,
                     self.recall_context(&query),
                 ) => result,
             };
@@ -7035,7 +7037,8 @@ impl AgentRunner {
                 }
                 Err(_) => {
                     tracing::warn!(
-                        "memory retrieval exceeded the 1500 ms turn budget; continuing without retrieved context"
+                        "memory retrieval exceeded the {} ms turn budget; continuing without retrieved context",
+                        self.config.agent.memory_recall_budget_ms
                     );
                     String::new()
                 }
@@ -7055,7 +7058,7 @@ impl AgentRunner {
                     .unwrap_or_default();
                 let cognition_query = truncate_text_bytes(&cognition_query, 512);
                 match tokio::time::timeout(
-                    std::time::Duration::from_millis(1500),
+                    memory_context_budget,
                     capability.assemble(&cognition_query, budget),
                 )
                 .await
@@ -7066,7 +7069,8 @@ impl AgentRunner {
                     Ok(_) => String::new(),
                     Err(_) => {
                         tracing::warn!(
-                            "cognition context exceeded the 1500 ms turn budget; continuing without it"
+                            "cognition context exceeded the {} ms turn budget; continuing without it",
+                            self.config.agent.memory_recall_budget_ms
                         );
                         String::new()
                     }

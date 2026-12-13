@@ -43,6 +43,15 @@ pub struct WorkflowRunRow {
     pub ended_at: Option<String>,
 }
 
+impl WorkflowRunRow {
+    /// The run's durable revision: `updated_at`, or `created_at` before the
+    /// first update. Writes that must not clobber a newer state compare
+    /// against this value (see `WorkflowRunUpdate::expected_updated_at`).
+    pub fn revision(&self) -> &str {
+        self.updated_at.as_deref().unwrap_or(&self.created_at)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde :: Serialize, serde :: Deserialize)]
 pub struct WorkflowRunEventRow {
     pub id: String,

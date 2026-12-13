@@ -463,6 +463,7 @@ impl Store {
                 drift,
                 error,
                 ended_at,
+                expected_updated_at: None,
             })
             .await
     }

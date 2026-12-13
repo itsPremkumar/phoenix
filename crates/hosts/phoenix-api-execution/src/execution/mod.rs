@@ -10,6 +10,7 @@ pub mod project_instructions;
 pub mod projects;
 pub mod repo_map;
 pub mod repo_twin;
+pub mod workflow_approvals;
 pub mod workflows;
 pub mod workspace_fs;
 pub mod world;

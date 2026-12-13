@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use phoenix_api_kernel::MOA_MAX_ADVISORS;
 use phoenix_memory::brain::{Command, CommandAction, CommandCatalog};
 use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::scheduled::{JobState, NewScheduledJob};
@@ -38,8 +39,6 @@ const LEARN_MARKETING_WORDS: &[&str] = &[
     "revolutionary",
     "ultimate",
 ];
-
-const MOA_MAX_ADVISORS: usize = 5;
 
 pub fn alpha_system_catalog() -> CommandCatalog {
     let system = |name: &str, description: &str, aliases: &[&str]| Command {

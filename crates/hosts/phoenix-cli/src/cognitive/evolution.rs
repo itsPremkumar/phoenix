@@ -232,8 +232,9 @@ pub async fn approve(
 ) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
+    let actor = phoenix_evolution::DecisionActor::local_operator();
     let result = service
-        .approve(experiment_id, candidate_id, "operator", reason)
+        .approve(experiment_id, candidate_id, &actor, reason, None, None)
         .await?;
     println!(
         "{}",
@@ -254,8 +255,9 @@ pub async fn promote(
 ) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
+    let actor = phoenix_evolution::DecisionActor::local_operator();
     let result = service
-        .promote(experiment_id, candidate_id, "operator", reason)
+        .promote(experiment_id, candidate_id, &actor, reason, None, None)
         .await?;
     println!(
         "{}",
@@ -278,8 +280,9 @@ pub async fn rollback(
 ) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
+    let actor = phoenix_evolution::DecisionActor::local_operator();
     let result = service
-        .rollback(experiment_id, version, "operator", reason)
+        .rollback(experiment_id, version, &actor, reason)
         .await?;
     println!(
         "{}",

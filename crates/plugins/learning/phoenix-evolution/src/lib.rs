@@ -106,7 +106,7 @@ impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
 
 pub use avo::{choose_operator, mutate, CompilerFeedback, Diagnostic, Mutation, Operator};
 pub use bundles::{digest_of, Bundle, BundleFile};
-pub use candidate::{select_best, Candidate, CandidateState};
+pub use candidate::{candidate_digest, select_best, Candidate, CandidateState};
 pub use config::{EvolutionConfig, EvolutionTarget, TargetKind};
 pub use constraints::{ConstraintResult, ConstraintValidator};
 pub use dataset::{DatasetSource, EvalDataset, EvalExample};
@@ -130,7 +130,9 @@ pub use scheduler::EvolutionScheduler;
 pub use self_tuning::{
     decide as decide_tuning, Observation, TuningAction, TuningDecision, TuningInputs, TuningPolicy,
 };
-pub use service::{ApprovalResult, EvolutionService, PromotionResult, RollbackResult};
+pub use service::{
+    ApprovalResult, DecisionActor, EvolutionService, PromotionResult, RollbackResult,
+};
 pub use skill::{SkillDocument, SkillParseError};
 pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};
 

@@ -33,3 +33,6 @@ tokio.workspace = true
 uuid.workspace = true
 hex.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true

@@ -9,6 +9,10 @@ use surrealdb::types::SurrealValue;
 
 use crate::{engine::value, SurrealEngine};
 
+/// Bounded retries when an unguarded read-modify-write loses the payload
+/// compare-and-set to a concurrent writer. Fenced updates never retry.
+const MAX_RUN_UPDATE_ATTEMPTS: u32 = 8;
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Envelope {
     record_id: String,
@@ -120,7 +124,7 @@ impl SurrealWorkflowRepository {
         Ok(())
     }
 
-    async fn one<T: DeserializeOwned>(&self, table: &str, id: &str) -> Result<Option<T>> {
+    async fn raw(&self, table: &str, id: &str) -> Result<Option<Envelope>> {
         let rows: Vec<Envelope> = self
             .engine
             .query_with(
@@ -129,8 +133,12 @@ impl SurrealWorkflowRepository {
             )
             .await
             .map_err(Self::storage)?;
-        rows.into_iter()
-            .next()
+        Ok(rows.into_iter().next())
+    }
+
+    async fn one<T: DeserializeOwned>(&self, table: &str, id: &str) -> Result<Option<T>> {
+        self.raw(table, id)
+            .await?
             .map(|r| {
                 serde_json::from_str(&r.payload).map_err(|e| PhoenixError::Storage(e.to_string()))
             })
@@ -286,55 +294,85 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             drift,
             error,
             ended_at,
+            expected_updated_at,
         } = update;
-        let Some(mut r) = self.get_workflow_run(id).await? else {
-            return Ok(false);
-        };
-        if let Some(v) = state {
-            r.state = v.into()
+        for _ in 0..MAX_RUN_UPDATE_ATTEMPTS {
+            let Some(envelope) = self.raw("phoenix_workflow_run", id).await? else {
+                return Ok(false);
+            };
+            let previous_payload = envelope.payload;
+            let mut r: WorkflowRunRow = serde_json::from_str(&previous_payload)
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if expected_updated_at.is_some_and(|expected| r.revision() != expected) {
+                return Ok(false);
+            }
+            if let Some(v) = state {
+                r.state = v.into()
+            }
+            if let Some(v) = node {
+                r.current_node = Some(v.into())
+            }
+            if let Some(v) = results {
+                r.results = v.into()
+            }
+            if let Some(v) = signals {
+                r.signals = v.into()
+            }
+            if let Some(v) = events {
+                r.events = v.into()
+            }
+            if let Some(v) = drift {
+                r.drift = v.into()
+            }
+            if let Some(v) = error {
+                r.error = v.map(str::to_owned)
+            }
+            if let Some(v) = ended_at {
+                r.ended_at = v.map(str::to_owned)
+            }
+            r.updated_at = Some(chrono::Utc::now().to_rfc3339());
+            let wf = r.workflow_id.clone();
+            let created = r.created_at.clone();
+            let version = r.plan_version;
+            let env = Self::envelope(
+                id,
+                &r,
+                Some(wf),
+                None,
+                Some(created),
+                Some(version),
+                None,
+                None,
+                Some(r.state.clone()),
+                None,
+                None,
+                None,
+                None,
+            )?;
+            // Compare-and-set on the whole stored payload: only the writer
+            // that read this exact row may replace it, so a stale copy can
+            // never overwrite a newer state.
+            let rows: Vec<Envelope> = self.engine.query_with(
+                "UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id AND payload = $previous RETURN AFTER;",
+                vec![
+                    ("payload", value(env.payload)),
+                    ("state", value(r.state.clone())),
+                    ("id", value(id.to_owned())),
+                    ("previous", value(previous_payload)),
+                ],
+            ).await.map_err(Self::storage)?;
+            if !rows.is_empty() {
+                return Ok(true);
+            }
+            if expected_updated_at.is_some() {
+                // A fenced writer must never retry onto a newer revision: its
+                // authority over the run is gone.
+                return Ok(false);
+            }
         }
-        if let Some(v) = node {
-            r.current_node = Some(v.into())
-        }
-        if let Some(v) = results {
-            r.results = v.into()
-        }
-        if let Some(v) = signals {
-            r.signals = v.into()
-        }
-        if let Some(v) = events {
-            r.events = v.into()
-        }
-        if let Some(v) = drift {
-            r.drift = v.into()
-        }
-        if let Some(v) = error {
-            r.error = v.map(str::to_owned)
-        }
-        if let Some(v) = ended_at {
-            r.ended_at = v.map(str::to_owned)
-        }
-        r.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        let wf = r.workflow_id.clone();
-        let created = r.created_at.clone();
-        let version = r.plan_version;
-        let env = Self::envelope(
-            id,
-            &r,
-            Some(wf),
-            None,
-            Some(created),
-            Some(version),
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            None,
-            None,
-        )?;
-        let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id RETURN AFTER;",vec![("payload",value(env.payload)),("state",value(r.state.clone())),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
-        Ok(!rows.is_empty())
+        Err(PhoenixError::Storage(
+            "the workflow run kept changing while it was being updated".into(),
+        ))
     }
     async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool> {
         let Some(mut r) = self.get_workflow_run(id).await? else {
@@ -383,15 +421,31 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         id: &str,
         limit: usize,
     ) -> Result<Vec<WorkflowRunEventRow>> {
-        self.list(
-            "phoenix_workflow_event",
-            "run_id = $run ORDER BY seq ASC LIMIT $limit",
-            vec![
-                ("run", value(id.to_owned())),
-                ("limit", value(limit.min(10_000) as i64)),
-            ],
-        )
-        .await
+        let envelopes: Vec<Envelope> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_workflow_event WHERE run_id = $run ORDER BY seq ASC LIMIT $limit;",
+                vec![
+                    ("run", value(id.to_owned())),
+                    ("limit", value(limit.min(10_000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        envelopes
+            .into_iter()
+            .map(|envelope| {
+                let mut event: WorkflowRunEventRow = serde_json::from_str(&envelope.payload)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                // The payload was written with a placeholder seq; the database
+                // column is the authoritative append order that approval
+                // decisions bind to.
+                if let Some(seq) = envelope.seq {
+                    event.seq = seq;
+                }
+                Ok(event)
+            })
+            .collect()
     }
     async fn insert_workflow_trigger(&self, r: &WorkflowTriggerRow) -> Result<()> {
         self.create(
@@ -654,5 +708,46 @@ mod tests {
         let stored = repository.get_workflow_run(&run.id).await.unwrap().unwrap();
         assert_eq!(stored.results, "[\"first\"]");
         assert_eq!(stored.signals, "[\"second\"]");
+    }
+
+    /// A fenced writer that read revision R must not apply after another
+    /// writer moved the run to R+1: the late write is rejected, not merged.
+    #[tokio::test]
+    async fn a_fenced_update_after_a_newer_write_is_rejected() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealWorkflowRepository::new(engine);
+        let run = run_row("run-fenced");
+        repository.insert_workflow_run(&run).await.unwrap();
+        let revision = repository
+            .get_workflow_run(&run.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision()
+            .to_string();
+
+        assert!(repository
+            .update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                state: Some("cancelled"),
+                expected_updated_at: Some(&revision),
+                ..WorkflowRunUpdate::default()
+            })
+            .await
+            .unwrap());
+
+        assert!(!repository
+            .update_workflow_run(WorkflowRunUpdate {
+                id: &run.id,
+                state: Some("running"),
+                results: Some("{\"late\":true}"),
+                expected_updated_at: Some(&revision),
+                ..WorkflowRunUpdate::default()
+            })
+            .await
+            .unwrap());
+        let stored = repository.get_workflow_run(&run.id).await.unwrap().unwrap();
+        assert_eq!(stored.state, "cancelled");
+        assert_eq!(stored.results, "[]", "the stale writer changed nothing");
     }
 }

@@ -15,7 +15,23 @@ pub struct PostMessageParams {
     pub reply_to: Option<String>,
 }
 
-pub type MentionHandler = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
+pub type MentionHandler = Arc<dyn Fn(MentionDispatch) + Send + Sync>;
+
+/// Everything a mention handler needs to answer one mention.
+///
+/// `repository` is already scoped to the room owner, so a reply admitted
+/// through it lands in the right tenant ledger.
+#[derive(Clone)]
+pub struct MentionDispatch {
+    pub repository: Arc<dyn MessagesPluginRepository>,
+    pub room: String,
+    pub sender: String,
+    pub bot: String,
+    pub content: String,
+    /// Id of the message that carried the mention; part of the reply
+    /// admission key.
+    pub message_id: String,
+}
 
 pub struct MessagesService {
     repository: Arc<dyn MessagesPluginRepository>,
@@ -33,6 +49,14 @@ impl MessagesService {
     pub fn with_mention_handler(mut self, handler: MentionHandler) -> Self {
         self.mention_handler = Some(handler);
         self
+    }
+
+    /// A view of this service bound to one owner's repository.
+    pub fn scoped_to(&self, owner_id: &str) -> Arc<Self> {
+        Arc::new(Self {
+            repository: self.repository.scoped_to(owner_id),
+            mention_handler: self.mention_handler.clone(),
+        })
     }
 
     pub async fn list_rooms(&self) -> Result<Vec<GroupRoom>> {
@@ -59,7 +83,9 @@ impl MessagesService {
             "operator",
             format!("Room #{name} created"),
         );
-        let _ = self.repository.log_activity(&act).await;
+        if let Err(error) = self.repository.log_activity(&act).await {
+            tracing::warn!(%error, room = name, "failed to record room creation activity");
+        }
 
         Ok(room)
     }
@@ -89,7 +115,9 @@ impl MessagesService {
             &params.sender,
             format!("{} posted to #{room}", params.sender),
         );
-        let _ = self.repository.log_activity(&act).await;
+        if let Err(error) = self.repository.log_activity(&act).await {
+            tracing::warn!(%error, room, "failed to record message activity");
+        }
 
         if let Some(handler) = &self.mention_handler {
             for word in params.content.split_whitespace() {
@@ -97,7 +125,14 @@ impl MessagesService {
                     let clean = mention
                         .trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
                     if !clean.is_empty() {
-                        handler(room, &params.sender, clean, &params.content);
+                        handler(MentionDispatch {
+                            repository: self.repository.clone(),
+                            room: room.to_string(),
+                            sender: params.sender.clone(),
+                            bot: clean.to_string(),
+                            content: params.content.clone(),
+                            message_id: msg.id.clone(),
+                        });
                     }
                 }
             }
@@ -185,7 +220,9 @@ impl MessagesService {
             sender,
             format!("Forwarded message from #{source_room} to #{target_room}"),
         );
-        let _ = self.repository.log_activity(&act).await;
+        if let Err(error) = self.repository.log_activity(&act).await {
+            tracing::warn!(%error, room = target_room, "failed to record forwarded message activity");
+        }
 
         Ok(new_msg)
     }

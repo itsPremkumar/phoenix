@@ -1,4 +1,3 @@
-use std::str::FromStr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -15,18 +14,7 @@ use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
-#[derive(Debug, Clone)]
-pub enum SurrealEndpoint {
-    Remote { url: String },
-}
-
-impl SurrealEndpoint {
-    pub fn as_url(&self) -> String {
-        match self {
-            Self::Remote { url } => url.clone(),
-        }
-    }
-}
+pub use phoenix_surreal_engine::config::SurrealEndpoint;
 
 pub type Db = Surreal<Any>;
 
@@ -125,25 +113,17 @@ impl SurrealStorage {
         username: Option<&str>,
         password: Option<&str>,
     ) -> Result<Self, StorageError> {
-        let db: Db = surrealdb::engine::any::connect(endpoint.as_url())
+        let config = phoenix_surreal_engine::SurrealConfig {
+            endpoint,
+            namespace: namespace.to_string(),
+            database: database.to_string(),
+            username: username.map(str::to_string),
+            password: password.map(str::to_string),
+            tuning: phoenix_surreal_engine::ConnectionTuning::default(),
+        };
+        let db: Db = phoenix_surreal_engine::SurrealEngine::connect_client(&config)
             .await
-            .map_err(|e| StorageError::Backend(format!("cannot open the datastore: {e}")))?;
-        if let (Some(username), Some(password)) = (username, password) {
-            db.signin(surrealdb::opt::auth::Root {
-                username: username.to_string(),
-                password: password.to_string(),
-            })
-            .await
-            .map_err(|error| {
-                StorageError::Backend(format!("cannot authenticate to the datastore: {error}"))
-            })?;
-        }
-        db.use_ns(namespace)
-            .await
-            .map_err(|e| StorageError::Backend(format!("cannot select namespace: {e}")))?;
-        db.use_db(database)
-            .await
-            .map_err(|e| StorageError::Backend(format!("cannot select database: {e}")))?;
+            .map_err(|error| StorageError::Backend(format!("cannot open the datastore: {error}")))?;
         apply_schema(&db).await?;
         Ok(Self {
             db: Arc::new(db),
@@ -683,27 +663,6 @@ impl StorageBackend for SurrealStorage {
     }
 }
 
-impl FromStr for SurrealEndpoint {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parsed = url::Url::parse(s)
-            .map_err(|_| "invalid external SurrealDB endpoint URL".to_string())?;
-        if !matches!(parsed.scheme(), "ws" | "wss")
-            || parsed.host_str().is_none()
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-        {
-            return Err(
-                "Phoenix durable storage requires an external ws:// or wss:// SurrealDB endpoint without inline credentials, query, or fragment".to_string(),
-            );
-        }
-        Ok(Self::Remote { url: s.to_string() })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +671,12 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::Arc;
 
+    fn parse_remote_endpoint(raw: &str) -> Result<SurrealEndpoint, String> {
+        let endpoint = SurrealEndpoint::Remote { url: raw.to_string() };
+        endpoint.validate_client()?;
+        Ok(endpoint)
+    }
+
     async fn test_storage() -> (SurrealStorage, String) {
         let config = phoenix_config::Config::load().expect("load Phoenix database configuration");
         let surreal =
@@ -719,7 +684,7 @@ mod tests {
                 .expect("resolve configured Phoenix database settings");
         let endpoint = match &surreal.endpoint {
             phoenix_surreal_engine::SurrealEndpoint::Remote { url } => {
-                SurrealEndpoint::from_str(url).expect("valid remote endpoint")
+                parse_remote_endpoint(url).expect("valid remote endpoint")
             }
             _ => panic!("durable storage tests require the external SurrealDB service"),
         };
@@ -751,12 +716,20 @@ mod tests {
     fn endpoint_parser_rejects_embedded_and_local_storage() {
         for endpoint in ["memory", "file://./data", "ws://user:pass@localhost"] {
             assert!(
-                SurrealEndpoint::from_str(endpoint).is_err(),
+                parse_remote_endpoint(endpoint).is_err(),
                 "unsupported embedded endpoint was accepted: {endpoint}"
             );
         }
-        assert!(SurrealEndpoint::from_str("ws://127.0.0.1:8000").is_ok());
-        assert!(SurrealEndpoint::from_str("wss://db.example.test").is_ok());
+        assert!(parse_remote_endpoint("ws://127.0.0.1:8000").is_ok());
+        assert!(parse_remote_endpoint("wss://db.example.test").is_ok());
+    }
+
+    #[test]
+    fn a_local_datastore_is_rejected_for_the_client() {
+        let local = SurrealEndpoint::Local {
+            path: "phoenix.surrealdb".into(),
+        };
+        assert!(local.validate_client().is_err());
     }
 
     #[tokio::test]

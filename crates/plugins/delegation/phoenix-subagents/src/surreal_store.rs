@@ -10,11 +10,10 @@ use crate::error::{SubagentError, SubagentResult};
 use crate::events::{EventSink, JournalEntry, SubagentEvent};
 use crate::state::SubagentState;
 use crate::store::{StoredResult, SubagentRunRecord, SubagentRunStore};
+use phoenix_surreal_engine::config::{DEFAULT_DATABASE, DEFAULT_NAMESPACE};
 
 const TABLE: &str = "phoenix_subagent_run";
 const EVENT_TABLE: &str = "phoenix_subagent_event";
-const NAMESPACE: &str = "phoenix";
-const DATABASE: &str = "phoenix";
 
 pub struct SurrealSubagentStore {
     db: Surreal<Any>,
@@ -23,11 +22,17 @@ pub struct SurrealSubagentStore {
 
 impl SurrealSubagentStore {
     pub async fn connect(endpoint: &str) -> SubagentResult<Self> {
-        let db: Surreal<Any> = surrealdb::engine::any::connect(endpoint)
-            .await
-            .map_err(surreal_failure)?;
-        db.use_ns(NAMESPACE)
-            .use_db(DATABASE)
+        let config = phoenix_surreal_engine::SurrealConfig {
+            endpoint: phoenix_surreal_engine::SurrealEndpoint::Remote {
+                url: endpoint.to_string(),
+            },
+            namespace: DEFAULT_NAMESPACE.to_string(),
+            database: DEFAULT_DATABASE.to_string(),
+            username: None,
+            password: None,
+            tuning: phoenix_surreal_engine::ConnectionTuning::default(),
+        };
+        let db = phoenix_surreal_engine::SurrealEngine::connect_client(&config)
             .await
             .map_err(surreal_failure)?;
         Ok(Self { db, scope: None })

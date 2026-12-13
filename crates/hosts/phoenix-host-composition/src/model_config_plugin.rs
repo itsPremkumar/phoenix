@@ -211,10 +211,7 @@ struct Caller(Principal);
 impl<S: Send + Sync> FromRequestParts<S> for Caller {
     type Rejection = Infallible;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         Ok(Self(
             parts
                 .extensions
@@ -272,11 +269,7 @@ fn authorize(
     if !principal.is_authenticated() {
         return Err(AccessError::AuthenticationRequired);
     }
-    if principal
-        .roles
-        .iter()
-        .any(|role| roles.contains(role))
-    {
+    if principal.roles.iter().any(|role| roles.contains(role)) {
         Ok(())
     } else {
         Err(AccessError::PermissionDenied(permission))
@@ -366,9 +359,9 @@ impl ReloadState {
 fn reload_state(status: &LoadStatus, previous_generation: u64) -> ReloadState {
     match status {
         LoadStatus::Applied { .. } => ReloadState::Applied,
-        LoadStatus::Rejected { kept_generation, .. } if *kept_generation > 0 => {
-            ReloadState::Pending
-        }
+        LoadStatus::Rejected {
+            kept_generation, ..
+        } if *kept_generation > 0 => ReloadState::Pending,
         LoadStatus::Rejected { .. } => ReloadState::RestartRequired,
         LoadStatus::NoConfig { .. } if previous_generation > 0 => ReloadState::Pending,
         LoadStatus::NoConfig { .. } => ReloadState::RestartRequired,
@@ -850,11 +843,7 @@ mod tests {
         let paths = vec![std::path::PathBuf::from("models.toml")];
         let now = std::time::SystemTime::now();
 
-        let applied = ReloadReport::new(
-            LoadStatus::Applied { generation: 3 },
-            paths.clone(),
-            now,
-        );
+        let applied = ReloadReport::new(LoadStatus::Applied { generation: 3 }, paths.clone(), now);
         let payload = reload_payload(&applied, 2);
         assert_eq!(payload["state"], "applied");
         assert_eq!(payload["status"], "applied");

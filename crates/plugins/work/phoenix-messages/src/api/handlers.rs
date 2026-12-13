@@ -2,8 +2,9 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
+use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -13,6 +14,21 @@ use crate::services::{MessagesService, PostMessageParams};
 #[derive(Clone)]
 pub struct MessagesApiState {
     pub service: Arc<MessagesService>,
+}
+
+/// Resolve the request's tenant and return the service bound to it.
+///
+/// Owning principals (sessions, personal access tokens) are scoped to their own
+/// id; every other principal gets the install's local owner scope, the same
+/// mapping the host middleware applies (`memory_owner_for_principal`). Without
+/// this, every caller shares the one store the server was started with.
+fn scoped_service(state: &MessagesApiState, principal: &Principal) -> Arc<MessagesService> {
+    let owner = if principal.can_own_resources() {
+        principal.id.to_string()
+    } else {
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()
+    };
+    state.service.scoped_to(&owner)
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,8 +94,12 @@ pub async fn get_plugin_info() -> Response {
     .into_response()
 }
 
-pub async fn list_groups(State(state): State<MessagesApiState>) -> Response {
-    match state.service.list_rooms().await {
+pub async fn list_groups(
+    State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
+) -> Response {
+    let service = scoped_service(&state, &principal);
+    match service.list_rooms().await {
         Ok(rooms) => Json(json!({
             "rooms": rooms,
             "groups": rooms,
@@ -96,9 +116,11 @@ pub async fn list_groups(State(state): State<MessagesApiState>) -> Response {
 
 pub async fn create_group(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Json(body): Json<CreateRoomRequest>,
 ) -> Response {
-    match state.service.create_room(&body.name, body.members).await {
+    let service = scoped_service(&state, &principal);
+    match service.create_room(&body.name, body.members).await {
         Ok(room) => (StatusCode::CREATED, Json(room)).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
@@ -110,12 +132,13 @@ pub async fn create_group(
 
 pub async fn get_group(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
 ) -> Response {
-    match state.service.get_room(&name).await {
+    let service = scoped_service(&state, &principal);
+    match service.get_room(&name).await {
         Ok(room) => {
-            let messages = state
-                .service
+            let messages = service
                 .list_messages(&name, 100)
                 .await
                 .unwrap_or_default();
@@ -138,9 +161,11 @@ pub async fn get_group(
 
 pub async fn delete_group(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
 ) -> Response {
-    match state.service.delete_room(&name).await {
+    let service = scoped_service(&state, &principal);
+    match service.delete_room(&name).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         _ => (
             StatusCode::NOT_FOUND,
@@ -152,9 +177,11 @@ pub async fn delete_group(
 
 pub async fn list_messages(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
 ) -> Response {
-    match state.service.list_messages(&name, 100).await {
+    let service = scoped_service(&state, &principal);
+    match service.list_messages(&name, 100).await {
         Ok(messages) => Json(json!({
             "messages": messages,
             "count": messages.len()
@@ -170,16 +197,18 @@ pub async fn list_messages(
 
 pub async fn post_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
     Json(body): Json<PostMessageRequest>,
 ) -> Response {
+    let service = scoped_service(&state, &principal);
     let params = PostMessageParams {
         sender: body.sender,
         content: body.content,
         intent: body.intent,
         reply_to: body.reply_to,
     };
-    match state.service.post_message(&name, params).await {
+    match service.post_message(&name, params).await {
         Ok(msg) => (StatusCode::CREATED, Json(msg)).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
@@ -191,11 +220,12 @@ pub async fn post_message(
 
 pub async fn edit_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path((name, message_id)): Path<(String, String)>,
     Json(body): Json<EditMessageRequest>,
 ) -> Response {
-    match state
-        .service
+    let service = scoped_service(&state, &principal);
+    match service
         .edit_message(&name, &message_id, &body.content)
         .await
     {
@@ -210,9 +240,11 @@ pub async fn edit_message(
 
 pub async fn delete_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path((name, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state.service.delete_message(&name, &message_id).await {
+    let service = scoped_service(&state, &principal);
+    match service.delete_message(&name, &message_id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         _ => (
             StatusCode::NOT_FOUND,
@@ -224,11 +256,12 @@ pub async fn delete_message(
 
 pub async fn react_to_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path((name, message_id)): Path<(String, String)>,
     Json(body): Json<ReactionRequest>,
 ) -> Response {
-    match state
-        .service
+    let service = scoped_service(&state, &principal);
+    match service
         .react_to_message(&name, &message_id, &body.actor, &body.emoji)
         .await
     {
@@ -243,11 +276,12 @@ pub async fn react_to_message(
 
 pub async fn forward_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path((name, message_id)): Path<(String, String)>,
     Json(body): Json<ForwardRequest>,
 ) -> Response {
-    match state
-        .service
+    let service = scoped_service(&state, &principal);
+    match service
         .forward_message(
             &name,
             &message_id,
@@ -268,9 +302,11 @@ pub async fn forward_message(
 
 pub async fn pin_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path((name, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state.service.pin_message(&name, &message_id, true).await {
+    let service = scoped_service(&state, &principal);
+    match service.pin_message(&name, &message_id, true).await {
         Ok(msg) => Json(msg).into_response(),
         Err(_) => (
             StatusCode::NOT_FOUND,
@@ -282,9 +318,11 @@ pub async fn pin_message(
 
 pub async fn unpin_message(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path((name, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state.service.pin_message(&name, &message_id, false).await {
+    let service = scoped_service(&state, &principal);
+    match service.pin_message(&name, &message_id, false).await {
         Ok(msg) => Json(msg).into_response(),
         Err(_) => (
             StatusCode::NOT_FOUND,
@@ -296,10 +334,12 @@ pub async fn unpin_message(
 
 pub async fn list_dm_threads(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Query(query): Query<DmQuery>,
 ) -> Response {
+    let service = scoped_service(&state, &principal);
     let participant = query.participant.as_deref().unwrap_or("operator");
-    match state.service.list_dm_threads(participant).await {
+    match service.list_dm_threads(participant).await {
         Ok(threads) => Json(json!({
             "threads": threads,
             "count": threads.len()
@@ -315,10 +355,11 @@ pub async fn list_dm_threads(
 
 pub async fn post_dm(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Json(body): Json<PostDmRequest>,
 ) -> Response {
-    match state
-        .service
+    let service = scoped_service(&state, &principal);
+    match service
         .post_dm(&body.sender, &body.recipient, &body.content)
         .await
     {
@@ -333,9 +374,11 @@ pub async fn post_dm(
 
 pub async fn list_presence(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
 ) -> Response {
-    match state.service.list_presence(&name).await {
+    let service = scoped_service(&state, &principal);
+    match service.list_presence(&name).await {
         Ok(presence) => {
             Json(json!({"presence": presence, "count": presence.len()})).into_response()
         }
@@ -349,9 +392,11 @@ pub async fn list_presence(
 
 pub async fn list_activity(
     State(state): State<MessagesApiState>,
+    Extension(principal): Extension<Principal>,
     Path(name): Path<String>,
 ) -> Response {
-    match state.service.list_activity(&name, 100).await {
+    let service = scoped_service(&state, &principal);
+    match service.list_activity(&name, 100).await {
         Ok(activity) => {
             Json(json!({"activity": activity, "count": activity.len()})).into_response()
         }

@@ -333,9 +333,9 @@ impl StoreServer {
     }
 }
 
-/// `/version` answers `surrealdb-4.0.1` (or `4.0.1 for windows on x86_64`):
-/// compare the dotted version token exactly, so `4.0.10` never satisfies a
-/// `4.0.1` pin and a foreign release is never accepted.
+/// `/version` answers `surrealdb-<version>` (or `<version> for windows on x86_64`):
+/// compare the dotted version token exactly, so `1.2.10` never satisfies a
+/// `1.2.3` pin and a foreign release is never accepted.
 fn version_matches(expected: &str, reported: &str) -> bool {
     !expected.is_empty()
         && reported
@@ -1135,12 +1135,12 @@ mod tests {
 
     #[test]
     fn a_version_token_must_match_exactly() {
-        assert!(version_matches("4.0.1", "surrealdb-4.0.1"));
-        assert!(version_matches("4.0.1", "4.0.1 for windows on x86_64"));
-        assert!(!version_matches("4.0.1", "surrealdb-4.0.10"));
-        assert!(!version_matches("4.0.1", "surrealdb-3.3.5"));
-        assert!(!version_matches("4.0.1", ""));
-        assert!(!version_matches("", "surrealdb-4.0.1"));
+        assert!(version_matches("1.2.3", "surrealdb-1.2.3"));
+        assert!(version_matches("1.2.3", "1.2.3 for windows on x86_64"));
+        assert!(!version_matches("1.2.3", "surrealdb-1.2.10"));
+        assert!(!version_matches("1.2.3", "surrealdb-0.9.9"));
+        assert!(!version_matches("1.2.3", ""));
+        assert!(!version_matches("", "surrealdb-1.2.3"));
     }
 
     #[tokio::test]

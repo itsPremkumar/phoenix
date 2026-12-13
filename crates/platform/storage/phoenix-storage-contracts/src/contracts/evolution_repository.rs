@@ -38,6 +38,76 @@ pub struct EvolutionEvaluationSpec<'a> {
     pub report_json: Option<&'a str>,
 }
 
+/// One durable decision record. The actor fields are filled from the
+/// authenticated principal, never from a request body, and the baseline,
+/// digest and result version make the decision recoverable on their own.
+///
+/// The spec owns its strings because the storage engine's retrying transaction
+/// body must be re-runnable and therefore cannot borrow caller data.
+#[derive(Debug, Clone)]
+pub struct EvolutionDecisionSpec {
+    pub id: String,
+    pub experiment_id: String,
+    pub candidate_id: Option<String>,
+    pub decision: String,
+    pub reason: Option<String>,
+    /// Stable id of the authenticated actor.
+    pub decided_by: Option<String>,
+    /// RBAC role of the authenticated actor at decision time.
+    pub actor_role: Option<String>,
+    /// The live version the actor observed when deciding; 0 means none.
+    pub baseline_version: Option<i64>,
+    /// SHA-256 of the candidate content the decision was made about.
+    pub candidate_digest: Option<String>,
+}
+
+/// The live-version effect of a decision.
+#[derive(Debug, Clone)]
+pub enum EvolutionVersionChange {
+    /// Publish the next version of the target and make it live.
+    Publish {
+        id: String,
+        target_kind: String,
+        target_name: String,
+        body: String,
+        note: Option<String>,
+    },
+    /// Make an existing version live again (a revert).
+    Activate {
+        target_kind: String,
+        target_name: String,
+        version: i64,
+    },
+}
+
+/// A guarded candidate-state transition committed with the decision.
+#[derive(Debug, Clone)]
+pub struct EvolutionCandidateTransition {
+    pub candidate_id: String,
+    pub expected_state: String,
+    pub next_state: String,
+}
+
+/// One atomic evolution decision: the audit row, the optional candidate-state
+/// transition and the optional live-version change commit together, or the
+/// commit is refused because the baseline or candidate moved since it was read.
+#[derive(Debug, Clone)]
+pub struct EvolutionCommitSpec {
+    pub decision: EvolutionDecisionSpec,
+    pub version_change: Option<EvolutionVersionChange>,
+    pub candidate: Option<EvolutionCandidateTransition>,
+    /// Required with a version change: the live version the caller observed.
+    /// The commit is refused when a different version is live by then.
+    pub expected_live_version: Option<i64>,
+}
+
+/// The rows written by one committed decision.
+#[derive(Debug, Clone)]
+pub struct EvolutionCommitOutcome {
+    pub decision: EvolutionDecisionRow,
+    pub version: Option<EvolutionVersionRow>,
+}
+
 #[async_trait]
 pub trait EvolutionRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn EvolutionRepository>;
@@ -137,15 +207,18 @@ pub trait EvolutionRepository: Send + Sync {
         target_name: &str,
         version: i64,
     ) -> Result<Option<EvolutionVersionRow>>;
-    async fn insert_evolution_decision(
+    /// Commit one decision atomically.
+    ///
+    /// The row is always written. When the spec also requests a live-version
+    /// change, it happens in the same transaction and only if the target's live
+    /// version is still `expected_live_version`; when it requests a candidate
+    /// transition, it happens only if the candidate is still in
+    /// `expected_state`. A refused guard writes nothing and yields
+    /// [`phoenix_core::PhoenixError::Conflict`].
+    async fn commit_evolution_decision(
         &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        decision: &str,
-        reason: Option<&str>,
-        decided_by: Option<&str>,
-    ) -> Result<EvolutionDecisionRow>;
+        spec: EvolutionCommitSpec,
+    ) -> Result<EvolutionCommitOutcome>;
     async fn list_evolution_decisions(
         &self,
         experiment_id: &str,

@@ -6,7 +6,9 @@ use surrealdb::types::{Datetime, SurrealValue, Value};
 use crate::engine::{optional, value};
 use crate::error::{SurrealError, SurrealResult};
 use crate::repositories::memory::SurrealMemoryStore;
-use crate::schema::EMBEDDING_DIMENSION;
+use crate::schema::{
+    EMBEDDING_DIMENSION, MEMORY_RELATION_TABLE, MEMORY_TABLE, MEMORY_VECTOR_TABLE,
+};
 // Byte-identical helper lives canonically in
 // phoenix-storage-contracts::memory_substrate; imported so call sites are
 // unchanged.
@@ -191,9 +193,11 @@ impl From<RecallHit> for CanonicalRecallHit {
     }
 }
 
-const LEXICAL_CANDIDATES: &str = r#"LET $lex = (
+fn lexical_candidates() -> String {
+    format!(
+        r#"LET $lex = (
     SELECT record_id AS id, search::score(0) AS bm25
-    FROM memory_item
+    FROM {MEMORY_TABLE}
     WHERE owner_id = $owner AND state = 'active'
       AND ($workspace = NONE OR workspace = $workspace)
       AND ($project = NONE OR project = $project)
@@ -201,23 +205,29 @@ const LEXICAL_CANDIDATES: &str = r#"LET $lex = (
     ORDER BY bm25 DESC
     LIMIT $pool
 );
-"#;
+"#
+    )
+}
 
-const VECTOR_CANDIDATES: &str = r#"LET $vec = (
+fn vector_candidates() -> String {
+    format!(
+        r#"LET $vec = (
     SELECT record_id AS id, vector::distance::knn() AS distance
-    FROM memory_vector
+    FROM {MEMORY_VECTOR_TABLE}
     WHERE owner_id = $owner AND embedding <|128,256|> $v
     ORDER BY distance
     LIMIT $pool
 );
-"#;
+"#
+    )
+}
 
 const UNION_IDS: &str = "LET $ids = array::distinct(array::concat($lex.*.id, $vec.*.id));\n";
 
 const UNION_IDS_VECTOR_ONLY: &str = "LET $ids = array::distinct($vec.*.id);\n";
 
 fn hydration(graph_depth: u8) -> String {
-    let hops = "<->memory_rel<->memory_item".repeat(usize::from(graph_depth));
+    let hops = format!("<->{MEMORY_RELATION_TABLE}<->{MEMORY_TABLE}").repeat(usize::from(graph_depth));
     format!(
         r#"LET $records = (
     SELECT
@@ -228,7 +238,7 @@ fn hydration(graph_depth: u8) -> String {
         source_ref,
         created_at,
         {hops}.record_id AS graph_links
-    FROM memory_item
+    FROM {MEMORY_TABLE}
     WHERE owner_id = $owner AND state = 'active'
       AND ($workspace = NONE OR workspace = $workspace)
       AND ($project = NONE OR project = $project)
@@ -315,12 +325,15 @@ pub async fn recall_hybrid(
     let query_text = q.query_text.trim();
     let statement = if query_text.is_empty() {
         format!(
-            "{VECTOR_CANDIDATES}{UNION_IDS_VECTOR_ONLY}{}{ENVELOPE_VECTOR_ONLY}",
+            "{}{UNION_IDS_VECTOR_ONLY}{}{ENVELOPE_VECTOR_ONLY}",
+            vector_candidates(),
             hydration(graph_depth)
         )
     } else {
         format!(
-            "{LEXICAL_CANDIDATES}{VECTOR_CANDIDATES}{UNION_IDS}{}{ENVELOPE}",
+            "{}{}{UNION_IDS}{}{ENVELOPE}",
+            lexical_candidates(),
+            vector_candidates(),
             hydration(graph_depth)
         )
     };
@@ -453,9 +466,11 @@ pub async fn stamp_memory_tenancy(
     store
         .engine()
         .execute_with(
-            "UPDATE memory_item \
-             SET workspace = $workspace, project = $project \
-             WHERE owner_id = $owner AND record_id = $id RETURN NONE;",
+            &format!(
+                "UPDATE {MEMORY_TABLE} \
+                 SET workspace = $workspace, project = $project \
+                 WHERE owner_id = $owner AND record_id = $id RETURN NONE;"
+            ),
             vec![
                 ("owner", value(owner)),
                 ("id", value(record_id)),

@@ -17,8 +17,32 @@ pub const BUCKET_DIR_ENV: &str = "PHOENIX_BUCKET_DIR";
 /// restart. Use a real `file:` backend by default so attachments, artifacts
 /// and spill survive. Callers can override the folder via `PHOENIX_BUCKET_DIR`.
 pub fn durable_backend() -> String {
-    let dir = std::env::var(BUCKET_DIR_ENV).unwrap_or_else(|_| "C:/phoenix-bucket".to_string());
+    let dir = match std::env::var(BUCKET_DIR_ENV) {
+        Ok(value) if !value.trim().is_empty() => value,
+        _ => default_bucket_dir().to_string_lossy().replace('\\', "/"),
+    };
     format!("file:/{}", dir.trim_end_matches('/'))
+}
+
+/// Default directory for file buckets: under the Phoenix home when it is
+/// known, otherwise the platform data directory, and the OS temp directory as
+/// a last resort, so the value is always absolute and writable.
+fn default_bucket_dir() -> std::path::PathBuf {
+    if let Some(home) = std::env::var_os("PHOENIX_HOME") {
+        if !home.is_empty() {
+            return std::path::PathBuf::from(home).join("bucket");
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return std::path::PathBuf::from(appdata).join("phoenix").join("bucket");
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return std::path::PathBuf::from(home).join(".phoenix").join("bucket");
+    }
+    std::env::temp_dir().join("phoenix-bucket")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -110,5 +134,24 @@ impl SurrealBucketStore {
                 ],
             )
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_bucket_is_not_a_machine_specific_literal() {
+        if std::env::var(BUCKET_DIR_ENV).is_ok() {
+            return;
+        }
+        let backend = durable_backend();
+        assert!(backend.starts_with("file:/"), "{backend}");
+        assert!(
+            !backend.contains("C:/phoenix-bucket"),
+            "the bucket default must resolve from the Phoenix home, got {backend}"
+        );
+        assert!(default_bucket_dir().is_absolute());
     }
 }

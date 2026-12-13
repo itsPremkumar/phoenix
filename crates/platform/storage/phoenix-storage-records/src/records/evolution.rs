@@ -69,6 +69,14 @@ pub struct EvolutionDecisionRow {
     pub decision: String,
     pub reason: Option<String>,
     pub decided_by: Option<String>,
+    /// RBAC role of the authenticated actor at decision time (0116).
+    pub actor_role: Option<String>,
+    /// The live version the actor observed when deciding; 0 means none (0116).
+    pub baseline_version: Option<i64>,
+    /// SHA-256 of the candidate content the decision was made about (0116).
+    pub candidate_digest: Option<String>,
+    /// The live version produced by the decision, when it changed one (0116).
+    pub result_version: Option<i64>,
     pub created_at: String,
 }
 

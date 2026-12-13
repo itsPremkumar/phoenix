@@ -122,6 +122,24 @@ database = "phoenix"
 #                                                     is a configuration error)
 #   PHOENIX_SURREAL_NAMESPACE / PHOENIX_SURREAL_DATABASE
 #   PHOENIX_SURREAL_USERNAME / PHOENIX_SURREAL_PASSWORD
+#
+# Client-side tuning. Every value below is the documented default; an invalid
+# value fails closed when the connection opens instead of silently degrading.
+# [database.surreal.tuning]
+# query_timeout_ms = 30000            # hard bound per statement
+# slow_query_threshold_ms = 1000     # emit phoenix.db.query.slow at/above this
+# health_check_timeout_ms = 500
+# connect_attempts_local = 6         # CLI-supervised local server
+# connect_attempts_remote = 20       # remote ws/wss server
+# connect_retry_base_ms = 100        # doubles per attempt
+# connect_retry_max_ms = 1000
+# max_conflict_attempts = 4          # retryable write conflicts
+# live_open_timeout_ms = 10000
+# live_reconnect_attempts = 6
+# websocket_max_message_bytes = 67108864
+# retention_event_days = 90          # append-only event tables
+# retention_message_days = 365
+# prune_max_per_table = 10000
 
 [memory]
 retrieval_enabled = true
@@ -872,6 +890,9 @@ max_steps = 6
 # A single model request (including a streamed response) must finish within this many
 # seconds; the run fails with a timeout instead of hanging.
 # request_timeout_seconds = 120
+# Per-turn budget for assembling memory and cognition context. Retrieval that exceeds
+# it is skipped (with a warning) instead of delaying the turn.
+# memory_recall_budget_ms = 1500
 # Stop the run after this many tool calls in a row return an error. A successful call
 # resets the count; 0 disables the guard.
 # max_consecutive_tool_errors = 3

@@ -12,13 +12,14 @@ axum.workspace = true
 chrono.workspace = true
 phoenix-core.workspace = true
 phoenix-plugin-sdk.workspace = true
+phoenix-security.workspace = true
 phoenix-storage-surrealdb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
 tempfile.workspace = true

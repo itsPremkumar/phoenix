@@ -99,7 +99,7 @@ async fn create_session(
     socket_url.query_pairs_mut().append_pair("ticket", &ticket);
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"websocket_url":socket_url.as_str(), "expires_in_seconds":30})),
+        Json(json!({"websocket_url":socket_url.as_str(), "expires_in_seconds":state.voice_tickets.lifetime().as_secs()})),
     )
         .into_response()
 }
@@ -232,7 +232,10 @@ mod tests {
         let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert!(!String::from_utf8_lossy(&body).contains(API_TOKEN));
-        assert_eq!(value["expires_in_seconds"], 30);
+        assert_eq!(
+            value["expires_in_seconds"].as_u64(),
+            Some(VoiceTickets::default().lifetime().as_secs())
+        );
         let address = url::Url::parse(value["websocket_url"].as_str().unwrap()).unwrap();
         assert_eq!(address.path(), "/api/multimodal/voice");
         assert_eq!(

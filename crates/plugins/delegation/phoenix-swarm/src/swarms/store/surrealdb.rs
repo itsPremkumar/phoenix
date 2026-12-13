@@ -4,6 +4,7 @@ use super::{
     AgentRecord, ArtifactRecord, ConversationRecord, MemoryRecord, RunEventRecord, RunState,
     SwarmRunRecord, SwarmsStore,
 };
+use crate::identity::SWARM_SERVICE_DATABASE;
 use crate::storage::surreal_common::SchemaVersionRecord;
 use crate::swarms::error::{Result, SwarmsError};
 use async_trait::async_trait;
@@ -13,7 +14,6 @@ use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
-const DB_NAME: &str = "swarms";
 const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 pub struct SurrealSwarmsStore {
@@ -60,11 +60,19 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 
 impl SurrealSwarmsStore {
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<Self> {
-        let db = surrealdb::engine::any::connect(endpoint)
+        let config = phoenix_surreal_engine::SurrealConfig {
+            endpoint: phoenix_surreal_engine::SurrealEndpoint::Remote {
+                url: endpoint.to_string(),
+            },
+            namespace: namespace.to_string(),
+            database: SWARM_SERVICE_DATABASE.to_string(),
+            username: None,
+            password: None,
+            tuning: phoenix_surreal_engine::ConnectionTuning::default(),
+        };
+        let db = phoenix_surreal_engine::SurrealEngine::connect_client(&config)
             .await
-            .map_err(surr)?;
-        db.use_ns(namespace).await.map_err(surr)?;
-        db.use_db(DB_NAME).await.map_err(surr)?;
+            .map_err(|error| SwarmsError::Surreal(error.to_string()))?;
         Ok(Self {
             db,
             table_prefix: "",

@@ -37,6 +37,10 @@ pub struct DecisionRecord {
     pub decision: String,
     pub reason: Option<String>,
     pub decided_by: Option<String>,
+    pub actor_role: Option<String>,
+    pub baseline_version: Option<i64>,
+    pub candidate_digest: Option<String>,
+    pub result_version: Option<i64>,
     pub created_at: String,
 }
 
@@ -211,27 +215,23 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    pub async fn store_decision(
+    /// Commit one decision (and its optional candidate/version effects)
+    /// atomically. A storage conflict is surfaced as a typed evolution
+    /// conflict so callers can distinguish "someone else moved first" from a
+    /// real storage failure.
+    pub async fn commit_decision(
         &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        decision: &str,
-        reason: Option<&str>,
-        decided_by: Option<&str>,
-    ) -> Result<()> {
+        spec: phoenix_storage_surrealdb::EvolutionCommitSpec,
+    ) -> Result<phoenix_storage_surrealdb::EvolutionCommitOutcome> {
         self.store
-            .insert_evolution_decision(
-                id,
-                experiment_id,
-                candidate_id,
-                decision,
-                reason,
-                decided_by,
-            )
+            .commit_evolution_decision(spec)
             .await
-            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
-        Ok(())
+            .map_err(|error| match error {
+                phoenix_core::PhoenixError::Conflict(message) => {
+                    EvolutionError::DecisionConflict(message)
+                }
+                other => EvolutionError::Storage(other.to_string()),
+            })
     }
 
     pub async fn decisions(&self, experiment_id: &str) -> Result<Vec<DecisionRecord>> {
@@ -247,6 +247,10 @@ impl CandidateRegistry {
                 decision: row.decision,
                 reason: row.reason,
                 decided_by: row.decided_by,
+                actor_role: row.actor_role,
+                baseline_version: row.baseline_version,
+                candidate_digest: row.candidate_digest,
+                result_version: row.result_version,
                 created_at: row.created_at,
             })
             .collect())
@@ -495,19 +499,29 @@ mod tests {
             .await
             .unwrap();
         registry
-            .store_decision(
-                "dec-1",
-                "exp-1",
-                Some("cand-1"),
-                "approved",
-                Some("it improved"),
-                Some("operator"),
-            )
+            .commit_decision(phoenix_storage_surrealdb::EvolutionCommitSpec {
+                decision: phoenix_storage_surrealdb::EvolutionDecisionSpec {
+                    id: "dec-1".into(),
+                    experiment_id: "exp-1".into(),
+                    candidate_id: Some("cand-1".into()),
+                    decision: "approved".into(),
+                    reason: Some("it improved".into()),
+                    decided_by: Some("operator".into()),
+                    actor_role: Some("operator".into()),
+                    baseline_version: Some(0),
+                    candidate_digest: Some("digest".into()),
+                },
+                version_change: None,
+                candidate: None,
+                expected_live_version: None,
+            })
             .await
             .unwrap();
         let decisions = registry.decisions("exp-1").await.unwrap();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].decision, "approved");
+        assert_eq!(decisions[0].decided_by.as_deref(), Some("operator"));
+        assert_eq!(decisions[0].baseline_version, Some(0));
     }
 
     #[tokio::test]

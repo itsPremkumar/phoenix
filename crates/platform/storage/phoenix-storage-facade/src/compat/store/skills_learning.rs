@@ -266,25 +266,13 @@ impl Store {
             .await
     }
 
-    pub async fn insert_evolution_decision(
+    pub async fn commit_evolution_decision(
         &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        decision: &str,
-        reason: Option<&str>,
-        decided_by: Option<&str>,
-    ) -> phoenix_core::Result<crate::evolution::EvolutionDecisionRow> {
+        spec: crate::EvolutionCommitSpec,
+    ) -> phoenix_core::Result<crate::EvolutionCommitOutcome> {
         self.repositories
             .evolution
-            .insert_evolution_decision(
-                id,
-                experiment_id,
-                candidate_id,
-                decision,
-                reason,
-                decided_by,
-            )
+            .commit_evolution_decision(spec)
             .await
     }
 
@@ -902,25 +890,13 @@ impl crate::EvolutionRepository for Store {
             .set_evolution_live_version(target_kind, target_name, version)
             .await
     }
-    async fn insert_evolution_decision(
+    async fn commit_evolution_decision(
         &self,
-        id: &str,
-        experiment_id: &str,
-        candidate_id: Option<&str>,
-        decision: &str,
-        reason: Option<&str>,
-        decided_by: Option<&str>,
-    ) -> phoenix_core::Result<crate::evolution::EvolutionDecisionRow> {
+        spec: crate::EvolutionCommitSpec,
+    ) -> phoenix_core::Result<crate::EvolutionCommitOutcome> {
         self.repositories
             .evolution
-            .insert_evolution_decision(
-                id,
-                experiment_id,
-                candidate_id,
-                decision,
-                reason,
-                decided_by,
-            )
+            .commit_evolution_decision(spec)
             .await
     }
     async fn list_evolution_decisions(

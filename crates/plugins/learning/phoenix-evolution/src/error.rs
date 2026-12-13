@@ -29,6 +29,12 @@ pub enum EvolutionError {
     #[error("invalid evolution state transition: {0}")]
     InvalidTransition(String),
 
+    #[error("stale evolution baseline: version {expected} was expected, but version {actual} is live")]
+    StaleBaseline { expected: i64, actual: i64 },
+
+    #[error("evolution decision conflict: {0}")]
+    DecisionConflict(String),
+
     #[error("path `{0}` escapes the permitted root")]
     PathTraversal(String),
 
@@ -50,6 +56,10 @@ impl From<EvolutionError> for PhoenixError {
             EvolutionError::BudgetExhausted(message) => PhoenixError::BudgetExhausted(message),
             EvolutionError::Cancelled => PhoenixError::Cancelled,
             EvolutionError::Config(message) => PhoenixError::Config(message),
+            EvolutionError::StaleBaseline { expected, actual } => PhoenixError::Conflict(format!(
+                "stale evolution baseline: version {expected} was expected, but version {actual} is live"
+            )),
+            EvolutionError::DecisionConflict(message) => PhoenixError::Conflict(message),
             other => PhoenixError::Internal(other.to_string()),
         }
     }

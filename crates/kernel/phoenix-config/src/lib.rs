@@ -615,7 +615,10 @@ impl Default for CredentialSettings {
 }
 
 fn default_credential_cooldown_seconds() -> u64 {
-    crate::defaults::configured("defaults.credential_cooldown_seconds", 60)
+    crate::defaults::configured(
+        "defaults.credential_cooldown_seconds",
+        phoenix_security::credential_pool::UNAUTHORIZED_COOLDOWN.as_secs(),
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5516,6 +5519,8 @@ pub struct AgentConfig {
     pub max_steps: u64,
     #[serde(default = "default_agent_request_timeout_seconds")]
     pub request_timeout_seconds: u64,
+    #[serde(default = "default_memory_recall_budget_ms")]
+    pub memory_recall_budget_ms: u64,
     #[serde(default = "default_max_consecutive_tool_errors")]
     pub max_consecutive_tool_errors: u64,
     #[serde(default)]
@@ -5574,6 +5579,17 @@ impl Default for SchedulerConfig {
             inactivity_timeout_seconds: default_scheduler_inactivity_timeout_seconds(),
             tick_seconds: default_scheduler_tick_seconds(),
         }
+    }
+}
+
+/// Lower bound for [`SchedulerConfig::tick_seconds`]. A shorter tick adds no
+/// scheduling resolution and spins the scheduler.
+pub const MIN_SCHEDULER_TICK_SECONDS: u64 = 5;
+
+impl SchedulerConfig {
+    /// The tick the scheduler actually runs at, clamped to the documented floor.
+    pub fn effective_tick_seconds(&self) -> u64 {
+        self.tick_seconds.max(MIN_SCHEDULER_TICK_SECONDS)
     }
 }
 
@@ -5637,6 +5653,7 @@ impl Default for AgentConfig {
             system_prompt: None,
             max_steps: default_max_steps(),
             request_timeout_seconds: default_agent_request_timeout_seconds(),
+            memory_recall_budget_ms: default_memory_recall_budget_ms(),
             max_consecutive_tool_errors: default_max_consecutive_tool_errors(),
             strict_capabilities: false,
             verifier_enabled: false,
@@ -6702,6 +6719,9 @@ fn default_max_steps() -> u64 {
 fn default_agent_request_timeout_seconds() -> u64 {
     crate::defaults::configured("defaults.agent_request_timeout_seconds", 120)
 }
+fn default_memory_recall_budget_ms() -> u64 {
+    crate::defaults::configured("defaults.memory_recall_budget_ms", 1_500)
+}
 fn default_max_consecutive_tool_errors() -> u64 {
     crate::defaults::configured("defaults.max_consecutive_tool_errors", 3)
 }
@@ -7231,6 +7251,48 @@ mod tests {
         assert!(archive.window_span > 0);
         assert!(archive.max_windows > 0);
         assert!(archive.lineage_windows <= archive.max_windows);
+    }
+
+    #[test]
+    fn database_tuning_is_read_from_config() {
+        let raw = r#"
+            [database.surreal]
+            endpoint = "ws://127.0.0.1:8000"
+            [database.surreal.tuning]
+            query_timeout_ms = 45000
+            prune_max_per_table = 500
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        assert_eq!(config.database.surreal.tuning.query_timeout_ms, 45_000);
+        assert_eq!(config.database.surreal.tuning.prune_max_per_table, 500);
+    }
+
+    #[test]
+    fn agent_memory_recall_budget_is_configurable_and_defaults_to_1500() {
+        assert_eq!(Config::default().agent.memory_recall_budget_ms, 1_500);
+        let config: Config = toml::from_str(
+            r#"
+            [agent]
+            memory_recall_budget_ms = 2500
+        "#,
+        )
+        .unwrap();
+        assert_eq!(config.agent.memory_recall_budget_ms, 2_500);
+    }
+
+    #[test]
+    fn the_operator_template_documents_every_database_setting() {
+        let template = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../phoenix.toml.example"
+        ))
+        .unwrap();
+        for key in ["namespace", "database", "endpoint", "path", "username", "password", "tuning"] {
+            assert!(
+                template.contains(key),
+                "phoenix.toml.example must document database.surreal.{key}"
+            );
+        }
     }
 
     #[test]
@@ -8670,5 +8732,18 @@ models:
             service.validate().is_empty(),
             "an advisory note must not break an existing config"
         );
+    }
+
+    #[test]
+    fn the_scheduler_tick_is_floored_at_the_documented_minimum() {
+        let mut scheduler = SchedulerConfig::default();
+        scheduler.tick_seconds = 0;
+        assert_eq!(
+            scheduler.effective_tick_seconds(),
+            MIN_SCHEDULER_TICK_SECONDS
+        );
+
+        scheduler.tick_seconds = 30;
+        assert_eq!(scheduler.effective_tick_seconds(), 30);
     }
 }

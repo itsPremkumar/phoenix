@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Instant;
 
-use phoenix_api_kernel::{AppState, Principal};
+use phoenix_api_kernel::{AppState, Principal, MOA_MAX_ADVISORS};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -242,13 +242,13 @@ async fn moa_status(State(state): State<AppState>, principal: Principal) -> Resp
         "engine": {
             "name": "Phoenix MixtureEngine",
             "enabled": true,
-            "max_advisors": 8,
+            "max_advisors": MOA_MAX_ADVISORS,
             "aggregation": "redacted independent perspectives followed by a synthesis call",
         },
         "engine_error": null,
         "command": null,
         "command_error": "The /moa command handler is not registered in Phoenix; use POST /api/models/moa/run.",
-        "limits": {"max_advisors": 8, "max_reference_chars": 32768},
+        "limits": {"max_advisors": MOA_MAX_ADVISORS, "max_reference_chars": 32768},
         "limits_error": null,
         "orchestrator": {
             "name": "Phoenix MixtureEngine",

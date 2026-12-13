@@ -122,6 +122,11 @@ jobs:
         # config/centralization-exceptions.json.
         run: node scripts/centralization/inventory-literals.mjs --check
 
+      - name: Table-name literal ratchet (blocking)
+        # Storage code must use schema::<NAME>_TABLE constants. The baseline in
+        # config/table-literal-baseline.json only ratchets down.
+        run: node scripts/centralization/check-table-literals.mjs --check
+
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
@@ -136,3 +141,8 @@ jobs:
         # Guards against type regressions from migrated config/endpoint constants
         # without running the 3127-test suite or any Vite/Rust build.
         run: bun run typecheck
+
+      - name: Protocol contract is generated (blocking)
+        # frontend/src/lib/generated/protocol.ts must be regenerated from
+        # config/protocol.json, never hand-edited.
+        run: node scripts/protocol/generate-protocol.mjs --check

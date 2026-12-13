@@ -373,11 +373,12 @@ pub enum AgentCardView {
     AlphaPeerCard,
 }
 
-const A2A_URL: &str = "http://localhost:7421/";
+const DEFAULT_A2A_URL: &str = "http://localhost:7421/";
 
 impl AgentCardView {
     /// Materializes the shape as a JSON value with its original key casing and
-    /// number/string types.
+    /// number/string types. The A2A card uses [`DEFAULT_A2A_URL`]; callers that
+    /// serve on a different origin use [`Self::to_value_with_url`].
     #[must_use]
     pub fn to_value(self) -> Value {
         match self {
@@ -386,6 +387,16 @@ impl AgentCardView {
             Self::A2aWrapped => self.a2a_wrapped(),
             Self::A2aCapabilities => self.a2a_capabilities(),
             Self::AlphaPeerCard => self.alpha_peer_card(),
+        }
+    }
+
+    /// Like [`Self::to_value`] but with the externally reachable A2A URL the
+    /// caller is actually serving on (from the endpoint configuration).
+    #[must_use]
+    pub fn to_value_with_url(self, a2a_url: &str) -> Value {
+        match self {
+            Self::A2aCard => self.a2a_card_with_url(a2a_url),
+            other => other.to_value(),
         }
     }
 
@@ -422,14 +433,19 @@ impl AgentCardView {
 
     #[must_use]
     pub fn a2a_card(self) -> Value {
+        self.a2a_card_with_url(DEFAULT_A2A_URL)
+    }
+
+    #[must_use]
+    pub fn a2a_card_with_url(self, a2a_url: &str) -> Value {
         json!({
             "name": "phoenix",
             "description": "Phoenix collaborative agent",
-            "url": A2A_URL,
+            "url": a2a_url,
             "version": "1.0.0",
-            "provider": {"organization": "Phoenix", "url": A2A_URL},
+            "provider": {"organization": "Phoenix", "url": a2a_url},
             "supportedInterfaces": [{
-                "url": A2A_URL,
+                "url": a2a_url,
                 "protocolBinding": "JSONRPC",
                 "protocolVersion": "1.0"
             }],
@@ -602,6 +618,17 @@ mod tests {
         assert_eq!(
             value["supportedInterfaces"][0]["protocolVersion"],
             json!("1.0")
+        );
+    }
+
+    #[test]
+    fn the_a2a_card_uses_the_configured_url() {
+        let value = AgentCardView::A2aCard.to_value_with_url("https://agents.example.com");
+        assert_eq!(value["url"], "https://agents.example.com");
+        assert_eq!(value["provider"]["url"], "https://agents.example.com");
+        assert_eq!(
+            value["supportedInterfaces"][0]["url"],
+            "https://agents.example.com"
         );
         assert_eq!(
             value["supportedInterfaces"][0]["protocolBinding"],

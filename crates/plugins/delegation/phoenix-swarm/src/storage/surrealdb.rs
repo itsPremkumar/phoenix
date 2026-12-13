@@ -8,11 +8,10 @@ use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 use crate::error::{Result, SwarmError};
+use crate::identity::SWARM_STORAGE_DATABASE;
 use crate::storage::surreal_common::SchemaVersionRecord;
 use crate::storage::SwarmStore;
 use crate::types::*;
-
-const DB_NAME: &str = "swarm";
 
 pub struct SurrealSwarmStore {
     db: Surreal<Any>,
@@ -69,11 +68,19 @@ impl SurrealSwarmStore {
     }
 
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<SurrealSwarmStore> {
-        let db = surrealdb::engine::any::connect(endpoint)
+        let config = phoenix_surreal_engine::SurrealConfig {
+            endpoint: phoenix_surreal_engine::SurrealEndpoint::Remote {
+                url: endpoint.to_string(),
+            },
+            namespace: namespace.to_string(),
+            database: SWARM_STORAGE_DATABASE.to_string(),
+            username: None,
+            password: None,
+            tuning: phoenix_surreal_engine::ConnectionTuning::default(),
+        };
+        let db = phoenix_surreal_engine::SurrealEngine::connect_client(&config)
             .await
-            .map_err(surr)?;
-        db.use_ns(namespace).await.map_err(surr)?;
-        db.use_db(DB_NAME).await.map_err(surr)?;
+            .map_err(|error| SwarmError::Surreal(error.to_string()))?;
         Ok(SurrealSwarmStore {
             db,
             table_prefix: "",

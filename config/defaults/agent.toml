@@ -70,4 +70,7 @@ commands_path = "commands.toml"
 agent_request_timeout_seconds = 120
 
 # u64
+memory_recall_budget_ms = 1500
+
+# u64
 code_timeout_ms = 30000

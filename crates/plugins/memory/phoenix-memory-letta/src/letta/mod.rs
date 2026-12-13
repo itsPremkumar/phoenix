@@ -170,9 +170,9 @@ pub fn surreal_config(config: &phoenix_config::Config) -> SurrealConfig {
         (_, Some(path)) if !path.is_empty() => SurrealEndpoint::Local {
             path: std::path::PathBuf::from(path),
         },
-        _ => SurrealEndpoint::Local {
+        _ => SurrealEndpoint::from_environment().unwrap_or_else(|| SurrealEndpoint::Local {
             path: std::path::PathBuf::from(&config.database.url),
-        },
+        }),
     };
     SurrealConfig {
         endpoint,

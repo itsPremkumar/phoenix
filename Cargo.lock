@@ -7331,6 +7331,7 @@ name = "phoenix-api-execution"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "async-trait",
  "axum 0.8.9",
  "base64 0.22.1",
  "chrono",
@@ -8150,6 +8151,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugins",
+ "phoenix-security",
  "phoenix-skills",
  "phoenix-storage-surrealdb",
  "phoenix-tools",
@@ -8668,6 +8670,7 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-security",
  "phoenix-storage-surrealdb",
+ "phoenix-surreal-engine",
  "phoenix-utils",
  "serde",
  "serde_json",

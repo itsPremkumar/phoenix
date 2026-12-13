@@ -7,9 +7,13 @@ use phoenix_storage_surrealdb::{
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use super::repository::MessagesPluginRepository;
-use crate::domain::{ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity, RoomMode, RoomStatus};
+use crate::domain::{
+    BotReplyAdmission, ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity, RoomMode,
+    RoomStatus,
+};
 
 pub struct SurrealMessagesStore {
     store: Store,
@@ -334,7 +338,7 @@ impl SurrealMessagesStore {
     }
 
     async fn write_activity(&self, activity: &RoomActivity) -> Result<()> {
-        let (group_id, _) = self.room_scope(&activity.room_name).await?;
+        let (group_id, store) = self.room_scope(&activity.room_name).await?;
         let row = GroupActivityRow {
             id: activity.id.clone(),
             group_id,
@@ -344,13 +348,21 @@ impl SurrealMessagesStore {
             payload: serde_json::to_string(&activity.payload).unwrap_or_else(|_| "{}".into()),
             created_at: activity.timestamp.to_rfc3339(),
         };
-        self.store.insert_group_activity(&row).await
+        store.insert_group_activity(&row).await
     }
 
 }
 
 #[async_trait]
 impl MessagesPluginRepository for SurrealMessagesStore {
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn MessagesPluginRepository> {
+        Arc::new(Self {
+            store: self.store.scoped_to(owner_id),
+            migrated: AtomicBool::new(false),
+            migration_lock: tokio::sync::Mutex::new(()),
+        })
+    }
+
     async fn list_rooms(&self) -> Result<Vec<GroupRoom>> {
         let mut groups = self
             .store
@@ -423,6 +435,31 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         self.write_message(message).await
     }
 
+    async fn admit_room_bot_reply(
+        &self,
+        room: &str,
+        source_message_id: &str,
+        bot_target: &str,
+        mut message: ChatMessage,
+    ) -> Result<Option<ChatMessage>> {
+        self.migrate_once().await?;
+        let (group_id, store) = self.room_scope(room).await?;
+        let admission = BotReplyAdmission::new(group_id, source_message_id, bot_target);
+        let ledger_key = admission.ledger_key();
+        if store.kv_get(&ledger_key).await?.is_some() {
+            return Ok(None);
+        }
+        message.id = admission.reply_id();
+        // Claim the key before the write: a replay after a crash between the
+        // two steps loses one reply (retryable) but never admits a duplicate.
+        store.kv_set(&ledger_key, &message.id).await?;
+        if let Err(error) = self.write_message(&message).await {
+            store.kv_del(&ledger_key).await?;
+            return Err(error);
+        }
+        Ok(Some(message))
+    }
+
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool> {
         self.migrate_once().await?;
         let (group_id, store) = self.room_scope(room).await?;
@@ -492,7 +529,8 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         let Some(group) = self.room_group(room).await? else {
             return Ok(Vec::new());
         };
-        let members = self.store.list_group_members(&group.id).await?;
+        let store = self.store.scoped_to(&self.room_owner(&group));
+        let members = store.list_group_members(&group.id).await?;
         Ok(members
             .into_iter()
             .filter(|member| member.state == "active")
@@ -511,9 +549,8 @@ impl MessagesPluginRepository for SurrealMessagesStore {
 
     async fn list_activity(&self, room: &str, limit: usize) -> Result<Vec<RoomActivity>> {
         self.migrate_once().await?;
-        let (group_id, _) = self.room_scope(room).await?;
-        let rows = self
-            .store
+        let (group_id, store) = self.room_scope(room).await?;
+        let rows = store
             .list_group_activity(&group_id, None, limit)
             .await?;
         Ok(rows

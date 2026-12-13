@@ -15,7 +15,7 @@ mod fallback {
     pub const NODE: &str = "24.21.0";
     pub const RUST: &str = "1.99.1";
     pub const BUN: &str = "1.4.4";
-    pub const SURREALDB: &str = "4.0.1";
+    pub const SURREALDB: &str = "4.1.0";
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -265,9 +265,8 @@ mod tests {
             .and_then(toml::Value::as_str)
             .expect("toolchain.channel");
         assert_eq!(
-            channel,
-            format!("{rust}-x86_64-pc-windows-msvc"),
-            "rust-toolchain.toml must pin the config/versions.json rust version with the target suffix"
+            channel, rust,
+            "rust-toolchain.toml must pin exactly the config/versions.json rust version (rustup chooses the host target)"
         );
 
         let manifest_text =

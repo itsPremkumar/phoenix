@@ -3,7 +3,6 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use surrealdb::engine::any::Any;
-use surrealdb::opt::auth::Root;
 use surrealdb::Surreal;
 
 use crate::letta::config::{SurrealConfig, SurrealEndpoint};
@@ -23,23 +22,17 @@ impl SurrealEngine {
 
     pub async fn open(config: &SurrealConfig) -> LettaResult<Self> {
         config.validate()?;
-        let db = connect(&config.endpoint).await?;
-
-        if let (Some(username), Some(password)) = (&config.username, &config.password) {
-            db.signin(Root {
-                username: username.clone(),
-                password: password.clone(),
-            })
+        let shared = phoenix_surreal_engine::SurrealConfig {
+            endpoint: config.endpoint.clone(),
+            namespace: config.namespace.clone(),
+            database: config.database.clone(),
+            username: config.username.clone(),
+            password: config.password.clone(),
+            tuning: phoenix_surreal_engine::ConnectionTuning::default(),
+        };
+        let db = phoenix_surreal_engine::SurrealEngine::connect_client(&shared)
             .await
-            .map_err(|error| {
-                LettaError::Storage(format!("the datastore refused the sign-in: {error}"))
-            })?;
-        }
-
-        db.use_ns(config.namespace.clone())
-            .use_db(config.database.clone())
-            .await
-            .map_err(|error| LettaError::Storage(format!("cannot select the database: {error}")))?;
+            .map_err(|error| LettaError::Storage(format!("cannot open the datastore: {error}")))?;
 
         let engine = Self { db: Arc::new(db) };
         engine.apply_schema().await?;
@@ -64,7 +57,7 @@ impl SurrealEngine {
             })?;
         Self::open(&SurrealConfig {
             endpoint: SurrealEndpoint::Remote { url },
-            namespace: "phoenix_test".to_string(),
+            namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.to_string(),
             database: isolated_database_name(),
             username: non_empty_env("PHOENIX_SURREAL_USERNAME"),
             password: non_empty_env("PHOENIX_SURREAL_PASSWORD"),
@@ -235,10 +228,4 @@ fn isolated_database_name() -> String {
     format!("letta_test_{}_{nanos}_{sequence}", std::process::id())
 }
 
-async fn connect(endpoint: &SurrealEndpoint) -> LettaResult<Db> {
-    use surrealdb::engine::any::connect;
 
-    connect(endpoint.as_url())
-        .await
-        .map_err(|error| LettaError::Storage(format!("cannot open the datastore: {error}")))
-}

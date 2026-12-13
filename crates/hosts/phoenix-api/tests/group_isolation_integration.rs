@@ -111,3 +111,96 @@ async fn a_second_tenant_cannot_read_or_stream_another_tenants_room() {
         "/api/groups must not list another owner's rooms"
     );
 }
+
+/// Two rooms with the same display name, owned by different tenants, must not
+/// share the process-global SSE hub. The room name is unique per test because
+/// the hub (and therefore this test's events) is visible to every test in the
+/// process; only the immutable room id may route an event.
+#[tokio::test]
+async fn two_rooms_with_the_same_name_do_not_cross_deliver_stream_events() {
+    use futures_util::StreamExt as _;
+    use tokio::time::{timeout, Duration};
+
+    let app_a = application().await;
+    let app_b = application().await;
+    let room = format!("shared-room-{}", uuid::Uuid::now_v7().simple());
+
+    // First user of each isolated database is its owner.
+    let initialized_a = request(
+        &app_a,
+        "POST",
+        "/api/v1/auth/initialize",
+        Some(json!({"email":"alice@fixture.test", "password":PASSWORD})),
+        None,
+    )
+    .await;
+    assert!(initialized_a.status().is_success(), "{:?}", initialized_a.status());
+    let alice = cookie(&app_a, "alice@fixture.test", PASSWORD).await;
+    let created_a = request(
+        &app_a,
+        "POST",
+        "/api/groups",
+        Some(json!({"name":room})),
+        Some(&alice),
+    )
+    .await;
+    assert!(created_a.status().is_success(), "{:?}", created_a.status());
+
+    let initialized_b = request(
+        &app_b,
+        "POST",
+        "/api/v1/auth/initialize",
+        Some(json!({"email":"bob@fixture.test", "password":PASSWORD})),
+        None,
+    )
+    .await;
+    assert!(initialized_b.status().is_success(), "{:?}", initialized_b.status());
+    let bob = cookie(&app_b, "bob@fixture.test", PASSWORD).await;
+    let created_b = request(
+        &app_b,
+        "POST",
+        "/api/groups",
+        Some(json!({"name":room})),
+        Some(&bob),
+    )
+    .await;
+    assert!(created_b.status().is_success(), "{:?}", created_b.status());
+
+    let stream = request(
+        &app_a,
+        "GET",
+        &format!("/api/groups/{room}/stream"),
+        None,
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(stream.status(), StatusCode::OK);
+    // The handler subscribes while producing the response head, so reading the
+    // body only after bob posts cannot miss the event.
+    let mut frames = stream.into_body().into_data_stream();
+
+    let posted = request(
+        &app_b,
+        "POST",
+        &format!("/api/groups/{room}/messages"),
+        Some(json!({"content":"bob-secret-marker"})),
+        Some(&bob),
+    )
+    .await;
+    assert!(posted.status().is_success(), "{:?}", posted.status());
+
+    let saw_marker = timeout(Duration::from_secs(2), async {
+        while let Some(Ok(chunk)) = frames.next().await {
+            if String::from_utf8_lossy(&chunk).contains("bob-secret-marker") {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        !saw_marker,
+        "alice's stream received an event from bob's same-named room"
+    );
+}

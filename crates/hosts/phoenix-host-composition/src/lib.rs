@@ -239,7 +239,7 @@ pub fn scheduler_config(config: &Config) -> phoenix_scheduler::SchedulerConfig {
         catch_up_missed: config.scheduler.catch_up_missed,
         catch_up_grace_seconds: config.scheduler.catch_up_grace_seconds,
         inactivity_timeout_seconds: config.scheduler.inactivity_timeout_seconds,
-        tick_seconds: config.scheduler.tick_seconds.max(5),
+        tick_seconds: config.scheduler.effective_tick_seconds(),
     }
 }
 

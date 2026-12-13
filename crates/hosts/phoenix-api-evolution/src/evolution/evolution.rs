@@ -9,13 +9,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_evolution::{
-    build_dataset, CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionError,
-    EvolutionService, EvolutionTarget, TargetKind,
+    build_dataset, CandidateRegistry, DatasetSource, DecisionActor, EvolutionConfig,
+    EvolutionError, EvolutionService, EvolutionTarget, TargetKind,
 };
 use phoenix_skills::default_skill_dirs;
 
 use phoenix_api_kernel::{memory_owner_for_principal, phoenix_error, AppState};
-use phoenix_security::identity::Principal;
+use phoenix_security::identity::{Action, Permission, Principal, RbacPolicy, Resource, Role};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -84,12 +84,20 @@ pub struct ListQuery {
     pub limit: Option<usize>,
 }
 
+/// The decision bodies deliberately have no `decided_by` field. The reviewer is
+/// always the authenticated principal. Serde ignores unknown fields, so a
+/// legacy client that still sends `decided_by` keeps working - its value is
+/// simply never read.
 #[derive(Debug, Deserialize)]
 pub struct ApproveBody {
     #[serde(default)]
     pub candidate_id: Option<String>,
+    /// The live version the caller observed; a stale value is refused.
     #[serde(default)]
-    pub decided_by: Option<String>,
+    pub expected_version: Option<i64>,
+    /// The candidate digest the caller reviewed; changed content is refused.
+    #[serde(default)]
+    pub candidate_digest: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
 }
@@ -98,8 +106,12 @@ pub struct ApproveBody {
 pub struct PromoteBody {
     #[serde(default)]
     pub candidate_id: Option<String>,
+    /// The live version the caller observed; a stale value is refused.
     #[serde(default)]
-    pub decided_by: Option<String>,
+    pub expected_version: Option<i64>,
+    /// The candidate digest the caller reviewed; changed content is refused.
+    #[serde(default)]
+    pub candidate_digest: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
 }
@@ -108,8 +120,6 @@ pub struct PromoteBody {
 pub struct RollbackBody {
     #[serde(default)]
     pub version: Option<i64>,
-    #[serde(default)]
-    pub decided_by: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
 }
@@ -132,6 +142,37 @@ fn service(state: &AppState, principal: &Principal) -> EvolutionService {
     let config = EvolutionConfig::from(&state.config.evolution);
     let registry = CandidateRegistry::new(repository_for(state, principal));
     EvolutionService::new(registry, config, Some(state.models.clone()))
+}
+
+/// The evolution-approval permission: a decision is a governed approval write.
+const REVIEW_PERMISSION: Permission = Permission::new(Resource::Approvals, Action::Write);
+
+/// Derive the reviewer from the authenticated principal and the RBAC policy.
+///
+/// The request body is never consulted for the actor. The role is the
+/// highest-privilege role the principal holds, and the same role is what the
+/// permission check runs against, so the audit record states the authority the
+/// decision actually used.
+fn reviewer(policy: &RbacPolicy, principal: &Principal) -> Result<DecisionActor, Response> {
+    if !policy.allows(principal, REVIEW_PERMISSION) {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            format!(
+                "reviewing an evolution decision requires the `{REVIEW_PERMISSION}` permission"
+            ),
+        ));
+    }
+    let role = Role::ALL
+        .iter()
+        .copied()
+        .find(|role| principal.has_role(*role))
+        .ok_or_else(|| {
+            api_error(
+                StatusCode::FORBIDDEN,
+                "reviewing an evolution decision requires an authenticated role",
+            )
+        })?;
+    Ok(DecisionActor::new(principal.id.to_string(), role))
 }
 
 fn run_config(state: &AppState, body: &StartEvolution) -> Result<EvolutionConfig, String> {
@@ -569,13 +610,18 @@ async fn approve_candidate(
     principal: Principal,
     Json(body): Json<ApproveBody>,
 ) -> Response {
-    let decided_by = body.decided_by.clone().unwrap_or_else(|| "operator".into());
+    let actor = match reviewer(state.auth.policy(), &principal) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     match service(&state, &principal)
         .approve(
             &experiment_id,
             body.candidate_id.as_deref(),
-            &decided_by,
+            &actor,
             body.reason.as_deref(),
+            body.expected_version,
+            body.candidate_digest.as_deref(),
         )
         .await
     {
@@ -584,6 +630,7 @@ async fn approve_candidate(
             "candidate_id": result.candidate_id,
             "state": "approved",
             "decided_by": result.decided_by,
+            "candidate_digest": result.candidate_digest,
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::CONFLICT, &error.to_string()),
@@ -596,13 +643,18 @@ async fn promote_candidate(
     principal: Principal,
     Json(body): Json<PromoteBody>,
 ) -> Response {
-    let decided_by = body.decided_by.clone().unwrap_or_else(|| "operator".into());
+    let actor = match reviewer(state.auth.policy(), &principal) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     match service(&state, &principal)
         .promote(
             &experiment_id,
             body.candidate_id.as_deref(),
-            &decided_by,
+            &actor,
             body.reason.as_deref(),
+            body.expected_version,
+            body.candidate_digest.as_deref(),
         )
         .await
     {
@@ -613,6 +665,7 @@ async fn promote_candidate(
             "version": result.version,
             "state": "promoted",
             "decided_by": result.decided_by,
+            "candidate_digest": result.candidate_digest,
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::CONFLICT, &error.to_string()),
@@ -625,14 +678,12 @@ async fn rollback_target(
     principal: Principal,
     Json(body): Json<RollbackBody>,
 ) -> Response {
-    let decided_by = body.decided_by.clone().unwrap_or_else(|| "operator".into());
+    let actor = match reviewer(state.auth.policy(), &principal) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     match service(&state, &principal)
-        .rollback(
-            &experiment_id,
-            body.version,
-            &decided_by,
-            body.reason.as_deref(),
-        )
+        .rollback(&experiment_id, body.version, &actor, body.reason.as_deref())
         .await
     {
         Ok(result) => Json(json!({
@@ -695,3 +746,81 @@ async fn list_versions(
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_security::identity::{PrincipalKind, UserId};
+    use std::collections::BTreeSet;
+
+    fn principal_with(role: Role) -> Principal {
+        Principal {
+            id: UserId::new(),
+            kind: PrincipalKind::Session,
+            email: Some("reviewer@example.com".into()),
+            display_name: None,
+            roles: BTreeSet::from([role]),
+            scopes: BTreeSet::new(),
+            token_id: None,
+        }
+    }
+
+    #[test]
+    fn a_viewer_cannot_review_an_evolution_decision() {
+        let response = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Viewer))
+            .err()
+            .expect("a viewer must not review");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn an_anonymous_principal_cannot_review_an_evolution_decision() {
+        let response = reviewer(&RbacPolicy::default_policy(), &Principal::anonymous())
+            .err()
+            .expect("an anonymous principal must not review");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn an_operator_can_review_an_evolution_decision() {
+        let actor = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Operator))
+            .ok()
+            .expect("an operator holds the approval permission");
+        assert_eq!(actor.role, Role::Operator);
+    }
+
+    #[test]
+    fn the_highest_held_role_is_recorded() {
+        let mut principal = principal_with(Role::Viewer);
+        principal.roles.insert(Role::Admin);
+        let actor = reviewer(&RbacPolicy::default_policy(), &principal)
+            .ok()
+            .expect("an admin holds the approval permission");
+        assert_eq!(actor.role, Role::Admin);
+    }
+
+    #[test]
+    fn a_body_supplied_actor_is_ignored() {
+        // Legacy clients may still send `decided_by`; serde drops it and no
+        // struct field exposes it, so it can never reach the decision record.
+        let approve: ApproveBody = serde_json::from_value(
+            json!({"candidate_id": "cand-1", "expected_version": 3, "decided_by": "attacker"}),
+        )
+        .expect("unknown fields are ignored");
+        assert_eq!(approve.candidate_id.as_deref(), Some("cand-1"));
+        assert_eq!(approve.expected_version, Some(3));
+        let promote: PromoteBody =
+            serde_json::from_value(json!({"decided_by": "attacker"})).expect("body parses");
+        assert!(promote.candidate_id.is_none());
+        assert!(promote.expected_version.is_none());
+        let rollback: RollbackBody =
+            serde_json::from_value(json!({"decided_by": "attacker"})).expect("body parses");
+        assert!(rollback.version.is_none());
+
+        let actor = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Operator))
+            .ok()
+            .expect("the reviewer comes from the principal");
+        assert!(!actor.id.contains("attacker"));
+        assert_eq!(actor.role, Role::Operator);
+    }
+}

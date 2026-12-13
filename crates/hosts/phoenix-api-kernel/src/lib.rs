@@ -67,6 +67,11 @@ pub type CouncilRegistry = std::sync::Arc<tokio::sync::RwLock<BTreeMap<String, V
 pub const DISCOVERY_PORT: u16 = 8743;
 pub const MDNS_SERVICE_TYPE: &str = "_alpha._tcp.local.";
 
+/// Maximum number of MoA advisors the API advertises and the command handler
+/// accepts. One owner so the advertised capability cannot drift from the
+/// enforced limit.
+pub const MOA_MAX_ADVISORS: usize = 5;
+
 /// Capability that unlocks installation-wide (unscoped) storage traits such as
 /// `phoenix_storage_surrealdb::group_graph_repository::GroupGraphAdminRepository`.
 /// Normal plugin stores bind owner-scoped traits only.
@@ -304,7 +309,7 @@ impl AppState {
             catch_up_missed: self.config.scheduler.catch_up_missed,
             catch_up_grace_seconds: self.config.scheduler.catch_up_grace_seconds,
             inactivity_timeout_seconds: self.config.scheduler.inactivity_timeout_seconds,
-            tick_seconds: self.config.scheduler.tick_seconds.max(5),
+            tick_seconds: self.config.scheduler.effective_tick_seconds(),
         };
         match self.scheduled_job_repository.clone() {
             Some(repository) => phoenix_scheduler::Scheduler::with_repository(repository, config),

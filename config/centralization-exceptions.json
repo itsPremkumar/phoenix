@@ -1,173 +1,155 @@
-{
-  "$comment": "Intentional endpoint/version literals. Every entry needs a path (glob allowed), kind (host|version), value (exact or *), and a reason. Anything not listed here fails scripts/centralization/inventory-literals.mjs --check. Entries whose reason starts with KNOWN DEBT are tracked debt, not intended design.",
-  "exceptions": [
-    {
-      "path": "phoenix.toml.example",
-      "kind": "host",
-      "value": "*",
-      "reason": "annotated operator template; examples mirror config/endpoints.json and are reviewed with it"
-    },
-    {
-      "path": "phoenix.toml.example",
-      "kind": "version",
-      "value": "4.1.0",
-      "reason": "example SurrealDB component path in a comment"
-    },
-    {
-      "path": "powershell/qa/gates/check-endpoint-drift.ps1",
-      "kind": "host",
-      "value": "*",
-      "reason": "the drift gate must name the ports it searches for"
-    },
-    {
-      "path": "crates/kernel/phoenix-config/src/versions.rs",
-      "kind": "version",
-      "value": "*",
-      "reason": "last-resort fallbacks for installs without config; toolchain_pins_agree asserts each equals config/versions.json"
-    },
-    {
-      "path": "rust-toolchain.toml",
-      "kind": "version",
-      "value": "*",
-      "reason": "derived toolchain pin; toolchain_pins_agree asserts it equals config/versions.json plus the host triple"
-    },
-    {
-      "path": "Cargo.toml",
-      "kind": "version",
-      "value": "4.1.0",
-      "reason": "workspace surrealdb pin; toolchain_pins_agree asserts it equals config/versions.json"
-    },
-    {
-      "path": "frontend/package.json",
-      "kind": "version",
-      "value": "1.4.4",
-      "reason": "bun packageManager pin consumed by hardcode-check"
-    },
-    {
-      "path": "crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs",
-      "kind": "host",
-      "value": "127.0.0.1:8000",
-      "reason": "operator-facing example inside an error message; the endpoint is resolved from config"
-    },
-    {
-      "path": "crates/plugins/agents/phoenix-ai-oauth/src/oauth/*.rs",
-      "kind": "host",
-      "value": "*",
-      "reason": "fixed loopback redirect URIs registered with the OAuth providers"
-    },
-    {
-      "path": "frontend/src/lib/api-client.ts",
-      "kind": "host",
-      "value": "*",
-      "reason": "comment example only; the runtime base is window.location.origin"
-    },
-    {
-      "path": "crates/plugins/protocols/phoenix-acp/src/core/mod.rs",
-      "kind": "host",
-      "value": "localhost:7421",
-      "reason": "KNOWN DEBT: placeholder A2A agent-card URL; derive it from the configured A2A listener in a follow-up"
-    },
-    {
-      "path": "crates/kernel/phoenix-arch-tests/src/gates.rs",
-      "kind": "connect",
-      "value": "*",
-      "reason": "the architecture gate contains the pattern it searches for"
-    },
-    {
-      "path": "crates/plugins/delegation/phoenix-subagents/src/surreal_store.rs",
-      "kind": "connect",
-      "value": "*",
-      "reason": "KNOWN DEBT: migrate to phoenix_surreal_engine::SurrealEngine::connect_client"
-    },
-    {
-      "path": "crates/plugins/delegation/phoenix-swarm/src/storage/surrealdb.rs",
-      "kind": "connect",
-      "value": "*",
-      "reason": "KNOWN DEBT: migrate to phoenix_surreal_engine::SurrealEngine::connect_client"
-    },
-    {
-      "path": "crates/plugins/delegation/phoenix-swarm/src/swarms/store/surrealdb.rs",
-      "kind": "connect",
-      "value": "*",
-      "reason": "KNOWN DEBT: migrate to phoenix_surreal_engine::SurrealEngine::connect_client"
-    },
-    {
-      "path": "phoenix.toml.example",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "annotated operator template; paths are illustrative examples"
-    },
-    {
-      "path": "powershell/qa/gates/check-endpoint-drift.ps1",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "the drift gate contains the pattern it searches for"
-    },
-    {
-      "path": "powershell/qa/gates/verify-hardcodes.ps1",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "the hardcode gate contains the pattern it searches for"
-    },
-    {
-      "path": "powershell/runtime/backup-db.ps1",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "usage example in a comment"
-    },
-    {
-      "path": "powershell/qa/gates/check-surrealkit.ps1",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "usage example in a comment"
-    },
-    {
-      "path": "powershell/build/Enable-Cranelift.ps1",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "printed example of a separate target directory"
-    },
-    {
-      "path": "crates/platform/runtime/phoenix-utils-absolute-path/src/absolute_path/mod.rs",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "Windows drive-root parsing is the behavior under test"
-    },
-    {
-      "path": "crates/plugins/desktop/phoenix-agent-terminal-ui/src/browser.rs",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "probes standard OS browser install locations"
-    },
-    {
-      "path": "crates/hosts/phoenix-api-integrations/src/command_handlers.rs",
-      "kind": "secret",
-      "value": "*",
-      "reason": "redaction self-check fixture: the value is fed to the redactor and must never be a real credential"
-    },
-    {
-      "path": "scripts/isolated-runtime.mjs",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "standard Windows program-files fallback when the environment variable is absent"
-    },
-    {
-      "path": "frontend/src/components/sections/ProjectsSection.tsx",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "placeholder example path shown in the UI"
-    },
-    {
-      "path": "frontend/src/components/chat-shell/NewProjectDialog.tsx",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "placeholder example path shown in the UI"
-    },
-    {
-      "path": "crates/platform/storage/phoenix-storage-attachments/src/bucket_store.rs",
-      "kind": "machine-path",
-      "value": "*",
-      "reason": "KNOWN DEBT: hardcoded default bucket directory (env-overridable); move it under PHOENIX_HOME or config"
-    }
-  ]
+﻿{
+    "$comment":  "Intentional endpoint/version literals. Every entry needs a path (glob allowed), kind (host|version), value (exact or *), and a reason. Anything not listed here fails scripts/centralization/inventory-literals.mjs --check. Entries whose reason starts with KNOWN DEBT are tracked debt, not intended design.",
+    "exceptions":  [
+                       {
+                           "path":  "phoenix.toml.example",
+                           "kind":  "host",
+                           "value":  "*",
+                           "reason":  "annotated operator template; examples mirror config/endpoints.json and are reviewed with it"
+                       },
+                       {
+                           "path":  "phoenix.toml.example",
+                           "kind":  "version",
+                           "value":  "4.1.0",
+                           "reason":  "example SurrealDB component path in a comment"
+                       },
+                       {
+                           "path":  "powershell/qa/gates/check-endpoint-drift.ps1",
+                           "kind":  "host",
+                           "value":  "*",
+                           "reason":  "the drift gate must name the ports it searches for"
+                       },
+                       {
+                           "path":  "crates/kernel/phoenix-config/src/versions.rs",
+                           "kind":  "version",
+                           "value":  "*",
+                           "reason":  "last-resort fallbacks for installs without config; toolchain_pins_agree asserts each equals config/versions.json"
+                       },
+                       {
+                           "path":  "rust-toolchain.toml",
+                           "kind":  "version",
+                           "value":  "*",
+                           "reason":  "derived toolchain pin; toolchain_pins_agree asserts it equals config/versions.json plus the host triple"
+                       },
+                       {
+                           "path":  "Cargo.toml",
+                           "kind":  "version",
+                           "value":  "4.1.0",
+                           "reason":  "workspace surrealdb pin; toolchain_pins_agree asserts it equals config/versions.json"
+                       },
+                       {
+                           "path":  "frontend/package.json",
+                           "kind":  "version",
+                           "value":  "1.4.4",
+                           "reason":  "bun packageManager pin consumed by hardcode-check"
+                       },
+                       {
+                           "path":  "crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs",
+                           "kind":  "host",
+                           "value":  "127.0.0.1:8000",
+                           "reason":  "operator-facing example inside an error message; the endpoint is resolved from config"
+                       },
+                       {
+                           "path":  "crates/plugins/agents/phoenix-ai-oauth/src/oauth/*.rs",
+                           "kind":  "host",
+                           "value":  "*",
+                           "reason":  "fixed loopback redirect URIs registered with the OAuth providers"
+                       },
+                       {
+                           "path":  "frontend/src/lib/api-client.ts",
+                           "kind":  "host",
+                           "value":  "*",
+                           "reason":  "comment example only; the runtime base is window.location.origin"
+                       },
+                       {
+                           "path":  "crates/plugins/protocols/phoenix-acp/src/core/mod.rs",
+                           "kind":  "host",
+                           "value":  "localhost:7421",
+                           "reason":  "KNOWN DEBT: placeholder A2A agent-card URL; derive it from the configured A2A listener in a follow-up"
+                       },
+                       {
+                           "path":  "crates/kernel/phoenix-arch-tests/src/gates.rs",
+                           "kind":  "connect",
+                           "value":  "*",
+                           "reason":  "the architecture gate contains the pattern it searches for"
+                       },
+                       {
+                           "path":  "phoenix.toml.example",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "annotated operator template; paths are illustrative examples"
+                       },
+                       {
+                           "path":  "powershell/qa/gates/check-endpoint-drift.ps1",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "the drift gate contains the pattern it searches for"
+                       },
+                       {
+                           "path":  "powershell/qa/gates/verify-hardcodes.ps1",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "the hardcode gate contains the pattern it searches for"
+                       },
+                       {
+                           "path":  "powershell/runtime/backup-db.ps1",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "usage example in a comment"
+                       },
+                       {
+                           "path":  "powershell/qa/gates/check-surrealkit.ps1",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "usage example in a comment"
+                       },
+                       {
+                           "path":  "powershell/build/Enable-Cranelift.ps1",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "printed example of a separate target directory"
+                       },
+                       {
+                           "path":  "crates/platform/runtime/phoenix-utils-absolute-path/src/absolute_path/mod.rs",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "Windows drive-root parsing is the behavior under test"
+                       },
+                       {
+                           "path":  "crates/plugins/desktop/phoenix-agent-terminal-ui/src/browser.rs",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "probes standard OS browser install locations"
+                       },
+                       {
+                           "path":  "crates/hosts/phoenix-api-integrations/src/command_handlers.rs",
+                           "kind":  "secret",
+                           "value":  "*",
+                           "reason":  "redaction self-check fixture: the value is fed to the redactor and must never be a real credential"
+                       },
+                       {
+                           "path":  "scripts/isolated-runtime.mjs",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "standard Windows program-files fallback when the environment variable is absent"
+                       },
+                       {
+                           "path":  "frontend/src/components/sections/ProjectsSection.tsx",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "placeholder example path shown in the UI"
+                       },
+                       {
+                           "path":  "frontend/src/components/chat-shell/NewProjectDialog.tsx",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "placeholder example path shown in the UI"
+                       },
+                       {
+                           "path":  "crates/platform/storage/phoenix-storage-attachments/src/bucket_store.rs",
+                           "kind":  "machine-path",
+                           "value":  "*",
+                           "reason":  "KNOWN DEBT: hardcoded default bucket directory (env-overridable); move it under PHOENIX_HOME or config"
+                       }
+                   ]
 }
