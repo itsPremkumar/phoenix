@@ -281,6 +281,30 @@ Measured on the current tree (2026-12-13), covering frontend, backend, storage a
 - [ ] **Step 3: Replace the literals** on both sides with the generated constants.
 - [ ] **Step 4: Commit.**
 
+## Safe execution order
+
+Tier A - no runtime behavior can change (do first):
+1. Task 10 test only: frontend API paths checked against `qa/endpoint-manifest.json`.
+2. Task 4: generic version examples in `phoenix-cli` (comments and test literals).
+3. Task 6: env-var documentation ratchet (implemented; baseline recorded).
+4. Task 5: Node version read from `config/versions.json` in the docs workflow (implemented).
+5. Task 7: frontend fallback ruling (recorded, no code change).
+6. Repository hygiene: untrack unreferenced artifacts (done).
+7. Documentation truth corrections (done).
+
+Tier B - behavior-preserving, but each needs its test:
+8. Task 9 on ONE storage repository, with a shrinking baseline.
+9. Task 12: header/cookie names from the protocol contract (byte-identical values).
+10. Task 1: injectable ACP card URL (default output unchanged).
+11. Task 3: host-independent toolchain pin (verify with a build).
+12. Task 11: move one operator-tunable timeout to config with a default-preservation test.
+
+Tier C - needs a design decision before any edit:
+13. Task 2: bucket directory move (existing data location).
+14. Workspace-wide lint opt-in.
+15. Wiring the orphan test files.
+16. Removing entries from the centralization allowlist.
+
 ## Acceptance criteria
 
 - `config/versions.json` is the only version definition; every consumer is generated or checked.
