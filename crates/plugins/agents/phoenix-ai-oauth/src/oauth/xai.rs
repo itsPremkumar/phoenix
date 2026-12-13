@@ -6,6 +6,7 @@ use url::Url;
 
 use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
 
+use super::http_util::now_ms;
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
 use super::types::OAuthLoginUi;
 
@@ -307,16 +308,6 @@ async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<()
     super::http_util::cancel_aware_sleep(ui, total, LOGIN_CANCELLED).await
 }
 
-fn now_ms() -> i64 {
-    // Do not fabricate an immortal credential when the system clock predates
-    // the Unix epoch; treat it as already expired and force a refresh.
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,10 +338,7 @@ mod tests {
         }
 
         fn queue(self, url: &str, responses: Vec<ScriptedResponse>) -> Self {
-            self.queued.lock().unwrap().insert(
-                url.to_string(),
-                responses.into_iter().collect::<VecDeque<_>>(),
-            );
+            super::super::http_util::scripted_http::queue(&self.queued, url, responses);
             self
         }
 

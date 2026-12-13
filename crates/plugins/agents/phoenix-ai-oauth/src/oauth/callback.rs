@@ -13,33 +13,8 @@ pub struct CallbackCode {
 }
 
 /// Three-state callback slot: still waiting, or settled with an optional code.
-#[derive(Default)]
-enum CallbackOutcome {
-    #[default]
-    Pending,
-    Settled(Option<CallbackCode>),
-}
-
-#[derive(Default)]
-struct CallbackShared {
-    result: tokio::sync::Mutex<CallbackOutcome>,
-    notify: tokio::sync::Notify,
-}
-
-impl CallbackShared {
-    async fn settle(&self, result: Option<CallbackCode>) {
-        let mut slot = self.result.lock().await;
-        if let CallbackOutcome::Pending = &*slot {
-            *slot = CallbackOutcome::Settled(result);
-            drop(slot);
-            self.notify.notify_one();
-        }
-    }
-
-    async fn take_outcome(&self) -> CallbackOutcome {
-        std::mem::take(&mut *self.result.lock().await)
-    }
-}
+type CallbackOutcome = super::http_util::CallbackOutcome<Option<CallbackCode>>;
+type CallbackShared = super::http_util::CallbackShared<Option<CallbackCode>>;
 
 pub struct CodexCallbackServer {
     shared: Option<Arc<CallbackShared>>,
@@ -198,23 +173,7 @@ fn query_param(query: &str, name: &str) -> Option<String> {
 
 #[cfg(test)]
 fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    out.push(byte);
-                    index += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
+    super::http_util::percent_decode(value)
 }
 
 fn escape_html(value: &str) -> String {
@@ -287,15 +246,15 @@ mod tests {
             .expect("a bound server carries its shared slot");
         let notified = shared.notify.notified();
         assert!(
-            shared.result.lock().await.is_none(),
+            matches!(&*shared.result.lock().await, CallbackOutcome::Pending),
             "the slot starts empty"
         );
         shared.settle(None).await;
         tokio::time::timeout(Duration::from_secs(2), notified)
             .await
             .expect("the wait wakes on the stored permit");
-        let settled = shared.result.lock().await.take();
-        assert_eq!(settled, Some(None));
+        let settled = shared.take_outcome().await;
+        assert!(matches!(settled, CallbackOutcome::Settled(None)));
     }
 
     #[tokio::test]

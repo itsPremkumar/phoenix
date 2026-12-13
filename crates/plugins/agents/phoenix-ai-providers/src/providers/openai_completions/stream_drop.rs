@@ -1,24 +1,9 @@
 use super::*;
 use crate::event_stream::AssistantMessageEventExt;
+use crate::test_support::serve_sse;
 use serde_json::Value;
 use std::net::SocketAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-async fn serve_sse(body: String) -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut request = vec![0u8; 8192];
-        let _ = socket.read(&mut request).await.unwrap();
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        socket.write_all(response.as_bytes()).await.unwrap();
-    });
-    addr
-}
 
 async fn stream_events(body: String) -> (Vec<&'static str>, AssistantMessageEvent) {
     let addr = serve_sse(body).await;

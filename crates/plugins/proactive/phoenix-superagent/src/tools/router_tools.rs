@@ -1606,18 +1606,8 @@ mod tests {
     use super::*;
     use crate::domain::model::{Attention, TicketDomain};
     use crate::domain::policy::{AdmissionStrength, Mandate as DomainMandate};
-    use crate::policy::{AcceptMode, Rule};
+    use crate::policy::{rule, AcceptMode};
     use serde_json::json;
-
-    fn rule(id: &str, mode: AcceptMode, enabled: bool) -> Rule {
-        Rule {
-            id: id.into(),
-            name: format!("Rule {id}"),
-            instruction: format!("do the work of {id}"),
-            enabled,
-            mode,
-        }
-    }
 
     fn snapshot() -> PolicySnapshot {
         PolicySnapshot::seal(

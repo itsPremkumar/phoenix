@@ -121,19 +121,10 @@ impl DurableStore {
     }
 
     pub fn for_scope(&self, scope: crate::engine::runtime::RuntimeScope) -> DurableResult<Self> {
-        scope.validate()?;
         Ok(Self {
             engine: self.engine.clone(),
-            scope,
+            scope: scope.validated()?,
         })
-    }
-
-    fn scope_id(&self) -> String {
-        if self.scope.is_legacy_local() {
-            "local".into()
-        } else {
-            self.scope.key("superagent-scope", "")
-        }
     }
 
     fn id(&self, table: &str, key: &str) -> RecordId {
@@ -154,7 +145,7 @@ impl DurableStore {
             .ok_or_else(|| "durable records must be objects".to_string())?;
         for (name, value) in [
             ("logical_id", key.to_string()),
-            ("scope_id", self.scope_id()),
+            ("scope_id", self.scope.scope_id()),
             ("owner_id", self.scope.owner_id.clone()),
             ("workspace", self.scope.workspace.clone()),
             ("project", self.scope.project.clone()),
@@ -183,7 +174,7 @@ impl DurableStore {
         statement: &str,
         mut params: Vec<Param>,
     ) -> DurableResult<Vec<T>> {
-        params.push(("scope", value(self.scope_id())));
+        params.push(("scope", value(self.scope.scope_id())));
         let rows: Vec<SurrealDbValue> = self
             .engine
             .query_with(statement, params)
@@ -403,7 +394,7 @@ impl DurableStore {
             object.insert("receipt_id".to_string(), JsonValue::String(row.id.clone()));
         }
         let id = self.id(OUTBOX_TABLE, &row.id);
-        let scope_id = self.scope_id();
+        let scope_id = self.scope.scope_id();
         let draft = row.clone();
 
         for attempt in 0..4u32 {

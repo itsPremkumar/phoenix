@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use crate::gate::Addressing;
 use crate::ids;
 use crate::sources::{
-    ActorRef, EnvVar, PollCtx, PollResult, ScopeRule, SourceCfg, SourcePolicyPart, ThreadKey,
-    Trigger, Trust, WorkSource,
+    poll_result, ActorRef, EnvVar, PollCtx, PollResult, ScopeRule, SourceCfg, SourcePolicyPart,
+    ThreadKey, Trigger, Trust, WorkSource,
 };
 
 const MAX_CHANNELS: usize = 64;
@@ -638,13 +638,7 @@ impl WorkSource for SlackSource {
     }
 
     async fn poll(&self, cx: &PollCtx) -> PollResult {
-        match self.poll_inner(cx).await {
-            Ok(result) => result,
-            Err(error) => PollResult {
-                poll_error: Some(error),
-                ..PollResult::default()
-            },
-        }
+        poll_result(self.poll_inner(cx)).await
     }
 
     fn thread_of(&self, trigger: &Trigger) -> ThreadKey {

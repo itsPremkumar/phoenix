@@ -216,19 +216,14 @@ impl SuperagentRepository {
     }
 
     pub fn for_scope(&self, scope: crate::engine::runtime::RuntimeScope) -> SuperagentResult<Self> {
-        scope.validate()?;
         Ok(Self {
             engine: self.engine.clone(),
-            scope,
+            scope: scope.validated()?,
         })
     }
 
     pub fn scope_id(&self) -> String {
-        if self.scope.is_legacy_local() {
-            "local".into()
-        } else {
-            self.scope.key("superagent-scope", "")
-        }
+        self.scope.scope_id()
     }
 
     fn id(&self, table: &str, logical_id: &str) -> RecordId {
@@ -1547,20 +1542,20 @@ fn value_json(value: impl Into<String>) -> Value {
 }
 
 #[cfg(test)]
+pub(crate) async fn test_repo() -> SuperagentRepository {
+    let engine = Arc::new(
+        SurrealEngine::open_isolated()
+            .await
+            .expect("isolated surreal open failed"),
+    );
+    let repo = SuperagentRepository::new(engine);
+    repo.initialize_schema().await.expect("superagent schema");
+    repo
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage_surrealdb::SurrealEngine;
-
-    async fn test_repo() -> SuperagentRepository {
-        let engine = Arc::new(
-            SurrealEngine::open_isolated()
-                .await
-                .expect("isolated surreal open failed"),
-        );
-        let repo = SuperagentRepository::new(engine);
-        repo.initialize_schema().await.expect("superagent schema");
-        repo
-    }
 
     fn project(repo: &SuperagentRepository, name: &str) -> SuperagentRepository {
         repo.for_scope(crate::engine::runtime::RuntimeScope {

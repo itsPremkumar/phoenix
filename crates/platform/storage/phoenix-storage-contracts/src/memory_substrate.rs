@@ -3269,7 +3269,7 @@ struct RecallEnvelope {
     traces: Vec<TraceRow>,
 }
 
-fn non_empty(text: &str) -> Option<&str> {
+pub fn non_empty(text: &str) -> Option<&str> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         None

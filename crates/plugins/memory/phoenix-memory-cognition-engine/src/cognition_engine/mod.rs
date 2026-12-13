@@ -58,6 +58,9 @@ pub mod working;
 #[path = "retrieval/zettel.rs"]
 pub mod zettel;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use crate::MemoryType;
 pub use plugin::{
     CognitionAffectCapability, CognitionBanditCapability, CognitionBlackboardCapability,

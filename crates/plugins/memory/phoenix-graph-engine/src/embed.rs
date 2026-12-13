@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use phoenix_models::embeddings::Embedder;
+use phoenix_storage_surrealdb::support::HashingEmbedding;
 
 pub const GRAPH_EMBEDDING_DIMENSION: usize = 384;
 
@@ -35,7 +36,7 @@ impl HashingEmbedder {
             }
         }
         for feature in &features {
-            let hash = fnv1a(feature);
+            let hash = HashingEmbedding::hash(feature);
             let bucket = (hash % self.dimensions as u64) as usize;
             let sign = if (hash >> 63) & 1 == 1 { -1.0 } else { 1.0 };
             vector[bucket] += sign;
@@ -54,15 +55,6 @@ impl Default for HashingEmbedder {
     fn default() -> Self {
         HashingEmbedder::new()
     }
-}
-
-fn fnv1a(token: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in token.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
 }
 
 #[async_trait]

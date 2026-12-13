@@ -26,11 +26,12 @@ pub(crate) use crate::providers::bedrock::convert::{
 };
 use crate::providers::bedrock::events::{handle_event, BedrockStreamState};
 use crate::providers::bedrock::eventstream::EventStreamDecoder;
+use crate::providers::resolve_cache_retention;
 use crate::providers::simple_options::{build_base_options, clamp_reasoning};
 use crate::registry::Provider;
 use crate::types::{
-    done_reason, error_reason, AssistantMessage, CacheRetention, Context, Model,
-    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets, Usage,
+    done_reason, error_reason, AssistantMessage, Context, Model, ModelThinkingLevel,
+    SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets, Usage,
 };
 use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
@@ -268,16 +269,6 @@ pub fn stream_bedrock(
     });
 
     reader
-}
-
-fn resolve_cache_retention(cache_retention: Option<CacheRetention>) -> CacheRetention {
-    if let Some(retention) = cache_retention {
-        return retention;
-    }
-    if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
 }
 
 fn is_gov_cloud_bedrock_target(model: &Model, options: &BedrockOptions) -> bool {

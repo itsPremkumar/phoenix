@@ -306,7 +306,7 @@ mod tests {
         line.iter().map(|s| s.content.as_str()).collect()
     }
 
-    fn tiny_png(width: u32, height: u32) -> String {
+    pub(super) fn tiny_png(width: u32, height: u32) -> String {
         use base64::Engine;
         let mut bytes = vec![0x89, b'P', b'N', b'G'];
         bytes.extend(vec![0u8; 12]);

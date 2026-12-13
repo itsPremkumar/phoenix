@@ -96,6 +96,7 @@ fn fallback_preview(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::tiny_png;
     use super::*;
     use crate::theme::{ColorMode, Theme};
     use serde_json::json;
@@ -126,15 +127,6 @@ mod tests {
             result_partial: false,
             ..Default::default()
         }
-    }
-
-    fn tiny_png(width: u32, height: u32) -> String {
-        use base64::Engine;
-        let mut bytes = vec![0x89, b'P', b'N', b'G'];
-        bytes.extend(vec![0u8; 12]);
-        bytes.extend(width.to_be_bytes());
-        bytes.extend(height.to_be_bytes());
-        base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
     #[test]

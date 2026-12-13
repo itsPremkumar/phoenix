@@ -192,6 +192,7 @@ pub fn adapter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::futures_block_on;
 
     #[test]
     fn a_signature_round_trips() {
@@ -227,15 +228,7 @@ mod tests {
     #[test]
     fn a_channel_without_a_secret_is_unavailable() {
         let adapter = WebhookAdapter::new("hook", "  ", None);
-        let health = futures_lite_block_on(adapter.health());
+        let health = futures_block_on(adapter.health());
         assert!(matches!(health, ChannelHealth::Unavailable { .. }));
-    }
-
-    fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(future)
     }
 }

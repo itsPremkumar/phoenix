@@ -234,16 +234,6 @@ pub fn get_compat(model: &Model) -> ResolvedCompat {
     }
 }
 
-pub fn resolve_cache_retention(cache_retention: Option<CacheRetention>) -> CacheRetention {
-    if let Some(retention) = cache_retention {
-        return retention;
-    }
-    if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
-}
-
 pub(crate) fn get_compat_cache_control(
     compat: &ResolvedCompat,
     cache_retention: CacheRetention,

@@ -6,6 +6,7 @@ use url::Url;
 use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
 
 use super::anthropic_callback::{AnthropicCallbackServer, CallbackCode, REDIRECT_URI};
+use super::http_util::now_ms;
 use super::pkce::generate_pkce;
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
 use super::types::{OAuthLoginUi, OAuthPrompt};
@@ -193,17 +194,6 @@ fn credentials_from(token: TokenResponse) -> AnthropicCredentials {
             .saturating_add(expires_in_ms)
             .saturating_sub(EXPIRY_SKEW_MS),
     }
-}
-
-fn now_ms() -> i64 {
-    // A clock before the epoch cannot make a token immortal. Fall back to the
-    // epoch (already expired) so refresh is attempted instead of trusting a
-    // fabricated far-future expiry.
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
 }
 
 async fn exchange_authorization_code(

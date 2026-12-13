@@ -105,6 +105,19 @@ pub struct PollResult {
     pub poll_error: Option<String>,
 }
 
+/// Collapse a source's fallible poll into the shared `PollResult` error shape.
+pub(crate) async fn poll_result(
+    poll: impl std::future::Future<Output = Result<PollResult, String>>,
+) -> PollResult {
+    match poll.await {
+        Ok(result) => result,
+        Err(error) => PollResult {
+            poll_error: Some(error),
+            ..PollResult::default()
+        },
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ActorRef {

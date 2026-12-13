@@ -328,7 +328,8 @@ pub(crate) fn custom_content_text(message: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Line, Span};
+    use crate::test_support::plain_rows;
+    use crate::Span;
     use serde_json::json;
 
     fn decoded(message: &serde_json::Value) -> Vec<ChatEntry> {
@@ -685,18 +686,6 @@ mod tests {
                 if row.custom_type == "autonomous_status"
                     && row.content == "[autonomous-status: on]"
         ));
-    }
-
-    fn plain_rows(rows: &[Line]) -> Vec<String> {
-        rows.iter()
-            .map(|row| {
-                row.iter()
-                    .map(|span| span.content.as_str())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
     }
 
     #[test]

@@ -1,7 +1,8 @@
 use serde_json::Value;
 
 use crate::keybindings::{format_key_text, KeybindingsManager};
-use crate::menu_panel::{fill_row, hug_row, menu_list_layout, plain_cell, status_dot};
+use crate::menu_panel::{fill_row, menu_list_layout, plain_cell, status_dot};
+use crate::render_common::{action_row, error_line, hint_line, pane_header_lines};
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_text};
 use crate::{Line, Span};
@@ -20,9 +21,7 @@ pub use schedule::human_schedule;
 
 mod render;
 
-use render::{
-    action_row, detail_block_lines, detail_pairs, error_line, hint_line, pane_header_lines, Columns,
-};
+use render::{detail_block_lines, detail_pairs, Columns};
 
 const PREFERRED_VISIBLE: usize = 8;
 

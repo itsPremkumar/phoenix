@@ -3,14 +3,19 @@
 //! a per-handler permission check a `viewer` (read-only) account could write
 //! arbitrary files inside the configured workspace roots.
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, StatusCode};
-use axum::response::Response;
+use axum::body::to_bytes;
+use axum::http::StatusCode;
 use axum::Router;
 use serde_json::{json, Value};
-use tower::ServiceExt;
 
-const ORIGIN: &str = "http://127.0.0.1:3034";
+mod support {
+    include!("support/origin.rs");
+    include!("support/request.rs");
+    include!("support/cookie.rs");
+}
+
+use support::{cookie, request};
+
 const PASSWORD: &str = "Isolated-Viewer-2026!";
 
 async fn application(root: &std::path::Path) -> Router {
@@ -23,7 +28,7 @@ async fn application(root: &std::path::Path) -> Router {
     config.auth.enabled = true;
     config.auth.allow_registration = true;
     config.auth.secure_cookies = false;
-    config.server.cors_origins = vec![ORIGIN.into()];
+    config.server.cors_origins = vec![support::ORIGIN.into()];
     config.security.workspace_roots = vec![root.to_path_buf()];
     let models = phoenix_models::build_router(&config, None, None).unwrap();
     let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
@@ -40,51 +45,6 @@ async fn application(root: &std::path::Path) -> Router {
             ..Default::default()
         },
     )
-}
-
-async fn request(
-    app: &Router,
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-    cookie: Option<&str>,
-) -> Response {
-    let mut builder = axum::http::Request::builder()
-        .method(method)
-        .uri(path)
-        .header(header::ORIGIN, ORIGIN);
-    if let Some(cookie) = cookie {
-        builder = builder.header(header::COOKIE, cookie);
-    }
-    let body = if let Some(body) = body {
-        builder = builder.header(header::CONTENT_TYPE, "application/json");
-        Body::from(body.to_string())
-    } else {
-        Body::empty()
-    };
-    app.clone()
-        .oneshot(builder.body(body).unwrap())
-        .await
-        .unwrap()
-}
-
-async fn login_cookie(app: &Router, email: &str) -> String {
-    let response = request(
-        app,
-        "POST",
-        "/api/v1/auth/login/local",
-        Some(json!({"email": email, "password": PASSWORD})),
-        None,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.headers()[header::SET_COOKIE]
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_owned()
 }
 
 #[tokio::test]
@@ -115,7 +75,7 @@ async fn a_viewer_cannot_write_workspace_files_or_edit_lines() {
     )
     .await;
     assert_eq!(registered.status(), StatusCode::OK);
-    let viewer = login_cookie(&app, "viewer@fixture.test").await;
+    let viewer = cookie(&app, "viewer@fixture.test", PASSWORD).await;
 
     let write = request(
         &app,
@@ -141,7 +101,7 @@ async fn a_viewer_cannot_write_workspace_files_or_edit_lines() {
     .await;
     assert_eq!(edit.status(), StatusCode::FORBIDDEN);
 
-    let owner = login_cookie(&app, "owner@fixture.test").await;
+    let owner = cookie(&app, "owner@fixture.test", PASSWORD).await;
     let allowed = request(
         &app,
         "PUT",
@@ -179,7 +139,7 @@ async fn viewer_can_still_read_workspace_files() {
         None,
     )
     .await;
-    let viewer = login_cookie(&app, "viewer@fixture.test").await;
+    let viewer = cookie(&app, "viewer@fixture.test", PASSWORD).await;
     let response = request(
         &app,
         "GET",

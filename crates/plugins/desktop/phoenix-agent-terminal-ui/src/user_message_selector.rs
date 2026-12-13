@@ -1,5 +1,5 @@
 use crate::keybindings::KeybindingsManager;
-use crate::menu_panel::{hint_row, key_hint, menu_row, no_match_row, scroll_row};
+use crate::menu_panel::{hint_row, menu_row, no_match_row, scroll_row, selection_hint};
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
@@ -102,21 +102,9 @@ impl UserMessageSelector {
             }
         }
         lines.push(Vec::new());
-        lines.push(hint_row(theme, width, &hint(kb)));
+        lines.push(hint_row(theme, width, &selection_hint(kb)));
         lines
     }
-}
-
-fn hint(kb: &KeybindingsManager) -> String {
-    [
-        key_hint(kb, &["tui.select.up", "tui.select.down"], "navigate"),
-        key_hint(kb, &["tui.select.confirm"], "select"),
-        key_hint(kb, &["tui.select.cancel"], "close"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<String>>()
-    .join(" · ")
 }
 
 #[cfg(test)]

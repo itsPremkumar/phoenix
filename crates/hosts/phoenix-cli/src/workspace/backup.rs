@@ -1,7 +1,9 @@
 use anyhow::{Context, Result};
-use phoenix_config::{Config, ConfigError};
+use phoenix_config::Config;
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
 use std::path::{Path, PathBuf};
+
+use crate::config::load_config;
 
 fn surreal_config(config: &Config) -> Result<SurrealConfig> {
     SurrealConfig::from_settings(&config.database.surreal).map_err(anyhow::Error::msg)
@@ -69,14 +71,6 @@ fn ensure_surreal_source_exists(config: &SurrealConfig) -> Result<()> {
 pub async fn run_restore(path: String, activate: bool) -> Result<()> {
     let config = load_config()?;
     restore_with_config(&config, Path::new(&path), activate).await
-}
-
-pub(crate) fn load_config() -> Result<Config> {
-    match Config::load() {
-        Ok(config) => Ok(config),
-        Err(ConfigError::NotFound(_)) => Ok(Config::default()),
-        Err(error) => Err(error.into()),
-    }
 }
 
 pub(crate) async fn restore_with_config(

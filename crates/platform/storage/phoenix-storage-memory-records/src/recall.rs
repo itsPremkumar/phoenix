@@ -7,6 +7,10 @@ use crate::engine::{optional, value};
 use crate::error::{SurrealError, SurrealResult};
 use crate::repositories::memory::SurrealMemoryStore;
 use crate::schema::EMBEDDING_DIMENSION;
+// Byte-identical helper lives canonically in
+// phoenix-storage-contracts::memory_substrate; imported so call sites are
+// unchanged.
+use phoenix_storage_contracts::memory_substrate::non_empty;
 
 const GRAPH_SCORE_SATURATION: usize = 3;
 
@@ -341,15 +345,6 @@ pub async fn recall_hybrid(
     })?;
 
     Ok(blend(q, envelope, limit))
-}
-
-fn non_empty(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
-    }
 }
 
 fn blend(q: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<RecallHit> {

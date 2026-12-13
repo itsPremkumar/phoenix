@@ -196,20 +196,9 @@ mod tests {
     use crate::domain::policy::{AcceptMode, Policy};
     use crate::engine::eval::{EvalEngine, LlmAssessor, ModelAssessorFn};
     use crate::gate::{Admission, AdmissionRow, Basis};
-    use phoenix_storage_surrealdb::SurrealEngine;
+    use crate::storage::repository::test_repo;
     use std::collections::BTreeSet;
     use std::sync::Arc;
-
-    async fn repo() -> SuperagentRepository {
-        let engine = Arc::new(
-            SurrealEngine::open_isolated()
-                .await
-                .expect("isolated surreal open failed"),
-        );
-        let repo = SuperagentRepository::new(engine);
-        repo.initialize_schema().await.expect("superagent schema");
-        repo
-    }
 
     fn sample(ticket: &str, role: CostRole, request: &str, cost_micros: u64) -> CostRecord {
         CostRecord {
@@ -226,7 +215,7 @@ mod tests {
 
     #[tokio::test]
     async fn record_is_idempotent_per_ticket_role_request() {
-        let repo = repo().await;
+        let repo = test_repo().await;
         let ledger = CostLedger::new(repo);
 
         let first = ledger
@@ -266,7 +255,7 @@ mod tests {
 
     #[tokio::test]
     async fn daily_totals_aggregate_one_utc_day() {
-        let repo = repo().await;
+        let repo = test_repo().await;
         let ledger = CostLedger::new(repo);
 
         let mut today = sample("t1", CostRole::Worker, "a1", 1_000);
@@ -296,7 +285,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unpriced_day_has_null_cost_not_a_measured_zero() {
-        let repo = repo().await;
+        let repo = test_repo().await;
         let ledger = CostLedger::new(repo);
 
         let mut unpriced = sample("t1", CostRole::Worker, "a1", 0);
@@ -316,7 +305,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_observer_persists_assessor_rows_through_the_eval_engine() {
-        let repo = repo().await;
+        let repo = test_repo().await;
         let ledger = CostLedger::new(repo.clone());
 
         let call: ModelAssessorFn =

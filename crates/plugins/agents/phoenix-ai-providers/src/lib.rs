@@ -10,3 +10,6 @@ pub use phoenix_ai_utils::{utils_inner, utils_inner as utils};
 pub mod providers;
 pub mod registry;
 pub mod stream;
+
+#[cfg(test)]
+mod test_support;

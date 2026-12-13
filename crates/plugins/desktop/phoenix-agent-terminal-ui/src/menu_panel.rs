@@ -440,6 +440,18 @@ pub(crate) fn key_hint(
     Some(format!("{} {action}", labels.join("/")))
 }
 
+pub(crate) fn selection_hint(kb: &crate::keybindings::KeybindingsManager) -> String {
+    [
+        key_hint(kb, &["tui.select.up", "tui.select.down"], "navigate"),
+        key_hint(kb, &["tui.select.confirm"], "select"),
+        key_hint(kb, &["tui.select.cancel"], "close"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<String>>()
+    .join(" · ")
+}
+
 pub(crate) fn detail_row(theme: &Theme, width: usize, content: &Line) -> Line {
     let _ = theme;
     let mut line = truncate_line(content, width, "\u{2026}");

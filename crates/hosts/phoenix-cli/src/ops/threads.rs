@@ -1,8 +1,10 @@
 use anyhow::{bail, Context, Result};
-use phoenix_config::{Config, ConfigError};
+use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_storage_surrealdb::{ConversationRepository, RunRepository};
 use std::sync::Arc;
+
+use crate::config::load_config;
 
 struct ThreadRepositories {
     conversations: Arc<dyn ConversationRepository>,
@@ -21,14 +23,6 @@ async fn repositories(config: &Config) -> Result<ThreadRepositories> {
         conversations: Arc::clone(&repositories.conversations),
         runs: Arc::clone(&repositories.runs),
     })
-}
-
-fn load_config() -> Result<Config> {
-    match Config::load() {
-        Ok(config) => Ok(config),
-        Err(ConfigError::NotFound(_)) => Ok(Config::default()),
-        Err(error) => Err(error.into()),
-    }
 }
 
 pub async fn list(json: bool) -> Result<()> {

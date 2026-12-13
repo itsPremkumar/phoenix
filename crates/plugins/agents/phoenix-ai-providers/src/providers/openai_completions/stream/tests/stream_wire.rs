@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::test_support::wire_header_values;
 use std::net::SocketAddr;
 
 fn tier_sse() -> String {
@@ -76,20 +77,11 @@ async fn stream_capture_head(
         .to_string()
 }
 
-fn header_values(head: &str, name: &str) -> Vec<String> {
-    head.lines()
-        .skip(1)
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.trim().to_string())
-        .collect()
-}
-
 #[tokio::test]
 async fn wire_carries_one_content_type_application_json() {
     let head = stream_capture_head(completions_model("gpt-5.5", "openai", 1.0, 1.0), None).await;
     assert_eq!(
-        header_values(&head, "content-type"),
+        wire_header_values(&head, "content-type"),
         vec!["application/json"],
         "the wire head: {head}"
     );
@@ -107,7 +99,7 @@ async fn wire_caller_content_type_override_wins() {
     )
     .await;
     assert_eq!(
-        header_values(&head, "content-type"),
+        wire_header_values(&head, "content-type"),
         vec!["application/vnd.api+json"],
         "the wire head: {head}"
     );

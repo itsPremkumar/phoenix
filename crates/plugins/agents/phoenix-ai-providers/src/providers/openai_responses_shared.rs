@@ -363,9 +363,9 @@ pub fn convert_responses_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{assert_no_empty_ids, user_message as user};
     use crate::types::{
-        Message, StopReason, TextContent, ToolCall, ToolResultMessage, Usage, UserMessage,
-        UserMessageContent, UserOrToolContent,
+        Message, StopReason, TextContent, ToolCall, ToolResultMessage, Usage, UserOrToolContent,
     };
 
     fn codex_model() -> Model {
@@ -386,14 +386,6 @@ mod tests {
             headers: None,
             compat: None,
         }
-    }
-
-    fn user(text: &str) -> Message {
-        Message::User(UserMessage {
-            content: UserMessageContent::Text(text.into()),
-            timestamp: 0,
-            rest: Map::default(),
-        })
     }
 
     fn assistant(content: Vec<AssistantContent>, model_id: &str) -> Message {
@@ -461,16 +453,6 @@ mod tests {
                 include_system_prompt: false,
             },
         )
-    }
-
-    fn assert_no_empty_ids(items: &[Value]) {
-        for item in items {
-            for key in ["id", "call_id"] {
-                if let Some(Value::String(id)) = item.get(key) {
-                    assert!(!id.is_empty(), "empty {key} in item: {item}");
-                }
-            }
-        }
     }
 
     #[test]

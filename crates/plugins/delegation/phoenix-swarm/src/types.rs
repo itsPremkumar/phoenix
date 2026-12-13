@@ -577,3 +577,14 @@ impl SwarmEvent {
 pub(crate) fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }
+
+/// Add whole seconds to an RFC3339 timestamp, keeping the canonical `Z` form;
+/// returns `now` unchanged when it cannot be parsed. Previously duplicated in
+/// identity, messaging, and storage.
+pub(crate) fn add_secs_rfc3339(now: &str, secs: u64) -> String {
+    match chrono::DateTime::parse_from_rfc3339(now) {
+        Ok(dt) => (dt + chrono::Duration::seconds(secs as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        Err(_) => now.to_string(),
+    }
+}

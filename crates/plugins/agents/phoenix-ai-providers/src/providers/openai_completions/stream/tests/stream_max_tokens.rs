@@ -1,5 +1,8 @@
 use super::*;
+use crate::test_support::sse_body;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn glm_model(max_tokens: u64, explicit: bool) -> Value {
     json!({
@@ -59,16 +62,6 @@ async fn serve_sse_capturing(body: String) -> (SocketAddr, Arc<Mutex<Vec<u8>>>) 
         socket.write_all(response.as_bytes()).await.unwrap();
     });
     (addr, captured)
-}
-
-fn sse_body(chunks: &[Value]) -> String {
-    use std::fmt::Write as _;
-    let mut body = String::new();
-    for chunk in chunks {
-        let _ = write!(body, "data: {chunk}\n\n");
-    }
-    let _ = write!(body, "data: [DONE]\n\n");
-    body
 }
 
 fn request_body_json(request: &[u8]) -> Value {

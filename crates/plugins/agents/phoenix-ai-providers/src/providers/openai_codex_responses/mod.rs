@@ -770,6 +770,7 @@ impl Provider for OpenAICodexResponsesProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_no_empty_ids;
     use std::collections::HashMap;
 
     #[test]
@@ -978,16 +979,6 @@ mod tests {
             .and_then(Value::as_array)
             .cloned()
             .expect("request input items")
-    }
-
-    fn assert_no_empty_ids(items: &[Value]) {
-        for item in items {
-            for key in ["id", "call_id"] {
-                if let Some(Value::String(id)) = item.get(key) {
-                    assert!(!id.is_empty(), "empty {key} in item: {item}");
-                }
-            }
-        }
     }
 
     fn function_call_item(items: &[Value]) -> &Value {

@@ -65,3 +65,35 @@ pub(crate) fn stream_cost(stdout: &str) -> Option<f64> {
     }
     observed.then(|| (total * 1_000_000.0).round() / 1_000_000.0)
 }
+
+/// Replace every character that is not alphanumeric or one of `_`, `.`, `-`
+/// with `_`, producing a path-safe segment for a run directory.
+pub(crate) fn sanitize(label: &str) -> String {
+    label
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+const TRUNC_FMT: &str = "…(+{n} chars … render truncation)";
+
+/// Truncate `text` to `limit` characters, appending a truncation marker when
+/// anything was dropped. A `limit` of 0 disables truncation.
+fn clip(text: &str, limit: usize) -> String {
+    let text = text.replace('\u{0}', "");
+    if limit == 0 || text.chars().count() <= limit {
+        return text;
+    }
+    let total = text.chars().count();
+    let kept: String = text.chars().take(limit).collect();
+    format!(
+        "{kept}{}",
+        TRUNC_FMT.replace("{n}", &total.saturating_sub(limit).to_string())
+    )
+}

@@ -419,18 +419,19 @@ fn current_cells_for_actor(snapshot: &PolicySnapshot, actor: &str) -> Option<Adm
 }
 
 #[cfg(test)]
+pub(crate) fn rule(id: &str, mode: AcceptMode, enabled: bool) -> Rule {
+    Rule {
+        id: id.into(),
+        name: format!("Rule {id}"),
+        instruction: format!("do the work of {id}"),
+        enabled,
+        mode,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn rule(id: &str, mode: AcceptMode, enabled: bool) -> Rule {
-        Rule {
-            id: id.into(),
-            name: format!("Rule {id}"),
-            instruction: format!("do the work of {id}"),
-            enabled,
-            mode,
-        }
-    }
 
     fn part(
         source_id: &str,

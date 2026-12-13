@@ -9,8 +9,8 @@ use crate::gate::Addressing;
 use crate::ids;
 use crate::mandate::{Capabilities, PathSpec};
 use crate::sources::{
-    EnvVar, PollCtx, PollResult, ScopeRule, SourceCfg, SourcePolicyPart, ThreadKey, Trigger, Trust,
-    WorkSource,
+    poll_result, EnvVar, PollCtx, PollResult, ScopeRule, SourceCfg, SourcePolicyPart, ThreadKey,
+    Trigger, Trust, WorkSource,
 };
 use crate::tools::enforce::{glob_matches, CapabilityGuard};
 
@@ -204,13 +204,7 @@ impl FsWatchSource {
     }
 
     pub async fn poll_at(&self, cx: &PollCtx, now_ms: i64) -> PollResult {
-        match self.poll_inner(cx, now_ms).await {
-            Ok(result) => result,
-            Err(error) => PollResult {
-                poll_error: Some(error),
-                ..PollResult::default()
-            },
-        }
+        poll_result(self.poll_inner(cx, now_ms)).await
     }
 
     async fn poll_inner(&self, cx: &PollCtx, now_ms: i64) -> Result<PollResult, String> {

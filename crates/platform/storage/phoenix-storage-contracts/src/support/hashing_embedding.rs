@@ -23,7 +23,7 @@ impl HashingEmbedding {
         "hashing-v1"
     }
 
-    fn hash(token: &str) -> u64 {
+    pub fn hash(token: &str) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in token.as_bytes() {
             hash ^= u64::from(*byte);

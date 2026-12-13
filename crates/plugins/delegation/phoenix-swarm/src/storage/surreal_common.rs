@@ -30,6 +30,23 @@ pub(crate) async fn one_raw<T: DeserializeOwned + SurrealValue>(
     Ok(many_raw::<T>(resp).await?.into_iter().next())
 }
 
+/// Raw content upsert by record id; the owning store maps the error type.
+pub(crate) async fn upsert_raw<T: Serialize + Clone + SurrealValue>(
+    db: &surrealdb::Surreal<surrealdb::engine::any::Any>,
+    table: &str,
+    id: &str,
+    data: &T,
+) -> surrealdb::Result<()> {
+    let resp = db
+        .query("UPSERT type::record($t, $id) CONTENT $data RETURN AFTER")
+        .bind(("t", table))
+        .bind(("id", id))
+        .bind(("data", data.clone()))
+        .await?;
+    resp.check()?;
+    Ok(())
+}
+
 /// A prefixed table/index name for the owning store.
 pub(crate) fn prefixed(table_prefix: &str, name: &str) -> String {
     format!("{table_prefix}{name}")

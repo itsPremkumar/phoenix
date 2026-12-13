@@ -12,15 +12,7 @@ fn kb() -> KeybindingsManager {
 }
 
 fn frame_text(view: &mut FactoryView) -> Vec<String> {
-    view.render(&theme(), 110, &kb())
-        .iter()
-        .map(|line| {
-            line.iter()
-                .map(|span| span.content.as_str())
-                .collect::<String>()
-        })
-        .map(|row| row.trim_end().to_string())
-        .collect()
+    crate::test_support::plain_rows(&view.render(&theme(), 110, &kb()))
 }
 
 fn frame_spans(view: &mut FactoryView) -> Vec<Vec<crate::Span>> {

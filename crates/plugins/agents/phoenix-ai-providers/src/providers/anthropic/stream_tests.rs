@@ -2,6 +2,7 @@ use serde_json::{json, Map};
 
 use crate::event_stream::AssistantMessageEventExt;
 use crate::providers::anthropic::{stream_anthropic, AnthropicOptions};
+use crate::test_support::wire_header_values;
 use crate::types::{
     AssistantContent, Context, Model, StopReason, StreamOptions, ThinkingContent, ToolCall,
 };
@@ -169,15 +170,6 @@ async fn serve_sse_capturing_head(
         socket.write_all(response.as_bytes()).await.unwrap();
     });
     (addr, head_rx)
-}
-
-fn wire_header_values(head: &str, name: &str) -> Vec<String> {
-    head.lines()
-        .skip(1)
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.trim().to_string())
-        .collect()
 }
 
 async fn stream_capture_head(

@@ -70,6 +70,37 @@ pub(crate) async fn cancel_aware_sleep(
     }
 }
 
+/// Three-state callback slot: still waiting, or settled with a payload.
+#[derive(Debug, Default)]
+pub(crate) enum CallbackOutcome<T> {
+    #[default]
+    Pending,
+    Settled(T),
+}
+
+/// Mutex/notify pair backing the OAuth callback servers.
+#[derive(Debug, Default)]
+pub(crate) struct CallbackShared<T> {
+    pub(crate) result: tokio::sync::Mutex<CallbackOutcome<T>>,
+    pub(crate) notify: tokio::sync::Notify,
+}
+
+impl<T> CallbackShared<T> {
+    /// Stores the first outcome and wakes the waiter; later settles are ignored.
+    pub(crate) async fn settle(&self, result: T) {
+        let mut slot = self.result.lock().await;
+        if let CallbackOutcome::Pending = &*slot {
+            *slot = CallbackOutcome::Settled(result);
+            drop(slot);
+            self.notify.notify_one();
+        }
+    }
+
+    pub(crate) async fn take_outcome(&self) -> CallbackOutcome<T> {
+        std::mem::replace(&mut *self.result.lock().await, CallbackOutcome::Pending)
+    }
+}
+
 /// Reads until the end of an HTTP request head (or buffer exhaustion).
 pub(crate) async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
     let mut head = Vec::with_capacity(1024);
@@ -134,7 +165,7 @@ pub(crate) fn query_param(query: &str, name: &str) -> Option<String> {
     None
 }
 
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     // Verbatim from the original callback modules; its behavior on invalid
     // escapes (kept as-is) is pinned by their unit tests.
     let bytes = value.as_bytes();
@@ -154,6 +185,19 @@ fn percent_decode(value: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+/// Milliseconds since the Unix epoch, saturating at `i64::MAX`.
+///
+/// A clock before the epoch cannot make a token immortal: fall back to the
+/// epoch (already expired) so refresh is attempted instead of trusting a
+/// fabricated far-future expiry.
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// Formats a token-endpoint JSON response for an error message without
@@ -232,4 +276,24 @@ pub(crate) mod http_test_util {
     }
 
     use tokio::io::AsyncWriteExt as _;
+}
+
+#[cfg(test)]
+pub(crate) mod scripted_http {
+    //! Test-only queue helper shared by the scripted `ProviderHttp` stubs.
+
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::Mutex;
+
+    /// Enqueues `responses` for `url` in a scripted HTTP stub's response map.
+    pub(crate) fn queue<T>(
+        slots: &Mutex<HashMap<String, VecDeque<T>>>,
+        url: &str,
+        responses: Vec<T>,
+    ) {
+        slots
+            .lock()
+            .unwrap()
+            .insert(url.to_string(), responses.into_iter().collect());
+    }
 }

@@ -40,7 +40,7 @@ fn uuid() -> String {
 macro_rules! cognition_rows {
     ($($name:ident { $($field:ident : $ty:ty),+ $(,)? }),+ $(,)?) => {
         $(#[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
-        struct $name {
+        pub(crate) struct $name {
             pub id: RecordId,
             $(pub $field: $ty,)+
         })+
@@ -1720,7 +1720,7 @@ fn parse_affect_label(value: &str) -> AffectLabel {
     }
 }
 
-fn entity_from_row(row: EntityRow) -> EntityRecord {
+pub(crate) fn entity_from_row(row: EntityRow) -> EntityRecord {
     EntityRecord {
         record_id: row.record_id,
         name: row.name,

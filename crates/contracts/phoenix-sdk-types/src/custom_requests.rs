@@ -3,6 +3,24 @@ use agent_client_protocol::{JsonRpcRequest, JsonRpcResponse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+// Defined before `mod recipe;` so the submodule can use it too.
+macro_rules! impl_default_builtin_extension {
+    ($type:ty) => {
+        impl Default for $type {
+            fn default() -> Self {
+                Self::Builtin {
+                    name: String::new(),
+                    description: None,
+                    display_name: None,
+                    timeout: None,
+                    bundled: None,
+                    available_tools: None,
+                }
+            }
+        }
+    };
+}
+
 mod recipe;
 pub use recipe::*;
 mod schedule;
@@ -132,18 +150,7 @@ pub enum PhoenixExtension {
     },
 }
 
-impl Default for PhoenixExtension {
-    fn default() -> Self {
-        Self::Builtin {
-            name: String::new(),
-            description: None,
-            display_name: None,
-            timeout: None,
-            bundled: None,
-            available_tools: None,
-        }
-    }
-}
+impl_default_builtin_extension!(PhoenixExtension);
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
 #[request(method = "_phoenix/unstable/providers/list", response = ListProvidersResponse)]

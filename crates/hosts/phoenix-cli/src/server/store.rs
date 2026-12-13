@@ -875,13 +875,14 @@ mod tests {
 
     #[test]
     fn loopback_binds_cover_localhost_ipv6_and_the_default_port() {
+        let expected = format!("127.0.0.1:{}", phoenix_config::ports::surreal_port());
+        assert_eq!(loopback_bind("ws://127.0.0.1"), Some(expected));
         assert_eq!(
-            loopback_bind("ws://127.0.0.1:8000").as_deref(),
-            Some("127.0.0.1:8000")
-        );
-        assert_eq!(
-            loopback_bind("ws://localhost").as_deref(),
-            Some("localhost:8000")
+            loopback_bind("ws://localhost"),
+            Some(format!(
+                "localhost:{}",
+                phoenix_config::ports::surreal_port()
+            ))
         );
         assert_eq!(
             loopback_bind("ws://[::1]:9000").as_deref(),

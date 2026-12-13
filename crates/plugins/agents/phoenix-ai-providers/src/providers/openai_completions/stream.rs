@@ -21,10 +21,10 @@ use crate::providers::openai_completions::errors::{openai_http_error, openrouter
 use crate::providers::openai_completions::get_compat_cache_control;
 use crate::providers::openai_completions::params::{build_headers, build_params};
 use crate::providers::openai_completions::{
-    encode_reasoning_details, get_compat, resolve_cache_retention, OpenAICompletionsOptions,
-    REASONING_FIELDS,
+    encode_reasoning_details, get_compat, OpenAICompletionsOptions, REASONING_FIELDS,
 };
 use crate::providers::openai_responses_hooks::apply_service_tier_pricing;
+use crate::providers::resolve_cache_retention;
 use crate::providers::transform_messages::repair_unnamed_tool_calls;
 use crate::providers::usage_guard;
 use crate::types::{
@@ -746,8 +746,7 @@ fn parse_sse_event_data(event: &ServerSentEvent) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::SocketAddr;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use crate::test_support::serve_sse;
 
     #[test]
     fn an_unrecognized_usage_object_is_not_a_measured_zero() {
@@ -785,22 +784,6 @@ mod tests {
 
     #[path = "stream_tool_call_name.rs"]
     mod stream_tool_call_name;
-
-    async fn serve_sse(body: String) -> SocketAddr {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = vec![0u8; 8192];
-            let _ = socket.read(&mut request).await.unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-        });
-        addr
-    }
 
     async fn stream_final_message(mut model: Value, body: String) -> AssistantMessage {
         let addr = serve_sse(body).await;

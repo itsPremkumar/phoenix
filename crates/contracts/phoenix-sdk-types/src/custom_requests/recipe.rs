@@ -230,18 +230,7 @@ pub enum RecipeExtensionDto {
     },
 }
 
-impl Default for RecipeExtensionDto {
-    fn default() -> Self {
-        Self::Builtin {
-            name: String::new(),
-            description: None,
-            display_name: None,
-            timeout: None,
-            bundled: None,
-            available_tools: None,
-        }
-    }
-}
+impl_default_builtin_extension!(RecipeExtensionDto);
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RecipeListEntryDto {

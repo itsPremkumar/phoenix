@@ -38,11 +38,7 @@ impl SessionUi {
     }
 
     pub(crate) fn sync_goal_tray(&mut self, view: &mut AgentView) {
-        let previous = view.chrome.activity.clone();
-        self.update_subagent_summary(view);
-        if previous != view.chrome.activity {
-            self.dirty = true;
-        }
+        self.sync_activity_dock(view);
     }
 
     pub(crate) fn rebuild_tray(&mut self, view: &mut AgentView) {

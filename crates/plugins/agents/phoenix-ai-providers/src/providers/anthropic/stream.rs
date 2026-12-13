@@ -5,9 +5,9 @@ use crate::cache_pricing::{
     AnthropicCacheCreationUsage,
 };
 use crate::env_api_keys::get_env_api_key;
-use crate::event_stream::AssistantMessageEventStream;
 use crate::event_stream::{
-    create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventWriter,
+    create_assistant_message_event_stream, initial_assistant_message, AssistantMessageEvent,
+    AssistantMessageEventStream, AssistantMessageEventWriter,
 };
 use crate::models::{calculate_cost, CostOverrides};
 use crate::providers::anthropic::convert::map_stop_reason;
@@ -16,20 +16,19 @@ use crate::providers::anthropic::{
     build_request_headers, from_claude_code_name, get_cache_control,
     should_use_fine_grained_tool_streaming_beta, AnthropicOptions,
 };
+use crate::providers::finish_assistant_stream;
 use crate::types::{
-    done_reason, error_reason, AssistantContent, AssistantMessage, Context, Model, StopReason,
-    TextContent, ThinkingContent, ToolCall, Usage,
+    AssistantContent, AssistantMessage, Context, Model, StopReason, TextContent, ThinkingContent,
+    ToolCall,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::{
     parse_json_with_repair, parse_streaming_json, StreamingJsonAccumulator,
 };
 use crate::utils_inner::sse::{ServerSentEvent, SseDecoder};
 use crate::utils_inner::stream_failure::{
-    classify_stream_failure, format_stream_failure_message, record_stream_failure,
-    stream_failure_from_stop_reason, stream_failure_message, truncate_raw_payload, ProviderError,
-    StreamFailureError, StreamFailureInfo, StreamFailureKind,
+    classify_stream_failure, stream_failure_from_stop_reason, stream_failure_message,
+    truncate_raw_payload, ProviderError, StreamFailureError, StreamFailureInfo, StreamFailureKind,
 };
 
 const ANTHROPIC_MESSAGE_EVENTS: [&str; 6] = [
@@ -124,50 +123,9 @@ pub fn stream_anthropic(
     let (writer, reader) = create_assistant_message_event_stream();
 
     tokio::spawn(async move {
-        let mut output = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-
+        let mut output = initial_assistant_message(&model.api, &model.provider, &model.id);
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        match result {
-            Ok(()) => {
-                writer.push(AssistantMessageEvent::Done {
-                    reason: done_reason(output.stop_reason),
-                    message: output,
-                });
-                writer.end(None);
-            }
-            Err(error) => {
-                output.stop_reason = if error == ProviderError::Aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(format_stream_failure_message(&error));
-                record_stream_failure(
-                    (&model.provider, &model.id, &model.api),
-                    &mut output,
-                    &error,
-                );
-                writer.push(AssistantMessageEvent::Error {
-                    reason: error_reason(output.stop_reason),
-                    error: output.clone(),
-                });
-                writer.end(Some(output));
-            }
-        }
+        finish_assistant_stream(&model, output, result, &writer);
     });
 
     reader

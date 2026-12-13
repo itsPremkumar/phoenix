@@ -380,24 +380,13 @@ fn render_choice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::frame_text;
     use crate::theme::{ColorMode, Theme};
     use serde_json::{json, Value};
 
     fn selector() -> TreeSelector {
         TreeSelector::new(&wire_chain(1), 40, false, FilterMode::Default)
             .expect("a selector over one node")
-    }
-
-    fn frame_text(frame: &[Line]) -> String {
-        frame
-            .iter()
-            .map(|line| {
-                line.iter()
-                    .map(|span| span.content.as_str())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 
     #[test]

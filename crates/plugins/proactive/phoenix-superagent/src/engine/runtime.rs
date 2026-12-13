@@ -44,6 +44,21 @@ impl RuntimeScope {
     pub fn key(&self, domain: &str, id: &str) -> String {
         crate::ids::key(&[domain, &self.owner_id, &self.workspace, &self.project, id])
     }
+
+    /// Stable identifier for the scope that partitions durable store rows.
+    pub(crate) fn scope_id(&self) -> String {
+        if self.is_legacy_local() {
+            "local".into()
+        } else {
+            self.key("superagent-scope", "")
+        }
+    }
+
+    /// Validate the scope before it is attached to a store.
+    pub(crate) fn validated(self) -> Result<Self, String> {
+        self.validate()?;
+        Ok(self)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

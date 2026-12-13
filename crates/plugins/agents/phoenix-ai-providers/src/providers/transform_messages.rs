@@ -296,15 +296,8 @@ pub fn transform_messages_with_normalizer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::user_message as user;
     use crate::types::Usage;
-
-    fn user(text: &str) -> Message {
-        Message::User(UserMessage {
-            content: UserMessageContent::Text(text.to_string()),
-            timestamp: 0,
-            rest: Map::default(),
-        })
-    }
 
     fn assistant_with_tool_call(id: &str) -> Message {
         Message::Assistant(crate::types::AssistantMessage {

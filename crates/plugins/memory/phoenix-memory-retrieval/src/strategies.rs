@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 // (re-exported by phoenix-storage-surrealdb); the former copies were
 // identical and are re-exported so call sites are unchanged.
 pub(crate) use phoenix_storage_surrealdb::memory_substrate::{RecallOrder, SortKey};
+// Byte-identical helper lives canonically in
+// phoenix-storage-contracts::memory_substrate (re-exported by
+// phoenix-storage-surrealdb); imported so call sites are unchanged.
+pub use phoenix_storage_surrealdb::memory_substrate::compare_by;
 
 use crate::storage_backend::memory_substrate::{
     RecallHit as EngineRecallHit, RecallOrder as SubstrateRecallOrder,
@@ -252,24 +256,6 @@ pub struct RecallHit {
     pub source: Option<String>,
     pub at: Option<String>,
     pub graph_context: Vec<String>,
-}
-
-pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let primary = match order {
-        RecallOrder::Relevance => Ordering::Equal,
-        RecallOrder::Recency => b.at.cmp(&a.at),
-        RecallOrder::Salience => b
-            .salience
-            .partial_cmp(&a.salience)
-            .unwrap_or(Ordering::Equal),
-        RecallOrder::SuccessRatio => b
-            .success_ratio
-            .partial_cmp(&a.success_ratio)
-            .unwrap_or(Ordering::Equal),
-        RecallOrder::Coverage => b.covers_to.cmp(&a.covers_to),
-    };
-    primary.then_with(|| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal))
 }
 
 pub fn order_hits<T, F>(order: RecallOrder, items: &mut [(T, SortKey)], mut key: F)

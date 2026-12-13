@@ -194,6 +194,7 @@ fn hint_text(kb: &KeybindingsManager) -> String {
 mod tests {
     use super::*;
     use crate::info_commands::ClientSpan;
+    use crate::test_support::plain_rows as plain;
     use crate::theme::ColorMode;
 
     fn theme() -> Theme {
@@ -202,18 +203,6 @@ mod tests {
 
     fn kb() -> KeybindingsManager {
         KeybindingsManager::new()
-    }
-
-    fn plain(rows: &[Line]) -> Vec<String> {
-        rows.iter()
-            .map(|row| {
-                row.iter()
-                    .map(|span| span.content.as_str())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
     }
 
     fn rows(count: usize) -> Vec<ClientLine> {

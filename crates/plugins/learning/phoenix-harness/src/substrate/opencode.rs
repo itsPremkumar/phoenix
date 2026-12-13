@@ -11,6 +11,8 @@ use crate::spec::{Install, InstallMode, RunOutcome, RunRequest, Substrate};
 use crate::surface::opencode_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
+use super::{clip, sanitize, TRUNC_FMT};
+
 pub const OUTPUT_TOKEN_MAX: u32 = 64_000;
 
 const JINJA_PLACEHOLDER: &str = "{{ instruction }}";
@@ -467,21 +469,6 @@ impl Substrate for OpenCodeSubstrate {
     }
 }
 
-const TRUNC_FMT: &str = "…(+{n} chars … render truncation)";
-
-fn clip(text: &str, limit: usize) -> String {
-    let text = text.replace('\u{0}', "");
-    if limit == 0 || text.chars().count() <= limit {
-        return text;
-    }
-    let total = text.chars().count();
-    let kept: String = text.chars().take(limit).collect();
-    format!(
-        "{kept}{}",
-        TRUNC_FMT.replace("{n}", &total.saturating_sub(limit).to_string())
-    )
-}
-
 pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc: usize) -> String {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return "(failed to read trajectory)".to_string();
@@ -642,19 +629,6 @@ pub fn final_message(stdout: &str) -> String {
 
 fn current_env() -> BTreeMap<String, String> {
     std::env::vars().collect()
-}
-
-fn sanitize(label: &str) -> String {
-    label
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 fn short_id(root: &Path) -> String {

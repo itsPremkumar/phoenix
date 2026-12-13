@@ -6,15 +6,8 @@ use super::*;
 use crate::event_stream::AssistantMessageEventExt;
 use crate::registry::get_api_provider;
 use crate::stream::{complete, stream};
+use crate::test_support::user_message as user_text;
 use crate::types::{ErrorStopReason, Tool, UserMessage, UserOrToolContent};
-
-fn user_text(text: &str) -> Message {
-    Message::User(UserMessage {
-        content: UserMessageContent::Text(text.to_string()),
-        timestamp: 0,
-        rest: Map::default(),
-    })
-}
 
 fn text_msg(text: &str) -> FauxResponseStep {
     FauxResponseStep::Message(faux_assistant_message(

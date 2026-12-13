@@ -129,18 +129,23 @@ pub fn stream_google(
     reader
 }
 
-fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Value {
+pub(crate) fn build_generate_content_params(
+    model: &Model,
+    context: &Context,
+    base: &StreamOptions,
+    thinking: Option<&GoogleThinking>,
+    tool_choice: Option<GoogleToolChoice>,
+) -> Value {
     let contents = convert_messages(model, context);
 
     let mut generation_config = Map::new();
-    if let Some(temperature) = options.base.temperature {
+    if let Some(temperature) = base.temperature {
         generation_config.insert("temperature".into(), json!(temperature));
     }
-    if let Some(max_tokens) = options.base.max_tokens {
+    if let Some(max_tokens) = base.max_tokens {
         generation_config.insert("maxOutputTokens".into(), json!(max_tokens));
     }
-
-    if let Some(thinking) = &options.thinking {
+    if let Some(thinking) = thinking {
         if thinking.enabled && model.reasoning {
             let mut thinking_config = Map::new();
             thinking_config.insert("includeThoughts".into(), json!(true));
@@ -178,7 +183,7 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
         .as_ref()
         .is_some_and(|tools| !tools.is_empty())
     {
-        if let Some(tool_choice) = options.tool_choice {
+        if let Some(tool_choice) = tool_choice {
             body.insert(
                 "toolConfig".into(),
                 json!({
@@ -191,6 +196,16 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
     }
 
     Value::Object(body)
+}
+
+fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Value {
+    build_generate_content_params(
+        model,
+        context,
+        &options.base,
+        options.thinking.as_ref(),
+        options.tool_choice,
+    )
 }
 
 #[allow(clippy::too_many_lines)]

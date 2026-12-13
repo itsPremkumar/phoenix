@@ -8,13 +8,19 @@
 //! external SurrealDB service - never a local or in-memory datastore - and
 //! remove that database at the end.
 
-use axum::body::{to_bytes, Body};
+use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::{json, Value};
 use tower::ServiceExt;
+
+mod support {
+    include!("support/json.rs");
+}
+
+use support::json;
 
 const PASSWORD: &str = "Isolated-Roster-2026!";
 
@@ -117,15 +123,6 @@ async fn request(
         .oneshot(builder.body(body).expect("valid request"))
         .await
         .expect("router responded")
-}
-
-async fn json(response: Response) -> Value {
-    serde_json::from_slice(
-        &to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .expect("read body"),
-    )
-    .expect("JSON body")
 }
 
 /// Create one bot in an owner's scope through the compat store facade,

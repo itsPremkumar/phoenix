@@ -463,10 +463,7 @@ mod tests {
         }
 
         fn queue(self, url: &str, responses: Vec<ProviderHttpResponse>) -> Self {
-            self.queued.lock().unwrap().insert(
-                url.to_string(),
-                responses.into_iter().collect::<VecDeque<_>>(),
-            );
+            crate::oauth::http_util::scripted_http::queue(&self.queued, url, responses);
             self
         }
 

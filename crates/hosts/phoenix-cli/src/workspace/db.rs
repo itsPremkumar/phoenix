@@ -3,7 +3,7 @@ use phoenix_storage_surrealdb::{MigrationStatus, SurrealConfig, SurrealEngine};
 use std::path::Path;
 
 use crate::cli::{DbArgs, DbSubcommand};
-use crate::workspace::backup::load_config;
+use crate::config::load_config;
 
 /// The database and the binary agree and nothing is pending.
 pub const EXIT_OK: i32 = 0;

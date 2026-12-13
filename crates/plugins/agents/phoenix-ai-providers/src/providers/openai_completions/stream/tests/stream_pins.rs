@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::sse_body;
 
 fn glm_fast_model() -> Value {
     json!({
@@ -50,16 +51,6 @@ async fn stream_events(
             return (events, message);
         }
     }
-}
-
-fn sse_body(chunks: &[Value]) -> String {
-    use std::fmt::Write as _;
-    let mut body = String::new();
-    for chunk in chunks {
-        let _ = write!(body, "data: {chunk}\n\n");
-    }
-    let _ = write!(body, "data: [DONE]\n\n");
-    body
 }
 
 #[tokio::test]

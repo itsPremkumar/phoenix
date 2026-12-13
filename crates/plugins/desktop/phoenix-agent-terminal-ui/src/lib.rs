@@ -73,6 +73,7 @@ pub(crate) mod prompt_highlight;
 pub mod prompt_stash;
 pub mod provider_auth;
 pub mod queued;
+mod render_common;
 pub(crate) mod search_input;
 pub mod selection;
 mod sequence_guard;
@@ -98,6 +99,9 @@ pub(crate) mod update_restart_wait;
 pub mod user_message_selector;
 pub mod view;
 pub mod width;
+
+#[cfg(test)]
+mod test_support;
 
 use ratatui::style::Style;
 

@@ -8,13 +8,17 @@
 //! the configured external SurrealDB service - never a local or in-memory
 //! datastore - and remove that database at the end.
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, StatusCode};
-use axum::response::Response;
+use axum::http::StatusCode;
 use axum::Router;
 use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::{json, Value};
-use tower::ServiceExt;
+
+mod support {
+    include!("support/request_simple.rs");
+    include!("support/json.rs");
+}
+
+use support::{json, request_simple as request};
 
 async fn external_app() -> (Router, SurrealRepositories, String) {
     use phoenix_storage_surrealdb::config::DatabaseSettings;
@@ -97,29 +101,6 @@ async fn create_bot(repositories: &SurrealRepositories) -> phoenix_storage_surre
         )
         .await
         .expect("create bot")
-}
-
-async fn request(app: &Router, method: &str, path: &str, body: Option<Value>) -> Response {
-    let mut builder = Request::builder().method(method).uri(path);
-    let body = if let Some(body) = body {
-        builder = builder.header(header::CONTENT_TYPE, "application/json");
-        Body::from(body.to_string())
-    } else {
-        Body::empty()
-    };
-    app.clone()
-        .oneshot(builder.body(body).expect("valid request"))
-        .await
-        .expect("router responded")
-}
-
-async fn json(response: Response) -> Value {
-    serde_json::from_slice(
-        &to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .expect("read body"),
-    )
-    .expect("JSON body")
 }
 
 async fn cleanup(repositories: SurrealRepositories, database: String) {

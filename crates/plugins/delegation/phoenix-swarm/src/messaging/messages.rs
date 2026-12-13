@@ -139,11 +139,3 @@ impl BodyKindName for PeerMessageBody {
 fn now_rfc3339() -> String {
     crate::types::now_rfc3339()
 }
-
-fn add_secs_rfc3339(now: &str, secs: u64) -> String {
-    match chrono::DateTime::parse_from_rfc3339(now) {
-        Ok(dt) => (dt + chrono::Duration::seconds(secs as i64))
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        Err(_) => now.to_string(),
-    }
-}

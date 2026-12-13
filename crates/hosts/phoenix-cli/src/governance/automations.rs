@@ -1,12 +1,12 @@
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
 pub use phoenix_config::DatabaseEngine;
-use phoenix_config::{Config, ConfigError};
 use phoenix_scheduler::automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
 
 use crate::cli::{AutomationAddArgs, AutomationsArgs, AutomationsSubcommand};
+use crate::config::load_config;
 
 pub async fn run(args: AutomationsArgs) -> Result<()> {
     let config = load_config()?;
@@ -24,14 +24,6 @@ pub async fn run(args: AutomationsArgs) -> Result<()> {
         AutomationsSubcommand::Remove { id } => remove(&service, &id).await,
         AutomationsSubcommand::Run { id } => run_now(&service, &id).await,
         AutomationsSubcommand::Runs { id, json } => runs(&service, &id, json).await,
-    }
-}
-
-fn load_config() -> Result<Config> {
-    match Config::load() {
-        Ok(config) => Ok(config),
-        Err(ConfigError::NotFound(_)) => Ok(Config::default()),
-        Err(error) => Err(error.into()),
     }
 }
 

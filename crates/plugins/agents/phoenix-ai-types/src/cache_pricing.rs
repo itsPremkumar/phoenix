@@ -32,18 +32,7 @@ pub fn has_standard_anthropic_cache_pricing(model: &Model) -> bool {
     (model.cost.cache_write.as_f64() - expected_cache_write_cost).abs() <= tolerance
 }
 
-#[must_use]
-pub fn get_anthropic_cache_costs(input_cost: f64, duration: AnthropicCacheDuration) -> (f64, f64) {
-    (
-        input_cost * ANTHROPIC_CACHE_READ_COST_MULTIPLIER,
-        input_cost
-            * if duration == "1h" {
-                ANTHROPIC_ONE_HOUR_CACHE_WRITE_COST_MULTIPLIER
-            } else {
-                ANTHROPIC_FIVE_MINUTE_CACHE_WRITE_COST_MULTIPLIER
-            },
-    )
-}
+pub use phoenix_provider_contracts::cost::get_anthropic_cache_costs;
 
 /// Converts a token count to `f64` for cost blending. A direct 64-bit integer
 /// cast is flagged as precision-losing; `u32 -> f64` is exact, so the count is

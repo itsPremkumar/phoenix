@@ -53,15 +53,9 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
     id: &str,
     data: &T,
 ) -> Result<()> {
-    let resp = db
-        .query("UPSERT type::record($t, $id) CONTENT $data RETURN AFTER")
-        .bind(("t", table))
-        .bind(("id", id))
-        .bind(("data", data.clone()))
+    crate::storage::surreal_common::upsert_raw(db, table, id, data)
         .await
-        .map_err(surr)?;
-    resp.check().map_err(surr)?;
-    Ok(())
+        .map_err(surr)
 }
 
 impl SurrealSwarmsStore {

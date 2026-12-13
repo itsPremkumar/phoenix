@@ -11,6 +11,7 @@ use crate::spec::{
     BenchPrompts, BenchSpec, ChannelSpec, Install, RunExecution, RunOutcome, RunRequest, Score,
     Substrate,
 };
+use crate::substrate::sanitize;
 use crate::surface::phoenix_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
@@ -490,19 +491,6 @@ impl Substrate for DemoSubstrate {
     fn read_trajectory(&self, run_dir: &Path, _obs_trunc: usize) -> Result<String> {
         Ok(std::fs::read_to_string(run_dir.join("trajectory.md")).unwrap_or_default())
     }
-}
-
-fn sanitize(label: &str) -> String {
-    label
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

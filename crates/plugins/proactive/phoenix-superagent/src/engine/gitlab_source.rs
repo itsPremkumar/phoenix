@@ -9,8 +9,8 @@ use crate::gate::Addressing;
 use crate::ids;
 use crate::integrations::pull::{close_outcome, PullRef, PullState};
 use crate::sources::{
-    ActorRef, EnvVar, PollCtx, PollResult, ScopeRule, SourceCfg, SourcePolicyPart, ThreadKey,
-    Trigger, Trust, WorkSource,
+    poll_result, ActorRef, EnvVar, PollCtx, PollResult, ScopeRule, SourceCfg, SourcePolicyPart,
+    ThreadKey, Trigger, Trust, WorkSource,
 };
 
 const SEEN_LIMIT: usize = 512;
@@ -571,13 +571,7 @@ impl WorkSource for GitLabSource {
         }
     }
     async fn poll(&self, cx: &PollCtx) -> PollResult {
-        match self.poll_inner(cx).await {
-            Ok(result) => result,
-            Err(error) => PollResult {
-                poll_error: Some(error),
-                ..PollResult::default()
-            },
-        }
+        poll_result(self.poll_inner(cx)).await
     }
     fn thread_of(&self, trigger: &Trigger) -> ThreadKey {
         trigger.thread_key.clone()

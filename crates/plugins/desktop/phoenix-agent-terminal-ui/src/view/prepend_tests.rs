@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::{AssistantMessage, MessageBlock};
+use crate::test_support::frame_text;
 use crate::theme::{ColorMode, Theme};
 
 fn view() -> AgentView {
@@ -21,18 +22,6 @@ fn body(prefix: &str, index: usize) -> ChatEntry {
         "{prefix} body {index} {}",
         "words ".repeat(index % 9)
     ))
-}
-
-fn frame_text(frame: &[crate::Line]) -> String {
-    frame
-        .iter()
-        .map(|line| {
-            line.iter()
-                .map(|span| span.content.as_str())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[test]

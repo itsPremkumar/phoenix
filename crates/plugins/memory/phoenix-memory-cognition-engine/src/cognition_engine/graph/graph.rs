@@ -1,10 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use surrealdb::types::{Datetime, SurrealValue};
-
 use phoenix_storage_surrealdb::engine::value;
 
-use crate::cognition_engine::repo::{normalize_name, CognitionRepo};
+use crate::cognition_engine::repo::{entity_from_row, normalize_name, CognitionRepo, EntityRow};
 use crate::cognition_engine::types::*;
 
 #[async_trait::async_trait]
@@ -415,37 +413,8 @@ pub async fn fuzzy_find_entity(
     Ok(best.map(|(_, entity)| entity))
 }
 
-#[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
-struct EntityRow {
-    pub record_id: String,
-    pub name: String,
-    pub name_normalized: String,
-    pub entity_type: String,
-    pub summary: Option<String>,
-    pub aliases: Vec<String>,
-    pub observation_count: i64,
-    pub salience: f64,
-    pub first_seen_at: Datetime,
-    pub last_seen_at: Datetime,
-}
-
 fn storage(error: phoenix_storage_surrealdb::error::SurrealError) -> CognitionError {
     CognitionError::Storage(error.to_string())
-}
-
-fn entity_from_row(row: EntityRow) -> EntityRecord {
-    EntityRecord {
-        record_id: row.record_id,
-        name: row.name,
-        name_normalized: row.name_normalized,
-        entity_type: EntityType::parse(&row.entity_type).unwrap_or(EntityType::Other),
-        summary: row.summary,
-        aliases: row.aliases,
-        observation_count: row.observation_count,
-        salience: row.salience,
-        first_seen_at: row.first_seen_at.to_string(),
-        last_seen_at: row.last_seen_at.to_string(),
-    }
 }
 
 pub async fn entity_neighborhood(

@@ -24,7 +24,7 @@ pub fn router(state: ChannelRouteState) -> Router {
         .with_state(state)
 }
 
-pub async fn health_check() -> Response {
+pub(crate) async fn health_check() -> Response {
     Json(json!({
         "status": "healthy",
         "plugin": "phoenix.channels.core",

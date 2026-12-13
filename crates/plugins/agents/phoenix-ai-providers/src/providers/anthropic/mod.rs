@@ -5,6 +5,7 @@ use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
 };
 use crate::models::clamp_thinking_level;
+use crate::providers::resolve_cache_retention;
 use crate::providers::simple_options::{adjust_max_tokens_for_thinking, build_base_options};
 use crate::registry::Provider;
 use crate::types::{
@@ -164,16 +165,6 @@ pub fn get_anthropic_compat(model: &Model) -> ResolvedAnthropicCompat {
             .and_then(|c| c.requires_thinking_signature)
             .unwrap_or_else(|| is_claude_model(model)),
     }
-}
-
-pub(crate) fn resolve_cache_retention(cache_retention: Option<CacheRetention>) -> CacheRetention {
-    if let Some(retention) = cache_retention {
-        return retention;
-    }
-    if std::env::var("PI_CACHE_RETENTION").as_deref() == Ok("long") {
-        return CacheRetention::Long;
-    }
-    CacheRetention::Short
 }
 
 pub struct CacheControl {

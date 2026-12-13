@@ -260,25 +260,7 @@ pub fn render(result: &PprResult, max_nodes: usize, max_facts: usize) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cognition_engine::types::{FactKind, GraphEdge, GraphNode};
-
-    fn node(id: &str) -> GraphNode {
-        GraphNode {
-            id: id.to_string(),
-            name_normalized: id.to_string(),
-            salience: 0.5,
-        }
-    }
-
-    fn edge(from: &str, to: &str) -> GraphEdge {
-        GraphEdge {
-            from: from.to_string(),
-            to: to.to_string(),
-            kind: FactKind::Related,
-            weight: 1.0,
-            fact_id: format!("{from}->{to}"),
-        }
-    }
+    use crate::cognition_engine::test_support::{edge, node};
 
     #[test]
     fn ppr_ranks_the_seed_highest_on_a_chain() {

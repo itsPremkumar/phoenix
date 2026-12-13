@@ -14,33 +14,8 @@ pub struct CallbackCode {
 }
 
 /// Three-state callback slot: still waiting, or settled with an optional code.
-#[derive(Debug, Default)]
-enum CallbackOutcome {
-    #[default]
-    Pending,
-    Settled(Option<CallbackCode>),
-}
-
-#[derive(Default, Debug)]
-struct CallbackShared {
-    result: tokio::sync::Mutex<CallbackOutcome>,
-    notify: tokio::sync::Notify,
-}
-
-impl CallbackShared {
-    async fn settle(&self, result: Option<CallbackCode>) {
-        let mut slot = self.result.lock().await;
-        if let CallbackOutcome::Pending = &*slot {
-            *slot = CallbackOutcome::Settled(result);
-            drop(slot);
-            self.notify.notify_one();
-        }
-    }
-
-    async fn take_outcome(&self) -> CallbackOutcome {
-        std::mem::take(&mut *self.result.lock().await)
-    }
-}
+type CallbackOutcome = super::http_util::CallbackOutcome<Option<CallbackCode>>;
+type CallbackShared = super::http_util::CallbackShared<Option<CallbackCode>>;
 
 #[derive(Debug)]
 pub struct AnthropicCallbackServer {

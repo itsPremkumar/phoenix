@@ -1,9 +1,8 @@
 use serde_json::Value;
 
 use crate::keybindings::{format_key_text, KeybindingsManager};
-use crate::menu_panel::{
-    fill_row, hug_row, menu_list_layout, plain_cell, scrub_controls, status_dot,
-};
+use crate::menu_panel::{fill_row, menu_list_layout, plain_cell, scrub_controls, status_dot};
+use crate::render_common::{action_row, error_line, hint_line, pane_header_lines};
 use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_text};
 use crate::{Line, Span};
@@ -11,10 +10,7 @@ use crate::{Line, Span};
 mod render;
 
 pub(crate) use render::format_duration;
-use render::{
-    action_row, clean_line, error_line, hint_line, marker_line, metadata_row, pane_header_lines,
-    Columns,
-};
+use render::{clean_line, marker_line, metadata_row, Columns};
 
 static NEXT_DETAIL_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 

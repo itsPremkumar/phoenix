@@ -5,19 +5,12 @@ use axum::{
 };
 use serde_json::json;
 
+use crate::routes::health_check;
+
 pub fn create_router() -> Router {
     Router::new()
         .route("/health", get(health_check))
         .route("/adapters", get(list_adapters))
-}
-
-async fn health_check() -> Response {
-    Json(json!({
-        "status": "healthy",
-        "plugin": "phoenix.channels.core",
-        "version": env!("CARGO_PKG_VERSION")
-    }))
-    .into_response()
 }
 
 async fn list_adapters() -> Response {

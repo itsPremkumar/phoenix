@@ -53,15 +53,9 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
     id: &str,
     data: &T,
 ) -> Result<()> {
-    let resp = db
-        .query("UPSERT type::record($t, $id) CONTENT $data RETURN AFTER")
-        .bind(("t", table))
-        .bind(("id", id))
-        .bind(("data", data.clone()))
+    super::surreal_common::upsert_raw(db, table, id, data)
         .await
-        .map_err(surr)?;
-    resp.check().map_err(surr)?;
-    Ok(())
+        .map_err(surr)
 }
 
 impl SurrealSwarmStore {
@@ -239,7 +233,7 @@ macro_rules! impl_swarm_store_for {
                 now: &str,
                 ttl_secs: u64,
             ) -> Result<TaskLease> {
-                let expires_at = crate::storage::add_secs_rfc3339_pub(now, ttl_secs);
+                let expires_at = crate::types::add_secs_rfc3339(now, ttl_secs);
                 let resp = self
                     .db
                     .query(
@@ -290,7 +284,7 @@ macro_rules! impl_swarm_store_for {
             }
 
             async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease> {
-                let expires_at = crate::storage::add_secs_rfc3339_pub(now, 0);
+                let expires_at = crate::types::add_secs_rfc3339(now, 0);
                 let resp = self
                     .db
                     .query(

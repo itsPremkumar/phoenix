@@ -659,29 +659,10 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::{Message, MessageContent};
+    use crate::formats::test_support::OPENAI_TOOL_USE_RESPONSE;
     use rmcp::model::CallToolResult;
     use rmcp::object;
     use serde_json::json;
-
-    const OPENAI_TOOL_USE_RESPONSE: &str = r#"{
-        "choices": [{
-            "role": "assistant",
-            "message": {
-                "tool_calls": [{
-                    "id": "1",
-                    "function": {
-                        "name": "example_fn",
-                        "arguments": "{\"param\": \"value\"}"
-                    }
-                }]
-            }
-        }],
-        "usage": {
-            "input_tokens": 10,
-            "output_tokens": 25,
-            "total_tokens": 35
-        }
-    }"#;
 
     #[test]
     fn test_format_messages() -> anyhow::Result<()> {
@@ -1203,28 +1184,9 @@ mod tests {
 
     #[test]
     fn test_response_to_message_json_decode_error() -> anyhow::Result<()> {
-        let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
-            json!("invalid json {");
-
-        let message = response_to_message(&response)?;
-
-        if let MessageContentBlock::ToolRequest(request) = &message.content[0] {
-            match &request.tool_call {
-                Err(ErrorData {
-                    code: ErrorCode::INVALID_PARAMS,
-                    message: msg,
-                    data: None,
-                }) => {
-                    assert!(msg.contains("tool arguments") || msg.contains("truncated"));
-                }
-                _ => panic!("Expected InvalidParameters error"),
-            }
-        } else {
-            panic!("Expected ToolRequest content");
-        }
-
-        Ok(())
+        crate::formats::test_support::assert_response_to_message_json_decode_error(
+            &response_to_message,
+        )
     }
 
     #[test]
@@ -1259,21 +1221,9 @@ mod tests {
 
     #[test]
     fn test_response_to_message_empty_argument() -> anyhow::Result<()> {
-        let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
-            serde_json::Value::String("".to_string());
-
-        let message = response_to_message(&response)?;
-
-        if let MessageContentBlock::ToolRequest(request) = &message.content[0] {
-            let tool_call = request.tool_call.as_ref().unwrap();
-            assert_eq!(tool_call.name, "example_fn");
-            assert_eq!(tool_call.arguments, Some(object!({})));
-        } else {
-            panic!("Expected ToolRequest content");
-        }
-
-        Ok(())
+        crate::formats::test_support::assert_response_to_message_empty_argument(
+            &response_to_message,
+        )
     }
 
     #[test]
