@@ -229,6 +229,58 @@ node scripts/docs/generate-facts.mjs --check
 
 - [ ] **Step 2: Report** every command with its exit code, and any unverified configuration.
 
+## Full-tree analysis (Phase 2) - additional soft-coding candidates
+
+Measured on the current tree (2026-12-13), covering frontend, backend, storage and containers:
+
+| Area | Evidence | Verdict |
+|---|---|---|
+| Database table names in queries | 58 table constants exist in `phoenix-storage-schema::schema`, but storage crates alone contain 887 raw-SQL table references (1,046 across all crates, 268 distinct names) | **Yes - Task 9** |
+| Frontend/API contract | 1,714 distinct `"/..."` literals in frontend source; the 1,578-endpoint manifest is never referenced by the frontend | **Yes - Task 10** |
+| Timeout literals | `from_secs(5)` x101, `from_secs(2)` x72, `from_secs(30)` x70, `from_secs(10)` x47, `from_secs(1)` x46, `from_secs(60)` x41, `from_millis(100)` x35, ... | **Triage - Task 11** |
+| Header/cookie names | `x-request-id` in two frontend files and the Rust middleware; `config/protocol.json` is the declared wire contract | **Yes (small) - Task 12** |
+| Containers | `Dockerfile.production` uses `ARG PHOENIX_PORT` + `EXPOSE ${PHOENIX_PORT}`; compose relies on host networking | No - already dynamic |
+| Browser storage keys | No literal `localStorage`/`sessionStorage` keys found | No |
+| Direct DB connects | 0 outside the engine | Done |
+| Hosts, ports, versions, machine paths, credentials | 361 literals classified, 0 unallowlisted | Done (ratchet) |
+
+### Task 9: Use schema table constants in queries
+
+**Files:** `crates/platform/storage/phoenix-storage-schema/src/schema/mod.rs` (constants), `crates/platform/storage/**/src/**/*.rs`, `scripts/centralization/inventory-literals.mjs`
+
+- [ ] **Step 1: Add a ratchet test** that finds string literals matching an existing `pub const X_TABLE` value inside storage crates and fails above a checked-in baseline.
+- [ ] **Step 2: Record the baseline** (currently hundreds) so it can only shrink.
+- [ ] **Step 3: Migrate one repository at a time** to `schema::<TABLE>` constants, running that crate's tests each time.
+- [ ] **Step 4: Lower the baseline** as files are migrated.
+- [ ] **Step 5: Commit** per repository family.
+
+### Task 10: Contract-check the frontend against the API manifest
+
+**Files:** `frontend/src/lib/**`, `qa/endpoint-manifest.json`, new `frontend/tests/unit/api-contract.test.mjs`
+
+- [ ] **Step 1: Write the failing test** that extracts API paths from the frontend transport modules and asserts each appears in `qa/endpoint-manifest.json` (normalizing `{param}` segments).
+- [ ] **Step 2: Run it and record the mismatches** in a reviewed baseline.
+- [ ] **Step 3: Fix or remove dead client paths**, and regenerate the manifest if it is stale (`scripts/api/...` generator).
+- [ ] **Step 4: Commit** `test(frontend): keep API paths in the shared manifest`.
+
+### Task 11: Triage timeout literals
+
+**Files:** `config/defaults/*.toml`, owning crates
+
+- [ ] **Step 1: Classify the top literals**: operator-tunable (move to typed config/defaults), internal safety bound (keep as a named constant in one module), or test-only.
+- [ ] **Step 2: For each operator-tunable value, add the config field with the existing default** and a test proving the default did not change.
+- [ ] **Step 3: Do not mass-rewrite**; one subsystem per commit.
+- [ ] **Step 4: Commit.**
+
+### Task 12: Share header and cookie names through the protocol contract
+
+**Files:** `config/protocol.json`, generated `frontend/src/lib/generated/protocol.ts`, `phoenix-api-kernel/src/auth.rs`, `frontend/src/lib/phoenix/{client,config}.ts`
+
+- [ ] **Step 1: Inspect `config/protocol.json`** for an existing header/cookie section.
+- [ ] **Step 2: Add the request-id header name and session cookie name** (generate `protocol.ts`).
+- [ ] **Step 3: Replace the literals** on both sides with the generated constants.
+- [ ] **Step 4: Commit.**
+
 ## Acceptance criteria
 
 - `config/versions.json` is the only version definition; every consumer is generated or checked.
