@@ -28,13 +28,20 @@ in [`config/versions.json`](../config/versions.json).
 
 ### Changed
 
+- The tracing level census is single-sourced in
+  `docs/observability/level-matrix.md`; `event-schema.md` points to it instead
+  of duplicating stale numbers.
 - README, `llms.txt` and `llms-full.txt` now quote the current catalog facts
   (9,049 model entries / 260 providers; 88 plugin crates; SurrealDB 4.1.0).
 - `docs/ARCHITECTURE.md` is now explicitly the model/provider configuration
   authority; the whole-system set lives under `docs/architecture/`.
+- Untracked throwaway build probes, served-JS scratch and agent plan scratch;
+  they are ignored locally.
 
 ### Fixed
 
+- The `phoenix-config` SurrealDB fallback version no longer drifts from
+  `config/versions.json` (4.1.0).
 - Stale SurrealDB `4.0.1` references in current documentation and the hero SVG.
 - Stale model/provider and plugin counts across README, AI-readable files and
   configuration headers.
