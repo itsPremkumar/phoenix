@@ -21,6 +21,26 @@ built-in fallback → config file → PHOENIX_* environment variable → CLI fla
 Discovery order for config: `phoenix.toml` → `config.toml` → `.phoenix.toml` →
 user config dirs, with `PHOENIX_CONFIG` as an explicit override.
 
+## Where each fact lives (authority map)
+
+One source per fact. If you are about to change one of these, change the owner and let the consumers follow.
+
+| Fact | Single owner | Everyone else |
+|---|---|---|
+| Product + tool versions (phoenix, node, bun, rust, surrealdb) | `config/versions.json` | `rust-toolchain.toml`, the `surrealdb` pin in `Cargo.toml`, `frontend/package.json`, Docker/compose args and workflows consume or are checked against it |
+| Host + every port | `config/endpoints.json` (+ `config/schema/endpoints.schema.json`) | `.endpoints.env` is generated; scripts read the file; the drift gate fails on hardcoded topology |
+| SurrealDB endpoint, namespace, database, credentials | `phoenix-surreal-engine` (`SurrealConfig`, defaults, env references) | Plugins consume it; document overrides in `phoenix.toml.example` |
+| Provider base URLs and key variable names | `config/providers.toml` | Generated cache; runtime resolves aliases |
+| Model facts (ids, context, capabilities, prices) | `config/models.toml` | Generated cache; operator file only points at ids |
+| Your model selection and caps | `operator.toml` (`$PHOENIX_HOME`) | Other configs become pointers |
+| Runtime limits/timeouts | `config/defaults/*.toml` | Operator overrides |
+| Database tables/schema | `crates/platform/storage/phoenix-storage-schema/migrations/*.surql` | The migration runner only |
+| Frontend API base | `window.location.origin` at runtime | The Vite dev proxy reads the endpoint authority |
+
+Rule of thumb: topology (host/port) belongs in `config/endpoints.json`; versions belong in `config/versions.json`; catalog facts belong in `config/*.toml`; connection identity belongs in `phoenix-surreal-engine`; operator choices belong in `operator.toml`.
+
+Intentional literal exceptions (test fixtures, OAuth loopback callbacks, the checker's own patterns) are recorded with a reason in [`config/centralization-exceptions.json`](../../config/centralization-exceptions.json) and checked by `node scripts/centralization/inventory-literals.mjs --check`.
+
 ## Starting from the template
 
 ```powershell
