@@ -38,6 +38,8 @@ Prerequisites and versions: [`config/versions.json`](config/versions.json)
 ```bash
 cd frontend && bun install --frozen-lockfile && bun run verify && cd ..
 node scripts/model-config/check-model-config.mjs
+node scripts/docs/check-docs.mjs
+node scripts/docs/generate-facts.mjs --check
 node --test scripts/packaging/production-build.test.mjs scripts/packaging/package-production.test.mjs \
   scripts/inventory/production-inventory.test.mjs scripts/verification-runner.test.mjs \
   scripts/storage-architecture.test.mjs scripts/inventory/surrealdb-audit.test.mjs \
