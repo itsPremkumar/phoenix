@@ -23,29 +23,64 @@
 //!   the plugin failed. The contribution is still optional: an unsupported
 //!   backend never blocks host startup.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::{
-    extract::State,
-    http::StatusCode,
+    extract::{FromRequestParts, State},
+    http::{request::Parts, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde_json::{json, Value};
 
 use phoenix_config::model_config::{
-    HealthStatus, LoadStatus, ModelConfigHandle, MODEL_CONFIG_SERVICE, MODEL_CONFIG_SERVICE_NAME,
+    HealthStatus, LoadStatus, ModelConfigHandle, ReloadReport, MODEL_CONFIG_SERVICE,
+    MODEL_CONFIG_SERVICE_NAME,
 };
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 
 /// Stable plugin identity. Keep in sync with the plugin-format ledger.
 pub const ID: &str = "phoenix.config.models";
+
+/// Host namespace of the canonical operator aliases.
+///
+/// The SDK only accepts `/api/plugins/<plugin-id>/...` contributions, so the
+/// host mounts [`canonical_router`] under this prefix through the plugin-route
+/// seam. The prefix keeps the aliases inside the API auth middleware.
+pub const CANONICAL_NAMESPACE: &str = "/api/config";
+/// Read surface relative to [`CANONICAL_NAMESPACE`].
+pub const MODELS_SUBPATH: &str = "/models";
+/// Reload surface relative to [`CANONICAL_NAMESPACE`].
+pub const RELOAD_SUBPATH: &str = "/models/reload";
 
 /// Canonical read surface documented in §11 of the architecture plan.
 pub const MODELS_ROUTE: &str = "/api/config/models";
 /// Canonical reload surface documented in §5.3 and §11.
 pub const RELOAD_ROUTE: &str = "/api/config/models/reload";
+
+/// Permission that authorizes reading the model configuration.
+///
+/// The default identity policy grants it to every role
+/// ([`MODELS_READER_ROLES`]); a deployment may narrow the grant in its RBAC
+/// table.
+pub const READ_PERMISSION: Permission = Permission::new(Resource::Models, Action::Read);
+
+/// Permission that authorizes reloading the model configuration.
+///
+/// This is the explicit config-admin grant: the default identity policy grants
+/// it to [`CONFIG_ADMIN_ROLES`] only (Operator gets `models:write` but not
+/// `models:admin`, Viewer gets read only).
+pub const RELOAD_PERMISSION: Permission = Permission::new(Resource::Models, Action::Admin);
+
+/// Roles the default identity policy grants [`READ_PERMISSION`] to.
+const MODELS_READER_ROLES: &[Role] = &[Role::Owner, Role::Admin, Role::Operator, Role::Viewer];
+
+/// Roles the default identity policy grants [`RELOAD_PERMISSION`] to.
+const CONFIG_ADMIN_ROLES: &[Role] = &[Role::Owner, Role::Admin];
 
 /// SDK-bound namespace. `phoenix_plugins::ApiRouteContribution` rejects any
 /// namespace outside `/api/plugins/<plugin-id>/`, so this is the only namespace
@@ -154,14 +189,106 @@ pub fn router(handle: Arc<ModelConfigHandle>) -> Router {
         .with_state(ModelConfigState { handle })
 }
 
-/// Canonical operator-facing aliases, mounted at the root of the API router by
-/// the CLI host. The paths are absolute because the SDK forbids contributing
-/// them as a plugin namespace.
+/// Canonical operator-facing aliases, mounted under [`CANONICAL_NAMESPACE`] by
+/// the CLI host. The paths are relative because the host nests this router at
+/// that prefix; the absolute paths stay in [`MODELS_ROUTE`]/[`RELOAD_ROUTE`].
+///
+/// The host mounts this through the plugin-route seam so the API auth
+/// middleware runs before the handlers. Each handler still authorizes the
+/// caller: reading needs [`READ_PERMISSION`] and reloading the explicit
+/// config-admin grant [`RELOAD_PERMISSION`].
 pub fn canonical_router(handle: Arc<ModelConfigHandle>) -> Router {
     Router::new()
-        .route(MODELS_ROUTE, get(models))
-        .route(RELOAD_ROUTE, post(reload))
+        .route(MODELS_SUBPATH, get(models))
+        .route(RELOAD_SUBPATH, post(reload))
         .with_state(ModelConfigState { handle })
+}
+
+/// The caller resolved by the API auth middleware, or anonymous when no auth
+/// layer ran (unit tests, embedded routers).
+struct Caller(Principal);
+
+impl<S: Send + Sync> FromRequestParts<S> for Caller {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<Principal>()
+                .cloned()
+                .unwrap_or_else(Principal::anonymous),
+        ))
+    }
+}
+
+/// A typed authorization failure for the model-config surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AccessError {
+    /// No authenticated principal reached the handler.
+    AuthenticationRequired,
+    /// The principal is authenticated but lacks the required permission.
+    PermissionDenied(Permission),
+}
+
+impl IntoResponse for AccessError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::AuthenticationRequired => (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "error": "authentication_required",
+                    "detail": "authentication is required to access model configuration",
+                })),
+            )
+                .into_response(),
+            Self::PermissionDenied(permission) => (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "permission_denied",
+                    "detail": format!("missing permission {permission}"),
+                    "permission": permission.to_string(),
+                })),
+            )
+                .into_response(),
+        }
+    }
+}
+
+/// Authorize one permission against the roles the auth middleware resolved.
+///
+/// The plugin router is built during `activate()`, where no `RbacPolicy` is in
+/// scope, so this checks the role set the default identity policy maps to the
+/// permission. It reuses the identity crate's `Role`/`Permission` contract
+/// instead of introducing a parallel policy type.
+fn authorize(
+    principal: &Principal,
+    permission: Permission,
+    roles: &[Role],
+) -> Result<(), AccessError> {
+    if !principal.is_authenticated() {
+        return Err(AccessError::AuthenticationRequired);
+    }
+    if principal
+        .roles
+        .iter()
+        .any(|role| roles.contains(role))
+    {
+        Ok(())
+    } else {
+        Err(AccessError::PermissionDenied(permission))
+    }
+}
+
+fn authorize_read(principal: &Principal) -> Result<(), AccessError> {
+    authorize(principal, READ_PERMISSION, MODELS_READER_ROLES)
+}
+
+fn authorize_reload(principal: &Principal) -> Result<(), AccessError> {
+    authorize(principal, RELOAD_PERMISSION, CONFIG_ADMIN_ROLES)
 }
 
 async fn health(State(state): State<ModelConfigState>) -> (StatusCode, Json<Value>) {
@@ -176,7 +303,10 @@ async fn health(State(state): State<ModelConfigState>) -> (StatusCode, Json<Valu
     (StatusCode::OK, Json(payload))
 }
 
-async fn models(State(state): State<ModelConfigState>) -> Json<Value> {
+async fn models(State(state): State<ModelConfigState>, Caller(caller): Caller) -> Response {
+    if let Err(error) = authorize_read(&caller) {
+        return error.into_response();
+    }
     let snapshot = state.handle.snapshot();
     let status = state.handle.status();
     let catalog = snapshot.catalog.as_ref();
@@ -196,22 +326,85 @@ async fn models(State(state): State<ModelConfigState>) -> Json<Value> {
         "provenance": snapshot.provenance,
         "issues": issues,
     }))
+    .into_response()
 }
 
-async fn reload(State(state): State<ModelConfigState>) -> Json<Value> {
-    let report = state.handle.reload();
-    let status = &report.status;
-    let issues = match status {
+/// What a reload request achieved, in operator terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadState {
+    /// The candidate was validated and installed; the generation advanced.
+    Applied,
+    /// The candidate was not installed but a last-good snapshot keeps
+    /// serving; the change is pending a corrected candidate.
+    Pending,
+    /// The candidate was not installed and no last-good snapshot exists: the
+    /// process still serves its boot configuration, so a restart after the
+    /// authority is fixed is the reliable recovery.
+    RestartRequired,
+}
+
+impl ReloadState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Pending => "pending",
+            Self::RestartRequired => "restart_required",
+        }
+    }
+
+    pub const fn restart_required(self) -> bool {
+        matches!(self, Self::RestartRequired)
+    }
+}
+
+/// Truthful state of a reload attempt.
+///
+/// `previous_generation` is the generation the handle served before the
+/// attempt; a rejected candidate keeps it. A failed reload with a last-good
+/// snapshot is `Pending` (the snapshot keeps serving), while one without any
+/// snapshot is `RestartRequired` (only the boot configuration is live).
+fn reload_state(status: &LoadStatus, previous_generation: u64) -> ReloadState {
+    match status {
+        LoadStatus::Applied { .. } => ReloadState::Applied,
+        LoadStatus::Rejected { kept_generation, .. } if *kept_generation > 0 => {
+            ReloadState::Pending
+        }
+        LoadStatus::Rejected { .. } => ReloadState::RestartRequired,
+        LoadStatus::NoConfig { .. } if previous_generation > 0 => ReloadState::Pending,
+        LoadStatus::NoConfig { .. } => ReloadState::RestartRequired,
+    }
+}
+
+/// Build the reload response. `status`/`generation`/`changed_paths`/`issues`
+/// keep their existing meaning; `state` and `restart_required` add the
+/// truthful outcome, and `previous_generation` makes a kept generation
+/// explicit.
+fn reload_payload(report: &ReloadReport, previous_generation: u64) -> Value {
+    let state = reload_state(&report.status, previous_generation);
+    let issues = match &report.status {
         LoadStatus::Rejected { issues, .. } => issues.clone(),
-        _ => Vec::new(),
+        LoadStatus::NoConfig { reason } => vec![reason.clone()],
+        LoadStatus::Applied { .. } => Vec::new(),
     };
-    Json(json!({
-        "status": status.as_str(),
+    json!({
+        "status": report.status.as_str(),
+        "state": state.as_str(),
+        "restart_required": state.restart_required(),
         "generation": report.generation,
+        "previous_generation": previous_generation,
         "changed_paths": report.changed_paths,
         "elapsed_ms": report.elapsed.as_millis() as u64,
         "issues": issues,
-    }))
+    })
+}
+
+async fn reload(State(state): State<ModelConfigState>, Caller(caller): Caller) -> Response {
+    if let Err(error) = authorize_reload(&caller) {
+        return error.into_response();
+    }
+    let previous_generation = state.handle.generation();
+    let report = state.handle.reload();
+    Json(reload_payload(&report, previous_generation)).into_response()
 }
 
 /// Pure mapping used by `health_check` so every status is testable without IO.
@@ -478,6 +671,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::get("/models")
+                    .extension(Principal::local_operator())
                     .body(Body::empty())
                     .expect("build models request"),
             )
@@ -496,6 +690,7 @@ mod tests {
         let reload = app
             .oneshot(
                 Request::post("/reload")
+                    .extension(Principal::local_operator())
                     .body(Body::empty())
                     .expect("build reload request"),
             )
@@ -509,17 +704,19 @@ mod tests {
         )
         .expect("reload json");
         assert!(reload_body["status"].is_string());
+        assert!(reload_body["state"].is_string());
     }
 
     #[tokio::test]
     async fn canonical_router_aliases_the_operator_paths() {
         let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
-        let app = canonical_router(handle);
+        let app = Router::new().nest(CANONICAL_NAMESPACE, canonical_router(handle));
 
         let models = app
             .clone()
             .oneshot(
                 Request::get(MODELS_ROUTE)
+                    .extension(Principal::local_operator())
                     .body(Body::empty())
                     .expect("build canonical models request"),
             )
@@ -530,12 +727,187 @@ mod tests {
         let reload = app
             .oneshot(
                 Request::post(RELOAD_ROUTE)
+                    .extension(Principal::local_operator())
                     .body(Body::empty())
                     .expect("build canonical reload request"),
             )
             .await
             .expect("canonical reload response");
         assert_eq!(reload.status(), StatusCode::OK);
+    }
+
+    fn principal_with(roles: &[Role]) -> Principal {
+        Principal::user(
+            phoenix_security::identity::UserId::new(),
+            "user@example.invalid",
+            roles.iter().copied().collect(),
+        )
+    }
+
+    #[test]
+    fn reload_requires_the_explicit_config_admin_grant() {
+        assert_eq!(
+            authorize_reload(&Principal::anonymous()),
+            Err(AccessError::AuthenticationRequired)
+        );
+        for role in [Role::Viewer, Role::Operator] {
+            assert_eq!(
+                authorize_reload(&principal_with(&[role])),
+                Err(AccessError::PermissionDenied(RELOAD_PERMISSION)),
+                "{role} must not reload model configuration"
+            );
+        }
+        for role in [Role::Admin, Role::Owner] {
+            assert_eq!(
+                authorize_reload(&principal_with(&[role])),
+                Ok(()),
+                "{role} holds the config-admin grant"
+            );
+        }
+    }
+
+    #[test]
+    fn reading_requires_authentication_but_no_admin_grant() {
+        assert_eq!(
+            authorize_read(&Principal::anonymous()),
+            Err(AccessError::AuthenticationRequired)
+        );
+        for role in [Role::Owner, Role::Admin, Role::Operator, Role::Viewer] {
+            assert_eq!(
+                authorize_read(&principal_with(&[role])),
+                Ok(()),
+                "{role} may read the model configuration in the default policy"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn unauthorized_callers_cannot_reload_and_the_generation_does_not_move() {
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
+        let app = Router::new().nest(CANONICAL_NAMESPACE, canonical_router(handle.clone()));
+
+        let anonymous = app
+            .clone()
+            .oneshot(
+                Request::post(RELOAD_ROUTE)
+                    .body(Body::empty())
+                    .expect("build anonymous reload request"),
+            )
+            .await
+            .expect("anonymous reload response");
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+        let viewer = app
+            .oneshot(
+                Request::post(RELOAD_ROUTE)
+                    .extension(principal_with(&[Role::Viewer]))
+                    .body(Body::empty())
+                    .expect("build viewer reload request"),
+            )
+            .await
+            .expect("viewer reload response");
+        assert_eq!(viewer.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            handle.generation(),
+            0,
+            "a rejected caller must not change the model configuration"
+        );
+        assert_eq!(handle.status(), LoadStatus::Applied { generation: 0 });
+    }
+
+    #[tokio::test]
+    async fn config_admin_reload_advances_the_generation() {
+        let handle = Arc::new(ModelConfigHandle::new(ModelConfig::empty()));
+        let before = handle.generation();
+        let app = router(handle.clone());
+
+        let reload = app
+            .oneshot(
+                Request::post("/reload")
+                    .extension(principal_with(&[Role::Admin]))
+                    .body(Body::empty())
+                    .expect("build admin reload request"),
+            )
+            .await
+            .expect("admin reload response");
+        assert_eq!(reload.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &axum::body::to_bytes(reload.into_body(), 64 * 1024)
+                .await
+                .expect("reload body"),
+        )
+        .expect("reload json");
+
+        assert_eq!(body["status"], "applied");
+        assert_eq!(body["state"], "applied");
+        assert_eq!(body["previous_generation"], before);
+        assert_eq!(body["generation"], before + 1);
+        assert_eq!(handle.generation(), before + 1);
+    }
+
+    #[test]
+    fn reload_reporting_covers_pending_applied_and_restart_required() {
+        let paths = vec![std::path::PathBuf::from("models.toml")];
+        let now = std::time::SystemTime::now();
+
+        let applied = ReloadReport::new(
+            LoadStatus::Applied { generation: 3 },
+            paths.clone(),
+            now,
+        );
+        let payload = reload_payload(&applied, 2);
+        assert_eq!(payload["state"], "applied");
+        assert_eq!(payload["status"], "applied");
+        assert_eq!(payload["generation"], 3);
+        assert_eq!(payload["previous_generation"], 2);
+        assert_eq!(payload["restart_required"], false);
+        assert_eq!(payload["issues"], json!([]));
+
+        let rejected = ReloadReport::new(
+            LoadStatus::Rejected {
+                issues: vec!["alias collision".into()],
+                kept_generation: 2,
+            },
+            paths.clone(),
+            now,
+        );
+        let payload = reload_payload(&rejected, 2);
+        assert_eq!(payload["state"], "pending");
+        assert_eq!(payload["status"], "rejected");
+        assert_eq!(payload["generation"], 2, "the last-good generation stays");
+        assert_eq!(payload["issues"][0], "alias collision");
+        assert_eq!(payload["restart_required"], false);
+        assert_eq!(payload["changed_paths"][0], "models.toml");
+
+        let rejected_without_snapshot = ReloadReport::new(
+            LoadStatus::Rejected {
+                issues: vec!["alias collision".into()],
+                kept_generation: 0,
+            },
+            paths.clone(),
+            now,
+        );
+        let payload = reload_payload(&rejected_without_snapshot, 0);
+        assert_eq!(payload["state"], "restart_required");
+        assert_eq!(payload["restart_required"], true);
+
+        let unavailable = ReloadReport::new(
+            LoadStatus::NoConfig {
+                reason: "no source found".into(),
+            },
+            paths,
+            now,
+        );
+        assert_eq!(
+            reload_payload(&unavailable, 4)["state"],
+            "pending",
+            "a last-good snapshot keeps serving"
+        );
+        assert_eq!(
+            reload_payload(&unavailable, 0)["state"],
+            "restart_required",
+            "without any snapshot only the boot configuration is live"
+        );
     }
 
     /// BUG-08: `Config::load` already parses the authority before serve starts,

@@ -1552,6 +1552,17 @@ async fn run_startup(
             );
         }
     }
+    // F14: the canonical `/api/config/models` aliases cannot be contributed by
+    // the plugin itself (the SDK rejects namespaces outside
+    // `/api/plugins/<plugin-id>/`), so the host mounts them. They go through
+    // this same plugin-route seam instead of being merged onto the finished
+    // router: `router_with_extras` layers the API auth middleware around these
+    // entries, while a merge afterwards bypassed authentication entirely.
+    extras.plugin_routes.push(phoenix_api::PluginApiRoutes {
+        plugin_id: setup::model_config_plugin::ID.to_string(),
+        namespace: setup::model_config_plugin::CANONICAL_NAMESPACE.to_string(),
+        router: setup::model_config_plugin::canonical_router(model_config_handle.clone()),
+    });
     repos.configure_extras(&mut extras);
 
     let proactive_engine = proactive_plugin.engine().await;
@@ -1809,15 +1820,10 @@ async fn run_startup(
         autopilot_engine.clone(),
         health_signal_layer,
     ));
-    // Wave 2: the SDK forbids contributing `/api/config/...` as a plugin
-    // namespace (`ApiRouteContribution::describe` checks the bound), so the
-    // canonical operator paths are aliased here with the plugin's own
-    // handlers. GET /api/config/models -> models; POST
-    // /api/config/models/reload -> reload. The plugin-namespaced routes are
-    // mounted by `router_with_extras` from the plugin's route contribution.
-    let router = router.merge(setup::model_config_plugin::canonical_router(
-        model_config_handle.clone(),
-    ));
+    // F14: the canonical model-config aliases are mounted through the plugin
+    // route seam while `extras` is assembled above, inside the auth middleware.
+    // Do not merge them onto this finished router: merged-after-layer routes
+    // are outside authentication.
     tracing::info!(
         elapsed_ms = router_started_at.elapsed().as_millis() as u64,
         "startup checkpoint 7: router built"

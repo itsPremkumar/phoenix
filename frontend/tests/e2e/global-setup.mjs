@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { startIsolatedRuntime } from "../../../../scripts/isolated-runtime.mjs";
+import { startIsolatedRuntime } from "../../../scripts/isolated-runtime.mjs";
 
 export default async function globalSetup() {
   // Never accept an arbitrary base URL or reuse a globally running backend.

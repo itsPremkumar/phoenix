@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { FILE_PROOF, TOOL_REFUSED, TOOL_VERIFIED, WAITING_MARKER } from "../../../../scripts/scripted-provider.mjs";
+import { FILE_PROOF, TOOL_REFUSED, TOOL_VERIFIED, WAITING_MARKER } from "../../../scripts/scripted-provider.mjs";
 
 function fixture() {
   const path = process.env.PHOENIX_E2E_FIXTURE_PATH;
