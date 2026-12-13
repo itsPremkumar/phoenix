@@ -18,7 +18,7 @@ Maintainers:
 - Regenerate `docs/STATUS.md`; never hand-edit it.
 - Triage issues and security reports (see [`SECURITY.md`](../../SECURITY.md)).
 - Cut releases following [`RELEASE_PROCESS.md`](../development/RELEASE_PROCESS.md).
-- Enforce the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- Enforce the [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md).
 
 ## Concern ownership
 

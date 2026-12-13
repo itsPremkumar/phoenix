@@ -6,13 +6,14 @@
 |---|---|
 | Bug report or feature request | GitHub issue on `itsPremkumar/phoenix` |
 | Question or usage help | GitHub issue labelled `question` |
-| Security vulnerability | Private process in [`SECURITY.md`](../../SECURITY.md) — never a public issue |
-| Contribution guidance | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and [`../development/CONTRIBUTION_WORKFLOW.md`](../development/CONTRIBUTION_WORKFLOW.md) |
-| Documentation | [`../../README.md`](../../README.md), [`../ARCHITECTURE_OVERVIEW.md`](../ARCHITECTURE_OVERVIEW.md), [`../user/`](../user/) |
+| Security vulnerability | Private process in [`SECURITY.md`](../SECURITY.md) — never a public issue |
+| Contribution guidance | [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`development/CONTRIBUTION_WORKFLOW.md`](development/CONTRIBUTION_WORKFLOW.md) |
+| Documentation | [`../README.md`](../README.md), [`ARCHITECTURE_OVERVIEW.md`](ARCHITECTURE_OVERVIEW.md), [`user/`](user/) |
+| Community expectations | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) |
 
 ## Before opening an issue
 
-1. Check [`TROUBLESHOOTING.md`](../user/TROUBLESHOOTING.md).
+1. Check [`user/TROUBLESHOOTING.md`](user/TROUBLESHOOTING.md).
 2. Search existing issues.
 3. Collect: Phoenix version (`phoenix --version` or `config/versions.json`),
    OS, the exact command, expected vs actual behavior, and relevant logs with

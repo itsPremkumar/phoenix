@@ -1,0 +1,57 @@
+name: Feature request
+description: Suggest a capability or improvement.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Phoenix is plugin-first: backend features usually belong in a plugin crate.
+        Read docs/architecture/PLUGIN_SYSTEM.md and docs/development/PLUGIN_DEVELOPMENT.md first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that Phoenix makes hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Agent runtime
+        - Memory
+        - Models / providers
+        - Tools / MCP
+        - Plugins / SDK
+        - API
+        - CLI / TUI
+        - Web UI
+        - Storage / SurrealDB
+        - Proactive / scheduling
+        - Multi-agent / delegation
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and documentation.
+          required: true

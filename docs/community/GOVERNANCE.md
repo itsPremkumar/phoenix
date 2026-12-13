@@ -39,5 +39,5 @@ roles.
 ## Related documentation
 
 - [`MAINTAINERS.md`](MAINTAINERS.md)
-- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md)
 - [`../development/CONTRIBUTION_WORKFLOW.md`](../development/CONTRIBUTION_WORKFLOW.md)

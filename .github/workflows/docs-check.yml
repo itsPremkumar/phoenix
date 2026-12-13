@@ -1,0 +1,50 @@
+name: docs-check
+
+# Fast documentation gates only: no Rust build, no test suite, no database.
+# The heavy verification lives in production-verification.yml.
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '*.md'
+      - 'llms.txt'
+      - 'llms-full.txt'
+      - 'scripts/docs/**'
+      - '.github/workflows/docs-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '*.md'
+      - 'llms.txt'
+      - 'llms-full.txt'
+      - 'scripts/docs/**'
+      - '.github/workflows/docs-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-check:
+    name: Documentation consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Major version documented in config/versions.json (node 24.21.0).
+          node-version: '24'
+
+      - name: Generated facts are current
+        run: node scripts/docs/generate-facts.mjs --check
+
+      - name: Documentation links, JSON, versions and index targets
+        run: node scripts/docs/check-docs.mjs

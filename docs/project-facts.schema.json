@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/itsPremkumar/phoenix/docs/project-facts.schema.json",
+  "title": "Phoenix project facts",
+  "description": "Machine-readable project metadata. Counts must have a documented meaning in count_semantics; the file is generated/checked by scripts/docs/generate-facts.mjs.",
+  "type": "object",
+  "required": [
+    "project_name",
+    "repository_url",
+    "project_description",
+    "license",
+    "primary_language",
+    "database",
+    "toolchain",
+    "workspace",
+    "plugins",
+    "models",
+    "endpoints",
+    "current_version",
+    "release_status",
+    "production_ready",
+    "generated_at"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "project_name": { "type": "string", "minLength": 1 },
+    "repository_url": { "type": "string", "format": "uri" },
+    "project_description": { "type": "string", "minLength": 1 },
+    "license": { "type": "string", "minLength": 1 },
+    "primary_language": { "type": "string", "minLength": 1 },
+    "database": {
+      "type": "object",
+      "required": ["engine", "deployment", "client_pin", "schema"],
+      "properties": {
+        "engine": { "type": "string" },
+        "deployment": { "type": "string" },
+        "client_pin": { "type": "string", "pattern": "^=[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "default_endpoint": { "type": "string" },
+        "namespace": { "type": "string" },
+        "database": { "type": "string" },
+        "schema": {
+          "type": "object",
+          "required": ["migration_files", "latest_migration_version", "unique_table_names", "embedding_dimension"],
+          "properties": {
+            "migration_files": { "type": "integer", "minimum": 0 },
+            "latest_migration_version": { "type": "integer", "minimum": 0 },
+            "unique_table_names": { "type": "integer", "minimum": 0 },
+            "hnsw_indexes": { "type": "integer", "minimum": 0 },
+            "diskann_indexes": { "type": "integer", "minimum": 0 },
+            "fulltext_indexes": { "type": "integer", "minimum": 0 },
+            "embedding_dimension": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "toolchain": {
+      "type": "object",
+      "required": ["rust", "node", "bun", "surrealdb", "authority"],
+      "properties": {
+        "rust": { "type": "string" },
+        "node": { "type": "string" },
+        "bun": { "type": "string" },
+        "surrealdb": { "type": "string" },
+        "authority": { "const": "config/versions.json" }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "required": [
+        "crate_manifests_under_crates",
+        "phoenix_crates",
+        "vendored_crates",
+        "explicit_members",
+        "effective_members",
+        "plugin_crates"
+      ],
+      "properties": {
+        "crate_manifests_under_crates": { "type": "integer", "minimum": 0 },
+        "phoenix_crates": { "type": "integer", "minimum": 0 },
+        "vendored_crates": { "type": "integer", "minimum": 0 },
+        "explicit_members": { "type": "integer", "minimum": 0 },
+        "effective_members": { "type": "integer", "minimum": 0 },
+        "kernel_crates": { "type": "integer", "minimum": 0 },
+        "contracts_crates": { "type": "integer", "minimum": 0 },
+        "platform_crates": { "type": "integer", "minimum": 0 },
+        "storage_crates": { "type": "integer", "minimum": 0 },
+        "host_crates": { "type": "integer", "minimum": 0 },
+        "plugin_crates": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "plugins": {
+      "type": "object",
+      "required": ["definitions", "registered", "reachable", "library_only", "unreachable", "unresolved_registration_sites"],
+      "properties": {
+        "definitions": { "type": "integer", "minimum": 0 },
+        "registered": { "type": "integer", "minimum": 0 },
+        "reachable": { "type": "integer", "minimum": 0 },
+        "library_only": { "type": "integer", "minimum": 0 },
+        "unreachable": { "type": "integer", "minimum": 0 },
+        "unresolved_registration_sites": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string" }
+      }
+    },
+    "models": {
+      "type": "object",
+      "required": ["catalog_entries", "enabled_entries", "case_insensitive_unique_ids", "providers"],
+      "properties": {
+        "catalog_entries": { "type": "integer", "minimum": 0 },
+        "enabled_entries": { "type": "integer", "minimum": 0 },
+        "disabled_entries": { "type": "integer", "minimum": 0 },
+        "case_insensitive_unique_ids": { "type": "integer", "minimum": 0 },
+        "providers": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string" }
+      }
+    },
+    "endpoints": {
+      "type": "object",
+      "required": ["manifest_endpoint_count", "api_unique_host_paths"],
+      "properties": {
+        "manifest_endpoint_count": { "type": "integer", "minimum": 0 },
+        "api_unique_host_paths": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string" }
+      }
+    },
+    "frontend": { "type": "object" },
+    "supported_platforms": { "type": "array", "items": { "type": "string" } },
+    "supported_protocols": { "type": "array", "items": { "type": "string" } },
+    "interfaces": { "type": "array", "items": { "type": "string" } },
+    "current_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+" },
+    "release_status": { "type": "string" },
+    "production_ready": { "type": "boolean" },
+    "release_gates_open": { "type": "integer", "minimum": 0 },
+    "status_source": { "type": "string" },
+    "last_verified_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "generated_at": { "type": "string", "format": "date" },
+    "count_semantics": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}
