@@ -15,6 +15,7 @@ import {
   MeasuredCount,
   Tile,
 } from "./company-state";
+import { CompanyTabPanel, CompanyTabs } from "./company-tabs";
 
 /** The charter form. It sends exactly the patch the old Overview panel sent. */
 function CharterForm({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
@@ -333,6 +334,7 @@ export function CompanySettingsPanel({
 }): ReactElement {
   const company = data.company;
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [view, setView] = useState<"charter" | "budget" | "loop" | "danger">("charter");
 
   const deleteCompanyForever = async () => {
     await api.deleteCompany(company.company_id);
@@ -342,22 +344,43 @@ export function CompanySettingsPanel({
 
   return (
     <div className="space-y-3">
-      <CharterForm key={company.company_id} data={data} onReload={onReload} />
-      <BudgetCard data={data} />
-      <LoopCard data={data} onReload={onReload} />
-      <CompanyCard
-        title="Danger zone"
-        hint="Archive keeps the company and its history. Delete removes the company document; linked projects, rooms and boards stay."
-      >
-        <div className="flex flex-wrap gap-2">
-          <ActionButton onClick={onArchiveRequest}>
-            <Trash2 aria-hidden="true" className="size-3.5" /> Archive company
-          </ActionButton>
-          <ActionButton tone="danger" onClick={() => setDeleteOpen(true)}>
-            <Trash2 aria-hidden="true" className="size-3.5" /> Delete company
-          </ActionButton>
-        </div>
-      </CompanyCard>
+      <CompanyTabs
+        label="Settings views"
+        tabs={[
+          { id: "charter", label: "Charter" },
+          { id: "budget", label: "Budget" },
+          { id: "loop", label: "Loop" },
+          { id: "danger", label: "Danger zone" },
+        ]}
+        value={view}
+        onChange={(id) =>
+          setView(id === "budget" ? "budget" : id === "loop" ? "loop" : id === "danger" ? "danger" : "charter")
+        }
+      />
+      <CompanyTabPanel label="Charter" active={view === "charter"}>
+        <CharterForm key={company.company_id} data={data} onReload={onReload} />
+      </CompanyTabPanel>
+      <CompanyTabPanel label="Budget" active={view === "budget"}>
+        <BudgetCard data={data} />
+      </CompanyTabPanel>
+      <CompanyTabPanel label="Loop" active={view === "loop"}>
+        <LoopCard data={data} onReload={onReload} />
+      </CompanyTabPanel>
+      <CompanyTabPanel label="Danger zone" active={view === "danger"}>
+        <CompanyCard
+          title="Danger zone"
+          hint="Archive keeps the company and its history. Delete removes the company document; linked projects, rooms and boards stay."
+        >
+          <div className="flex flex-wrap gap-2">
+            <ActionButton onClick={onArchiveRequest}>
+              <Trash2 aria-hidden="true" className="size-3.5" /> Archive company
+            </ActionButton>
+            <ActionButton tone="danger" onClick={() => setDeleteOpen(true)}>
+              <Trash2 aria-hidden="true" className="size-3.5" /> Delete company
+            </ActionButton>
+          </div>
+        </CompanyCard>
+      </CompanyTabPanel>
       <ConfirmDialog
         open={deleteOpen}
         onCancel={() => setDeleteOpen(false)}

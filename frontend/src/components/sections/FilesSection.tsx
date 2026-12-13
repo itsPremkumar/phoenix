@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   listUploads,
   uploadFiles,
@@ -10,24 +10,21 @@ import {
   UploadedFile,
 } from "@/lib/files";
 import {
-  Section,
   EmptyState,
   ErrorBox,
   Btn,
   Modal,
   SkeletonList,
 } from "@/components/ui";
+import {
+  PageHeader,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { useFocusTrap, useScrollLock } from "@/lib/a11y";
-import {
-  Upload,
-  Trash2,
-  Download,
-  Eye,
-  RefreshCw,
-  FileText,
-} from "lucide-react";
+import { Upload, Trash2, Download, Eye, RefreshCw } from "lucide-react";
 
 function fmtSize(n: number): string {
   if (!n) return "—";
@@ -36,10 +33,19 @@ function fmtSize(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** The shared look of a file row's icon actions; the tone is set per action. */
+const ROW_ACTION =
+  "rounded-lg p-1.5 text-agent-ink-tertiary transition-colors hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus";
+const ROW_ACTION_NEUTRAL = `${ROW_ACTION} hover:text-agent-ink-primary`;
+const ROW_ACTION_DELETE = `${ROW_ACTION} hover:text-agent-status-error`;
+
 export function FilesSection(props: { threadId: string | null }) {
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** The upload list read's own failure; the list card retries it. */
+  const [listError, setListError] = useState<string | null>(null);
+  /** A failed upload, preview or delete; the list itself may still be fine. */
+  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<{ name: string; text: string } | null>(
@@ -48,30 +54,30 @@ export function FilesSection(props: { threadId: string | null }) {
   /** The file staged for deletion; the ConfirmDialog owns the decision. */
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!props.threadId) return;
     setLoading(true);
-    setError(null);
+    setListError(null);
+    setActionError(null);
     try {
       setFiles(await listUploads(props.threadId));
     } catch (e) {
-      setError(errMsg(e));
+      setListError(errMsg(e));
     } finally {
       setLoading(false);
     }
-  };
+  }, [props.threadId]);
 
   useEffect(() => {
     setPreview(null);
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId]);
+    void load();
+  }, [load]);
 
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!props.threadId || !e.target.files || e.target.files.length === 0)
       return;
     setUploading(true);
-    setError(null);
+    setActionError(null);
     try {
       const added = await uploadFiles(props.threadId, e.target.files);
       setFiles((prev) => [...added, ...prev]);
@@ -79,7 +85,7 @@ export function FilesSection(props: { threadId: string | null }) {
         `${added.length} file(s) uploaded. The agent can now read them.`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      setActionError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -88,148 +94,166 @@ export function FilesSection(props: { threadId: string | null }) {
 
   const onDelete = async (name: string) => {
     if (!props.threadId) return;
+    setActionError(null);
     try {
       await deleteUpload(props.threadId, name);
       setFiles((prev) => prev.filter((f) => f.name !== name));
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     }
   };
 
   const onPreview = async (name: string) => {
     if (!props.threadId) return;
-    setError(null);
+    setActionError(null);
     try {
       const text = await previewArtifact(props.threadId, `outputs/${name}`);
       setPreview({ name, text });
     } catch {
+      // Files the agent created live under outputs/; uploads do not.
       try {
         const text = await previewArtifact(props.threadId, name);
         setPreview({ name, text });
       } catch (e) {
-        setError(errMsg(e));
+        setActionError(errMsg(e));
       }
     }
   };
 
   return (
-    <Section
-      title="Files"
-      hint="Upload documents for the agent to read (PDF, Word, Excel, slides are converted automatically), and preview or download files it creates."
-      actions={
-        <>
-          <Btn
-            variant="ghost"
-            onClick={load}
-            disabled={!props.threadId || loading}
-          >
-            <RefreshCw className="size-3.5" /> Refresh
-          </Btn>
-          <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-primary text-primary-foreground hover:opacity-95 cursor-pointer">
-            <Upload className="size-3.5" />{" "}
-            {uploading ? "Uploading…" : "Upload files"}
-            <input
-              type="file"
-              multiple
-              className="hidden"
-              onChange={onPick}
-              disabled={!props.threadId || uploading}
-            />
-          </label>
-        </>
-      }
-    >
-      {!props.threadId ? (
-        <EmptyState
-          title="No conversation selected"
-          hint="Pick or start a chat first — uploads belong to a conversation."
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Files"
+          description="Upload documents for the agent to read (PDF, Word, Excel, slides are converted automatically), and preview or download files it creates."
+          actions={
+            <>
+              <Btn
+                variant="ghost"
+                onClick={load}
+                disabled={!props.threadId || loading}
+              >
+                <RefreshCw className="size-3.5" /> Refresh
+              </Btn>
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-primary text-primary-foreground hover:opacity-95 cursor-pointer">
+                <Upload className="size-3.5" />{" "}
+                {uploading ? "Uploading…" : "Upload files"}
+                <input
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={onPick}
+                  disabled={!props.threadId || uploading}
+                />
+              </label>
+            </>
+          }
         />
-      ) : (
-        <>
-          {notice && <p className="text-xs text-agent-status-online">{notice}</p>}
-          {error && <ErrorBox message={error} onRetry={load} />}
-          {loading ? (
-            <SkeletonList rows={4} />
-          ) : files.length === 0 ? (
-            <EmptyState
-              title="No files yet"
-              hint="Upload a file above, or attach one straight from the chat composer. Supported: PDF, Word, Excel, PowerPoint, text and more."
-            />
-          ) : (
-            <div className="rounded-2xl border border-border/60 bg-card divide-y divide-border/50 overflow-hidden">
-              {files.map((f) => (
-                <div
-                  key={f.name}
-                  className="flex items-center gap-3 px-4 py-2.5"
-                >
-                  <FileText className="size-4 text-primary shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium truncate">{f.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {fmtSize(f.size)}
-                      {f.type ? ` • ${f.type}` : ""}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onPreview(f.name)}
-                    className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                    aria-label="Preview"
-                  >
-                    <Eye className="size-4" />
-                  </button>
-                  <a
-                    href={
-                      props.threadId
-                        ? artifactUrl(props.threadId, `outputs/${f.name}`, true)
-                        : "#"
-                    }
-                    className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
-                    aria-label="Download"
-                  >
-                    <Download className="size-4" />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDelete(f.name)}
-                    className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive"
-                    aria-label="Delete"
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
+
+        {notice && <p className="text-xs text-agent-status-online">{notice}</p>}
+        {actionError && <ErrorBox message={actionError} onRetry={load} />}
+
+        {!props.threadId ? (
+          <EmptyState
+            title="No conversation selected"
+            hint="Pick or start a chat first — uploads belong to a conversation."
+          />
+        ) : (
+          <SettingsCard
+            title="Uploaded files"
+            description="Everything this conversation sent to the agent, with the size and type the Gateway reported."
+          >
+            <div className="py-3 break-words">
+              <StateBoundary
+                loading={loading}
+                error={listError}
+                onRetry={load}
+                empty={files.length === 0}
+                emptyState={
+                  <EmptyState
+                    title="No files yet"
+                    hint="Upload a file above, or attach one straight from the chat composer. Supported: PDF, Word, Excel, PowerPoint, text and more."
+                  />
+                }
+                skeleton={<SkeletonList rows={4} />}
+              >
+                <div className="divide-y divide-agent-line-subtle">
+                  {files.map((f) => (
+                    <SettingsRow
+                      key={f.name}
+                      label={f.name}
+                      description={`${fmtSize(f.size)}${
+                        f.type ? ` • ${f.type}` : ""
+                      }`}
+                    >
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void onPreview(f.name)}
+                          className={ROW_ACTION_NEUTRAL}
+                          aria-label={`Preview ${f.name}`}
+                        >
+                          <Eye className="size-4" aria-hidden="true" />
+                        </button>
+                        <a
+                          href={
+                            props.threadId
+                              ? artifactUrl(
+                                  props.threadId,
+                                  `outputs/${f.name}`,
+                                  true,
+                                )
+                              : "#"
+                          }
+                          className={ROW_ACTION_NEUTRAL}
+                          aria-label={`Download ${f.name}`}
+                        >
+                          <Download className="size-4" aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(f.name)}
+                          className={ROW_ACTION_DELETE}
+                          aria-label={`Delete ${f.name}`}
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </SettingsRow>
+                  ))}
                 </div>
-              ))}
+              </StateBoundary>
             </div>
-          )}
-        </>
-      )}
+          </SettingsCard>
+        )}
 
-      {preview && (
-        <Modal
-          title={`Preview ${preview.name}`}
-          onClose={() => setPreview(null)}
-        >
-          <div className="flex-1 overflow-auto p-4">
-            <pre className="whitespace-pre-wrap font-mono text-xs">
-              {preview.text.slice(0, 50000)}
-            </pre>
-          </div>
-        </Modal>
-      )}
+        {preview && (
+          <Modal
+            title={`Preview ${preview.name}`}
+            onClose={() => setPreview(null)}
+          >
+            <div className="flex-1 overflow-auto p-4">
+              <pre className="whitespace-pre-wrap font-mono text-xs">
+                {preview.text.slice(0, 50000)}
+              </pre>
+            </div>
+          </Modal>
+        )}
 
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={async () => {
-          const name = pendingDelete;
-          if (!name) return;
-          await onDelete(name);
-          setPendingDelete(null);
-        }}
-        title={pendingDelete ? `Delete "${pendingDelete}"?` : "Delete file?"}
-        confirmLabel="Delete"
-        destructive
-      />
-    </Section>
+        <ConfirmDialog
+          open={pendingDelete !== null}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={async () => {
+            const name = pendingDelete;
+            if (!name) return;
+            await onDelete(name);
+            setPendingDelete(null);
+          }}
+          title={pendingDelete ? `Delete "${pendingDelete}"?` : "Delete file?"}
+          confirmLabel="Delete"
+          destructive
+        />
+      </div>
+    </div>
   );
 }

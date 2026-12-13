@@ -113,19 +113,19 @@ export function ReadBlock({
         )}
         {counts && (
           <span
-            className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground"
+            className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground"
             title="Lines and characters the run reported"
           >
             {counts.lines} lines
           </span>
         )}
         {duration && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
             {duration}
           </span>
         )}
         {running && (
-          <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-500">
+          <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-500">
             reading
           </span>
         )}

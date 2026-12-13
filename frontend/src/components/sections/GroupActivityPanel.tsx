@@ -125,7 +125,7 @@ export function GroupActivityPanel({
           type="button"
           onClick={onRefresh}
           disabled={busy}
-          className="ml-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-accent disabled:opacity-50"
+          className="ml-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-accent disabled:opacity-50"
           aria-label="Refresh live activity"
         >
           <RefreshCw className={`size-3 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />

@@ -80,6 +80,32 @@ test("the section is lazy-imported and rendered for its view id", () => {
   assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
 });
 
+/* ── Navigation: the shared page patterns ─────────────────────────────── */
+
+test("the page opens with PageHeader and groups its domains in PageTabs", () => {
+  // The shared skeleton every migrated page uses: one h1 from PageHeader, the
+  // domain strip from PageTabs, and one labelled tabpanel per domain.
+  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /<PageHeader\b[\s\S]*?title="Mods"/);
+  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Mods domains"/);
+  // The existing refresh control travels in the header's actions slot.
+  assert.match(section, /ariaLabel="Refresh: re-read the chain, commands, ledger and holds"/);
+});
+
+test("every domain is a labelled tabpanel, and every panel stays mounted", () => {
+  // PageTabs emits no DOM ids, so a panel is named by the same label table the
+  // tablist renders. `hidden` keeps all five mounted: the reads fire on page
+  // open and in-progress state survives a tab switch.
+  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /aria-label=\{TAB_LABELS\[id\]\}/);
+  assert.match(section, /hidden=\{!active\}/);
+  assert.equal((section.match(/<ModsTabPanel\b/g) ?? []).length, 5, "five domains, five panels");
+  for (const label of ["Control chain", "Commands", "Impact preview", "Audit ledger", "Held actions"]) {
+    assert.ok(section.includes(label), `missing domain label ${label}`);
+  }
+});
+
 /* ── Four reads, four failures ─────────────────────────────────────────── */
 
 test("the chain, commands, ledger and holds are read independently", () => {

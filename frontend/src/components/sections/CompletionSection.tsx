@@ -38,10 +38,16 @@ import {
   EmptyState,
   ErrorBox,
   Notice,
-  Section,
   SkeletonList,
   inputCls,
 } from "@/components/ui";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { relTime } from "@/lib/time";
 import { RefreshCw, ShieldCheck, ClipboardCheck } from "lucide-react";
 
@@ -71,6 +77,13 @@ import { RefreshCw, ShieldCheck, ClipboardCheck } from "lucide-react";
  * | an unknown status/state string | rendered verbatim in a grey badge |
  * | a 403 on a mutation | the server's own sentence, verbatim |
  *
+ * The page is tabbed by its real domains, not by widget: **Posture** (the
+ * engine and its check catalog), **Scopes** (the ledger list and its filters),
+ * **Scope detail** (one scope's contract, tasks, gates, request audit and
+ * finalization guard), and **Routes** (the API and durability note). A row's
+ * `Inspect` action selects it and moves to the detail tab; closing returns to
+ * the list.
+ *
  * Four design decisions carry most of the weight:
  *
  * 1. **The reads fail independently.** Posture, the list and the detail each
@@ -91,6 +104,86 @@ import { RefreshCw, ShieldCheck, ClipboardCheck } from "lucide-react";
  * mappers, the local refusals) and `src/lib/completion-view.test.mjs` (the
  * four-place wiring and every rendering above).
  */
+
+/** The page's real domains. One tab per read surface, in the order they answer. */
+type CompletionTab = "posture" | "scopes" | "detail" | "routes";
+
+const COMPLETION_TABS: ReadonlyArray<{ id: CompletionTab; label: string }> = [
+  { id: "posture", label: "Posture" },
+  { id: "scopes", label: "Scopes" },
+  { id: "detail", label: "Scope detail" },
+  { id: "routes", label: "Routes" },
+];
+
+/** The one label source: the tab strip and the panel's `aria-label` read it. */
+function tabLabel(id: CompletionTab): string {
+  return COMPLETION_TABS.find((item) => item.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Inactive panels are hidden, not unmounted: the detail pane's reason,
+ * reviewer and verdict inputs survive a look at another tab.
+ */
+function CompletionTabPanel(props: {
+  id: CompletionTab;
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      aria-label={tabLabel(props.id)}
+      hidden={!props.active}
+      className="space-y-4"
+    >
+      {props.children}
+    </div>
+  );
+}
+
+/**
+ * A titled card for one independent block inside a tab.
+ *
+ * `SettingsCard` is for settings-shaped content; a read or a result needs a
+ * header that can carry badges and actions beside its title, which is why this
+ * stays local to the page.
+ */
+function Block(props: {
+  title: string;
+  description?: string;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const titleId = React.useId();
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel"
+    >
+      <header className="flex flex-wrap items-start justify-between gap-2 border-b border-agent-line-subtle px-4 py-3">
+        <div className="min-w-0">
+          <h2
+            id={titleId}
+            className="text-sm font-semibold text-agent-ink-primary"
+          >
+            {props.title}
+          </h2>
+          {props.description ? (
+            <p className="mt-1 text-xs text-agent-ink-secondary">
+              {props.description}
+            </p>
+          ) : null}
+        </div>
+        {props.aside ? (
+          <div className="flex flex-wrap items-center gap-2">{props.aside}</div>
+        ) : null}
+      </header>
+      <div className="space-y-3 px-4 py-3">{props.children}</div>
+    </section>
+  );
+}
 
 /** Badge tone for a scope status. An unrecognised status is grey, never a known colour. */
 function scopeTone(
@@ -562,6 +655,7 @@ export function CompletionSection() {
   const [listError, setListError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [tab, setTab] = useState<CompletionTab>("posture");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [limit, setLimit] = useState<number>(50);
 
@@ -639,6 +733,7 @@ export function CompletionSection() {
 
   const openScope = useCallback(
     async (scopeId: string) => {
+      setTab("detail");
       setSelectedId(scopeId);
       setDetail(null);
       setPreview(null);
@@ -677,6 +772,7 @@ export function CompletionSection() {
   );
 
   const closeScope = useCallback(() => {
+    setTab("scopes");
     setSelectedId(null);
     setDetail(null);
     setPreview(null);
@@ -730,183 +826,239 @@ export function CompletionSection() {
   const summary: ScopeSummary | null = detail?.scope ?? null;
   const report: FinalReport | null = detail?.final_report ?? null;
 
-  return (
-    <Section
-      title="Completion engine"
-      hint="The acceptance contract fixed before work started, the gates that prove it, and the guard that is the only route to 'complete'. 'Returned' is not 'verified', 'not run' is not 'passed', and observe mode never claims a completion it did not apply. Nothing here starts a run."
-      actions={
-        <Btn
-          onClick={() => void load()}
-          disabled={loading}
-          ariaLabel="Refresh: re-read the posture, the catalog and the scope list"
-        >
-          <RefreshCw className="size-3.5" />
-          {loading ? "Refreshing…" : "Refresh"}
-        </Btn>
-      }
-    >
-      <div className="space-y-4" data-completion-section="ledger">
-        {/* ── Posture ─────────────────────────────────────────────────── */}
-        {healthError !== null && (
-          <Notice
-            tone="warn"
-            message={`The engine posture read failed: ${healthError}. The scope list below is unaffected.`}
-          />
-        )}
-        {checksError !== null && (
-          <Notice
-            tone="warn"
-            message={`The check catalog read failed: ${checksError}. The scope list below is unaffected.`}
-          />
-        )}
+  const tabItems = COMPLETION_TABS.map((item) => ({
+    id: item.id,
+    label: item.label,
+    count:
+      item.id === "scopes" ? (scopes === null ? null : scopes.length) : null,
+  }));
 
-        {health === null && healthError === null ? (
-          <SkeletonList rows={2} />
-        ) : health === null ? (
-          <ErrorBox
-            message={healthError ?? "the posture read failed"}
-            onRetry={() => void loadHealth()}
-          />
-        ) : (
-          <PostureCard health={health} checks={checks} />
-        )}
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = COMPLETION_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
+  return (
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 py-5 w-full sm:px-6">
+      <div
+        className="mx-auto max-w-6xl space-y-4"
+        data-completion-section="ledger"
+      >
+        <PageHeader
+          title="Completion"
+          description="Whether the work actually succeeded: the acceptance contract fixed before work started, the gates that prove it, and the guard that is the only route to 'complete' — because 'Returned' is not 'verified', 'not run' is not 'passed', and observe mode never claims a completion it did not apply, and nothing here starts a run."
+          actions={
+            <Btn
+              onClick={() => void load()}
+              disabled={loading}
+              ariaLabel="Refresh: re-read the posture, the catalog and the scope list"
+            >
+              <RefreshCw className="size-3.5" />
+              {loading ? "Refreshing…" : "Refresh"}
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Completion domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+            />
+          }
+        />
+
+        {/* ── Posture ─────────────────────────────────────────────────── */}
+        <CompletionTabPanel id="posture" active={tab === "posture"}>
+          {healthError !== null && (
+            <Notice
+              tone="warn"
+              message={`The engine posture read failed: ${healthError}. The scope list below is unaffected.`}
+            />
+          )}
+          {checksError !== null && (
+            <Notice
+              tone="warn"
+              message={`The check catalog read failed: ${checksError}. The scope list below is unaffected.`}
+            />
+          )}
+
+          {health === null && healthError === null ? (
+            <SkeletonList rows={2} />
+          ) : health === null ? (
+            <ErrorBox
+              message={healthError ?? "the posture read failed"}
+              onRetry={() => void loadHealth()}
+            />
+          ) : (
+            <PostureCard health={health} checks={checks} />
+          )}
+        </CompletionTabPanel>
 
         {/* ── The list ────────────────────────────────────────────────── */}
-        {listError !== null && (
-          <Notice
-            tone="warn"
-            message={`The scope list read failed: ${listError}. The posture above is unaffected.`}
-          />
-        )}
-
-        <div className="flex items-end gap-2 flex-wrap">
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Status</span>
-            <select
-              className={`${inputCls} w-44`}
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="">all statuses</option>
-              {SCOPE_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Page size</span>
-            <select
-              className={`${inputCls} w-28`}
-              value={String(limit)}
-              onChange={(e) => setLimit(Number(e.target.value))}
-            >
-              {[25, 50, 100, 250, 500].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {selectedId !== null && (
-          <DetailPane
-            scopeId={selectedId}
-            summary={summary}
-            contract={contract}
-            tasks={tasks}
-            gates={gates}
-            detail={detail}
-            detailError={detailError}
-            detailLoading={detailLoading}
-            preview={preview}
-            previewError={previewError}
-            reconciliation={reconciliation}
-            reconciliationError={reconciliationError}
-            report={report}
-            acknowledged={acknowledged}
-            onAcknowledgeChange={setAcknowledged}
-            actionError={actionError}
-            actionNote={actionNote}
-            acting={acting}
-            onAct={(note, fn) => void act(note, fn)}
-            onClose={closeScope}
-          />
-        )}
-
-        <div className="rounded-xl border border-border/60">
-          <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-semibold">Scopes</span>
-            <span className="text-xs text-muted-foreground">
-              {list === null
-                ? loading
-                  ? "reading…"
-                  : "not read"
-                : `${countText(list.count)} shown · scope ${list.scope ?? "not reported"} · newest first · up to ${limit} per page`}
-            </span>
-          </div>
-          {list === null && listError === null ? (
-            <div className="p-3">
-              <SkeletonList rows={3} />
-            </div>
-          ) : list === null ? (
-            <div className="p-3">
-              <EmptyState
-                title="The scope list could not be read"
-                hint="This is a failed read, not an empty ledger. The reason is in the notice above."
-              />
-            </div>
-          ) : scopes === null ? (
-            <div className="p-3">
-              <EmptyState
-                title="The Gateway sent no scope list"
-                hint="This is not a claim that no completion scope was ever opened — no list arrived at all."
-              />
-            </div>
-          ) : scopes.length === 0 ? (
-            <div className="p-3">
-              <EmptyState
-                title="No scopes match this filter"
-                hint="The Gateway answered with an empty list. Completion scopes are opt-in: nothing in the normal chat, run, bot or scheduler paths opens one."
-              />
-            </div>
-          ) : (
-            <div className="divide-y divide-border/40">
-              {scopes.map((scope) => (
-                <ScopeRow
-                  key={scope.scope_id}
-                  scope={scope}
-                  selected={scope.scope_id === selectedId}
-                  onOpen={(id) => void openScope(id)}
-                />
-              ))}
-            </div>
+        <CompletionTabPanel id="scopes" active={tab === "scopes"}>
+          {listError !== null && (
+            <Notice
+              tone="warn"
+              message={`The scope list read failed: ${listError}. The posture above is unaffected.`}
+            />
           )}
-          {scopes !== null &&
-            scopes.length > 0 &&
-            list !== null &&
-            list.count !== null &&
-            list.count > scopes.length && (
-              <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/40">
-                Showing {scopes.length} of {list.count} — the page is bounded by
-                the limit above, not by the ledger's total.
-              </p>
-            )}
-        </div>
 
-        <p className="text-xs text-muted-foreground">
-          routes GET /completion/health, /checks, /scopes,
-          /scopes/&#123;id&#125; (+ /contract, /events, /reconciliation,
-          /finalization/preview) · the lifecycle verbs are POST and every one is
-          admin-gated server-side. This panel decides nothing about who you are;
-          a refusal is rendered as it was written. The ledger is an advisory
-          single-process JSON file — restart-recoverable, never cross-process
-          exactly-once.
-        </p>
+          <SettingsCard
+            title="List filters"
+            description="Narrow which scopes the ledger returns; the counts in the list header come from the filtered read."
+          >
+            <SettingsRow
+              label="Status"
+              description="Only scopes the engine reports in this state."
+            >
+              <select
+                className={`${inputCls} w-44`}
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter scopes by status"
+              >
+                <option value="">all statuses</option>
+                {SCOPE_STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+            <SettingsRow
+              label="Page size"
+              description="The list is bounded by this limit, not by the ledger's total."
+            >
+              <select
+                className={`${inputCls} w-28`}
+                value={String(limit)}
+                onChange={(e) => setLimit(Number(e.target.value))}
+                aria-label="Scopes per page"
+              >
+                {[25, 50, 100, 250, 500].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+          </SettingsCard>
+
+          <div className="rounded-xl border border-border/60">
+            <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-semibold">Scopes</span>
+              <span className="text-xs text-muted-foreground">
+                {list === null
+                  ? loading
+                    ? "reading…"
+                    : "not read"
+                  : `${countText(list.count)} shown · scope ${list.scope ?? "not reported"} · newest first · up to ${limit} per page`}
+              </span>
+            </div>
+            <StateBoundary
+              loading={list === null && listError === null}
+              empty={list === null || scopes === null || scopes.length === 0}
+              emptyState={
+                list === null ? (
+                  <EmptyState
+                    title="The scope list could not be read"
+                    hint="This is a failed read, not an empty ledger. The reason is in the notice above."
+                  />
+                ) : scopes === null ? (
+                  <EmptyState
+                    title="The Gateway sent no scope list"
+                    hint="This is not a claim that no completion scope was ever opened — no list arrived at all."
+                  />
+                ) : (
+                  <EmptyState
+                    title="No scopes match this filter"
+                    hint="The Gateway answered with an empty list. Completion scopes are opt-in: nothing in the normal chat, run, bot or scheduler paths opens one."
+                  />
+                )
+              }
+              skeleton={<SkeletonList rows={3} />}
+            >
+              {scopes !== null && scopes.length > 0 && (
+                <div className="divide-y divide-border/40">
+                  {scopes.map((scope) => (
+                    <ScopeRow
+                      key={scope.scope_id}
+                      scope={scope}
+                      selected={scope.scope_id === selectedId}
+                      onOpen={(id) => void openScope(id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </StateBoundary>
+            {scopes !== null &&
+              scopes.length > 0 &&
+              list !== null &&
+              list.count !== null &&
+              list.count > scopes.length && (
+                <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/40">
+                  Showing {scopes.length} of {list.count} — the page is bounded by
+                  the limit above, not by the ledger's total.
+                </p>
+              )}
+          </div>
+        </CompletionTabPanel>
+
+        {/* ── One scope ──────────────────────────────────────────────── */}
+        <CompletionTabPanel id="detail" active={tab === "detail"}>
+          {selectedId === null ? (
+            <EmptyState
+              title="No scope selected"
+              hint="Open a scope from the Scopes tab to read its contract, task DAG, gates, request audit and finalization guard."
+              action={<Btn onClick={() => setTab("scopes")}>Browse scopes</Btn>}
+            />
+          ) : (
+            <DetailPane
+              scopeId={selectedId}
+              summary={summary}
+              contract={contract}
+              tasks={tasks}
+              gates={gates}
+              detail={detail}
+              detailError={detailError}
+              detailLoading={detailLoading}
+              preview={preview}
+              previewError={previewError}
+              reconciliation={reconciliation}
+              reconciliationError={reconciliationError}
+              report={report}
+              acknowledged={acknowledged}
+              onAcknowledgeChange={setAcknowledged}
+              actionError={actionError}
+              actionNote={actionNote}
+              acting={acting}
+              onAct={(note, fn) => void act(note, fn)}
+              onClose={closeScope}
+            />
+          )}
+        </CompletionTabPanel>
+
+        {/* ── Routes ─────────────────────────────────────────────────── */}
+        <CompletionTabPanel id="routes" active={tab === "routes"}>
+          <Block
+            title="Routes and durability"
+            description="What this panel calls, what it decides, and what the ledger guarantees."
+          >
+            <p className="text-xs text-muted-foreground">
+              routes GET /completion/health, /checks, /scopes,
+              /scopes/&#123;id&#125; (+ /contract, /events, /reconciliation,
+              /finalization/preview) · the lifecycle verbs are POST and every one
+              is admin-gated server-side. This panel decides nothing about who you are;
+              a refusal is rendered as it was written. The ledger is an
+              advisory single-process JSON file — restart-recoverable, never
+              cross-process exactly-once.
+            </p>
+          </Block>
+        </CompletionTabPanel>
       </div>
-    </Section>
+    </div>
   );
 }
 
@@ -1082,6 +1234,13 @@ function DetailPane(props: {
         </p>
       )}
 
+      {p.detailError !== null && (
+        <Notice
+          tone="warn"
+          message={`The scope detail read failed: ${p.detailError}. The contract, task DAG and gates are not shown from that read.`}
+        />
+      )}
+
       {p.actionNote !== null && (
         <Notice
           tone="success"
@@ -1091,60 +1250,65 @@ function DetailPane(props: {
       {p.actionError !== null && <Notice tone="warn" message={p.actionError} />}
 
       {/* ── Lifecycle controls ─────────────────────────────────────── */}
-      <div className="flex items-end gap-2 flex-wrap border-t border-border/50 pt-3">
-        <Btn
-          disabled={p.acting}
-          onClick={() =>
-            p.onAct("Started the scope.", () => startScope(p.scopeId))
-          }
-          ariaLabel="Start: start the work, or resume a parked scope with its reason recorded"
-        >
-          {p.acting ? "Working…" : "Start"}
-        </Btn>
-        <Btn
-          disabled={p.acting}
-          onClick={() =>
-            p.onAct("Recomputed readiness.", () => scheduleScope(p.scopeId))
-          }
-          ariaLabel="Schedule: recompute readiness and report what may start under the ceiling"
-        >
-          Schedule
-        </Btn>
-        <Btn
-          disabled={p.acting}
-          onClick={() =>
-            p.onAct("Folded the host's report into the ledger.", () =>
-              recoverScope(p.scopeId, {}),
-            )
-          }
-          ariaLabel="Recover: reconnect reconciliation - folds what a host reports back in, rather than assuming a wave completed"
-        >
-          Recover
-        </Btn>
-        <label className="block space-y-1">
-          <span className="text-xs font-semibold">
-            Reason (cancel/block)
-          </span>
-          <input
-            className={`${inputCls} w-56`}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="why this stops"
-          />
-        </label>
-        <Btn
-          variant="danger"
-          disabled={p.acting}
-          onClick={() =>
-            p.onAct("Cancelled the scope with the recorded reason.", () =>
-              cancelScope(p.scopeId, reason),
-            )
-          }
-          ariaLabel="Cancel: cancel with a recorded reason - live tasks are abandoned, not verified"
-        >
-          Cancel
-        </Btn>
-      </div>
+      <Block
+        title="Lifecycle"
+        description="Start, schedule, recover or cancel this scope. Every verb is a POST and admin-gated server-side; a refusal is rendered as it was written."
+      >
+        <div className="flex items-end gap-2 flex-wrap">
+          <Btn
+            disabled={p.acting}
+            onClick={() =>
+              p.onAct("Started the scope.", () => startScope(p.scopeId))
+            }
+            ariaLabel="Start: start the work, or resume a parked scope with its reason recorded"
+          >
+            {p.acting ? "Working…" : "Start"}
+          </Btn>
+          <Btn
+            disabled={p.acting}
+            onClick={() =>
+              p.onAct("Recomputed readiness.", () => scheduleScope(p.scopeId))
+            }
+            ariaLabel="Schedule: recompute readiness and report what may start under the ceiling"
+          >
+            Schedule
+          </Btn>
+          <Btn
+            disabled={p.acting}
+            onClick={() =>
+              p.onAct("Folded the host's report into the ledger.", () =>
+                recoverScope(p.scopeId, {}),
+              )
+            }
+            ariaLabel="Recover: reconnect reconciliation - folds what a host reports back in, rather than assuming a wave completed"
+          >
+            Recover
+          </Btn>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold">
+              Reason (cancel/block)
+            </span>
+            <input
+              className={`${inputCls} w-56`}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="why this stops"
+            />
+          </label>
+          <Btn
+            variant="danger"
+            disabled={p.acting}
+            onClick={() =>
+              p.onAct("Cancelled the scope with the recorded reason.", () =>
+                cancelScope(p.scopeId, reason),
+              )
+            }
+            ariaLabel="Cancel: cancel with a recorded reason - live tasks are abandoned, not verified"
+          >
+            Cancel
+          </Btn>
+        </div>
+      </Block>
 
       {/* ── Contract ────────────────────────────────────────────────── */}
       {p.contract === null ? (
@@ -1346,22 +1510,25 @@ function DetailPane(props: {
 
       {/* ── Review inputs (only when a manual-review gate exists) ───── */}
       {gates !== null && gates.some((g) => g.kind === "manual_review") && (
-        <div className="flex items-end gap-2 flex-wrap border-t border-border/50 pt-3">
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Reviewer name</span>
+        <SettingsCard
+          title="Review inputs"
+          description="Shown because this scope has a manual-review gate."
+        >
+          <SettingsRow
+            label="Reviewer name"
+            description="A review lands as evidence attributed to this name — never as an automated pass."
+          >
             <input
               className={`${inputCls} w-44`}
               value={reviewer}
               onChange={(e) => setReviewer(e.target.value)}
               placeholder="who is reviewing"
             />
-            <span className="block text-xs text-muted-foreground">
-              A review lands as evidence attributed to this name — never as an
-              automated pass.
-            </span>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Verdict</span>
+          </SettingsRow>
+          <SettingsRow
+            label="Verdict"
+            description="A pass is recorded as evidence, never inferred."
+          >
             <select
               className={`${inputCls} w-28`}
               value={verdict}
@@ -1372,8 +1539,8 @@ function DetailPane(props: {
               <option value="pass">pass</option>
               <option value="fail">fail</option>
             </select>
-          </label>
-        </div>
+          </SettingsRow>
+        </SettingsCard>
       )}
 
       {/* ── The audit ───────────────────────────────────────────────── */}
@@ -1414,42 +1581,47 @@ function DetailPane(props: {
         </div>
       ) : null}
 
-      <div className="space-y-2 border-t border-border/50 pt-3">
-        <label className="flex items-start gap-2 text-xs">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={p.acknowledged}
-            onChange={(e) => p.onAcknowledgeChange(e.target.checked)}
-          />
-          <span>
-            I understand this is the <strong>only</strong> route to{" "}
-            <code>complete</code>. In enforce mode it moves the scope for good;
-            in observe mode it records the same decision with{" "}
-            <code>enforced: false</code> and leaves the status alone. It re-runs
-            required gates first, so a stale pass cannot answer for work done
-            since.
-          </span>
-        </label>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Btn
-            disabled={!p.acknowledged || p.acting}
-            onClick={() =>
-              p.onAct("Ran the finalization guard.", () =>
-                finalizeScope(p.scopeId, true),
-              )
-            }
-            ariaLabel="Finalize: the completion guard - the only route to complete"
-          >
-            Finalize
-          </Btn>
-          <span className="text-xs text-muted-foreground">
-            {p.acknowledged
-              ? "The guard will evaluate the contract, every required gate's freshness, the task DAG and the original request."
-              : "Tick the box to enable Finalize."}
-          </span>
+      <Block
+        title="Finalization guard"
+        description="The only route to complete: tick the acknowledgement, then the panel re-runs required gates before deciding."
+      >
+        <div className="space-y-2">
+          <label className="flex items-start gap-2 text-xs">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={p.acknowledged}
+              onChange={(e) => p.onAcknowledgeChange(e.target.checked)}
+            />
+            <span>
+              I understand this is the <strong>only</strong> route to{" "}
+              <code>complete</code>. In enforce mode it moves the scope for good;
+              in observe mode it records the same decision with{" "}
+              <code>enforced: false</code> and leaves the status alone. It re-runs
+              required gates first, so a stale pass cannot answer for work done
+              since.
+            </span>
+          </label>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Btn
+              disabled={!p.acknowledged || p.acting}
+              onClick={() =>
+                p.onAct("Ran the finalization guard.", () =>
+                  finalizeScope(p.scopeId, true),
+                )
+              }
+              ariaLabel="Finalize: the completion guard - the only route to complete"
+            >
+              Finalize
+            </Btn>
+            <span className="text-xs text-muted-foreground">
+              {p.acknowledged
+                ? "The guard will evaluate the contract, every required gate's freshness, the task DAG and the original request."
+                : "Tick the box to enable Finalize."}
+            </span>
+          </div>
         </div>
-      </div>
+      </Block>
     </div>
   );
 }

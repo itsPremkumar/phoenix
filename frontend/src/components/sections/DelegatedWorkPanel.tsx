@@ -39,7 +39,7 @@ function DelegationCard({ item }: { item: RunDelegation }) {
             <Badge tone={statusTone(item.status)}>{item.status ?? "status not reported"}</Badge>
             {item.subagentType && <Badge tone="gray">{item.subagentType}</Badge>}
           </span>
-          <span className="mt-1 block text-[10px] text-muted-foreground">
+          <span className="mt-1 block text-[11px] text-muted-foreground">
             {item.createdAt ? <>Recorded {recordedTime(item.createdAt)}</> : recordedTime(null)}
             {item.id && <span> · Task {item.id}</span>}
           </span>
@@ -123,7 +123,7 @@ export function DelegatedWorkPanel({ threadId }: { threadId: string | null }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-40 flex-1">
           <h3 id="delegated-work-title" className="text-sm font-semibold">Delegated work in this conversation</h3>
-          <p className="mt-0.5 text-[10px] text-muted-foreground">Thread-scoped task history from the Gateway. Active items refresh automatically.</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">Thread-scoped task history from the Gateway. Active items refresh automatically.</p>
         </div>
         {items && <Badge tone="gray">{items.length} recorded</Badge>}
         <label htmlFor="delegated-work-filter" className="sr-only">Filter delegated work</label>
@@ -150,10 +150,10 @@ export function DelegatedWorkPanel({ threadId }: { threadId: string | null }) {
           ].map((group) => (
             <div key={group.label}>
               <h4 className="mb-2 text-xs font-semibold">{group.label}</h4>
-              {group.rows.length > 0 ? <div className="space-y-2">{group.rows.map((item, index) => <DelegationCard key={`${item.runId ?? "unattributed"}:${item.id ?? index}`} item={item} />)}</div> : <p className="rounded-lg border border-dashed border-border/60 px-3 py-2 text-[10px] text-muted-foreground">No records in this group.</p>}
+              {group.rows.length > 0 ? <div className="space-y-2">{group.rows.map((item, index) => <DelegationCard key={`${item.runId ?? "unattributed"}:${item.id ?? index}`} item={item} />)}</div> : <p className="rounded-lg border border-dashed border-border/60 px-3 py-2 text-[11px] text-muted-foreground">No records in this group.</p>}
             </div>
           ))}
-          <p className="text-[10px] text-muted-foreground">Only delegations with run IDs can be attributed to a specific run. Older untagged records stay in this conversation view and are labeled as unattributed.</p>
+          <p className="text-[11px] text-muted-foreground">Only delegations with run IDs can be attributed to a specific run. Older untagged records stay in this conversation view and are labeled as unattributed.</p>
         </div>
       )}
     </section>

@@ -206,7 +206,7 @@ export function ReasoningEffortPicker({
             );
           })}
           {clamped && (
-            <p className="border-t border-border/60 px-2.5 py-1.5 text-[10px] leading-snug text-amber-500">
+            <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-amber-500">
               This model does not serve {selectedLabel}; {effectiveLabel} will be used.
             </p>
           )}

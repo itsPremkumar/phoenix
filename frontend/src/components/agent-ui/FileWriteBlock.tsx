@@ -112,18 +112,18 @@ export function FileWriteBlock({
           )}
         </code>
         {isDiff && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums">
             <span className="text-emerald-500">+{diff.added}</span>
             <span className="text-muted-foreground"> </span>
             <span className="text-red-500">−{diff.removed}</span>
           </span>
         )}
         {duration && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
             {duration}
           </span>
         )}
-        <span className={`shrink-0 text-[10px] font-medium ${status.className}`}>
+        <span className={`shrink-0 text-[11px] font-medium ${status.className}`}>
           {status.label}
         </span>
         <ChevronDown
@@ -141,7 +141,7 @@ export function FileWriteBlock({
               {/* Codex-style diff header: the stat travels with the
                   diff itself, plus a one-click copy of the raw patch. */}
               <div className="flex items-center gap-2 border-b border-border/40 px-3 py-1">
-                <span className="font-mono text-[10px] tabular-nums">
+                <span className="font-mono text-[11px] tabular-nums">
                   <span className="text-emerald-500">+{diff.added}</span>
                   <span className="text-muted-foreground"> </span>
                   <span className="text-red-500">−{diff.removed}</span>
@@ -153,7 +153,7 @@ export function FileWriteBlock({
             </div>
           ) : output ? (
             <div>
-              <div className={`px-3 pt-2 text-[10px] font-semibold ${status.className}`}>
+              <div className={`px-3 pt-2 text-[11px] font-semibold ${status.className}`}>
                 {status.outputHeading ?? "Unverified output"}
               </div>
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] text-foreground/70">

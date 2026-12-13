@@ -113,19 +113,19 @@ export function SearchResultsBlock({
           </span>
         )}
         {running ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-amber-500/90">
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber-500/90">
             <CircleDashed className="size-3 animate-spin" aria-hidden="true" />
             <span className="shimmer">Searching…</span>
           </span>
         ) : (
           results.length > 0 && (
-            <span className="shrink-0 text-[10px] text-muted-foreground">
+            <span className="shrink-0 text-[11px] text-muted-foreground">
               Read {results.length} source{results.length === 1 ? "" : "s"}
             </span>
           )
         )}
         {duration && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
             {duration}
           </span>
         )}
@@ -157,7 +157,7 @@ export function SearchResultsBlock({
                         title={result.url}
                       >
                         <span
-                          className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold ${avatarTone(domain)}`}
+                          className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
                           aria-hidden="true"
                         >
                           {initial}
@@ -168,7 +168,7 @@ export function SearchResultsBlock({
                           </span>
                           {result.snippet && (
                             <span
-                              className="block truncate text-[10px] text-muted-foreground"
+                              className="block truncate text-[11px] text-muted-foreground"
                               title={result.snippet}
                             >
                               {result.snippet}
@@ -191,7 +191,7 @@ export function SearchResultsBlock({
                         title="No URL reported for this result"
                       >
                         <span
-                          className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold ${avatarTone(domain)}`}
+                          className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
                           aria-hidden="true"
                         >
                           {initial}
@@ -202,7 +202,7 @@ export function SearchResultsBlock({
                           </span>
                           {result.snippet && (
                             <span
-                              className="block truncate text-[10px] text-muted-foreground"
+                              className="block truncate text-[11px] text-muted-foreground"
                               title={result.snippet}
                             >
                               {result.snippet}
@@ -216,7 +216,7 @@ export function SearchResultsBlock({
               })}
             </ol>
           ) : rawOutput ? (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words px-2 py-1 font-mono text-[10px] text-foreground/70">
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words px-2 py-1 font-mono text-[11px] text-foreground/70">
               {rawOutput}
             </pre>
           ) : (

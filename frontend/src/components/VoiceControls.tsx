@@ -484,13 +484,13 @@ export function VoiceControls({
       <span
         role="status"
         aria-live="polite"
-        className={`text-[10px] truncate max-w-[240px] min-w-0 ${terminal ? "text-destructive" : conversationActive || armed || listening ? "text-primary" : "text-muted-foreground"}`}
+        className={`text-[11px] truncate max-w-[240px] min-w-0 ${terminal ? "text-destructive" : conversationActive || armed || listening ? "text-primary" : "text-muted-foreground"}`}
         title={statusText}
       >
         {statusText}
       </span>
       {interimTranscript && (
-        <span className="max-w-[220px] truncate text-[10px] italic text-primary/80" title={interimTranscript} aria-label="Interim voice transcript" aria-live="polite">
+        <span className="max-w-[220px] truncate text-[11px] italic text-primary/80" title={interimTranscript} aria-label="Interim voice transcript" aria-live="polite">
           “{interimTranscript}”
         </span>
       )}

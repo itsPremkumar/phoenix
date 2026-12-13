@@ -84,6 +84,33 @@ test("the section is not reachable from another view's registry", () => {
   assert.equal((section.match(/export function SentinelSection/g) ?? []).length, 1);
 });
 
+test("the page opens with PageHeader and groups its domains in PageTabs", () => {
+  // The shared skeleton every migrated page uses: one h1 from PageHeader, the
+  // domain strip from PageTabs, and one labelled tabpanel per domain.
+  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /<PageHeader\b[\s\S]*?title="Sentinel"/);
+  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Sentinel domains"/);
+  // One label source: the tab strip and its panel cannot drift apart.
+  assert.match(section, /items=\{TAB_IDS\.map\(\(id\) => \(\{ id, label: TAB_LABELS\[id\] \}\)\)\}/);
+  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /aria-label=\{TAB_LABELS\[id\]\}/);
+});
+
+test("every tab panel stays mounted and is hidden, not unmounted, when inactive", () => {
+  // The five panels own the six independent reads. Unmounting on tab switch
+  // would delay those reads until a tab is opened and drop in-progress state
+  // (repair-mode toggle, pending handoff decision, observed signals).
+  for (const tab of ["overview", "kinds", "handoffs", "passes", "signals"]) {
+    assert.ok(
+      section.includes(`<SentinelTabPanel id="${tab}" active={tab === "${tab}"}>`),
+      `expected the ${tab} panel to stay mounted`,
+    );
+  }
+  assert.ok(section.includes("hidden={!active}"), "inactive tabs must be hidden, not unmounted");
+  assert.doesNotMatch(section, /\{tab === "[a-z]+" && \(/, "a tab must not conditionally mount its panel");
+});
+
 /* ── The panel holds no sentence of its own ────────────────────────────── */
 
 test("every claim in the panel comes from the client's own helpers", () => {
@@ -161,9 +188,13 @@ test("each read names itself when it fails", () => {
 });
 
 test("an unreadable store is never rendered as an empty queue", () => {
-  // The 503 names the file; the panel must have its own error box rather than
-  // falling through to "nothing is waiting on a human".
-  assert.match(section, /error && !rows\)/);
+  // The 503 names the file; the panel passes its own error to StateBoundary,
+  // which checks error before empty, rather than falling through to
+  // "nothing is waiting on a human".
+  assert.match(
+    section,
+    /error=\{!rows && error \? `Sentinel handoffs unavailable: \$\{error\}` : null\}/,
+  );
   assert.match(section, /Nothing is waiting on a human/);
 });
 

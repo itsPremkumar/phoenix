@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+  type ReactNode,
+} from "react";
 import { Cpu, PauseCircle, Power, Radio, ShieldCheck } from "lucide-react";
 import { stampOr } from "@/lib/time";
 
@@ -9,10 +15,17 @@ import {
   Btn,
   ErrorBox,
   Notice,
-  Section,
   SkeletonList,
   inputCls,
 } from "@/components/ui";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+  type PageTabItem,
+} from "@/components/patterns";
 import {
   APEX_PROFILES,
   ENABLE_PROFILES,
@@ -1067,6 +1080,7 @@ function SessionControlCard({
 
       {approvals?.available && (
         <div className="space-y-2">
+          <p className="text-xs font-semibold">Approval gate</p>
           <p className="text-xs text-muted-foreground">
             {approvals.pending === null
               ? "Pending approvals were not reported."
@@ -1254,18 +1268,31 @@ function RecentApexSessions({ reloadKey }: { reloadKey: number }) {
         </div>
         <Btn onClick={() => void refresh()} disabled={busy}>{busy ? "Refreshing…" : "Refresh history"}</Btn>
       </div>
-      {error && <ErrorBox message={`Session history could not be read: ${error}`} />}
-      {history && !history.available && (
-        <Notice
-          tone="warn"
-          message={`Session history unavailable — ${history.reason || "the server did not provide a reason"}`}
-        />
-      )}
-      {history?.available && history.sessions.length === 0 && (
-        <p className="text-sm text-muted-foreground">The server reported no sessions for this account.</p>
-      )}
-      {history?.available && history.sessions.length > 0 && (
-        <>
+      <StateBoundary
+        loading={history === null && error === null}
+        error={
+          history === null && error
+            ? `Session history could not be read: ${error}`
+            : null
+        }
+        onRetry={() => void refresh()}
+        empty={error === null && history?.available === true && history.sessions.length === 0}
+        emptyState={
+          <p className="text-sm text-muted-foreground">The server reported no sessions for this account.</p>
+        }
+        skeleton={<SkeletonList rows={3} />}
+      >
+        {history !== null && error && (
+          <ErrorBox message={`Session history could not be read: ${error}`} />
+        )}
+        {history && !history.available && (
+          <Notice
+            tone="warn"
+            message={`Session history unavailable — ${history.reason || "the server did not provide a reason"}`}
+          />
+        )}
+        {history?.available && history.sessions.length > 0 && (
+          <div className="space-y-2">
           <p className="text-xs text-muted-foreground">
             {formatMeasuredCount(history.count)} sessions returned by the Gateway;
             the request is bounded to 50 rows.
@@ -1403,8 +1430,9 @@ function RecentApexSessions({ reloadKey }: { reloadKey: number }) {
               </li>
             ))}
           </ul>
-        </>
-      )}
+          </div>
+        )}
+      </StateBoundary>
     </div>
   );
 }
@@ -1437,6 +1465,41 @@ async function resolveSessionSubject(): Promise<{
   }
 }
 
+type ApexTab =
+  | "autopilot"
+  | "objective"
+  | "session"
+  | "history"
+  | "contract"
+  | "health";
+
+const APEX_TAB_LABELS: Record<ApexTab, string> = {
+  autopilot: "Autopilot",
+  objective: "Objective",
+  session: "Session",
+  history: "History",
+  contract: "Contract",
+  health: "Health",
+};
+
+const APEX_TAB_ORDER: ApexTab[] = [
+  "autopilot",
+  "objective",
+  "session",
+  "history",
+  "contract",
+  "health",
+];
+
+/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
+function ApexTabPanel({ tab, children }: { tab: ApexTab; children: ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={APEX_TAB_LABELS[tab]} className="space-y-4">
+      {children}
+    </div>
+  );
+}
+
 export function ApexSection() {
   const [status, setStatus] = useState<ApexStatus | null>(null);
   const [policy, setPolicy] = useState<ApexContract | null>(null);
@@ -1459,6 +1522,7 @@ export function ApexSection() {
   const [missionToolLimit, setMissionToolLimit] = useState("200");
   const [missionRuntimeLimit, setMissionRuntimeLimit] = useState("60");
   const [dispatchNotice, setDispatchNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<ApexTab>("autopilot");
 
   useEffect(() => {
     let cancelled = false;
@@ -1639,244 +1703,313 @@ export function ApexSection() {
     }
   };
 
-  if (error && !status) {
-    return (
-      <Section title="APEX Autopilot" hint="The executive control plane">
-        <ErrorBox message={error} />
-        <Btn onClick={refresh}>Retry</Btn>
-      </Section>
-    );
-  }
-
-  if (!status || !policy) {
-    return (
-      <Section title="APEX Autopilot" hint="The executive control plane">
-        <SkeletonList rows={5} />
-      </Section>
-    );
-  }
+  const blockingError = error && !status ? error : null;
+  const sessionTotal =
+    status && status.sessions.available ? status.sessions.total : null;
+  const tabItems: PageTabItem[] = APEX_TAB_ORDER.map((id) => {
+    const item: PageTabItem = { id, label: APEX_TAB_LABELS[id] };
+    if (id === "history") item.count = sessionTotal;
+    return item;
+  });
+  const selectTab = (id: string) => {
+    const next = APEX_TAB_ORDER.find((value) => value === id);
+    if (next) setTab(next);
+  };
 
   return (
-    <Section
-      title="APEX Autopilot"
-      hint="One objective in; APEX decides the strategy, existing engines do the work, and verification decides whether it is done."
-      actions={
-        <>
-          <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-            Contract preview
-            <select
-              aria-label="Contract preview profile"
-              title="Changes the policy preview only. Use the APEX autopilot control below to change the active profile."
-              className="rounded-md border border-border bg-transparent px-2 py-1 text-sm text-foreground"
-              value={previewProfile}
-              onChange={(event) =>
-                setPreviewProfile(event.target.value as ApexProfile)
-              }
-            >
-              {APEX_PROFILES.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Btn onClick={runCycle} disabled={busy}>
-            {busy ? "Running…" : "Run one cycle"}
-          </Btn>
-          <Btn onClick={sweepExecutive} disabled={busy}>
-            {busy ? "Sweeping…" : "Sweep all sessions"}
-          </Btn>
-          <Btn onClick={refresh}>Refresh</Btn>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        {/* The switch owns the first row: it is the one control that decides
-            whether anything below it is live at all. */}
-        <ApexToggle
-          onError={setError}
-          onChanged={refresh}
-          previewProfile={previewProfile}
-          onPreviewProfile={setPreviewProfile}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="APEX"
+          eyebrow="Executive control plane"
+          description="Autopilot: one objective in, strategy decided, engines do the work, verification decides whether it is done"
+          actions={
+            <>
+              <Btn onClick={runCycle} disabled={busy}>
+                {busy ? "Running…" : "Run one cycle"}
+              </Btn>
+              <Btn onClick={sweepExecutive} disabled={busy}>
+                {busy ? "Sweeping…" : "Sweep all sessions"}
+              </Btn>
+              <Btn onClick={refresh}>Refresh</Btn>
+            </>
+          }
+          tabs={
+            <PageTabs
+              aria-label="APEX views"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+            />
+          }
         />
 
-        <div className="space-y-3 rounded-xl border border-border/60 p-4">
-          <div>
-            <h3 className="text-sm font-medium">
-              Create and dispatch an objective
-            </h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Uses the currently enabled server profile and scope. Each line
-              below is an acceptance criterion. Dispatch starts a real run; it
-              does not verify completion. After a failed run this starts a fresh
-              session and does not reuse its checkpoint.
-            </p>
-          </div>
-          <label className="block space-y-1 text-sm">
-            <span>Objective</span>
-            <textarea
-              aria-label="APEX objective"
-              className={inputCls}
-              rows={3}
-              value={objective}
-              onChange={(event) => setObjective(event.target.value)}
-              placeholder="Describe the outcome Phoenix should achieve"
-            />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>Acceptance criteria (one per line, required)</span>
-            <textarea
-              aria-label="APEX acceptance criteria"
-              className={inputCls}
-              rows={2}
-              required
-              value={criteriaText}
-              onChange={(event) => setCriteriaText(event.target.value)}
-              placeholder="Evidence that would show the objective is satisfied"
-            />
-          </label>
-          <fieldset className="space-y-2 rounded-lg border border-border p-3 ">
-            <legend className="px-1 text-sm font-medium">Session ceilings</legend>
-            <p className="text-xs text-muted-foreground">
-              These finite limits narrow the selected profile for this mission. Token usage is measured after model calls, so one in-flight call may cross the token ceiling before further tool work is refused.
-            </p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="space-y-1 text-xs">
-                <span>Maximum total tokens</span>
-                <input aria-label="Mission token ceiling" className={inputCls} type="number" min={1} step={1000} value={missionTokenLimit} onChange={(event) => setMissionTokenLimit(event.target.value)} />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span>Maximum tool calls</span>
-                <input aria-label="Mission tool-call ceiling" className={inputCls} type="number" min={1} step={10} value={missionToolLimit} onChange={(event) => setMissionToolLimit(event.target.value)} />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span>Maximum runtime (minutes)</span>
-                <input aria-label="Mission runtime ceiling" className={inputCls} type="number" min={1} step={5} value={missionRuntimeLimit} onChange={(event) => setMissionRuntimeLimit(event.target.value)} />
-              </label>
-            </div>
-          </fieldset>
-          <Btn
-            onClick={createAndDispatch}
-            disabled={busy || !objective.trim() || !criteriaText.trim()}
-          >
-            {busy ? "Dispatching…" : "Create and dispatch"}
-          </Btn>
-          {dispatchNotice && <Notice tone="neutral" message={dispatchNotice} />}
-        </div>
+        {dispatchNotice && <Notice tone="neutral" message={dispatchNotice} />}
 
-        {/* Session-scoped verbs and the approval gate, reading their own two
-            routes so a failure in one does not blank the other. It re-reads
-            whenever a cycle completes: a cycle can park the session and raise
-            an approval, and a card that read only on mount would render the
-            pre-cycle state beside the panel's own fresh status. */}
-        <SessionControlCard onError={setError} reloadKey={reloadKey} />
+        <StateBoundary
+          loading={!status || !policy}
+          error={blockingError}
+          onRetry={refresh}
+          skeleton={<SkeletonList rows={5} />}
+        >
+          {status && policy ? (
+            <>
+              {tab === "autopilot" && (
+                <ApexTabPanel tab="autopilot">
+                  <ApexToggle
+                    onError={setError}
+                    onChanged={refresh}
+                    previewProfile={previewProfile}
+                    onPreviewProfile={setPreviewProfile}
+                  />
 
-        <RecentApexSessions reloadKey={reloadKey} />
-
-        <ContractCard contract={policy} />
-
-        {status.contract.available ? (
-          <p className="text-sm text-muted-foreground">
-            Active profile: <strong>{status.contract.profile}</strong>{" "}
-            {status.contract.enabled ? "(enabled)" : "(no mission control)"}
-          </p>
-        ) : (
-          <Unavailable block={status.contract} label="Contract" />
-        )}
-
-        {status.fleet.available ? (
-          <div className="flex items-center gap-2 rounded-lg border border-border p-3 text-sm ">
-            <Radio className="size-4" />
-            <span>
-              Fleet: <strong>{status.fleet.mode}</strong>
-              {status.fleet.estop_sentinel && " · ESTOP sentinel engaged"}
-            </span>
-            <Badge tone={status.fleet.admits_work ? "green" : "amber"}>
-              {status.fleet.admits_work ? "admits work" : "refuses work"}
-            </Badge>
-          </div>
-        ) : (
-          <Unavailable block={status.fleet} label="Fleet control" />
-        )}
-
-        {status.sessions.available ? (
-          <div className="space-y-2 rounded-lg border border-border p-3 text-sm ">
-            <div className="flex flex-wrap items-center gap-2">
-              <Cpu className="size-4" />
-              <span>
-                Sessions:{" "}
-                <strong>{formatMeasuredCount(status.sessions.total)}</strong>
-                {status.sessions.active !== null
-                  ? ` · ${status.sessions.active} active`
-                  : " · active count unreported"}
-                {status.sessions.needs_attention !== null
-                  ? ` · ${status.sessions.needs_attention} need attention`
-                  : " · attention count unreported"}
-              </span>
-              {status.sessions.total === 0 && (
-                <span className="text-muted-foreground">none recorded</span>
+                  <SettingsCard
+                    title="Control plane"
+                    description="What the server reports in force for this scope, and whether the fleet admits work."
+                  >
+                    {status.contract.available ? (
+                      <SettingsRow label="Active profile">
+                        <span className="flex items-center gap-2 text-sm">
+                          <strong>{status.contract.profile}</strong>
+                          <Badge
+                            tone={status.contract.enabled ? "green" : "gray"}
+                          >
+                            {status.contract.enabled
+                              ? "enabled"
+                              : "no mission control"}
+                          </Badge>
+                        </span>
+                      </SettingsRow>
+                    ) : (
+                      <div className="py-3">
+                        <Unavailable block={status.contract} label="Contract" />
+                      </div>
+                    )}
+                    {status.fleet.available ? (
+                      <SettingsRow label="Fleet control">
+                        <span className="flex flex-wrap items-center gap-2 text-sm">
+                          <Radio className="size-4" />
+                          <strong>{status.fleet.mode}</strong>
+                          {status.fleet.estop_sentinel && (
+                            <span className="text-xs text-agent-status-attention">
+                              · ESTOP sentinel engaged
+                            </span>
+                          )}
+                          <Badge
+                            tone={status.fleet.admits_work ? "green" : "amber"}
+                          >
+                            {status.fleet.admits_work
+                              ? "admits work"
+                              : "refuses work"}
+                          </Badge>
+                        </span>
+                      </SettingsRow>
+                    ) : (
+                      <div className="py-3">
+                        <Unavailable block={status.fleet} label="Fleet control" />
+                      </div>
+                    )}
+                  </SettingsCard>
+                </ApexTabPanel>
               )}
-              {status.sessions.total !== 0 &&
-                Object.entries(status.sessions.by_state).length === 0 && (
-                  <span className="text-muted-foreground">
-                    state breakdown unreported
-                  </span>
-                )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Active describes the APEX session, not its linked run. It may be
-              running, awaiting verification, parked, or failed and awaiting
-              review.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Dispatch states: {status.sessions.by_dispatch_state === null
-                ? "unreported"
-                : Object.keys(status.sessions.by_dispatch_state).length
-                  ? Object.entries(status.sessions.by_dispatch_state)
-                      .map(([state, count]) => `${state} ${formatMeasuredCount(count)}`)
-                      .join(" · ")
-                  : "none reported"}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Linked run outcomes: {status.sessions.by_run_status === null
-                ? "unreported"
-                : Object.keys(status.sessions.by_run_status).length
-                  ? Object.entries(status.sessions.by_run_status)
-                      .map(([state, count]) => `${state} ${formatMeasuredCount(count)}`)
-                      .join(" · ")
-                  : "none reported"}
-            </p>
-          </div>
-        ) : (
-          <Unavailable block={status.sessions} label="Session store" />
-        )}
 
-        <PolicySitesCard contract={policy} />
+              {tab === "objective" && (
+                <ApexTabPanel tab="objective">
+                  <SettingsCard
+                    title="Create and dispatch an objective"
+                    description="Uses the currently enabled server profile and scope. Each line below is an acceptance criterion. Dispatch starts a real run; it does not verify completion. After a failed run this starts a fresh session and does not reuse its checkpoint."
+                  >
+                    <div className="space-y-3 py-3">
+                      <label className="block space-y-1 text-sm">
+                        <span>Objective</span>
+                        <textarea
+                          aria-label="APEX objective"
+                          className={inputCls}
+                          rows={3}
+                          value={objective}
+                          onChange={(event) => setObjective(event.target.value)}
+                          placeholder="Describe the outcome Phoenix should achieve"
+                        />
+                      </label>
+                      <label className="block space-y-1 text-sm">
+                        <span>Acceptance criteria (one per line, required)</span>
+                        <textarea
+                          aria-label="APEX acceptance criteria"
+                          className={inputCls}
+                          rows={2}
+                          required
+                          value={criteriaText}
+                          onChange={(event) => setCriteriaText(event.target.value)}
+                          placeholder="Evidence that would show the objective is satisfied"
+                        />
+                      </label>
+                      <fieldset className="space-y-2 rounded-lg border border-border p-3 ">
+                        <legend className="px-1 text-sm font-medium">Session ceilings</legend>
+                        <p className="text-xs text-muted-foreground">
+                          These finite limits narrow the selected profile for this mission. Token usage is measured after model calls, so one in-flight call may cross the token ceiling before further tool work is refused.
+                        </p>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <label className="space-y-1 text-xs">
+                            <span>Maximum total tokens</span>
+                            <input aria-label="Mission token ceiling" className={inputCls} type="number" min={1} step={1000} value={missionTokenLimit} onChange={(event) => setMissionTokenLimit(event.target.value)} />
+                          </label>
+                          <label className="space-y-1 text-xs">
+                            <span>Maximum tool calls</span>
+                            <input aria-label="Mission tool-call ceiling" className={inputCls} type="number" min={1} step={10} value={missionToolLimit} onChange={(event) => setMissionToolLimit(event.target.value)} />
+                          </label>
+                          <label className="space-y-1 text-xs">
+                            <span>Maximum runtime (minutes)</span>
+                            <input aria-label="Mission runtime ceiling" className={inputCls} type="number" min={1} step={5} value={missionRuntimeLimit} onChange={(event) => setMissionRuntimeLimit(event.target.value)} />
+                          </label>
+                        </div>
+                      </fieldset>
+                      <Btn
+                        onClick={createAndDispatch}
+                        disabled={busy || !objective.trim() || !criteriaText.trim()}
+                      >
+                        {busy ? "Dispatching…" : "Create and dispatch"}
+                      </Btn>
+                    </div>
+                  </SettingsCard>
+                </ApexTabPanel>
+              )}
 
-        {status.invariants ? (
-          <InvariantsCard report={status.invariants} />
-        ) : null}
+              {tab === "session" && (
+                <ApexTabPanel tab="session">
+                  {/* Session-scoped verbs and the approval gate, reading their own two
+                      routes so a failure in one does not blank the other. It re-reads
+                      whenever a cycle completes: a cycle can park the session and raise
+                      an approval, and a card that read only on mount would render the
+                      pre-cycle state beside the panel's own fresh status. */}
+                  <SessionControlCard onError={setError} reloadKey={reloadKey} />
+                </ApexTabPanel>
+              )}
 
-        {/* No session block was requested because `/mode` would not say which
-            session this scope controls. Say so rather than leaving the
-            absence to be read as "no session, no drift to check". */}
-        {subjectError && (
-          <Notice
-            tone="warn"
-            message={`The active session could not be resolved, so no session record or policy-drift check is shown: ${subjectError}`}
-          />
-        )}
+              {tab === "history" && (
+                <ApexTabPanel tab="history">
+                  <RecentApexSessions reloadKey={reloadKey} />
+                </ApexTabPanel>
+              )}
 
-        {status.session && !status.session.available && (
-          <Unavailable block={status.session} label="Session" />
-        )}
+              {tab === "contract" && (
+                <ApexTabPanel tab="contract">
+                  <SettingsCard
+                    title="Contract preview"
+                    description="A read-only preview of one profile's contract. It never changes the profile APEX runs at."
+                  >
+                    <SettingsRow label="Preview profile">
+                      <select
+                        aria-label="Contract preview profile"
+                        title="Changes the policy preview only. Use the APEX autopilot control on the Autopilot tab to change the active profile."
+                        className="rounded-md border border-border bg-transparent px-2 py-1 text-sm text-foreground"
+                        value={previewProfile}
+                        onChange={(event) =>
+                          setPreviewProfile(event.target.value as ApexProfile)
+                        }
+                      >
+                        {APEX_PROFILES.map((value) => (
+                          <option key={value} value={value}>
+                            {value}
+                          </option>
+                        ))}
+                      </select>
+                    </SettingsRow>
+                  </SettingsCard>
 
-        {status.session?.available && status.session.contract_drift && (
-          <Notice
-            tone="warn"
-            message={`Policy drift — this session was created under ${status.session.contract_digest}; the active contract differs. Revalidate before continuing.`}
-          />
-        )}
+                  <ContractCard contract={policy} />
+
+                  <PolicySitesCard contract={policy} />
+                </ApexTabPanel>
+              )}
+
+              {tab === "health" && (
+                <ApexTabPanel tab="health">
+                  {status.sessions.available ? (
+                    <SettingsCard
+                      title="Session summary"
+                      description="Counts from the APEX session store. A missing count is unreported, never zero."
+                    >
+                      <div className="space-y-2 py-3 text-sm">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Cpu className="size-4" />
+                          <span>
+                            Sessions:{" "}
+                            <strong>{formatMeasuredCount(status.sessions.total)}</strong>
+                            {status.sessions.active !== null
+                              ? ` · ${status.sessions.active} active`
+                              : " · active count unreported"}
+                            {status.sessions.needs_attention !== null
+                              ? ` · ${status.sessions.needs_attention} need attention`
+                              : " · attention count unreported"}
+                          </span>
+                          {status.sessions.total === 0 && (
+                            <span className="text-muted-foreground">none recorded</span>
+                          )}
+                          {status.sessions.total !== 0 &&
+                            Object.entries(status.sessions.by_state).length === 0 && (
+                              <span className="text-muted-foreground">
+                                state breakdown unreported
+                              </span>
+                            )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Active describes the APEX session, not its linked run. It may be
+                          running, awaiting verification, parked, or failed and awaiting
+                          review.
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Dispatch states: {status.sessions.by_dispatch_state === null
+                            ? "unreported"
+                            : Object.keys(status.sessions.by_dispatch_state).length
+                              ? Object.entries(status.sessions.by_dispatch_state)
+                                  .map(([state, count]) => `${state} ${formatMeasuredCount(count)}`)
+                                  .join(" · ")
+                              : "none reported"}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Linked run outcomes: {status.sessions.by_run_status === null
+                            ? "unreported"
+                            : Object.keys(status.sessions.by_run_status).length
+                              ? Object.entries(status.sessions.by_run_status)
+                                  .map(([state, count]) => `${state} ${formatMeasuredCount(count)}`)
+                                  .join(" · ")
+                              : "none reported"}
+                        </p>
+                      </div>
+                    </SettingsCard>
+                  ) : (
+                    <Unavailable block={status.sessions} label="Session store" />
+                  )}
+
+                  {status.invariants ? (
+                    <InvariantsCard report={status.invariants} />
+                  ) : null}
+
+                  {/* No session block was requested because `/mode` would not say which
+                      session this scope controls. Say so rather than leaving the
+                      absence to be read as "no session, no drift to check". */}
+                  {subjectError && (
+                    <Notice
+                      tone="warn"
+                      message={`The active session could not be resolved, so no session record or policy-drift check is shown: ${subjectError}`}
+                    />
+                  )}
+
+                  {status.session && !status.session.available && (
+                    <Unavailable block={status.session} label="Session" />
+                  )}
+
+                  {status.session?.available && status.session.contract_drift && (
+                    <Notice
+                      tone="warn"
+                      message={`Policy drift — this session was created under ${status.session.contract_digest}; the active contract differs. Revalidate before continuing.`}
+                    />
+                  )}
+                </ApexTabPanel>
+              )}
+            </>
+          ) : null}
+        </StateBoundary>
 
         {/* Stated in the panel itself, not only in a doc, because "run one cycle"
             is the button most likely to be read as "do the work". */}
@@ -1885,8 +2018,8 @@ export function ApexSection() {
           message="Run one cycle records a decision only. Create and dispatch starts a run through the Gateway adapter. A mission reaches COMPLETED only through an acceptance report in which every criterion was evaluated and held."
         />
 
-        {error && <ErrorBox message={error} />}
+        {error && status && <ErrorBox message={error} />}
       </div>
-    </Section>
+    </div>
   );
 }

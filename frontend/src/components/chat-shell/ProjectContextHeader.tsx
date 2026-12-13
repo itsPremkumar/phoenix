@@ -133,7 +133,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
                 <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground transition-transform" />
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-500 shrink-0">
                   <PresenceDot view={presence} />
-                  <span className="text-[10px]">
+                  <span className="text-[11px]">
                     {presence.state === "recent"
                       ? "Online"
                       : presence.state === "idle"
@@ -210,7 +210,7 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           spelling of a name the reader could not act on — while costing the
           breadcrumb its first segment and a separator. The row now opens on the
           thing it is actually for: which agent, which project, which thread. */}
-      <div className="px-4 pb-1 text-[10px] text-muted-foreground flex items-center gap-1.5 overflow-hidden">
+      <div className="px-4 pb-1 text-[11px] text-muted-foreground flex items-center gap-1.5 overflow-hidden">
         {/* bot segment */}
         {bot ? (
           <span className="flex items-center gap-1.5 min-w-0">
@@ -234,13 +234,13 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         <span className="flex items-center gap-1 min-w-0">
           <FolderOpen className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {project ? (
-            <span className="text-[10px] font-medium truncate max-w-40" title={`${project.name} — status: ${projectStatusText(project.status)}`}>
+            <span className="text-[11px] font-medium truncate max-w-40" title={`${project.name} — status: ${projectStatusText(project.status)}`}>
               {project.name}
             </span>
           ) : projectKnown ? (
-            <span className="text-[10px] text-muted-foreground italic">No project</span>
+            <span className="text-[11px] text-muted-foreground italic">No project</span>
           ) : (
-            <span className="text-[10px] text-destructive italic">project not in the loaded list</span>
+            <span className="text-[11px] text-destructive italic">project not in the loaded list</span>
           )}
         </span>
 
@@ -250,9 +250,9 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
         <span className="flex items-center gap-1 min-w-0">
           <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           {title ? (
-            <span className="text-[10px] truncate max-w-56" title={title}>{title}</span>
+            <span className="text-[11px] truncate max-w-56" title={title}>{title}</span>
           ) : (
-            <span className="text-[10px] text-muted-foreground italic">New conversation</span>
+            <span className="text-[11px] text-muted-foreground italic">New conversation</span>
           )}
         </span>
       </div>

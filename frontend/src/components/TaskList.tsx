@@ -194,7 +194,7 @@ export function TaskList({
             {open ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
             <ListTodo className="size-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="truncate">{headline}</span>
-            <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
               {counts.completed}/{counts.total || shown} done
             </span>
           </span>
@@ -219,7 +219,7 @@ export function TaskList({
                   data-testid="task-list-bar"
                 />
               </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                 <Count label="Done" value={counts.completed} className="text-success" />
                 <Count label="Running" value={counts.in_progress} className="text-info" />
                 <Count label="Pending" value={counts.pending} />
@@ -250,7 +250,7 @@ export function TaskList({
                     <span className="sr-only"> ({view.label})</span>
                   </span>
                   {variant === "panel" && (
-                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${view.badge}`} aria-hidden="true">
+                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] ${view.badge}`} aria-hidden="true">
                       {view.label}
                     </span>
                   )}
@@ -260,7 +260,7 @@ export function TaskList({
           </ul>
 
           {truncated && shown > todos.length && (
-            <p className="border-t border-border/50 px-3 py-1.5 text-[10px] text-warning" data-testid="task-list-truncated">
+            <p className="border-t border-border/50 px-3 py-1.5 text-[11px] text-warning" data-testid="task-list-truncated">
               Showing {todos.length} of {shown} steps — the model reported more than the view displays.
             </p>
           )}
@@ -290,7 +290,7 @@ export function TaskStatusBadge({ status }: { status: TodoStatus }) {
   const view = STATUS_VIEW[status] ?? STATUS_VIEW.pending;
   const Icon = view.icon;
   return (
-    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${view.badge}`}>
+    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${view.badge}`}>
       <Icon className={`size-3 ${view.spin ? "animate-spin" : ""}`} aria-hidden="true" />
       {view.label}
     </span>

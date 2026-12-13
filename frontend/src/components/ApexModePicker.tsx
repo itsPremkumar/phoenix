@@ -174,7 +174,7 @@ export function ApexModePicker() {
           >
             <div className="px-2.5 pb-1.5 pt-2">
               <p className="text-xs font-semibold">APEX autopilot</p>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 scope {mode ? mode.scope_key : readError ? "not read" : "…"} — the same switch as the APEX panel
               </p>
             </div>
@@ -185,7 +185,7 @@ export function ApexModePicker() {
                   The mode could not be read, so whether APEX is on is <strong>not known</strong> — not the same as off.
                   No rung is offered until it can be read again.
                 </p>
-                <p className="mt-1 break-words font-mono text-[10px] text-amber-600">{readError}</p>
+                <p className="mt-1 break-words font-mono text-[11px] text-amber-600">{readError}</p>
                 <button
                   type="button"
                   onClick={() => void load()}
@@ -234,16 +234,16 @@ export function ApexModePicker() {
             )}
 
             {mode?.load_note && (
-              <p className="border-t border-border/60 px-2.5 py-1.5 text-[10px] leading-snug text-amber-600">
+              <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-amber-600">
                 Stored profile was not recognised — {mode.load_note}
               </p>
             )}
             {writeError && (
-              <p className="border-t border-border/60 px-2.5 py-1.5 text-[10px] leading-snug text-red-500">
+              <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-red-500">
                 {writeError}
               </p>
             )}
-            <p className="border-t border-border/60 px-2.5 py-1.5 text-[10px] leading-snug text-muted-foreground">
+            <p className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
               {APEX_COMPOSER_DISCLOSURE}
             </p>
           </div>,

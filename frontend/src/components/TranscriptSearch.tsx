@@ -75,13 +75,13 @@ export function TranscriptSearch({
         />
         {query.trim() ? (
           <span
-            className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground"
+            className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground"
             aria-live="polite"
           >
             {total === 0 ? "no matches" : `${current + 1} of ${total}`}
           </span>
         ) : (
-          <span className="shrink-0 text-[10px] text-muted-foreground/70">
+          <span className="shrink-0 text-[11px] text-muted-foreground/70">
             type to search
           </span>
         )}
@@ -116,7 +116,7 @@ export function TranscriptSearch({
         </button>
       </div>
       {active && (
-        <div className="px-1 pt-1 text-[10px] text-muted-foreground">
+        <div className="px-1 pt-1 text-[11px] text-muted-foreground">
           matched in {matchFieldLabel(active)}
         </div>
       )}

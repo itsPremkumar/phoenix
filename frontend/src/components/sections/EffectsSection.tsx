@@ -16,7 +16,8 @@ import {
   failureText,
   reconcileSideEffect,
 } from "@/lib/side-effects";
-import { Badge, Btn, EmptyState, ErrorBox, Notice, Section, SkeletonList, StatCard, inputCls } from "@/components/ui";
+import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, StatCard, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { relTime } from "@/lib/time";
 import { RefreshCw, ScrollText } from "lucide-react";
 
@@ -123,6 +124,34 @@ function ageText(summary: SideEffectSummary): string {
   return summary.reported ? "no unknown entry waiting" : "not reported";
 }
 
+/** The page's real domains: the counts, the queue they describe, and the verdict workflow. */
+type EffectsTab = "summary" | "journal" | "reconcile";
+
+const EFFECTS_TABS: ReadonlyArray<{ id: EffectsTab; label: string }> = [
+  { id: "summary", label: "Summary" },
+  { id: "journal", label: "Journal" },
+  { id: "reconcile", label: "Reconcile" },
+];
+
+/** The one label source: the tab strip and each panel's `aria-label` read it. */
+function tabLabel(id: EffectsTab): string {
+  return EFFECTS_TABS.find((item) => item.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Inactive panels are hidden, not unmounted: the filters, the inspected entry
+ * and a half-written verdict survive a look at another tab.
+ */
+function EffectsTabPanel(props: { id: EffectsTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
+      {props.children}
+    </div>
+  );
+}
+
 /** One entry's row. */
 function EntryRow(props: {
   entry: SideEffectEntry;
@@ -183,7 +212,7 @@ function ReconcilePanel(props: {
 
   if (loading) {
     return (
-      <div className="rounded-xl border border-border/60 p-3" data-effects-detail="loading">
+      <div data-effects-detail="loading">
         <SkeletonList rows={2} />
       </div>
     );
@@ -201,7 +230,7 @@ function ReconcilePanel(props: {
   const submitDisabled = props.submitting || !props.acknowledged || reasonEmpty;
 
   return (
-    <div className="rounded-xl border border-border/60 p-3 space-y-3" data-effects-detail={entry.tool_call_id}>
+    <div className="space-y-3" data-effects-detail={entry.tool_call_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-xs font-semibold flex items-center gap-1.5">
           <ScrollText className="size-3.5" />
@@ -310,6 +339,10 @@ export function EffectsSection() {
   const [listError, setListError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // The page's three domains, navigated by PageTabs. The summary opens first
+  // because it is the only read that says how much there is before the queue.
+  const [tab, setTab] = useState<EffectsTab>("summary");
+
   // The default is the reconciliation queue: the one question this view exists
   // to answer is "what is unaccounted for", and `unknown` is that set.
   const [statusFilter, setStatusFilter] = useState<string>("unknown");
@@ -361,6 +394,8 @@ export function EffectsSection() {
 
   const openEntry = useCallback(async (toolCallId: string) => {
     setSelectedId(toolCallId);
+    // Inspect is a request for the verdict workflow: show the panel it fills.
+    setTab("reconcile");
     setFreshEntry(null);
     setFreshError(null);
     setResult(null);
@@ -386,6 +421,8 @@ export function EffectsSection() {
     setFreshError(null);
     setResult(null);
     setSubmitError(null);
+    // Closing the detail returns to the queue it was opened from.
+    setTab("journal");
   }, []);
 
   const submit = useCallback(async () => {
@@ -416,144 +453,225 @@ export function EffectsSection() {
 
   const entries = list?.entries ?? null;
 
+  /* A count appears only when its read actually answered: an absent list is not
+     a count of zero, and a stale count beside a failed read is not one either. */
+  const tabCounts: Record<EffectsTab, number | null> = {
+    summary: summaryError === null && summary !== null ? summary.total : null,
+    journal: listError === null && list !== null ? list.count : null,
+    reconcile: null,
+  };
+  const tabItems = EFFECTS_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = EFFECTS_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
   return (
-    <Section
-      title="Effect journal"
-      hint="Every external effect Phoenix recorded, and the verdict an operator gave the ones it could not account for. Digests only — arguments and results never cross this API. Recording a verdict never cancels, resumes or replays a run."
-      actions={
-        <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the summary and the list">
-          <RefreshCw className="size-3.5" />
-          {loading ? "Refreshing…" : "Refresh"}
-        </Btn>
-      }
-    >
-      <div className="space-y-4" data-effects-section="journal">
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6" data-effects-section="journal">
+        <PageHeader
+          title="Effects"
+          description="Every external effect Phoenix recorded, and the verdict an operator gave the ones it could not account for."
+          actions={
+            <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the summary and the list">
+              <RefreshCw className="size-3.5" />
+              {loading ? "Refreshing…" : "Refresh"}
+            </Btn>
+          }
+          tabs={<PageTabs aria-label="Effects domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+        />
+
+        {/* Two reads, two failures: each notice names its own read and says the
+            other one is unaffected. They stay page-level because both reads
+            feed every domain below. */}
         {summaryError !== null && <Notice tone="warn" message={`The summary read failed: ${summaryError}. The list below is unaffected.`} />}
         {listError !== null && <Notice tone="warn" message={`The entry list read failed: ${listError}. The summary above is unaffected.`} />}
 
-        {summary === null && summaryError === null ? (
-          <SkeletonList rows={2} />
-        ) : summary === null ? (
-          <ErrorBox message={summaryError ?? "the summary read failed"} onRetry={() => void load()} />
-        ) : (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <StatCard label={`recorded effects · scope ${summary.scope ?? "not reported"}`} value={countText(summary.total)} />
-            <StatCard label="awaiting a verdict" value={countText(summary.unknown)} />
-            <StatCard label="oldest unknown" value={ageText(summary)} />
-            <StatCard label="counts by level" value={summary.by_level === null ? "not reported" : `${Object.keys(summary.by_level).length} levels`} />
-          </div>
-        )}
+        {/* ── Summary ─────────────────────────────────────────────────── */}
+        <EffectsTabPanel id="summary" active={tab === "summary"}>
+          <SettingsCard
+            title="Headline counts"
+            description="GET /side-effects/summary, exactly as the Gateway reported it. An absent count reads 'not reported', never 0."
+          >
+            <div className="py-3">
+              <StateBoundary
+                loading={summary === null && summaryError === null}
+                error={summary === null ? summaryError : null}
+                onRetry={() => void load()}
+                skeleton={<SkeletonList rows={2} />}
+              >
+                {summary !== null && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <StatCard label={`recorded effects · scope ${summary.scope ?? "not reported"}`} value={countText(summary.total)} />
+                      <StatCard label="awaiting a verdict" value={countText(summary.unknown)} />
+                      <StatCard label="oldest unknown" value={ageText(summary)} />
+                      <StatCard label="counts by level" value={summary.by_level === null ? "not reported" : `${Object.keys(summary.by_level).length} levels`} />
+                    </div>
+                    {!summary.reported && (
+                      <Notice tone="warn" message="The Gateway did not confirm this summary was reported, so every count above reads 'not reported' rather than 0." />
+                    )}
+                  </div>
+                )}
+              </StateBoundary>
+            </div>
+          </SettingsCard>
+        </EffectsTabPanel>
 
-        {summary !== null && !summary.reported && (
-          <Notice tone="warn" message="The Gateway did not confirm this summary was reported, so every count above reads 'not reported' rather than 0." />
-        )}
+        {/* ── Journal ─────────────────────────────────────────────────── */}
+        <EffectsTabPanel id="journal" active={tab === "journal"}>
+          <SettingsCard
+            title="List filters"
+            description="Narrow which rows the list read returns. The default is the reconciliation queue: status unknown."
+          >
+            <SettingsRow label="Status" description="Only entries the ledger reports in this state.">
+              <select
+                className={`${inputCls} w-44`}
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter entries by status"
+              >
+                <option value="">all statuses</option>
+                {SIDE_EFFECT_STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+            <SettingsRow label="Level" description="Only entries recorded at this risk level.">
+              <select
+                className={`${inputCls} w-44`}
+                value={levelFilter}
+                onChange={(e) => setLevelFilter(e.target.value)}
+                aria-label="Filter entries by level"
+              >
+                <option value="">all levels</option>
+                {SIDE_EFFECT_LEVELS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+            <SettingsRow label="Page size" description="The list is bounded by this limit, not by the ledger's total.">
+              <select
+                className={`${inputCls} w-28`}
+                value={String(limit)}
+                onChange={(e) => setLimit(Number(e.target.value))}
+                aria-label="Entries per page"
+              >
+                {[25, 50, 100, 250, 500].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+          </SettingsCard>
 
-        <div className="flex items-end gap-2 flex-wrap">
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Status</span>
-            <select className={`${inputCls} w-44`} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-              <option value="">all statuses</option>
-              {SIDE_EFFECT_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Level</span>
-            <select className={`${inputCls} w-44`} value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)}>
-              <option value="">all levels</option>
-              {SIDE_EFFECT_LEVELS.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Page size</span>
-            <select className={`${inputCls} w-28`} value={String(limit)} onChange={(e) => setLimit(Number(e.target.value))}>
-              {[25, 50, 100, 250, 500].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {selectedId !== null && (
-          <ReconcilePanel
-            entry={freshEntry}
-            loading={freshLoading}
-            error={freshError}
-            verdict={verdict}
-            onVerdictChange={setVerdict}
-            reason={reason}
-            onReasonChange={setReason}
-            acknowledged={acknowledged}
-            onAcknowledgeChange={setAcknowledged}
-            submitting={submitting}
-            submitError={submitError}
-            result={result}
-            onSubmit={() => void submit()}
-            onClose={closeEntry}
-          />
-        )}
-
-        <div className="rounded-xl border border-border/60">
-          <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-semibold">Entries</span>
-            <span className="text-xs text-muted-foreground">
-              {list === null
+          <SettingsCard
+            title="Entries"
+            description={
+              list === null
                 ? loading
                   ? "reading…"
                   : "not read"
-                : `${countText(list.count)} shown · ${list.order ?? "order not reported"} · up to ${limit} per page`}
-            </span>
-          </div>
-          {list === null && listError === null ? (
-            <div className="p-3">
-              <SkeletonList rows={3} />
+                : `${countText(list.count)} shown · ${list.order ?? "order not reported"} · up to ${limit} per page`
+            }
+            footer={
+              entries !== null && entries.length > 0 && list !== null && list.count !== null && list.count > entries.length ? (
+                <p className="text-xs text-muted-foreground">
+                  Showing {entries.length} of {list.count} — the page is bounded by the limit above, not by the ledger's total.
+                </p>
+              ) : null
+            }
+          >
+            <div className="py-3">
+              <StateBoundary
+                loading={list === null && listError === null}
+                empty={list === null || entries === null || entries.length === 0}
+                emptyState={
+                  list === null ? (
+                    <EmptyState
+                      title="The entry list could not be read"
+                      hint="This is a failed read, not an empty ledger. The reason is in the notice above."
+                    />
+                  ) : entries === null ? (
+                    <EmptyState title="The Gateway sent no entry list" hint="This is not a claim that no effects were recorded — no list arrived at all." />
+                  ) : (
+                    <EmptyState
+                      title="No entries match this filter"
+                      hint="The Gateway answered with an empty list. Widen the status or level filter to see the rest of the journal."
+                    />
+                  )
+                }
+                skeleton={<SkeletonList rows={3} />}
+              >
+                {entries !== null && entries.length > 0 && (
+                  <div className="divide-y divide-border/40">
+                    {entries.map((entry) => (
+                      <EntryRow
+                        key={entry.tool_call_id}
+                        entry={entry}
+                        selected={entry.tool_call_id === selectedId}
+                        onOpen={(id) => void openEntry(id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </StateBoundary>
             </div>
-          ) : list === null ? (
-            <div className="p-3">
-              <EmptyState
-                title="The entry list could not be read"
-                hint="This is a failed read, not an empty ledger. The reason is in the notice above."
-              />
-            </div>
-          ) : entries === null ? (
-            <div className="p-3">
-              <EmptyState title="The Gateway sent no entry list" hint="This is not a claim that no effects were recorded — no list arrived at all." />
-            </div>
-          ) : entries.length === 0 ? (
-            <div className="p-3">
-              <EmptyState
-                title="No entries match this filter"
-                hint="The Gateway answered with an empty list. Widen the status or level filter to see the rest of the journal."
-              />
-            </div>
-          ) : (
-            <div className="divide-y divide-border/40">
-              {entries.map((entry) => (
-                <EntryRow key={entry.tool_call_id} entry={entry} selected={entry.tool_call_id === selectedId} onOpen={(id) => void openEntry(id)} />
-              ))}
-            </div>
-          )}
-          {entries !== null && entries.length > 0 && list !== null && list.count !== null && list.count > entries.length && (
-            <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/40">
-              Showing {entries.length} of {list.count} — the page is bounded by the limit above, not by the ledger's total.
-            </p>
-          )}
-        </div>
+          </SettingsCard>
+        </EffectsTabPanel>
 
-        <p className="text-xs text-muted-foreground">
-          read-only routes GET /side-effects/summary and GET /side-effects · POST /side-effects/&#123;tool_call_id&#125;/reconcile · scope shown
-          above comes from the server: a member sees their own entries, an admin sees every scope. Nothing on this screen decides who you are.
-        </p>
+        {/* ── Reconcile ───────────────────────────────────────────────── */}
+        <EffectsTabPanel id="reconcile" active={tab === "reconcile"}>
+          <SettingsCard
+            title="Entry detail and verdict"
+            description="Recording a verdict never cancels, resumes or replays a run. A fresh read of the entry decides whether a form is offered."
+          >
+            <div className="py-3">
+              {selectedId === null ? (
+                <EmptyState
+                  title="No entry selected"
+                  hint="Open an entry from the Journal tab with Inspect; its fresh detail and the verdict form appear here."
+                />
+              ) : (
+                <ReconcilePanel
+                  entry={freshEntry}
+                  loading={freshLoading}
+                  error={freshError}
+                  verdict={verdict}
+                  onVerdictChange={setVerdict}
+                  reason={reason}
+                  onReasonChange={setReason}
+                  acknowledged={acknowledged}
+                  onAcknowledgeChange={setAcknowledged}
+                  submitting={submitting}
+                  submitError={submitError}
+                  result={result}
+                  onSubmit={() => void submit()}
+                  onClose={closeEntry}
+                />
+              )}
+            </div>
+          </SettingsCard>
+        </EffectsTabPanel>
+
+        {/* ── Routes ──────────────────────────────────────────────────── */}
+        <SettingsCard title="Routes and scope" description="The API this screen reads and writes, and who decides what you see.">
+          <div className="space-y-2 py-3 text-xs text-muted-foreground">
+            <p>
+              read-only routes GET /side-effects/summary and GET /side-effects · POST /side-effects/&#123;tool_call_id&#125;/reconcile · scope shown
+              above comes from the server: a member sees their own entries, an admin sees every scope. Nothing on this screen decides who you are.
+            </p>
+            <p>Digests only — arguments and results never cross this API.</p>
+          </div>
+        </SettingsCard>
       </div>
-    </Section>
+    </div>
   );
 }

@@ -80,7 +80,7 @@ function ArtifactChip({ artifact }: { artifact: ArtifactItem }) {
           {artifact.name}
         </code>
         {isText && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
             {artifact.content.length} chars
           </span>
         )}
@@ -116,7 +116,7 @@ export function ArtifactStrip({ artifacts }: ArtifactStripProps) {
   if (!artifacts || artifacts.length === 0) return null;
   return (
     <div className="my-2" data-artifact-strip>
-      <div className="mb-1 flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
         <FileText className="size-3" aria-hidden="true" />
         <span>
           {artifacts.length} artifact{artifacts.length === 1 ? "" : "s"}{" "}

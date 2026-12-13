@@ -134,7 +134,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                 : "bg-amber-400 animate-pulse"
             }`}
           />
-          <span className="text-muted-foreground text-[10px]">
+          <span className="text-muted-foreground text-[11px]">
             {gatewayOk === false ? "Offline" : gatewayOk ? "Online" : "Connecting"}
           </span>
         </div>
@@ -195,8 +195,8 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                   label with a pointer at the one place it can be set. */}
               <div className="px-2 py-1.5 border-b border-border/60 mb-1">
                 <p className="font-semibold text-foreground text-xs">{userName || ANONYMOUS_LABEL}</p>
-                <p className="text-[10px] text-muted-foreground truncate">{browserSession?.session?.roles?.join(", ") || ANONYMOUS_ROLE}</p>
-                {browserSession?.session?.email && <p className="text-[10px] text-muted-foreground truncate">{browserSession.session.email}</p>}
+                <p className="text-[11px] text-muted-foreground truncate">{browserSession?.session?.roles?.join(", ") || ANONYMOUS_ROLE}</p>
+                {browserSession?.session?.email && <p className="text-[11px] text-muted-foreground truncate">{browserSession.session.email}</p>}
                 {!userName && (
                   <button
                     type="button"
@@ -204,7 +204,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                       setProfileOpen(false);
                       onOpenSettings();
                     }}
-                    className="mt-1 text-[10px] text-primary hover:underline text-left"
+                    className="mt-1 text-[11px] text-primary hover:underline text-left"
                   >
                     Set your name in Settings
                   </button>

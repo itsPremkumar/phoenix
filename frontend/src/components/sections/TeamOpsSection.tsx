@@ -30,11 +30,12 @@ import { fetchRunTasks, type RunTasksProjection } from "@/lib/tasks";
 import { MentionComposer } from "@/components/groups/MentionComposer";
 import { ArenaPanel } from "@/components/sections/ArenaPanel";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { isNoCompanyConfigured, serverReason, NO_COMPANY_CONFIGURED_VIEW } from "@/lib/server-reasons";
 import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
-import { Plus, Send, Play, RefreshCw, Ban, ChevronLeft, ChevronRight, CircleSlash, User, OctagonAlert, Pause, ArrowRightLeft, Search, History, Network } from "lucide-react";
+import { Plus, Send, Play, RefreshCw, Ban, ChevronLeft, ChevronRight, CircleSlash, User, OctagonAlert, Pause, ArrowRightLeft, Search, History, Network, Bot, Inbox, ListChecks, MessagesSquare, Swords } from "lucide-react";
 
 /**
  * Compact clock stamp for a message row.
@@ -1146,17 +1147,20 @@ export function OpsConsole(props: OpsConsoleProps) {
             icon={<Network className="size-4" />}
             badge={orgTotal > 0 ? <span className="text-xs text-agent-ink-secondary">{orgTotal} bots</span> : null}
           >
-            {chartRead.status === "loading" ? (
-              <SkeletonList rows={3} />
-            ) : chartRead.status === "error" ? (
-              <ErrorBox message={`Organization chart unavailable: ${chartRead.reason}`} onRetry={loadChart} />
-            ) : orgTotal === 0 ? (
-              <EmptyState
-                title="No organization chart reported"
-                hint="The Gateway returned no departments or bots for the chart."
-                action={<Btn variant="ghost" onClick={loadChart}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
-              />
-            ) : (
+            <StateBoundary
+              loading={chartRead.status === "loading"}
+              error={chartRead.status === "error" ? `Organization chart unavailable: ${chartRead.reason}` : null}
+              empty={orgTotal === 0}
+              emptyState={
+                <EmptyState
+                  title="No organization chart reported"
+                  hint="The Gateway returned no departments or bots for the chart."
+                  action={<Btn variant="ghost" onClick={loadChart}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
+                />
+              }
+              skeleton={<SkeletonList rows={3} />}
+              onRetry={loadChart}
+            >
               <>
                 <div className="space-y-3">
                   {orgVisible.map((group) => (
@@ -1189,7 +1193,7 @@ export function OpsConsole(props: OpsConsoleProps) {
                 ) : null}
                 {chart !== null ? <DetailRows values={unprojectedFields(chart, ["data", "graph"])} /> : null}
               </>
-            )}
+            </StateBoundary>
           </OpsCard>
 
           {/* Audit trail */}
@@ -1200,17 +1204,20 @@ export function OpsConsole(props: OpsConsoleProps) {
             icon={<History className="size-4" />}
             badge={events !== null ? <span className="text-xs text-agent-ink-secondary">{events.length} shown</span> : null}
           >
-            {eventsRead.status === "loading" ? (
-              <SkeletonList rows={4} />
-            ) : eventsRead.status === "error" ? (
-              <ErrorBox message={`Recent events unavailable: ${eventsRead.reason}`} onRetry={loadEvents} />
-            ) : eventRows.length === 0 ? (
-              <EmptyState
-                title="No events recorded"
-                hint="The Gateway returned an empty audit trail."
-                action={<Btn variant="ghost" onClick={loadEvents}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
-              />
-            ) : (
+            <StateBoundary
+              loading={eventsRead.status === "loading"}
+              error={eventsRead.status === "error" ? `Recent events unavailable: ${eventsRead.reason}` : null}
+              empty={eventRows.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No events recorded"
+                  hint="The Gateway returned an empty audit trail."
+                  action={<Btn variant="ghost" onClick={loadEvents}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
+                />
+              }
+              skeleton={<SkeletonList rows={4} />}
+              onRetry={loadEvents}
+            >
               <ol className="max-h-96 space-y-3 overflow-y-auto pr-1">
                 {eventRows.map((event) => (
                   <li key={event.key} className="relative border-l border-agent-line-subtle pl-3">
@@ -1227,7 +1234,7 @@ export function OpsConsole(props: OpsConsoleProps) {
                   </li>
                 ))}
               </ol>
-            )}
+            </StateBoundary>
           </OpsCard>
         </div>
       </div>
@@ -1533,32 +1540,40 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
     { id: "company", label: "Company" },
   ];
 
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = tabs.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 py-5 w-full sm:px-6">
       <div className="mx-auto max-w-7xl space-y-6">
-        <div data-slot="page-header" className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 data-slot="page-header-title" className="text-xl font-semibold text-agent-ink-primary">Team Ops</h1>
-              <p data-slot="page-header-description" className="mt-1 max-w-3xl text-sm text-agent-ink-secondary">
-                Run the bot team like a manager: watch fleet health, stop or pause work, move tasks between bots, and review the organization and its audit trail.
-              </p>
-            </div>
-            <div data-slot="page-header-actions" className="flex shrink-0 flex-wrap items-center gap-2">
-              <Btn variant="ghost" onClick={refreshAll}>
-                <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
-              </Btn>
-            </div>
-          </div>
-        </div>
-
-        <OpsConsole
-          bots={workerFleet?.workers ?? null}
-          botsLoading={loading && workerFleet === null}
-          botsError={readErrors.workers ?? null}
-          onRetryBots={load}
-          refreshToken={opsRefresh}
+        <PageHeader
+          title="Team Ops"
+          description="Run the bot team like a manager: watch fleet health, stop or pause work, move tasks between bots, and review the organization and its audit trail."
+          actions={
+            <Btn variant="ghost" onClick={refreshAll}>
+              <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
+            </Btn>
+          }
         />
+
+        <section aria-labelledby="teamops-war-room-heading" className="space-y-4">
+          <div>
+            <h2 id="teamops-war-room-heading" className="text-base font-semibold text-agent-ink-primary">War room</h2>
+            <p className="mt-0.5 max-w-2xl text-xs text-agent-ink-secondary">
+              Fleet health, the emergency stop, bot handoffs, matching and the organization&apos;s audit trail.
+            </p>
+          </div>
+          <OpsConsole
+            bots={workerFleet?.workers ?? null}
+            botsLoading={loading && workerFleet === null}
+            botsError={readErrors.workers ?? null}
+            onRetryBots={load}
+            refreshToken={opsRefresh}
+          />
+        </section>
 
         <section aria-labelledby="team-workbench-heading" className="space-y-4 border-t border-agent-line-subtle pt-6">
           <div>
@@ -1579,26 +1594,22 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
       {readErrors.kpis && <ErrorBox message={`Key figures unavailable — failed to load, not zero. (${readErrors.kpis})`} onRetry={load} />}
       {notice && <Notice message={notice} />}
 
-      <div className="flex gap-1 flex-wrap rounded-xl bg-muted/60 p-1 w-fit">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            aria-current={tab === t.id ? "true" : undefined}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${tab === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <PageTabs
+        items={tabs}
+        value={tab}
+        onChange={selectTab}
+        variant="underline"
+        aria-label="Team workbench views"
+      />
 
-      {loading ? (
-        <SkeletonList rows={4} />
-      ) : tab === "workers" ? (
-        <WorkerFleetPanel fleet={workerFleet ?? null} error={readErrors.workers ?? null} onRefresh={load} />
+      {tab === "workers" ? (
+        <div role="tabpanel" aria-label="Workers" tabIndex={0} className="focus-visible:outline-none">
+          <OpsCard id="teamops-workers" title="Worker fleet" description="Heartbeat-backed inventory of the workers the Gateway reports." icon={<Bot className="size-4" />}>
+            <WorkerFleetPanel fleet={workerFleet ?? null} error={readErrors.workers ?? null} onRefresh={load} />
+          </OpsCard>
+        </div>
       ) : tab === "groups" ? (
-        <div className="space-y-2">
+        <div role="tabpanel" aria-label="Group chats" tabIndex={0} className="space-y-3 focus-visible:outline-none">
           <div className="rounded-2xl border border-border/60 bg-card p-4">
             <Field label="New group room" hint="Comma-separated member bot names, e.g. researcher, reviewer.">
               <div className="flex flex-col sm:flex-row gap-2">
@@ -1610,7 +1621,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               </div>
             </Field>
           </div>
-          {readErrors.groups ? (
+          <OpsCard id="teamops-group-rooms" title="Group rooms" description="Open a room to read its messages, mention bots, or start an autonomous run." icon={<MessagesSquare className="size-4" />}>
+          {loading ? (
+            <SkeletonList rows={4} />
+          ) : readErrors.groups ? (
             <ErrorBox message={`Group rooms could not be read — this is a fetch failure, not an empty room list. (${readErrors.groups})`} onRetry={load} />
           ) : groups.length === 0 ? (
             <EmptyState title="No group rooms" hint="Create one above to let several bots discuss with turn-taking." />
@@ -1696,11 +1710,16 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               );
             })
           )}
+          </OpsCard>
         </div>
       ) : tab === "arena" ? (
-        <ArenaPanel />
+        <div role="tabpanel" aria-label="Arena" tabIndex={0} className="focus-visible:outline-none">
+          <OpsCard id="teamops-arena" title="Arena" description="Compare agent profiles by running one task through the arena." icon={<Swords className="size-4" />}>
+            <ArenaPanel />
+          </OpsCard>
+        </div>
       ) : tab === "swarms" ? (
-        <div className="space-y-2">
+        <div role="tabpanel" aria-label="Swarms" tabIndex={0} className="space-y-3 focus-visible:outline-none">
           <div className="rounded-2xl border border-border/60 bg-card p-4">
             <Field label="Create a swarm plan" hint="Create a bounded DAG, then run it explicitly when you are ready.">
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
@@ -1750,7 +1769,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               )}
             </Field>
           </div>
-          {readErrors.swarms ? (
+          <OpsCard id="teamops-swarm-list" title="Swarm plans" description="Each plan keeps its own lifecycle, structure panel and blackboard." icon={<Network className="size-4" />}>
+          {loading ? (
+            <SkeletonList rows={3} />
+          ) : readErrors.swarms ? (
             <ErrorBox message={`Swarms could not be read — this is a fetch failure, not an empty swarm list. (${readErrors.swarms})`} onRetry={load} />
           ) : swarms.length === 0 ? (
             <EmptyState title="No swarms" hint="Create a bounded plan above, then run it when ready." />
@@ -1859,9 +1881,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               );
             })
           )}
+          </OpsCard>
         </div>
       ) : tab === "jobs" ? (
-        <div className="space-y-2">
+        <div role="tabpanel" aria-label="Jobs" tabIndex={0} className="space-y-3 focus-visible:outline-none">
           {props.mcpTasksAvailable && (
             <div className="rounded-2xl border border-border/60 bg-card p-4">
               <p className="text-xs font-semibold mb-1.5">
@@ -1883,7 +1906,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               )}
             </div>
           )}
-          {readErrors.jobs ? (
+          <OpsCard id="teamops-jobs" title="Background jobs" description="Server-side jobs for long operations; cancel one to stop it." icon={<ListChecks className="size-4" />}>
+          {loading ? (
+            <SkeletonList rows={2} />
+          ) : readErrors.jobs ? (
             <ErrorBox message={`Background jobs could not be read — this is a fetch failure, not an empty list. (${readErrors.jobs})`} onRetry={load} />
           ) : jobs.length === 0 ? (
             <EmptyState title="No background jobs" hint="Jobs are created by the server for long operations." />
@@ -1919,11 +1945,16 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               </div>
             ))
           )}
+          </OpsCard>
         </div>
       ) : tab === "inbox" ? (
-        <InboxPanel threadId={props.threadId} onError={setError} />
-      ) : (
-        <div className="space-y-3">
+        <div role="tabpanel" aria-label="Agent inbox" tabIndex={0} className="focus-visible:outline-none">
+          <OpsCard id="teamops-inbox" title="Agent inbox" description="Register the agents in this chat and read or send their messages." icon={<Inbox className="size-4" />}>
+            <InboxPanel threadId={props.threadId} onError={setError} />
+          </OpsCard>
+        </div>
+      ) : tab === "company" ? (
+        <div role="tabpanel" aria-label="Company" tabIndex={0} className="space-y-3 focus-visible:outline-none">
           <KanbanBoard onError={setError} />
           <CompanyDigest digest={digest} />
           <div className="rounded-2xl border border-border/60 bg-card p-4">
@@ -1967,7 +1998,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           </div>
           <CompanyStatusBox />
         </div>
-      )}
+      ) : null}
 
       <ConfirmDialog
         open={confirm !== null}
@@ -2303,13 +2334,14 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
 
   return (
     <div className="mt-2 pt-2 border-t border-border/50 space-y-2">
-      {loadError ? (
-        <ErrorBox message={"Blackboard unavailable: " + loadError} onRetry={load} />
-      ) : loading ? (
-        <SkeletonList rows={2} />
-      ) : messages.length === 0 ? (
-        <p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>
-      ) : (
+      <StateBoundary
+        loading={loading}
+        error={loadError ? "Blackboard unavailable: " + loadError : null}
+        empty={messages.length === 0}
+        emptyState={<p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>}
+        skeleton={<SkeletonList rows={2} />}
+        onRetry={load}
+      >
         <>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
             {messages.map((m) => (
@@ -2327,7 +2359,7 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
             The gateway serves the newest {SWARM_MESSAGE_WINDOW} messages; older entries are not shown.
           </p>
         </>
-      )}
+      </StateBoundary>
       {postError && <ErrorBox message={"Could not post: " + postError} onRetry={post} />}
       <div className="flex gap-2">
         <input

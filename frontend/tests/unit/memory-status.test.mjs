@@ -177,3 +177,33 @@ test("MemorySection renders the runtime contract and does not invent health or n
   assert.match(src, /does not report extraction health/);
   assert.match(src, /not reported/);
 });
+
+test("MemorySection is navigated by the shared PageHeader and PageTabs patterns", () => {
+  const src = readFileSync(
+    new URL("../../src/components/sections/MemorySection.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // The page title and the domain tablist come from the shared patterns, not
+  // from a local header and a hand-rolled row of buttons.
+  assert.match(src, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(src, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(src, /<PageHeader[\s\S]*?title="Memory"/);
+  assert.match(src, /<PageTabs[\s\S]*?aria-label="Memory domains"/);
+
+  // Every domain is a labelled tabpanel; the eight real domains survive.
+  assert.match(src, /role="tabpanel"/);
+  assert.match(src, /aria-label=\{TAB_LABELS\[id\]\}/);
+  for (const domain of [
+    "Overview",
+    "Recall",
+    "Semantic Beliefs",
+    "Procedural Skills",
+    "Working Memory",
+    "Facts",
+    "Substrate",
+    "Reminders",
+  ]) {
+    assert.match(src, new RegExp(`"${domain}"`), `missing memory domain ${domain}`);
+  }
+});

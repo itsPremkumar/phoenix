@@ -1,0 +1,79 @@
+// projects-navigation.test.mjs - the Projects page is navigable by domain.
+//
+// The detail pane used to be one uninterrupted column of cards. It is now one
+// tab per domain over the same cards, and this file pins what a later
+// "cleanup" could quietly break: every domain keeps a tab AND a labelled
+// panel, a count is only claimed when the read behind it answered, and the
+// list pane stays a single list instead of growing tabs it does not need.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const section = readFileSync(
+  new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+  "utf8",
+);
+
+test("the page keeps PageHeader and the detail pane is navigated by PageTabs", () => {
+  assert.match(section, /import \{\s*PageHeader,\s*PageTabs,\s*MasterDetail,/);
+  assert.match(section, /<PageHeader\b/);
+  assert.match(section, /title="Projects"/);
+  assert.match(section, /<PageTabs\b/);
+  assert.match(section, /aria-label="Project detail sections"/);
+  assert.match(section, /<MasterDetail\b/);
+});
+
+test("every detail domain is a tab and a panel named by the same label table", () => {
+  const domains = [
+    ["overview", "Overview"],
+    ["crew", "Crew"],
+    ["details", "Details"],
+    ["work", "Work"],
+    ["messages", "Messages"],
+    ["operations", "Operations"],
+  ];
+  for (const [id, label] of domains) {
+    assert.match(
+      section,
+      new RegExp(`\\{ id: "${id}", label: "${label}" \\}`),
+      `${id} is a tab`,
+    );
+    assert.match(section, new RegExp(`<DetailPanel tab="${id}"`), `${id} has a panel`);
+  }
+  // The panel is named by the tab's own label, never a second literal.
+  assert.match(section, /aria-label=\{detailTabLabel\(props\.tab\)\}/);
+  // One panel at a time: the selection decides which one renders.
+  assert.match(section, /if \(props\.tab !== props\.active\) return null;/);
+});
+
+test("tab counts are only claimed when the read behind them answered", () => {
+  const start = section.indexOf("const detailTabItems");
+  const counts = section.slice(start, section.indexOf("return (", start));
+  assert.match(counts, /entry\.id === "crew" && membersKnown/);
+  assert.match(counts, /entry\.id === "work" && threadRows/);
+  assert.match(counts, /entry\.id === "messages" && roomsView/);
+  // A count of a failed or pending read is not zero: it is absent.
+  assert.match(counts, /: null,/);
+});
+
+test("each independent detail read keeps its own boundary and reason", () => {
+  assert.match(section, /<StateBoundary[\s\S]{0,260}loading=\{threadLoading\}/);
+  assert.match(section, /<StateBoundary[\s\S]{0,260}loading=\{roomLoading\}/);
+  assert.match(section, /error=\{threadError \? /);
+  assert.match(section, /error=\{roomError \? /);
+  // The server's own reason travels with the sentence, not a generic "failed".
+  assert.match(section, /could not be read: \$\{threadError\}/);
+  assert.match(section, /could not be read: \$\{roomError\}/);
+});
+
+test("the list pane stays one list - no tabs forced onto it", () => {
+  const list = section.slice(
+    section.indexOf('listLabel="Projects"'),
+    section.indexOf("empty={"),
+  );
+  assert.doesNotMatch(list, /<PageTabs\b/);
+  assert.match(list, /<section aria-label="Find a project"/);
+  // Filters sit above the list's own read states; they never replace them.
+  assert.match(list, /<UnavailableNotice what="the project list"/);
+  assert.match(list, /<EmptyState/);
+});

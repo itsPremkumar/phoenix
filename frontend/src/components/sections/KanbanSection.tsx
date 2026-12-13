@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   hydrateKanbanCards,
   loadCards,
@@ -52,7 +52,6 @@ import {
   handleKanbanCardKeyUp,
 } from "@/lib/kanban-card-keyboard";
 import {
-  Section,
   EmptyState,
   ErrorBox,
   Notice,
@@ -62,6 +61,12 @@ import {
   inputCls,
   Modal,
 } from "@/components/ui";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  StateBoundary,
+} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { isNoCompanyConfigured, serverReason } from "@/lib/server-reasons";
 import {
@@ -201,6 +206,9 @@ export function KanbanSection(props: {
   /** Card whose move is in flight. See `move()` for what this prevents. */
   const [busyCard, setBusyCard] = useState<string | null>(null);
   const spacePress = useRef<string | null>(null);
+  /** Heading ids for the two titled regions below the header (unique per mount). */
+  const filtersHeadingId = useId();
+  const cardsHeadingId = useId();
 
   const load = async (scopeOverride?: string, opts?: { refresh?: boolean }) => {
     const activeScope = scopeOverride ?? boardScope;
@@ -444,6 +452,10 @@ export function KanbanSection(props: {
     }
     return chips;
   }, [projects, companies, projectFilterLabels]);
+
+  /** The active board's label, for the board region's accessible name. */
+  const activeBoardLabel =
+    boardChips.find((chip) => chip.id === boardScope)?.label ?? "Default";
 
   // Boards overview: one cheap read per known scope so the strip shows real
   // counts. Failures leave the chip countless rather than lying with a zero.
@@ -808,342 +820,446 @@ export function KanbanSection(props: {
       : false;
 
   return (
-    <Section
-      title="Project board"
-      hint="Every piece of work as a card — pick it up, move it across, attach evidence. Server board cards sync automatically."
-      actions={
-        <>
-          <div className="flex gap-2 text-xs">
-            <Badge tone="blue">{stats.total} cards</Badge>
-            <Badge tone="green">{stats.done} done</Badge>
-            {stats.blocked > 0 && (
-              <Badge tone="amber">{stats.blocked} blocked</Badge>
-            )}
-          </div>
-          <Btn variant="ghost" onClick={() => void load()}>
-            <RefreshCw className="size-3.5" /> Refresh
-          </Btn>
-          <Btn
-            variant="ghost"
-            onClick={() => {
-              setRecurringOpen(true);
-              void loadRecurring();
-            }}
-          >
-            <Layers className="size-3.5" /> Recurring
-          </Btn>
-          <Btn variant="ghost" onClick={exportCsv}>
-            <ListChecks className="size-3.5" /> Export CSV
-          </Btn>
-          <Btn onClick={() => setEditing(emptyCard())}>
-            <Plus className="size-3.5" /> New task
-          </Btn>
-        </>
-      }
-    >
-      {error && <ErrorBox message={error} onRetry={load} />}
-      {projectsError && (
-        <ErrorBox
-          message={`Project list unavailable — project filter options below may be incomplete; this is a load failure, not an empty project list. (${projectsError})`}
-          onRetry={load}
-        />
-      )}
-      {serverBoardError && (
-        <ErrorBox
-          message={`Server board unavailable — showing local cards only. Server-synced tasks may be missing. ${serverBoardError}`}
-          onRetry={load}
-        />
-      )}
-      {serverBoardNotConfigured && (
-        <Notice
-          message={`Server board not configured — ${serverBoardNotConfigured} Cards you create here stay in this browser until an organization exists.`}
-        />
-      )}
-
-      <div className="flex flex-col lg:flex-row gap-2">
-        <div className="relative flex-1">
-          <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search cards…"
-            aria-label="Search cards"
-            className={`${inputCls} pl-8`}
-          />
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <select
-            value={boardScope}
-            onChange={(e) => {
-              const nextScope = e.target.value;
-              setBoardScope(nextScope);
-              if (nextScope.startsWith("project:")) {
-                setProjectFilter(nextScope.slice("project:".length));
-              } else if (nextScope === "default") {
-                setProjectFilter("all");
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Board"
+          description="Every piece of work as a card: pick it up, move it across, attach evidence. Server board cards sync automatically."
+          badge={
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+                streamStatus === "online"
+                  ? "border-agent-status-online/40 text-agent-status-online"
+                  : streamStatus === "connecting"
+                    ? "border-agent-status-attention/40 text-agent-status-attention"
+                    : "border-agent-line-subtle text-agent-ink-secondary"
+              }`}
+              title={
+                streamStatus === "online"
+                  ? "Live board stream connected — changes appear instantly"
+                  : streamStatus === "connecting"
+                    ? "Connecting to the live stream — polling until confirmed"
+                    : "Live stream offline — the board falls back to polling"
               }
-            }}
-            className={`${inputCls} !w-auto`}
-            aria-label="Board scope"
-          >
-            <option value="default">Default board</option>
-            {projects.map((p) => (
-              <option key={`proj:${p.id}`} value={`project:${p.id}`}>
-                Project: {projectFilterLabels.get(p.id) ?? p.name}
-              </option>
-            ))}
-            {companies.map((c) => (
-              <option key={`comp:${c.company_id}`} value={`company:${c.company_id}`}>
-                Company: {c.name || c.company_id}
-              </option>
-            ))}
-          </select>
-          <select
-            value={botFilter}
-            onChange={(e) => setBotFilter(e.target.value)}
-            className={`${inputCls} !w-auto`}
-            aria-label="Filter by agent"
-          >
-            <option value="all">All agents</option>
-            <option value="">Unassigned</option>
-            {props.bots.map((b) => (
-              <option key={b.name} value={b.name} title={b.name}>
-                {botRosterLabel(b, botLabelCollisions)}
-              </option>
-            ))}
-          </select>
-          <select
-            value={companyFilter}
-            onChange={(e) => {
-              const next = e.target.value;
-              setCompanyFilter(next);
-              // A project from another company cannot be shown together with
-              // a company filter — drop the incompatible project filter.
-              if (next !== "all" && projectFilter !== "all") {
-                const project = projects.find((p) => p.id === projectFilter);
-                if ((project?.companyId ?? null) !== (next || null)) {
-                  setProjectFilter("all");
-                }
-              }
-            }}
-            className={`${inputCls} !w-auto`}
-            aria-label="Filter by company"
-          >
-            <option value="all">All companies</option>
-            <option value="">No company</option>
-            {companies.map((company) => (
-              <option key={company.company_id} value={company.company_id}>
-                {company.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
-            className={`${inputCls} !w-auto`}
-            aria-label="Filter by project"
-          >
-            <option value="all">All projects</option>
-            <option value="">No project</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {projectFilterLabels.get(p.id) ?? p.name}
-              </option>
-            ))}
-            {/*
-              A filter set from a deep link can name a project this list does
-              not carry — the project list failed to load, or the project was
-              deleted after the link was made. Without this option the select
-              would fall back to displaying "All projects" while filtering to
-              one id: the control and the rows it shows would disagree about
-              what is being displayed. The label comes from the board's own
-              cards when they carry the name, and falls back to the raw id
-              rather than to a name nobody sent.
-            */}
-            {projectFilter !== "all" &&
-              projectFilter !== "" &&
-              !projects.some((p) => p.id === projectFilter) && (
-                <option value={projectFilter}>
-                  {cards.find((c) => c.projectId === projectFilter && c.projectName)?.projectName ||
-                    `project ${projectFilter}`}
-                </option>
-              )}
-          </select>
-          {/* The board answers "what is queued"; the drill-down answers "what is
-              this project". It appears only on a single-project filter —
-              `""` is the honest *No project* half of the filter, and a link
-              there would have no project to open. */}
-          {projectFilter && projectFilter !== "all" && props.onOpenProjectDetails && (
-            <button
-              type="button"
-              onClick={() => props.onOpenProjectDetails?.(projectFilter)}
-              className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted transition-colors cursor-pointer"
-              title="Open this project's full read: staff, crew, runs, memory and health"
-              aria-label="Open full project details"
             >
-              <ExternalLink className="size-3.5" />
-            </button>
-          )}
-          <select
-            value={groupBy}
-            onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
-            className={`${inputCls} !w-auto`}
-            aria-label="Group cards into swimlanes"
-          >
-            <option value="none">Flat board</option>
-            <option value="assignee">Lanes: by agent</option>
-            <option value="project">Lanes: by project</option>
-          </select>
-          {selectedIds.length > 0 && (
-            <select
-              className={`${inputCls} !w-auto`}
-              aria-label="Bulk move selection"
-              value=""
-              onChange={(e) => {
-                const to = e.target.value as CardStatus;
-                if (!to) return;
-                const targets = cards.filter((c) => selectedIds.includes(c.id));
-                void (async () => {
-                  const failed: string[] = [];
-                  for (const card of targets) {
-                    try {
-                      // The same guarded path a single move takes; failures
-                      // surface per card and never stop the rest.
-                      await move(card, to);
-                    } catch (e) {
-                      failed.push(`${card.title || card.id}: ${errMsg(e)}`);
+              <RadioTower className="size-3" aria-hidden="true" />
+              {streamStatus === "online" ? "Live" : streamStatus === "connecting" ? "Connecting" : "Polling"}
+            </span>
+          }
+          actions={
+            <>
+              <div className="flex gap-2 text-xs">
+                <Badge tone="blue">{stats.total} cards</Badge>
+                <Badge tone="green">{stats.done} done</Badge>
+                {stats.blocked > 0 && (
+                  <Badge tone="amber">{stats.blocked} blocked</Badge>
+                )}
+              </div>
+              <Btn variant="ghost" onClick={() => void load()}>
+                <RefreshCw className="size-3.5" /> Refresh
+              </Btn>
+              <Btn
+                variant="ghost"
+                onClick={() => {
+                  setRecurringOpen(true);
+                  void loadRecurring();
+                }}
+              >
+                <Layers className="size-3.5" /> Recurring
+              </Btn>
+              <Btn variant="ghost" onClick={exportCsv}>
+                <ListChecks className="size-3.5" /> Export CSV
+              </Btn>
+              <Btn onClick={() => setEditing(emptyCard())}>
+                <Plus className="size-3.5" /> New task
+              </Btn>
+            </>
+          }
+        />
+
+        {error && <ErrorBox message={error} onRetry={load} />}
+        {projectsError && (
+          <ErrorBox
+            message={`Project list unavailable — project filter options below may be incomplete; this is a load failure, not an empty project list. (${projectsError})`}
+            onRetry={load}
+          />
+        )}
+        {serverBoardError && (
+          <ErrorBox
+            message={`Server board unavailable — showing local cards only. Server-synced tasks may be missing. ${serverBoardError}`}
+            onRetry={load}
+          />
+        )}
+        {serverBoardNotConfigured && (
+          <Notice
+            message={`Server board not configured — ${serverBoardNotConfigured} Cards you create here stay in this browser until an organization exists.`}
+          />
+        )}
+
+        <SettingsCard
+          title="Boards"
+          description="Every board this operator can reach. Counts are read live; a missing count means that board did not answer."
+        >
+          <div className="py-3">
+            <PageTabs
+              aria-label="Boards"
+              variant="segmented"
+              items={boardChips.map((chip) => ({
+                id: chip.id,
+                label: chip.label,
+                count: chip.id === boardScope ? null : (boardCounts[chip.id] ?? null),
+              }))}
+              value={boardScope}
+              onChange={setBoardScope}
+            />
+          </div>
+        </SettingsCard>
+
+        <section
+          aria-labelledby={filtersHeadingId}
+          className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-4"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id={filtersHeadingId} className="text-sm font-semibold text-agent-ink-primary">
+              Filters
+            </h2>
+            <p className="text-xs text-agent-ink-secondary">
+              {filtered.length} of {cards.length} cards shown
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="space-y-1">
+              <label htmlFor="board-search" className="text-xs font-semibold text-agent-ink-primary">
+                Search
+              </label>
+              <div className="relative">
+                <Search
+                  className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-agent-ink-tertiary"
+                  aria-hidden="true"
+                />
+                <input
+                  id="board-search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search cards…"
+                  aria-label="Search cards"
+                  className={`${inputCls} pl-8`}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="board-scope" className="text-xs font-semibold text-agent-ink-primary">
+                Board scope
+              </label>
+              <select
+                id="board-scope"
+                value={boardScope}
+                onChange={(e) => {
+                  const nextScope = e.target.value;
+                  setBoardScope(nextScope);
+                  if (nextScope.startsWith("project:")) {
+                    setProjectFilter(nextScope.slice("project:".length));
+                  } else if (nextScope === "default") {
+                    setProjectFilter("all");
+                  }
+                }}
+                className={inputCls}
+                aria-label="Board scope"
+              >
+                <option value="default">Default board</option>
+                {projects.map((p) => (
+                  <option key={`proj:${p.id}`} value={`project:${p.id}`}>
+                    Project: {projectFilterLabels.get(p.id) ?? p.name}
+                  </option>
+                ))}
+                {companies.map((c) => (
+                  <option key={`comp:${c.company_id}`} value={`company:${c.company_id}`}>
+                    Company: {c.name || c.company_id}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="board-agent-filter" className="text-xs font-semibold text-agent-ink-primary">
+                Agent
+              </label>
+              <select
+                id="board-agent-filter"
+                value={botFilter}
+                onChange={(e) => setBotFilter(e.target.value)}
+                className={inputCls}
+                aria-label="Filter by agent"
+              >
+                <option value="all">All agents</option>
+                <option value="">Unassigned</option>
+                {props.bots.map((b) => (
+                  <option key={b.name} value={b.name} title={b.name}>
+                    {botRosterLabel(b, botLabelCollisions)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="board-company-filter" className="text-xs font-semibold text-agent-ink-primary">
+                Company
+              </label>
+              <select
+                id="board-company-filter"
+                value={companyFilter}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCompanyFilter(next);
+                  // A project from another company cannot be shown together with
+                  // a company filter — drop the incompatible project filter.
+                  if (next !== "all" && projectFilter !== "all") {
+                    const project = projects.find((p) => p.id === projectFilter);
+                    if ((project?.companyId ?? null) !== (next || null)) {
+                      setProjectFilter("all");
                     }
                   }
-                  setError(
-                    failed.length
-                      ? `Moved ${targets.length - failed.length} card(s); ${failed.length} failed — ${failed.slice(0, 3).join("; ")}`
-                      : null,
-                  );
-                  setSelectedIds([]);
-                })();
-              }}
-            >
-              <option value="">Move {selectedIds.length} card(s) to…</option>
-              {COLUMNS.map((col) => (
-                <option key={col.id} value={col.id}>
-                  {col.label}
-                </option>
-              ))}
-            </select>
-          )}
-          {selectedIds.length > 0 && (
-            <>
-              <select
-                className={`${inputCls} !w-auto`}
-                aria-label="Bulk set company"
-                value={bulkCompany}
-                onChange={(e) => setBulkCompany(e.target.value)}
+                }}
+                className={inputCls}
+                aria-label="Filter by company"
               >
-                <option value="__unchanged__">Company: unchanged</option>
-                <option value="">Company: none</option>
+                <option value="all">All companies</option>
+                <option value="">No company</option>
                 {companies.map((company) => (
                   <option key={company.company_id} value={company.company_id}>
                     {company.name}
                   </option>
                 ))}
               </select>
-              <select
-                className={`${inputCls} !w-auto`}
-                aria-label="Bulk set project"
-                value={bulkProject}
-                onChange={(e) => setBulkProject(e.target.value)}
-              >
-                <option value="__unchanged__">Project: unchanged</option>
-                <option value="">Project: none</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-              <Btn variant="ghost" onClick={() => void applyBulkScope()}>
-                Apply scope
-              </Btn>
-            </>
-          )}
-          <select
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            className={`${inputCls} !w-auto`}
-            aria-label="Filter by priority"
-          >
-            <option value="all">Any priority</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-1.5 flex-wrap text-xs">
-        <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${streamStatus === "online" ? "border-agent-status-online/40 text-agent-status-online" : streamStatus === "connecting" ? "border-agent-status-attention/40 text-agent-status-attention" : "border-border/60 text-muted-foreground"}`}
-          title={streamStatus === "online" ? "Live board stream connected — changes appear instantly" : streamStatus === "connecting" ? "Connecting to the live stream — polling until confirmed" : "Live stream offline — the board falls back to polling"}
-        >
-          <RadioTower className="size-3" /> {streamStatus === "online" ? "Live" : streamStatus === "connecting" ? "Connecting" : "Polling"}
-        </span>
-        <span className="text-muted-foreground">Boards:</span>
-        {boardChips.map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            onClick={() => setBoardScope(chip.id)}
-            className={`rounded-full px-2 py-0.5 border transition-colors cursor-pointer ${chip.id === boardScope ? "border-primary/60 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
-          >
-            {chip.label}
-            {chip.id !== boardScope && boardCounts[chip.id] !== undefined && (
-              <span className="ml-1 text-xs opacity-70">{boardCounts[chip.id]}</span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {loading ? (
-        <div className="flex gap-3 overflow-hidden">
-          {COLUMNS.slice(0, 4).map((c) => (
-            <div
-              key={c.id}
-              className="w-64 shrink-0 rounded-2xl border border-border/60 bg-card/50 p-3 space-y-2 animate-pulse"
-            >
-              <div className="h-3 rounded bg-muted w-1/2" />
-              <div className="h-16 rounded bg-muted" />
-              <div className="h-16 rounded bg-muted" />
             </div>
-          ))}
-        </div>
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          title={
-            cards.length === 0
-              ? serverBoardNotConfigured
-                ? "No company bootstrapped yet"
-                : "Board is empty"
-              : "No cards match"
-          }
-          hint={
-            cards.length === 0
-              ? serverBoardNotConfigured
-                ? `The Gateway answered: ${serverBoardNotConfigured} Setting up an organization is what fills this board; cards you create here stay in this browser until then.`
-                : "Create the first task above — backlog it, assign a bot, move it across as work happens."
-              : "Loosen the filters."
-          }
-          action={
-            cards.length === 0 ? (
-              <Btn onClick={() => setEditing(emptyCard())}>
-                <Plus className="size-3.5" /> New task
-              </Btn>
-            ) : undefined
-          }
-        />
-      ) : (
-        <div className="w-full min-w-0 overflow-x-auto pb-4">
-          <div className="flex gap-3 items-start w-max min-w-full">
+
+            <div className="space-y-1">
+              <label htmlFor="board-project-filter" className="text-xs font-semibold text-agent-ink-primary">
+                Project
+              </label>
+              <div className="flex items-center gap-1">
+                <select
+                  id="board-project-filter"
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className={inputCls}
+                  aria-label="Filter by project"
+                >
+                  <option value="all">All projects</option>
+                  <option value="">No project</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {projectFilterLabels.get(p.id) ?? p.name}
+                    </option>
+                  ))}
+                  {/*
+                    A filter set from a deep link can name a project this list does
+                    not carry — the project list failed to load, or the project was
+                    deleted after the link was made. Without this option the select
+                    would fall back to displaying "All projects" while filtering to
+                    one id: the control and the rows it shows would disagree about
+                    what is being displayed. The label comes from the board's own
+                    cards when they carry the name, and falls back to the raw id
+                    rather than to a name nobody sent.
+                  */}
+                  {projectFilter !== "all" &&
+                    projectFilter !== "" &&
+                    !projects.some((p) => p.id === projectFilter) && (
+                      <option value={projectFilter}>
+                        {cards.find((c) => c.projectId === projectFilter && c.projectName)?.projectName ||
+                          `project ${projectFilter}`}
+                      </option>
+                    )}
+                </select>
+                {/* The board answers "what is queued"; the drill-down answers "what is
+                    this project". It appears only on a single-project filter —
+                    `""` is the honest *No project* half of the filter, and a link
+                    there would have no project to open. */}
+                {projectFilter && projectFilter !== "all" && props.onOpenProjectDetails && (
+                  <button
+                    type="button"
+                    onClick={() => props.onOpenProjectDetails?.(projectFilter)}
+                    className="shrink-0 rounded-md p-1.5 text-agent-ink-secondary transition-colors dur-fast hover:bg-agent-surface-raised hover:text-agent-ink-primary cursor-pointer"
+                    title="Open this project's full read: staff, crew, runs, memory and health"
+                    aria-label="Open full project details"
+                  >
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="board-priority-filter" className="text-xs font-semibold text-agent-ink-primary">
+                Priority
+              </label>
+              <select
+                id="board-priority-filter"
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+                className={inputCls}
+                aria-label="Filter by priority"
+              >
+                <option value="all">Any priority</option>
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="board-groupby" className="text-xs font-semibold text-agent-ink-primary">
+                Lanes
+              </label>
+              <select
+                id="board-groupby"
+                value={groupBy}
+                onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
+                className={inputCls}
+                aria-label="Group cards into swimlanes"
+              >
+                <option value="none">Flat board</option>
+                <option value="assignee">Lanes: by agent</option>
+                <option value="project">Lanes: by project</option>
+              </select>
+            </div>
+          </div>
+
+          {selectedIds.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-agent-line-subtle bg-agent-surface-raised p-3">
+              <p className="text-xs font-semibold text-agent-ink-primary">
+                {selectedIds.length} card(s) selected
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  className={`${inputCls} !w-auto`}
+                  aria-label="Bulk move selection"
+                  value=""
+                  onChange={(e) => {
+                    const to = e.target.value as CardStatus;
+                    if (!to) return;
+                    const targets = cards.filter((c) => selectedIds.includes(c.id));
+                    void (async () => {
+                      const failed: string[] = [];
+                      for (const card of targets) {
+                        try {
+                          // The same guarded path a single move takes; failures
+                          // surface per card and never stop the rest.
+                          await move(card, to);
+                        } catch (e) {
+                          failed.push(`${card.title || card.id}: ${errMsg(e)}`);
+                        }
+                      }
+                      setError(
+                        failed.length
+                          ? `Moved ${targets.length - failed.length} card(s); ${failed.length} failed — ${failed.slice(0, 3).join("; ")}`
+                          : null,
+                      );
+                      setSelectedIds([]);
+                    })();
+                  }}
+                >
+                  <option value="">Move {selectedIds.length} card(s) to…</option>
+                  {COLUMNS.map((col) => (
+                    <option key={col.id} value={col.id}>
+                      {col.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className={`${inputCls} !w-auto`}
+                  aria-label="Bulk set company"
+                  value={bulkCompany}
+                  onChange={(e) => setBulkCompany(e.target.value)}
+                >
+                  <option value="__unchanged__">Company: unchanged</option>
+                  <option value="">Company: none</option>
+                  {companies.map((company) => (
+                    <option key={company.company_id} value={company.company_id}>
+                      {company.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className={`${inputCls} !w-auto`}
+                  aria-label="Bulk set project"
+                  value={bulkProject}
+                  onChange={(e) => setBulkProject(e.target.value)}
+                >
+                  <option value="__unchanged__">Project: unchanged</option>
+                  <option value="">Project: none</option>
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+                <Btn variant="ghost" onClick={() => void applyBulkScope()}>
+                  Apply scope
+                </Btn>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section aria-labelledby={cardsHeadingId} className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id={cardsHeadingId} className="text-sm font-semibold text-agent-ink-primary">
+              Cards
+            </h2>
+            <p className="text-xs text-agent-ink-secondary">
+              {filtered.length} shown across {COLUMNS.length} stages. Drag between columns, or use a card&apos;s arrows.
+            </p>
+          </div>
+          <div role="tabpanel" aria-label={`${activeBoardLabel} board`} className="min-w-0">
+            <StateBoundary
+              loading={loading}
+              empty={filtered.length === 0}
+              emptyState={
+                <EmptyState
+                  title={
+                    cards.length === 0
+                      ? serverBoardNotConfigured
+                        ? "No company bootstrapped yet"
+                        : "Board is empty"
+                      : "No cards match"
+                  }
+                  hint={
+                    cards.length === 0
+                      ? serverBoardNotConfigured
+                        ? `The Gateway answered: ${serverBoardNotConfigured} Setting up an organization is what fills this board; cards you create here stay in this browser until then.`
+                        : "Create the first task above — backlog it, assign a bot, move it across as work happens."
+                      : "Loosen the filters."
+                  }
+                  action={
+                    cards.length === 0 ? (
+                      <Btn onClick={() => setEditing(emptyCard())}>
+                        <Plus className="size-3.5" /> New task
+                      </Btn>
+                    ) : undefined
+                  }
+                />
+              }
+              skeleton={
+                <div className="flex gap-3 overflow-hidden">
+                  {COLUMNS.slice(0, 4).map((c) => (
+                    <div
+                      key={c.id}
+                      className="w-64 shrink-0 space-y-2 rounded-2xl border border-agent-line-subtle bg-agent-surface-card/50 p-3 animate-pulse"
+                    >
+                      <div className="h-3 w-1/2 rounded bg-agent-surface-raised" />
+                      <div className="h-16 rounded bg-agent-surface-raised" />
+                      <div className="h-16 rounded bg-agent-surface-raised" />
+                    </div>
+                  ))}
+                </div>
+              }
+            >
+              <div className="w-full min-w-0 overflow-x-auto pb-4">
+                <div className="flex gap-3 items-start w-max min-w-full">
           {COLUMNS.map((col) => {
             const items = filtered.filter((c) => c.status === col.id);
             const wipLimit = wip[col.id];
@@ -1411,10 +1527,12 @@ export function KanbanSection(props: {
                 )}
               </div>
             );
-          })}
+                })}
+                </div>
+              </div>
+            </StateBoundary>
           </div>
-        </div>
-      )}
+        </section>
 
       {editing && (
         <Modal
@@ -2000,7 +2118,8 @@ export function KanbanSection(props: {
           </div>
         </Modal>
       )}
-    </Section>
+      </div>
+    </div>
   );
 }
 

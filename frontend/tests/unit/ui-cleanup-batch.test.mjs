@@ -144,8 +144,13 @@ test("the sections pass accessible names through Btn's ariaLabel prop", () => {
   );
   assert.match(
     UTILITIES_SRC,
-    /ariaLabel=\{`\$\{entry\.label\}: \$\{entry\.blurb\}`\}/,
-    "the utility tabs keep their names through ariaLabel",
+    /<PageTabs[\s\S]*?aria-label="Utility panels"/,
+    "the utility tab strip keeps its accessible name through PageTabs",
+  );
+  assert.match(
+    UTILITIES_SRC,
+    /role="tabpanel"[\s\S]*?aria-label=\{panelLabel\(id\)\}/,
+    "each utility panel keeps the name of its tab",
   );
 });
 

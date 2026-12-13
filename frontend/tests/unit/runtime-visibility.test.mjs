@@ -175,9 +175,20 @@ const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
 const httpUrl = toDataUrl(transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`));
 const integrationUrl = toDataUrl(rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }));
 const uiUrl = toDataUrl(reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })));
+// The page now opens with the shared patterns (PageHeader/PageTabs/SettingsCard/
+// StateBoundary). Their own behaviour suite is page-patterns.test.mjs; this
+// harness renders only the exported runtime panels, so the slots are inert.
+const PATTERNS_URL = toDataUrl(`
+export function PageHeader() { return null; }
+export function PageTabs() { return null; }
+export function SettingsCard(props) { return props.children ?? null; }
+export function SettingsRow(props) { return props.children ?? null; }
+export function StateBoundary(props) { return props.children ?? null; }
+`);
 const sectionUrl = toDataUrl(
   reactRewrites(transpile(read("../../src/components/sections/IntegrationSection.tsx"), { jsx: ts.JsxEmit.ReactJSX }))
     .replace(/from "@\/components\/ui"/g, `from "${uiUrl}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${PATTERNS_URL}"`)
     .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
     .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
     .replace(/from "lucide-react"/g, `from "${LUCIDE}"`),

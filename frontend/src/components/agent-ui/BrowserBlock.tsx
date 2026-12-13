@@ -62,7 +62,7 @@ export function BrowserBlock({
         >
           <Globe className="size-3.5 shrink-0 text-blue-500" aria-hidden="true" />
           {action ? (
-            <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-px font-mono text-[10px] font-semibold text-blue-500">
+            <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-px font-mono text-[11px] font-semibold text-blue-500">
               {action}
             </span>
           ) : (
@@ -78,7 +78,7 @@ export function BrowserBlock({
           </span>
           {coords && (
             <span
-              className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground"
+              className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground"
               title="Click coordinates the run reported"
             >
               <MousePointerClick className="size-3" aria-hidden="true" />
@@ -86,7 +86,7 @@ export function BrowserBlock({
             </span>
           )}
           {duration && (
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
               {duration}
             </span>
           )}
@@ -125,7 +125,7 @@ export function BrowserBlock({
                 href={url}
                 target="_blank"
                 rel="noreferrer"
-                className="truncate font-mono text-[10px] text-muted-foreground hover:text-primary hover:underline"
+                className="truncate font-mono text-[11px] text-muted-foreground hover:text-primary hover:underline"
               >
                 Open page in a new tab
               </a>

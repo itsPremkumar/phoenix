@@ -24,7 +24,8 @@ import {
   submitDebateArgument,
   evaluateRFCGating,
 } from "@/lib/enterprise";
-import { Section, EmptyState, ErrorBox, Notice, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
+import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
 import { GroupCoordinationPanel } from "@/components/sections/GroupCoordinationPanel";
 import {
   sectionEmptyTitle,
@@ -42,46 +43,48 @@ import { errMsg } from "@/lib/http";
 import {
   Activity,
   AlertTriangle,
-  Building,
   CheckCircle2,
-  Coins,
-  Cpu,
   FileCode,
   Flame,
-  Gauge,
-  GitBranch,
   Layers,
-  Lock,
   Play,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
-  TrendingUp,
-  Users,
 } from "lucide-react";
 
 /**
- * Chip backgrounds for the provenance label.
+ * A titled block inside a tab panel.
  *
- * The *decision* — which tone a provenance earns — lives in
- * `war-room-view.ts` so it can be tested; only the CSS lives here. Splitting
- * them is what stops the tab bar and the test from disagreeing about whether
- * "preview" is amber.
+ * The tab bar names the domain; this names one independent read inside it, so a
+ * long panel reads as a stack of labelled sections instead of a row wall. The
+ * heading id is generated because the same title text can appear in more than
+ * one panel.
  */
-const CHIP_CLASS: Record<string, string> = {
-  blue: "bg-primary/15 text-primary",
-  amber: "bg-agent-status-attention/15 text-agent-status-attention",
-};
-
-/** One icon per tab, so the bar reads as six destinations rather than six words. */
-const TAB_ICONS: Record<WarRoomTabId, React.ReactNode> = {
-  coordination: <Users className="size-4" />,
-  org_chart: <Building className="size-4" />,
-  rfcs: <FileCode className="size-4" />,
-  treasury: <Coins className="size-4" />,
-  missions: <GitBranch className="size-4" />,
-  council: <ShieldCheck className="size-4" />,
-};
+function PanelSection({
+  title,
+  icon,
+  className,
+  children,
+}: {
+  title: React.ReactNode;
+  icon?: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const titleId = React.useId();
+  return (
+    <section aria-labelledby={titleId} className={`space-y-3 ${className ?? ""}`}>
+      <h2
+        id={titleId}
+        className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+      >
+        {icon}
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
 
 export function WarRoomSection() {
   // `coordination` is the default because it is the only tab that reports
@@ -289,171 +292,163 @@ export function WarRoomSection() {
           releases,
         });
 
+  // The open tab, for its panel label and its provenance sentence. `find`
+  // rather than an index because the list is the single declaration of the tabs
+  // and noUncheckedIndexedAccess makes an index read possibly-undefined.
+  const activeTab = WAR_ROOM_TABS.find((tab) => tab.id === subTab);
+  // PageTabs counts are numbers, so the "only when the server sent one"
+  // decision stays in `tabBadge` and only its numeric form travels here.
+  const tabItems = WAR_ROOM_TABS.map((tab) => {
+    const badge = tabBadge(tab.id, telemetry);
+    const count = badge === null ? null : Number(badge);
+    return {
+      id: tab.id,
+      label: tab.label,
+      count: count !== null && Number.isFinite(count) ? count : null,
+    };
+  });
+  // Narrow PageTabs' string selection back to the tab union without a cast.
+  const selectTab = (id: string) => {
+    const next = WAR_ROOM_TABS.find((tab) => tab.id === id);
+    if (next) setSubTab(next.id);
+  };
+  const previewTitleId = React.useId();
+
   return (
-    <Section
-      title="Enterprise War Room Preview"
-      hint="Synthetic enterprise telemetry, task progress, scores, and signatures are preview evidence only, not measured execution, security verification, or release authorization. Production promotion is unavailable."
-      actions={
-        <div className="flex items-center gap-2">
-          <Btn variant="primary" onClick={handleHeartbeat} disabled={actionLoading}>
-            <Activity className={`size-3.5 ${actionLoading ? "animate-spin" : "animate-pulse text-agent-status-online"}`} />
-            Step Heartbeat Cycle
-          </Btn>
-          <Btn variant="ghost" onClick={loadAll} disabled={loading}>
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
-          </Btn>
-        </div>
-      }
-    >
-      {error && <ErrorBox message={error} onRetry={loadAll} />}
-
-      {/* A telemetry read that failed stays loud even though its cards are now
-          collapsed: the collapsed strip can only say *that* no payload arrived,
-          never why — and "the preview did not answer" and "there is no preview"
-          lead to opposite conclusions about the Gateway. */}
-      {sectionErrors.telemetry && !telemetry && (
-        <ErrorBox message={`${sectionErrorTitle("telemetry")} — ${sectionErrors.telemetry}`} onRetry={() => void loadAll()} />
-      )}
-
-      {/* War Room Sub-Navigation Tabs — rendered first, so navigation precedes
-          content and the one measured tab is reachable without scrolling past
-          synthetic preview cards. Each tab carries its provenance, because the
-          bar is where an operator decides what to trust — and before the chips,
-          six visually identical tabs hid that exactly one of them reads live
-          execution. A tab whose own read failed says so in the bar rather than
-          rendering an empty body.
-
-          The row wraps rather than scrolls: `overflow-x-auto` clipped the sixth
-          tab with no affordance, and the legend explaining the chips shared
-          that row with `ml-auto`, which pushed the disclosure past the right
-          edge — so it was invisible at every width the six tabs did not fit.
-          Wrapping means nothing is ever cut off and the legend gets its own
-          full-width line. */}
-      <div className="flex flex-wrap items-end gap-1.5 border-b border-border/60 pb-2">
-        {WAR_ROOM_TABS.map((tab) => {
-          const active = subTab === tab.id;
-          const badge = tabBadge(tab.id, telemetry);
-          const section = TAB_SECTION[tab.id];
-          const unread = section != null && sectionErrors[section] != null;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              title={tab.provenanceHint}
-              aria-current={active ? "page" : undefined}
-              className={`shrink-0 inline-flex flex-col items-start gap-1 px-3 py-2 rounded-xl text-left transition-colors ${
-                active
-                  ? "bg-primary text-primary-foreground shadow"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted"
-              }`}
-            >
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">
-                {TAB_ICONS[tab.id]}
-                {tab.label}
-                {badge !== null && (
-                  <span
-                    className={`text-xs px-1.5 py-px rounded-full font-mono leading-relaxed ${
-                      active ? "bg-primary-foreground/25" : "bg-muted text-foreground/70"
-                    }`}
-                  >
-                    {badge}
-                  </span>
-                )}
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span
-                  className={`text-xs px-1 py-px rounded font-bold uppercase tracking-wider ${
-                    active ? "bg-primary-foreground/20" : CHIP_CLASS[provenanceTone(tab.provenance)] ?? CHIP_CLASS.blue
-                  }`}
-                >
-                  {tab.provenanceLabel}
-                </span>
-                {unread && (
-                  <span className="text-xs px-1 py-px rounded font-bold uppercase tracking-wider bg-destructive/20 text-destructive">
-                    unread
-                  </span>
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <p className="mt-1.5 text-xs text-muted-foreground">
-        measured = live execution · preview = synthetic enterprise model
-      </p>
-
-      {/* Preview telemetry, collapsed by default.
-
-          These six cards are synthetic. They used to render *above* the tab bar,
-          which put the least honest numbers on the surface into the header slot
-          even though `coordination` — the tab actually open beneath them — is the
-          only one that reads live execution. Collapsed, the strip still discloses
-          what it is, and every card stays one click away.
-
-          Expansion is the operator's choice and never automatic: a strip that
-          opened itself when telemetry arrived would change height underneath
-          them between renders, which is how a closed panel comes to be read as
-          an open one. */}
-      <div className="rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5">
-        <button
-          type="button"
-          onClick={() => setPreviewOpen((open) => !open)}
-          aria-expanded={previewOpen}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left transition-colors hover:bg-agent-status-attention/10"
-        >
-          <AlertTriangle className="size-3.5 shrink-0 text-agent-status-attention" />
-          <span className="text-xs font-medium text-agent-status-attention">
-            {telemetryStripProvenance(telemetry != null)}
-          </span>
-          <span className="ml-auto inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-agent-status-attention/80 shrink-0">
-            {previewOpen ? "hide preview" : "show preview"}
-            <Layers className={`size-3 transition-transform ${previewOpen ? "rotate-180" : ""}`} />
-          </span>
-        </button>
-
-        {previewOpen &&
-          (telemetry ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 p-2 pt-0">
-              <StatCard
-                label="Heartbeat Cycle"
-                value={`#${telemetry.heartbeat_cycle}`}
-                sub={`Uptime: ${Math.round(telemetry.uptime_seconds)}s`}
-              />
-              <StatCard
-                label="System Latency (p95)"
-                value={telemetry.system_latency_p95_ms == null ? "not recorded" : `${telemetry.system_latency_p95_ms}ms`}
-                sub={telemetry.system_latency_p95_ms == null ? "No latency profile recorded yet" : "Synthetic preview; not measured latency"}
-              />
-              <StatCard
-                label="Security Posture"
-                value={telemetry.security_posture_score == null ? "No scan" : `${telemetry.security_posture_score}%`}
-                sub="Synthetic preview; not a security audit"
-              />
-              <StatCard
-                label="Holdout Benchmark"
-                value={telemetry.holdout_pass_rate_percent == null ? "No active release" : `${telemetry.holdout_pass_rate_percent}%`}
-                sub="Synthetic preview; no release verified"
-              />
-              <StatCard
-                label="Treasury Burn Rate"
-                value={`${Math.round(telemetry.treasury_overall_burn_rate_tpm)} TPM`}
-                sub={telemetry.treasury_circuit_breakers_tripped > 0 ? "Circuit Breaker Active" : "Nominal Budget"}
-              />
-              <StatCard
-                label="Autonomous Recovery"
-                value={(telemetry.stagnation_recovery_status || "nominal").toUpperCase()}
-                sub="Perpetual Keel Watchdog"
-              />
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="War Room"
+          eyebrow="Enterprise preview"
+          description="One measured surface (live coordination) beside five synthetic enterprise previews, each with its own read state."
+          actions={
+            <div className="flex items-center gap-2">
+              <Btn variant="primary" onClick={handleHeartbeat} disabled={actionLoading}>
+                <Activity className={`size-3.5 ${actionLoading ? "animate-spin" : "animate-pulse text-agent-status-online"}`} />
+                Step Heartbeat Cycle
+              </Btn>
+              <Btn variant="ghost" onClick={loadAll} disabled={loading}>
+                <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+              </Btn>
             </div>
-          ) : (
-            <p className="px-3 pb-2.5 text-xs text-muted-foreground">
-              No telemetry payload arrived, so there is no preview metric to show.
-            </p>
-          ))}
-      </div>
+          }
+          tabs={
+            <PageTabs
+              aria-label="War Room domains"
+              items={tabItems}
+              value={subTab}
+              onChange={selectTab}
+            />
+          }
+        />
 
-      {subTab === "coordination" && <GroupCoordinationPanel room={liveRoom} onRoomChange={setLiveRoom} />}
+        <Notice
+          tone="warn"
+          message="Synthetic enterprise telemetry, task progress, scores, and signatures are preview evidence only, not measured execution, security verification, or release authorization. Production promotion is unavailable."
+        />
+
+        <p className="text-xs text-muted-foreground">
+          measured = live execution · preview = synthetic enterprise model
+        </p>
+
+        {error && <ErrorBox message={error} onRetry={loadAll} />}
+
+        {/* A telemetry read that failed stays loud even though its cards are now
+            collapsed: the collapsed strip can only say *that* no payload arrived,
+            never why — and "the preview did not answer" and "there is no preview"
+            lead to opposite conclusions about the Gateway. */}
+        {sectionErrors.telemetry && !telemetry && (
+          <ErrorBox message={`${sectionErrorTitle("telemetry")} — ${sectionErrors.telemetry}`} onRetry={() => void loadAll()} />
+        )}
+
+        {/* Preview telemetry, collapsed by default.
+
+            These six cards are synthetic. They used to render *above* the tab bar,
+            which put the least honest numbers on the surface into the header slot
+            even though `coordination` — the tab actually open beneath them — is the
+            only one that reads live execution. Collapsed, the strip still discloses
+            what it is, and every card stays one click away.
+
+            Expansion is the operator's choice and never automatic: a strip that
+            opened itself when telemetry arrived would change height underneath
+            them between renders, which is how a closed panel comes to be read as
+            an open one. */}
+        <section
+          aria-labelledby={previewTitleId}
+          className="rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5"
+        >
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <AlertTriangle className="size-3.5 shrink-0 text-agent-status-attention" />
+            <h2 id={previewTitleId} className="text-xs font-semibold text-agent-status-attention">
+              Preview telemetry
+            </h2>
+            <span className="text-xs font-medium text-agent-status-attention/80">
+              {telemetryStripProvenance(telemetry != null)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPreviewOpen((open) => !open)}
+              aria-expanded={previewOpen}
+              className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold uppercase tracking-wider text-agent-status-attention/80 transition-colors hover:bg-agent-status-attention/10"
+            >
+              {previewOpen ? "hide preview" : "show preview"}
+              <Layers className={`size-3 transition-transform ${previewOpen ? "rotate-180" : ""}`} />
+            </button>
+          </div>
+
+          {previewOpen &&
+            (telemetry ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 p-2 pt-0">
+                <StatCard
+                  label="Heartbeat Cycle"
+                  value={`#${telemetry.heartbeat_cycle}`}
+                  sub={`Uptime: ${Math.round(telemetry.uptime_seconds)}s`}
+                />
+                <StatCard
+                  label="System Latency (p95)"
+                  value={telemetry.system_latency_p95_ms == null ? "not recorded" : `${telemetry.system_latency_p95_ms}ms`}
+                  sub={telemetry.system_latency_p95_ms == null ? "No latency profile recorded yet" : "Synthetic preview; not measured latency"}
+                />
+                <StatCard
+                  label="Security Posture"
+                  value={telemetry.security_posture_score == null ? "No scan" : `${telemetry.security_posture_score}%`}
+                  sub="Synthetic preview; not a security audit"
+                />
+                <StatCard
+                  label="Holdout Benchmark"
+                  value={telemetry.holdout_pass_rate_percent == null ? "No active release" : `${telemetry.holdout_pass_rate_percent}%`}
+                  sub="Synthetic preview; no release verified"
+                />
+                <StatCard
+                  label="Treasury Burn Rate"
+                  value={`${Math.round(telemetry.treasury_overall_burn_rate_tpm)} TPM`}
+                  sub={telemetry.treasury_circuit_breakers_tripped > 0 ? "Circuit Breaker Active" : "Nominal Budget"}
+                />
+                <StatCard
+                  label="Autonomous Recovery"
+                  value={(telemetry.stagnation_recovery_status || "nominal").toUpperCase()}
+                  sub="Perpetual Keel Watchdog"
+                />
+              </div>
+            ) : (
+              <p className="px-3 pb-2.5 text-xs text-muted-foreground">
+                No telemetry payload arrived, so there is no preview metric to show.
+              </p>
+            ))}
+        </section>
+
+        <div role="tabpanel" aria-label={activeTab?.label ?? subTab} className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {activeTab && (
+              <>
+                <Badge tone={provenanceTone(activeTab.provenance)}>{activeTab.provenanceLabel}</Badge>
+                <span className="text-muted-foreground">{activeTab.provenanceHint}</span>
+              </>
+            )}
+            {activeSection && sectionErrors[activeSection] != null && <Badge tone="red">unread</Badge>}
+          </div>
+
+          {subTab === "coordination" && <GroupCoordinationPanel room={liveRoom} onRoomChange={setLiveRoom} />}
 
       {/* Three states, three renderings, for whichever preview tab is open.
           Before this block they collapsed into one blank panel: a 404, a slow
@@ -477,11 +472,10 @@ export function WarRoomSection() {
           {subTab === "org_chart" && hierarchy && (
             <div className="space-y-6">
               {/* C-Suite Leadership Swarm */}
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                  <Sparkles className="size-4 text-agent-status-attention" />
-                  C-Suite Autonomous Leadership Swarm
-                </h3>
+              <PanelSection
+                title="C-Suite Autonomous Leadership Swarm"
+                icon={<Sparkles className="size-4 text-agent-status-attention" />}
+              >
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {hierarchy.csuite.map((leader) => (
                     <div
@@ -508,14 +502,13 @@ export function WarRoomSection() {
                     </div>
                   ))}
                 </div>
-              </div>
+              </PanelSection>
 
               {/* Synthesized Departments Tree */}
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                  <Layers className="size-4 text-agent-status-online" />
-                  Synthesized Sub-Departments & Specialist Workforce
-                </h3>
+              <PanelSection
+                title="Synthesized Sub-Departments & Specialist Workforce"
+                icon={<Layers className="size-4 text-agent-status-online" />}
+              >
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {hierarchy.departments.map((dept) => (
                     <div
@@ -593,7 +586,7 @@ export function WarRoomSection() {
                     </div>
                   ))}
                 </div>
-              </div>
+              </PanelSection>
             </div>
           )}
 
@@ -641,11 +634,9 @@ export function WarRoomSection() {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {/* RFC List */}
-                <div className="space-y-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Blackboard Proposals ({rfcs.length})
-                  </h4>
-                  {rfcs.map((rfc) => (
+                <PanelSection title={`Blackboard Proposals (${rfcs.length})`}>
+                  <div className="space-y-2">
+                    {rfcs.map((rfc) => (
                     <button
                       key={rfc.rfc_id}
                       type="button"
@@ -670,10 +661,12 @@ export function WarRoomSection() {
                       </div>
                     </button>
                   ))}
-                </div>
+                  </div>
+                </PanelSection>
 
                 {/* Selected RFC Detail & Debate */}
-                <div className="md:col-span-2 rounded-xl border border-border/70 bg-card p-4 space-y-4">
+                <PanelSection title="Selected proposal & debate" className="md:col-span-2">
+                  <div className="rounded-xl border border-border/70 bg-card p-4 space-y-4">
                   {selectedRfc ? (
                     <>
                       <div className="border-b border-border/50 pb-3">
@@ -764,7 +757,8 @@ export function WarRoomSection() {
                   ) : (
                     <EmptyState title="Select an RFC" hint="Choose a proposal from the blackboard to view debate." />
                   )}
-                </div>
+                  </div>
+                </PanelSection>
               </div>
             </div>
           )}
@@ -772,18 +766,19 @@ export function WarRoomSection() {
           {/* TAB 3: Fiscal Treasury */}
           {subTab === "treasury" && treasury && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <StatCard label="Total Allocated" value={`${(treasury.total_allocated_tokens / 1000).toFixed(0)}k`} sub="Capital tokens" />
-                <StatCard label="Total Spent" value={`${(treasury.total_spent_tokens / 1000).toFixed(0)}k`} sub="Consumed" />
-                <StatCard label="Current Balance" value={`${(treasury.total_balance_tokens / 1000).toFixed(0)}k`} sub="Reserve" />
-                <StatCard label="ROI Velocity" value={`${treasury.average_roi_velocity}x`} sub="Tasks / 10k tokens" />
-              </div>
+              <PanelSection title="Treasury overview">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <StatCard label="Total Allocated" value={`${(treasury.total_allocated_tokens / 1000).toFixed(0)}k`} sub="Capital tokens" />
+                  <StatCard label="Total Spent" value={`${(treasury.total_spent_tokens / 1000).toFixed(0)}k`} sub="Consumed" />
+                  <StatCard label="Current Balance" value={`${(treasury.total_balance_tokens / 1000).toFixed(0)}k`} sub="Reserve" />
+                  <StatCard label="ROI Velocity" value={`${treasury.average_roi_velocity}x`} sub="Tasks / 10k tokens" />
+                </div>
+              </PanelSection>
 
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-2">
-                  <Flame className="size-4 text-agent-accent-5" />
-                  Department Token Burn & Circuit Breaker Controls
-                </h3>
+              <PanelSection
+                title="Department Token Burn & Circuit Breaker Controls"
+                icon={<Flame className="size-4 text-agent-accent-5" />}
+              >
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {treasury.departments.map((dept) => {
                     const pctSpent = Math.max(0, Math.min(100, Math.round((dept.spent_tokens / Math.max(1, dept.allocated_tokens)) * 100)));
@@ -845,7 +840,7 @@ export function WarRoomSection() {
                     );
                   })}
                 </div>
-              </div>
+              </PanelSection>
             </div>
           )}
 
@@ -1042,7 +1037,9 @@ export function WarRoomSection() {
           )}
         </>
       ) : null}
-    </Section>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1065,30 +1062,32 @@ function SectionStatus(props: {
 }) {
   const { section, error, loading, hasData } = props;
 
-  if (error && !hasData) {
-    return (
-      <ErrorBox
-        message={`${sectionErrorTitle(section)} — ${error}`}
-        onRetry={props.onRetry}
+  // A section that answered before and failed now keeps its last good read:
+  // the warning says the panel may be stale instead of replacing it.
+  if (hasData) {
+    return error ? (
+      <Notice
+        tone="warn"
+        message={`${sectionErrorTitle(section)} — ${error}. The panel below is the last read that succeeded, so it may be out of date.`}
       />
-    );
+    ) : null;
   }
 
-  if (loading && !hasData) return <SkeletonList rows={6} />;
-
-  if (!hasData) {
-    return (
-      <EmptyState
-        title={sectionEmptyTitle(section)}
-        hint="The Gateway answered this read successfully and reported nothing to show."
-      />
-    );
-  }
-
-  return error ? (
-    <Notice
-      tone="warn"
-      message={`${sectionErrorTitle(section)} — ${error}. The panel below is the last read that succeeded, so it may be out of date.`}
-    />
-  ) : null;
+  return (
+    <StateBoundary
+      error={error === null ? null : `${sectionErrorTitle(section)} — ${error}`}
+      loading={loading}
+      empty={!loading}
+      emptyState={
+        <EmptyState
+          title={sectionEmptyTitle(section)}
+          hint="The Gateway answered this read successfully and reported nothing to show."
+        />
+      }
+      skeleton={<SkeletonList rows={6} />}
+      onRetry={props.onRetry}
+    >
+      {null}
+    </StateBoundary>
+  );
 }

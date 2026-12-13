@@ -70,6 +70,7 @@ import {
   Tile,
   focusRing,
 } from "@/components/companies/company-state";
+import { CompanyTabPanel, CompanyTabs } from "@/components/companies/company-tabs";
 
 /** The hub's stable tab contract. */
 export type CompanyPanel =
@@ -185,7 +186,7 @@ export function CompanySection(props: {
   // but never override a directory the operator chose by hand.
   const [directoryChosen, setDirectoryChosen] = useState(false);
   const [workspaceRegistryEmpty, setWorkspaceRegistryEmpty] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
+  const [listTab, setListTab] = useState<"portfolio" | "new">("portfolio");
   /**
    * Why the last company request was not applied, or null.
    *
@@ -360,6 +361,19 @@ export function CompanySection(props: {
     setPanel(destination === "kanban" ? "board" : destination === "messages" ? "messages" : "projects");
   };
 
+  /**
+   * Show the new-company form in the list pane.
+   *
+   * Below `lg` the detail replaces the list, so the selection is cleared first;
+   * otherwise the operator would click "New company" and see nothing.
+   */
+  const openCreate = () => {
+    setListTab("new");
+    const wide =
+      typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+    if (!wide) setSelectedId(null);
+  };
+
   if (directory === "workspaces") {
     return (
       <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -418,7 +432,7 @@ export function CompanySection(props: {
               <ActionButton onClick={() => void refreshAll()} disabled={loadingList || summaryLoading}>
                 <RefreshCw aria-hidden="true" className="size-3.5" /> Refresh
               </ActionButton>
-              <ActionButton tone="primary" onClick={() => setShowCreate((open) => !open)}>
+              <ActionButton tone="primary" onClick={openCreate}>
                 <Plus aria-hidden="true" className="size-3.5" /> New company
               </ActionButton>
             </>
@@ -439,6 +453,21 @@ export function CompanySection(props: {
           listWidth={340}
           list={
             <div className="space-y-3">
+              <PageTabs
+                aria-label="Company directory views"
+                variant="segmented"
+                value={listTab}
+                onChange={(id) => setListTab(id === "new" ? "new" : "portfolio")}
+                items={[
+                  {
+                    id: "portfolio",
+                    label: "Portfolio",
+                    count: loadingList || listError ? null : companies.length,
+                  },
+                  { id: "new", label: "New company" },
+                ]}
+              />
+              <CompanyTabPanel label="Portfolio" active={listTab === "portfolio"}>
               <Field label="Search companies" hint="Name, id, archetype or state.">
                 <input
                   type="search"
@@ -522,6 +551,17 @@ export function CompanySection(props: {
                   </ul>
                 )}
               </CompanyReadState>
+              </CompanyTabPanel>
+              <CompanyTabPanel label="New company" active={listTab === "new"}>
+                {listTab === "new" ? (
+                  <NewCompanyForm
+                    onCreated={async () => {
+                      setListTab("portfolio");
+                      await loadList();
+                    }}
+                  />
+                ) : null}
+              </CompanyTabPanel>
             </div>
           }
           detail={
@@ -567,14 +607,6 @@ export function CompanySection(props: {
           }
         />
 
-        {showCreate && (
-          <NewCompanyForm
-            onCreated={async () => {
-              setShowCreate(false);
-              await loadList();
-            }}
-          />
-        )}
       </div>
     </div>
   );
@@ -675,7 +707,10 @@ function CompanyHub({
 
   return (
     <div className="space-y-3">
-      <header className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4">
+      <section
+        aria-label="Company hub"
+        className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">
@@ -739,7 +774,7 @@ function CompanyHub({
                     : null,
           }))}
         />
-      </header>
+      </section>
 
       <div role="tabpanel" aria-label={tabLabel} className="min-w-0">
         <CompanyReadState
@@ -844,6 +879,7 @@ function WorkforcePanel({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const roster = data.workforce;
+  const [view, setView] = useState<"roster" | "assign">("roster");
   const availableBots = bots.filter(
     (bot) =>
       !data.company.employments.some(
@@ -894,6 +930,16 @@ function WorkforcePanel({
 
   return (
     <div className="space-y-3">
+      <CompanyTabs
+        label="Workforce views"
+        tabs={[
+          { id: "roster", label: "Roster", count: roster.employment_count ?? null },
+          { id: "assign", label: "Assign a bot" },
+        ]}
+        value={view}
+        onChange={(id) => setView(id === "assign" ? "assign" : "roster")}
+      />
+      <CompanyTabPanel label="Roster" active={view === "roster"}>
       <CompanyCard
         title="Workforce"
         hint="Employees grouped by unit, with their status, reporting line and bot profile."
@@ -1042,7 +1088,9 @@ function WorkforcePanel({
           </div>
         )}
       </CompanyCard>
+      </CompanyTabPanel>
 
+      <CompanyTabPanel label="Assign a bot" active={view === "assign"}>
       <CompanyCard
         title="Assign an existing bot"
         hint="The org chart proposes roles; a bot profile is created in Bots and assigned here."
@@ -1116,6 +1164,7 @@ function WorkforcePanel({
           </p>
         ) : null}
       </CompanyCard>
+      </CompanyTabPanel>
     </div>
   );
 }

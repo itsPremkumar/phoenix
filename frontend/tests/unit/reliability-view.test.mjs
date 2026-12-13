@@ -71,6 +71,20 @@ test("the section is lazy-imported and rendered for its view id", () => {
   assert.match(chatView, /<RegistrySection id=\{view\} \/>/);
 });
 
+test("the page opens with PageHeader and groups its domains in PageTabs", () => {
+  // The shared skeleton every migrated page uses: one h1 from PageHeader, the
+  // domain strip from PageTabs, and one labelled tabpanel per domain.
+  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /<PageHeader\b[\s\S]*?title="Validation"/);
+  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Validation domains"/);
+  // PageTabs emits no DOM ids, so a panel is named by the same label source the
+  // tab strip reads, and an inactive panel is hidden rather than unmounted.
+  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /aria-label=\{tabLabel\(props\.id\)\}/);
+  assert.match(section, /hidden=\{!props\.active\}/);
+});
+
 test("the panel polls, because a wave is running somewhere else", () => {
   // A panel that reads once shows a snapshot and calls it progress.
   assert.match(section, /setInterval\(/);

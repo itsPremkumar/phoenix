@@ -37,9 +37,10 @@ import {
   type WarRoomPolicy,
   type WarRoomRun,
 } from "@/lib/war-room";
-import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList, Field, Notice } from "@/components/ui";
+import { EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList, Field, Notice } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
-import { Activity, AlertTriangle, BarChart3, Bot, Clock, Layers, Plus, Scale, Send, ShieldAlert, Users } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, Bot, Clock, Layers, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
 
 type SubTab = "runs" | "analytics" | "trigger";
 
@@ -84,9 +85,12 @@ export function WarRoomRunsSection() {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<TriggerPolicy | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const [probe, setProbe] = useState("");
   const [decision, setDecision] = useState<TriggerDecision | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
 
   // Lifecycle writes: open a room, add a contribution, close it. Kept apart
@@ -116,19 +120,31 @@ export function WarRoomRunsSection() {
     void loadIndex();
   }, [loadIndex]);
 
-  useEffect(() => {
-    if (subTab !== "analytics") return;
-    fetchWarRoomAnalytics()
-      .then(setAnalytics)
-      .catch((e) => setError(errMsg(e)));
-  }, [subTab]);
+  const loadAnalytics = useCallback(async () => {
+    setAnalyticsError(null);
+    try {
+      setAnalytics(await fetchWarRoomAnalytics());
+    } catch (e) {
+      setAnalyticsError(errMsg(e));
+    }
+  }, []);
+
+  const loadPolicy = useCallback(async () => {
+    setPolicyError(null);
+    try {
+      setPolicy(await fetchTriggerPolicy());
+    } catch (e) {
+      setPolicyError(errMsg(e));
+    }
+  }, []);
 
   useEffect(() => {
-    if (subTab !== "trigger") return;
-    fetchTriggerPolicy()
-      .then(setPolicy)
-      .catch((e) => setError(errMsg(e)));
-  }, [subTab]);
+    if (subTab === "analytics") void loadAnalytics();
+  }, [subTab, loadAnalytics]);
+
+  useEffect(() => {
+    if (subTab === "trigger") void loadPolicy();
+  }, [subTab, loadPolicy]);
 
   const openRun = useCallback(async (item: RunListItem) => {
     setSelected(item);
@@ -156,10 +172,11 @@ export function WarRoomRunsSection() {
     if (!probe.trim()) return;
     setProbing(true);
     setDecision(null);
+    setProbeError(null);
     try {
       setDecision(await evaluateWarRoom(probe.trim(), true));
     } catch (e) {
-      setError(errMsg(e));
+      setProbeError(errMsg(e));
     } finally {
       setProbing(false);
     }
@@ -251,155 +268,184 @@ export function WarRoomRunsSection() {
     }
   }, [selected, detail, lifecycleBusy, reloadSelected]);
 
+  const selectTab = (id: string) => {
+    const next = SUBTABS.find((tab) => tab === id);
+    if (next) setSubTab(next);
+  };
+
+  // A count is only claimed when the list read succeeded: an unreachable route
+  // must not render as a measured zero.
+  const tabItems = [
+    { id: "runs", label: SUBTAB_LABELS.runs, count: loading || error ? null : runs.length },
+    { id: "analytics", label: SUBTAB_LABELS.analytics },
+    { id: "trigger", label: SUBTAB_LABELS.trigger },
+  ];
+
+  // The detail boundary only offers Retry in its error state, which can only be
+  // reached with a selected run; the guard keeps that callback total.
+  const retrySelected = () => {
+    if (selected) void openRun(selected);
+  };
+
+  const runsHeadingId = React.useId();
+  const detailHeadingId = React.useId();
+
   return (
-    <Section
-      title="War Room"
-      hint="Staged, clock-bounded group deliberation with a recorded quorum"
-      actions={
-        <div className="flex flex-wrap gap-1">
-          {/* Every button used to render its raw lowercase id with no selected
-              state, so three identical controls sat there and none of them said
-              which surface was on screen. The selected one now fills, the rest
-              outline, and `aria-current` carries the same fact for a reader
-              that cannot see the colour. Refresh is an action rather than a
-              view, so it stays outlined instead of competing with the tab. */}
-          {SUBTABS.map((tab) => {
-            const active = subTab === tab;
-            return (
-              <Btn
-                key={tab}
-                variant={active ? "primary" : "ghost"}
-                ariaCurrent={active ? "page" : undefined}
-                onClick={() => setSubTab(tab)}
-                title={active ? `${SUBTAB_LABELS[tab]} — current view` : SUBTAB_LABELS[tab]}
-              >
-                {SUBTAB_LABELS[tab]}
-              </Btn>
-            );
-          })}
-          <Btn variant="ghost" onClick={loadIndex} title="Re-read the run list">
-            Refresh
-          </Btn>
-        </div>
-      }
-    >
-      {error && <ErrorBox message={error} onRetry={loadIndex} />}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Deliberation"
+          description="Staged, clock-bounded group deliberation with a recorded quorum: open a room, watch its stages, and read what the engine decided."
+          actions={
+            <Btn variant="ghost" onClick={loadIndex} title="Re-read the run list">
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Deliberation views"
+              items={tabItems}
+              value={subTab}
+              onChange={selectTab}
+            />
+          }
+        />
 
-      {subTab === "runs" && (
-        <div className="space-y-4">
-          <CreateRoomForm
-            question={createQuestion}
-            policy={createPolicy}
-            creating={creating}
-            error={createError}
-            onQuestion={setCreateQuestion}
-            onPolicy={setCreatePolicy}
-            onSubmit={createRoom}
-          />
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-            <div className="space-y-2">
-              <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                <Layers className="size-3.5" /> Runs
-              </h3>
-              {loading ? (
-                <SkeletonList rows={5} />
-              ) : runs.length === 0 ? (
-                <EmptyState
-                  title="No war room runs yet"
-                  hint="Open one above, or let a model call the war_room tool / the auto-trigger decide one is warranted."
-                />
-              ) : (
-              <ul className="space-y-1.5">
-                {runs.map((item) => {
-                  const active = selected?.run_id === item.run_id;
-                  return (
-                    <li key={`${item.room}/${item.run_id}`}>
-                      <button
-                        type="button"
-                        onClick={() => void openRun(item)}
-                        className={`w-full rounded-md border px-3 py-2 text-left ${
-                          active ? "border-primary/60 bg-primary/5" : "border-border hover:border-primary/40"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-medium">{item.topic || item.run_id}</span>
-                          <Badge tone={toneFor(item.status)}>{item.status}</Badge>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="size-3" />
-                            {item.started_at || "no timestamp"}
-                          </span>
-                          {item.strategy && item.strategy !== "legacy_fixed" && <span>{item.strategy}</span>}
-                          {item.tainted && (
-                            <span className="inline-flex items-center gap-1 text-destructive">
-                              <ShieldAlert className="size-3" /> tainted
-                            </span>
-                          )}
-                          {item.verification && (
-                            <span className={VERIFICATION_BADGE[item.verification]}>{item.verification}</span>
-                          )}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+        {error && <ErrorBox message={error} onRetry={loadIndex} />}
+
+        {subTab === "runs" && (
+          <div role="tabpanel" aria-label={SUBTAB_LABELS.runs} className="space-y-4">
+            <CreateRoomForm
+              question={createQuestion}
+              policy={createPolicy}
+              creating={creating}
+              error={createError}
+              onQuestion={setCreateQuestion}
+              onPolicy={setCreatePolicy}
+              onSubmit={createRoom}
+            />
+
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+              <section aria-labelledby={runsHeadingId} className="space-y-2">
+                <h2 id={runsHeadingId} className="flex items-center gap-1.5 text-sm font-semibold">
+                  <Layers className="size-3.5" /> Runs
+                </h2>
+                <StateBoundary
+                  loading={loading}
+                  empty={!error && runs.length === 0}
+                  emptyState={
+                    <EmptyState
+                      title="No war room runs yet"
+                      hint="Open one above, or let a model call the war_room tool / the auto-trigger decide one is warranted."
+                    />
+                  }
+                  skeleton={<SkeletonList rows={5} />}
+                >
+                  <ul className="space-y-1.5">
+                    {runs.map((item) => {
+                      const active = selected?.run_id === item.run_id;
+                      return (
+                        <li key={`${item.room}/${item.run_id}`}>
+                          <button
+                            type="button"
+                            onClick={() => void openRun(item)}
+                            className={`w-full rounded-md border px-3 py-2 text-left ${
+                              active ? "border-primary/60 bg-primary/5" : "border-border hover:border-primary/40"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-sm font-medium">{item.topic || item.run_id}</span>
+                              <Badge tone={toneFor(item.status)}>{item.status}</Badge>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="size-3" />
+                                {item.started_at || "no timestamp"}
+                              </span>
+                              {item.strategy && item.strategy !== "legacy_fixed" && <span>{item.strategy}</span>}
+                              {item.tainted && (
+                                <span className="inline-flex items-center gap-1 text-destructive">
+                                  <ShieldAlert className="size-3" /> tainted
+                                </span>
+                              )}
+                              {item.verification && (
+                                <span className={VERIFICATION_BADGE[item.verification]}>{item.verification}</span>
+                              )}
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </StateBoundary>
+              </section>
+
+              <section aria-labelledby={detailHeadingId} className="min-w-0 space-y-2">
+                <h2 id={detailHeadingId} className="flex items-center gap-1.5 text-sm font-semibold">
+                  <Activity className="size-3.5" /> Run evidence
+                </h2>
+                <StateBoundary
+                  loading={selected !== null && detail === null && detailError === null}
+                  error={detailError}
+                  empty={selected === null}
+                  emptyState={
+                    <EmptyState title="Select a run" hint="Stage-by-stage evidence, quorum tallies, dissent and the transcript appear here." />
+                  }
+                  skeleton={<SkeletonList rows={6} />}
+                  onRetry={retrySelected}
+                >
+                  {detail && (
+                    <RunDetail
+                      run={detail}
+                      transcript={transcript}
+                      busy={lifecycleBusy}
+                      lifecycleError={lifecycleError}
+                      lifecycleReceipt={lifecycleReceipt}
+                      onContribute={contribute}
+                      onClose={closeRoom}
+                    />
+                  )}
+                </StateBoundary>
+              </section>
+            </div>
           </div>
+        )}
 
-          <div className="min-w-0">
-            {!selected ? (
-              <EmptyState title="Select a run" hint="Stage-by-stage evidence, quorum tallies, dissent and the transcript appear here." />
-            ) : detailError ? (
-              <ErrorBox message={detailError} onRetry={() => void openRun(selected)} />
-            ) : !detail ? (
-              <SkeletonList rows={6} />
-            ) : (
-              <RunDetail
-                run={detail}
-                transcript={transcript}
-                busy={lifecycleBusy}
-                lifecycleError={lifecycleError}
-                lifecycleReceipt={lifecycleReceipt}
-                onContribute={contribute}
-                onClose={closeRoom}
-              />
-            )}
+        {subTab === "analytics" && (
+          <div role="tabpanel" aria-label={SUBTAB_LABELS.analytics}>
+            <AnalyticsPanel analytics={analytics} error={analyticsError} onRetry={() => void loadAnalytics()} />
           </div>
-        </div>
-        </div>
-      )}
+        )}
 
-      {subTab === "analytics" && <AnalyticsPanel analytics={analytics} />}
-      {subTab === "trigger" && (
-        <div className="space-y-4">
-          <TriggerPolicyPanel policy={policy} />
-          <div className="rounded-md border border-border p-3">
-            <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
-              <Scale className="size-3.5" /> Would a room open on this?
-            </h3>
-            <p className="mb-2 text-xs text-muted-foreground">
-              Read-only. Simulates the auto-trigger with it switched on, and changes no stored policy.
-            </p>
-            <Field label="Prompt">
-              <div className="flex gap-2">
-                <input
-                  value={probe}
-                  onChange={(e) => setProbe(e.target.value)}
-                  placeholder="e.g. should we drop the prod table vs roll back"
-                  className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
-                />
-                <Btn onClick={runProbe} disabled={probing || !probe.trim()}>
-                  {probing ? "Evaluating..." : "Evaluate"}
-                </Btn>
+        {subTab === "trigger" && (
+          <div role="tabpanel" aria-label={SUBTAB_LABELS.trigger} className="space-y-4">
+            <TriggerPolicyPanel policy={policy} error={policyError} onRetry={() => void loadPolicy()} />
+            <SettingsCard
+              title="Would a room open on this?"
+              description="Read-only. Simulates the auto-trigger with it switched on, and changes no stored policy."
+            >
+              <div className="space-y-2 py-3">
+                <Field label="Prompt">
+                  <div className="flex gap-2">
+                    <input
+                      value={probe}
+                      onChange={(e) => setProbe(e.target.value)}
+                      placeholder="e.g. should we drop the prod table vs roll back"
+                      className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
+                    />
+                    <Btn onClick={runProbe} disabled={probing || !probe.trim()}>
+                      {probing ? "Evaluating..." : "Evaluate"}
+                    </Btn>
+                  </div>
+                </Field>
+                {probeError && <ErrorBox message={probeError} />}
+                {decision && <DecisionCard decision={decision} />}
               </div>
-            </Field>
-            {decision && <DecisionCard decision={decision} />}
+            </SettingsCard>
           </div>
-        </div>
-      )}
-    </Section>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -432,47 +478,41 @@ function CreateRoomForm(props: {
   onSubmit: (event: React.FormEvent) => void;
 }) {
   return (
-    <form
-      onSubmit={props.onSubmit}
-      aria-label="Open a war room"
-      className="space-y-2 rounded-md border border-border p-3"
+    <SettingsCard
+      title="Open a war room"
+      description="Records a real room through POST /api/war-rooms. The quorum policy decides when contributions close it."
     >
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-        <Plus className="size-3.5" /> Open a war room
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        Records a real room through <code className="font-mono">POST /api/war-rooms</code>. The quorum policy decides
-        when contributions close it.
-      </p>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <input
-          aria-label="War room question"
-          value={props.question}
-          onChange={(e) => props.onQuestion(e.target.value)}
-          placeholder="What should be deliberated?"
-          className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
-        />
-        <select
-          aria-label="Quorum policy"
-          value={props.policy}
-          onChange={(e) => {
-            const next = WAR_ROOM_POLICIES.find((policy) => policy === e.target.value);
-            if (next) props.onPolicy(next);
-          }}
-          className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
-        >
-          {WAR_ROOM_POLICIES.map((policy) => (
-            <option key={policy} value={policy}>
-              {policy}
-            </option>
-          ))}
-        </select>
-        <Btn variant="primary" type="submit" disabled={props.creating || !props.question.trim()}>
-          {props.creating ? "Opening…" : "Open room"}
-        </Btn>
-      </div>
-      {props.error && <ErrorBox message={props.error} />}
-    </form>
+      <form onSubmit={props.onSubmit} aria-label="Open a war room" className="space-y-2 py-3">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            aria-label="War room question"
+            value={props.question}
+            onChange={(e) => props.onQuestion(e.target.value)}
+            placeholder="What should be deliberated?"
+            className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
+          />
+          <select
+            aria-label="Quorum policy"
+            value={props.policy}
+            onChange={(e) => {
+              const next = WAR_ROOM_POLICIES.find((policy) => policy === e.target.value);
+              if (next) props.onPolicy(next);
+            }}
+            className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
+          >
+            {WAR_ROOM_POLICIES.map((policy) => (
+              <option key={policy} value={policy}>
+                {policy}
+              </option>
+            ))}
+          </select>
+          <Btn variant="primary" type="submit" disabled={props.creating || !props.question.trim()}>
+            {props.creating ? "Opening…" : "Open room"}
+          </Btn>
+        </div>
+        {props.error && <ErrorBox message={props.error} />}
+      </form>
+    </SettingsCard>
   );
 }
 
@@ -837,25 +877,41 @@ function ReceiptRow({ receipt }: { receipt: MemberReceipt }) {
   );
 }
 
-function AnalyticsPanel({ analytics }: { analytics: Analytics | null }) {
-  if (!analytics) return <SkeletonList rows={4} />;
+function AnalyticsPanel({
+  analytics,
+  error,
+  onRetry,
+}: {
+  analytics: Analytics | null;
+  error: string | null;
+  onRetry: () => void;
+}) {
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Runs" value={String(analytics.runs)} sub={`${analytics.unreadable} unreadable`} />
-        <StatCard label="Tainted runs" value={String(analytics.tainted_runs)} sub="screened contributions flagged" />
-        <StatCard label="Stages with dissent" value={String(analytics.stages_with_dissent)} sub="minority views preserved" />
-        <StatCard
-          label="Duration p95"
-          value={formatDuration(analytics.duration_seconds.p95 * 1000)}
-          sub={`p50 ${formatDuration(analytics.duration_seconds.p50 * 1000)}`}
-        />
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Distribution title="By status" data={analytics.by_status} />
-        <Distribution title="By strategy" data={analytics.by_strategy} />
-      </div>
-    </div>
+    <StateBoundary
+      loading={analytics === null && error === null}
+      error={error}
+      skeleton={<SkeletonList rows={4} />}
+      onRetry={onRetry}
+    >
+      {analytics && (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard label="Runs" value={String(analytics.runs)} sub={`${analytics.unreadable} unreadable`} />
+            <StatCard label="Tainted runs" value={String(analytics.tainted_runs)} sub="screened contributions flagged" />
+            <StatCard label="Stages with dissent" value={String(analytics.stages_with_dissent)} sub="minority views preserved" />
+            <StatCard
+              label="Duration p95"
+              value={formatDuration(analytics.duration_seconds.p95 * 1000)}
+              sub={`p50 ${formatDuration(analytics.duration_seconds.p50 * 1000)}`}
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Distribution title="By status" data={analytics.by_status} />
+            <Distribution title="By strategy" data={analytics.by_strategy} />
+          </div>
+        </div>
+      )}
+    </StateBoundary>
   );
 }
 
@@ -888,27 +944,43 @@ function Distribution({ title, data }: { title: string; data: Record<string, num
   );
 }
 
-function TriggerPolicyPanel({ policy }: { policy: TriggerPolicy | null }) {
-  if (!policy) return <SkeletonList rows={3} />;
+function TriggerPolicyPanel({
+  policy,
+  error,
+  onRetry,
+}: {
+  policy: TriggerPolicy | null;
+  error: string | null;
+  onRetry: () => void;
+}) {
   return (
-    <div className="rounded-md border border-border p-3">
-      <h3 className="mb-2 text-sm font-semibold">Auto-trigger policy</h3>
-      <p className="mb-2 text-xs text-muted-foreground">
-        Default off. Auto-opening a panel on every turn is worse than never opening one, so the thresholds are
-        deliberately conservative and every refusal carries a named reason.
-      </p>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <StatCard label="Enabled" value={policy.enabled ? "yes" : "no"} />
-        <StatCard label="Min risk" value={policy.min_risk} />
-        <StatCard label="Min difficulty" value={policy.min_difficulty} />
-        <StatCard label="Cooldown" value={`${policy.cooldown_seconds}s`} />
-        <StatCard label="Duplicate window" value={`${policy.duplicate_window_seconds}s`} />
-        <StatCard label="Rooms per turn" value={String(policy.max_rooms_per_turn)} />
-      </div>
-      {policy.human_only_strategies.length > 0 && (
-        <p className="mt-2 text-xs text-muted-foreground">human-only strategies: {policy.human_only_strategies.join(", ")}</p>
+    <StateBoundary
+      loading={policy === null && error === null}
+      error={error}
+      skeleton={<SkeletonList rows={3} />}
+      onRetry={onRetry}
+    >
+      {policy && (
+        <SettingsCard
+          title="Auto-trigger policy"
+          description="Default off. Auto-opening a panel on every turn is worse than never opening one, so the thresholds are deliberately conservative and every refusal carries a named reason."
+        >
+          <div className="grid gap-2 py-3 sm:grid-cols-2 lg:grid-cols-3">
+            <StatCard label="Enabled" value={policy.enabled ? "yes" : "no"} />
+            <StatCard label="Min risk" value={policy.min_risk} />
+            <StatCard label="Min difficulty" value={policy.min_difficulty} />
+            <StatCard label="Cooldown" value={`${policy.cooldown_seconds}s`} />
+            <StatCard label="Duplicate window" value={`${policy.duplicate_window_seconds}s`} />
+            <StatCard label="Rooms per turn" value={String(policy.max_rooms_per_turn)} />
+          </div>
+          {policy.human_only_strategies.length > 0 && (
+            <p className="py-3 text-xs text-muted-foreground">
+              human-only strategies: {policy.human_only_strategies.join(", ")}
+            </p>
+          )}
+        </SettingsCard>
       )}
-    </div>
+    </StateBoundary>
   );
 }
 

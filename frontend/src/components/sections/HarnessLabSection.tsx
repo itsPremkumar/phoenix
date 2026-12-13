@@ -36,7 +36,8 @@ import {
   rollbackHarnessBundle,
   startHarnessRun,
 } from "@/lib/harness-lab";
-import { Badge, Block, Btn, DetailRow, EmptyState, ErrorBox, LoadingRows, Notice, Section, SkeletonList, StatCard, UnavailableNotice, inputCls } from "@/components/ui";
+import { Badge, Block, Btn, DetailRow, EmptyState, ErrorBox, LoadingRows, Notice, SkeletonList, StatCard, UnavailableNotice, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { relTime } from "@/lib/time";
 import { FlaskConical, RefreshCw } from "lucide-react";
 
@@ -366,15 +367,16 @@ function RunDetailPanel(props: {
   busy: boolean;
 }) {
   const { detail, loading, error } = props;
-  if (loading) {
+  if (loading || error !== null) {
     return (
-      <div className="rounded-xl border border-border/60 p-3" data-harness-run-detail="loading">
-        <SkeletonList rows={2} />
-      </div>
+      <StateBoundary
+        loading={loading}
+        error={error === null ? null : `The run record read failed: ${error}`}
+        skeleton={<SkeletonList rows={2} />}
+      >
+        {null}
+      </StateBoundary>
     );
-  }
-  if (error !== null) {
-    return <ErrorBox message={`The run record read failed: ${error}`} />;
   }
   if (detail === null) return null;
   const run = detail.run;
@@ -534,15 +536,16 @@ function BundleRow(props: { bundle: HarnessBundleRow; selected: boolean; active:
 /** One manifest plus its (redacted) component bodies. */
 function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading: boolean; error: string | null }) {
   const { detail, loading, error } = props;
-  if (loading) {
+  if (loading || error !== null) {
     return (
-      <div className="rounded-xl border border-border/60 p-3" data-harness-bundle-detail="loading">
-        <SkeletonList rows={2} />
-      </div>
+      <StateBoundary
+        loading={loading}
+        error={error === null ? null : `The bundle read failed: ${error}`}
+        skeleton={<SkeletonList rows={2} />}
+      >
+        {null}
+      </StateBoundary>
     );
-  }
-  if (error !== null) {
-    return <ErrorBox message={`The bundle read failed: ${error}`} />;
   }
   if (detail === null) return null;
   const bundle = detail.bundle;
@@ -614,15 +617,16 @@ function BundleDetailPanel(props: { detail: HarnessBundleDetail | null; loading:
 /** The component-level diff against the parent, bodies deliberately skipped. */
 function BundleDiffPanel(props: { diff: HarnessDiffDetail | null; loading: boolean; error: string | null }) {
   const { diff, loading, error } = props;
-  if (loading) {
+  if (loading || error !== null) {
     return (
-      <div className="rounded-xl border border-border/60 p-3" data-harness-bundle-diff="loading">
-        <SkeletonList rows={2} />
-      </div>
+      <StateBoundary
+        loading={loading}
+        error={error === null ? null : `The bundle diff read failed: ${error}`}
+        skeleton={<SkeletonList rows={2} />}
+      >
+        {null}
+      </StateBoundary>
     );
-  }
-  if (error !== null) {
-    return <ErrorBox message={`The bundle diff read failed: ${error}`} />;
   }
   if (diff === null) return null;
   const inner = diff.diff;
@@ -729,6 +733,30 @@ function BudgetRow({ row }: { row: HarnessBudgetRow }) {
   );
 }
 
+/* ── Navigation ────────────────────────────────────────────────────────── */
+
+/** The lab's six domains, one per independent read. */
+const LAB_TABS = [
+  { id: "posture", label: "Posture" },
+  { id: "runs", label: "Runs" },
+  { id: "bundles", label: "Bundles" },
+  { id: "promotion", label: "Promotion" },
+  { id: "experiences", label: "Experiences" },
+  { id: "budgets", label: "Budgets" },
+] as const;
+
+type LabTab = (typeof LAB_TABS)[number]["id"];
+
+/** The tab's label, shared by the tablist and its panel's accessible name. */
+function tabLabel(tab: LabTab): string {
+  return LAB_TABS.find((entry) => entry.id === tab)?.label ?? tab;
+}
+
+/** Narrow a `PageTabs` selection back to this page's own tab union. */
+function isLabTab(value: string): value is LabTab {
+  return LAB_TABS.some((entry) => entry.id === value);
+}
+
 /* ── The view ───────────────────────────────────────────────────────────── */
 
 export function HarnessLabSection() {
@@ -781,6 +809,10 @@ export function HarnessLabSection() {
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+
+  /* Which domain panel is open. All six reads load on mount; the tabs only
+     decide what is shown, so switching never hides a live answer. */
+  const [tab, setTab] = useState<LabTab>("posture");
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -1056,365 +1088,412 @@ export function HarnessLabSection() {
 
   const busy = acting || starting;
 
-  return (
-    <Section
-      title="Harness Lab"
-      hint="Recursive harness improvement: probe candidate harness edits against the baseline, contrast the evidence, and promote a successor only through the gated ladder. This view executes nothing and promotes nothing by itself — every gate is the server's answer."
-      actions={
-        <Btn variant="ghost" onClick={reloadAll} disabled={statusLoading && runsLoading && bundlesLoading}>
-          <RefreshCw className="size-3.5" />
-          Refresh
-        </Btn>
-      }
-    >
-      {actionError !== null && <Notice tone="warn" message={actionError} />}
-      {actionNotice !== null && <Notice tone="success" message={actionNotice} />}
+  /* A tab count appears only when its list actually arrived: an absent list is
+     not a count of zero. */
+  const tabCounts: Record<LabTab, number | null> = {
+    posture: null,
+    runs: runs?.runs?.length ?? null,
+    bundles: bundles?.bundles?.length ?? null,
+    promotion: promotions?.events?.length ?? null,
+    experiences: experiences?.experiences?.length ?? null,
+    budgets: budgets?.ledger?.length ?? null,
+  };
 
-      {/* ── Posture ─────────────────────────────────────────────────────── */}
-      <Block title="Posture" hint="What this installation can do right now: the feature flag, the execution plane, the store and the active bundle.">
-        {statusLoading && status === null ? (
-          <LoadingRows what="the harness posture (/api/harness/status)" rows={2} />
-        ) : statusError !== null ? (
-          <UnavailableNotice what="the harness posture" reason={statusError} onRetry={loadStatus} retrying={statusLoading} />
-        ) : status === null ? null : (
-          <div className="space-y-3">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <Badge tone={status.enabled === true ? "green" : status.enabled === false ? "gray" : "amber"} title="The feature flag's value as the Gateway reports it">
-                {status.enabled === true ? "enabled" : status.enabled === false ? "disabled" : "enabled state not reported"}
-              </Badge>
-              <Badge tone="gray">mode: {status.mode ?? "not reported"}</Badge>
-              {status.config_hash !== null && status.config_hash !== "" && <Badge tone="gray" title="The hash of the settings the engine resolved">config {status.config_hash}</Badge>}
-            </div>
-            {status.enabled_note !== null && status.enabled_note !== "" && <Notice tone={status.enabled === false ? "warn" : "neutral"} message={status.enabled_note} />}
-            <p className="text-xs text-muted-foreground">
-              While the feature is disabled the run/advance writes answer <span className="font-mono">503</span> naming the setting, while cancelling, rejecting and rolling back stay reachable — the kill switch must not trap work in flight. The kill switch is never re-checked here; whichever answer the server gives is rendered.
-            </p>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <CapabilityCard capability={status.capability} />
-              <StoreCard store={status.store} />
-              <ActiveBundleCard active={status.active_bundle} />
-              <div className="rounded-xl border border-border/60 p-3 space-y-2" data-harness-ceilings="present">
-                <p className="text-xs font-semibold">Ceilings & promotion policy</p>
-                {status.ceilings === null ? (
-                  <p className="text-xs text-muted-foreground">The Gateway sent no ceilings; no cap can be read as measured here.</p>
-                ) : (
-                  <div>
-                    {Object.entries(status.ceilings).map(([key, value]) => (
-                      <DetailRow key={key} label={key} value={<span className="font-mono">{scalarText(value)}</span>} />
-                    ))}
+  return (
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Harness Lab"
+          description="Recursive harness improvement: probe candidate harness edits against the baseline, contrast the evidence, and promote a successor only through the gated ladder."
+          actions={
+            <Btn variant="ghost" onClick={reloadAll} disabled={statusLoading && runsLoading && bundlesLoading}>
+              <RefreshCw className="size-3.5" />
+              Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Harness Lab domains"
+              items={LAB_TABS.map((entry) => ({ id: entry.id, label: entry.label, count: tabCounts[entry.id] }))}
+              value={tab}
+              onChange={(id) => {
+                if (isLabTab(id)) setTab(id);
+              }}
+            />
+          }
+        />
+
+        {actionError !== null && <Notice tone="warn" message={actionError} />}
+        {actionNotice !== null && <Notice tone="success" message={actionNotice} />}
+
+        <div role="tabpanel" aria-label={tabLabel(tab)} className="space-y-4">
+          {/* ── Posture ─────────────────────────────────────────────────────── */}
+        {tab === "posture" && (
+          <Block
+            title="Posture"
+            hint="What this installation can do right now: the feature flag, the execution plane, the store and the active bundle. This view executes nothing and promotes nothing by itself — every gate is the server's answer."
+          >
+            {statusLoading && status === null ? (
+              <LoadingRows what="the harness posture (/api/harness/status)" rows={2} />
+            ) : statusError !== null ? (
+              <UnavailableNotice what="the harness posture" reason={statusError} onRetry={loadStatus} retrying={statusLoading} />
+            ) : status === null ? null : (
+              <div className="space-y-3">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <Badge tone={status.enabled === true ? "green" : status.enabled === false ? "gray" : "amber"} title="The feature flag's value as the Gateway reports it">
+                    {status.enabled === true ? "enabled" : status.enabled === false ? "disabled" : "enabled state not reported"}
+                  </Badge>
+                  <Badge tone="gray">mode: {status.mode ?? "not reported"}</Badge>
+                  {status.config_hash !== null && status.config_hash !== "" && <Badge tone="gray" title="The hash of the settings the engine resolved">config {status.config_hash}</Badge>}
+                </div>
+                {status.enabled_note !== null && status.enabled_note !== "" && <Notice tone={status.enabled === false ? "warn" : "neutral"} message={status.enabled_note} />}
+                <p className="text-xs text-muted-foreground">
+                  While the feature is disabled the run/advance writes answer <span className="font-mono">503</span> naming the setting, while cancelling, rejecting and rolling back stay reachable — the kill switch must not trap work in flight. The kill switch is never re-checked here; whichever answer the server gives is rendered.
+                </p>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  <CapabilityCard capability={status.capability} />
+                  <StoreCard store={status.store} />
+                  <ActiveBundleCard active={status.active_bundle} />
+                  <div className="rounded-xl border border-border/60 p-3 space-y-2" data-harness-ceilings="present">
+                    <p className="text-xs font-semibold">Ceilings & promotion policy</p>
+                    {status.ceilings === null ? (
+                      <p className="text-xs text-muted-foreground">The Gateway sent no ceilings; no cap can be read as measured here.</p>
+                    ) : (
+                      <div>
+                        {Object.entries(status.ceilings).map(([key, value]) => (
+                          <DetailRow key={key} label={key} value={<span className="font-mono">{scalarText(value)}</span>} />
+                        ))}
+                      </div>
+                    )}
+                    {status.promotion_policy === null ? (
+                      <p className="text-xs text-muted-foreground">The Gateway sent no promotion policy.</p>
+                    ) : (
+                      <details>
+                        <summary className="cursor-pointer text-xs font-medium">Promotion policy</summary>
+                        <div className="mt-1">
+                          {Object.entries(status.promotion_policy).map(([key, value]) => (
+                            <DetailRow key={key} label={key} value={<span className="font-mono">{scalarText(value)}</span>} />
+                          ))}
+                        </div>
+                      </details>
+                    )}
                   </div>
+                </div>
+                {status.durability !== null && status.durability !== "" && <p className="text-xs text-muted-foreground">durability: {status.durability}</p>}
+              </div>
+            )}
+          </Block>
+        )}
+
+        {/* ── Start ───────────────────────────────────────────────────────── */}
+        {tab === "runs" && (
+          <>
+            <Block
+              title="Start an improvement run"
+              hint="One task contract, driven to its first stopping point. Expected to be refused while no baseline bundle exists and no executor is wired — the refusal is the honest answer, not a bug to hide the form for."
+            >
+              <div className="space-y-2">
+                <textarea
+                  className={`${inputCls} min-h-20`}
+                  value={startTask}
+                  onChange={(e) => setStartTask(e.target.value)}
+                  placeholder="Task: what should run under the current harness, and then under candidates?"
+                />
+                <textarea
+                  className={`${inputCls} min-h-16`}
+                  value={startOutcome}
+                  onChange={(e) => setStartOutcome(e.target.value)}
+                  placeholder="Outcome: the measurable result that tells whether the task succeeded"
+                />
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Btn onClick={submitStart} disabled={busy}>
+                    <FlaskConical className="size-3.5" />
+                    Start run
+                  </Btn>
+                  <span className="text-xs text-muted-foreground">
+                    Both fields are required; the client refuses an empty field locally with the same bound the server would 422 on. A refusal such as{" "}
+                    <span className="font-mono">409 harness_baseline_absent</span> is rendered verbatim above.
+                  </span>
+                </div>
+              </div>
+            </Block>
+
+            {/* ── Runs ────────────────────────────────────────────────────────── */}
+            <Block
+              title="Improvement runs"
+              hint="Newest-first timeline rows. Open one for the full record, its journal tail, and the resume/cancellation controls."
+              actions={bundles === null && runs === null ? undefined : <Btn variant="ghost" onClick={loadRuns} disabled={runsLoading}>Reload runs</Btn>}
+            >
+              <div className="space-y-2">
+                {runsLoading && runs === null ? (
+                  <LoadingRows what="the run timeline (/api/harness/runs)" rows={2} />
+                ) : runsError !== null ? (
+                  <UnavailableNotice what="the run timeline" reason={runsError} onRetry={loadRuns} retrying={runsLoading} />
+                ) : runs === null ? null : (
+                  <>
+                    {runs.complete === false && <Notice tone="warn" message="The run list is partial: the store reported that it could not be read completely, so absent run ids below are not a claim that no run exists." />}
+                    {runs.unreadable !== null && runs.unreadable.length > 0 && (
+                      <Notice tone="warn" message={`${runs.unreadable.length} run file(s) could not be read and are not shown: ${runs.unreadable.join(", ")}`} />
+                    )}
+                    {runs.runs === null ? (
+                      <EmptyState title="The Gateway sent no run list" hint="That is not a claim that no run exists — the list itself did not arrive." />
+                    ) : runs.runs.length === 0 ? (
+                      <EmptyState title="No improvement runs yet" hint="A run appears here after the Gateway accepts a task contract." />
+                    ) : (
+                      <div className="divide-y divide-border/50">
+                        {runs.runs.map((run) => (
+                          <RunRow key={run.run_id} run={run} selected={run.run_id === selectedRunId} onOpen={openRun} />
+                        ))}
+                      </div>
+                    )}
+                    {runDetailLoading || runDetail !== null || runDetailError !== null ? (
+                      <RunDetailPanel
+                        detail={runDetail}
+                        loading={runDetailLoading}
+                        error={runDetailError}
+                        cancelReason={cancelReason}
+                        onCancelReasonChange={setCancelReason}
+                        onResume={() => {
+                          if (selectedRunId !== null) void submitResume(selectedRunId);
+                        }}
+                        onCancel={() => {
+                          if (selectedRunId !== null) void submitCancel(selectedRunId);
+                        }}
+                        busy={busy}
+                      />
+                    ) : null}
+                  </>
                 )}
-                {status.promotion_policy === null ? (
-                  <p className="text-xs text-muted-foreground">The Gateway sent no promotion policy.</p>
-                ) : (
-                  <details>
-                    <summary className="cursor-pointer text-xs font-medium">Promotion policy</summary>
-                    <div className="mt-1">
-                      {Object.entries(status.promotion_policy).map(([key, value]) => (
-                        <DetailRow key={key} label={key} value={<span className="font-mono">{scalarText(value)}</span>} />
+              </div>
+            </Block>
+          </>
+        )}
+
+        {/* ── Bundles ─────────────────────────────────────────────────────── */}
+        {tab === "bundles" && (
+          <Block
+            title="Bundle tree"
+            hint="Immutable content-addressed snapshots. A candidate is a new bundle whose parent is the baseline — never an edit to the active one."
+          >
+            <div className="space-y-2">
+              {bundlesLoading && bundles === null ? (
+                <LoadingRows what="the bundle tree (/api/harness/bundles)" rows={2} />
+              ) : bundlesError !== null ? (
+                <UnavailableNotice what="the bundle tree" reason={bundlesError} onRetry={loadBundles} retrying={bundlesLoading} />
+              ) : bundles === null ? null : (
+                <>
+                  <div className="text-xs text-muted-foreground" data-harness-active-pointer>
+                    {bundles.active_bundle === null
+                      ? "No active bundle is recorded."
+                      : `Active bundle: ${bundles.active_bundle.bundle_id || "id not reported"}${bundles.active_bundle.previous_bundle_id !== null ? ` (previous ${bundles.active_bundle.previous_bundle_id})` : " (no previous bundle recorded)"}.`}
+                  </div>
+                  {bundles.complete === false && <Notice tone="warn" message="The bundle listing is partial: the store reported that it could not be read completely." />}
+                  {bundles.unreadable !== null && bundles.unreadable.length > 0 && (
+                    <Notice tone="warn" message={`${bundles.unreadable.length} bundle file(s) could not be read and are not shown: ${bundles.unreadable.join(", ")}`} />
+                  )}
+                  {bundles.bundles === null ? (
+                    <EmptyState title="The Gateway sent no bundle list" hint="That is not a claim that the tree is empty — the list itself did not arrive." />
+                  ) : bundles.bundles.length === 0 ? (
+                    <EmptyState title="No bundles are stored yet" hint="A baseline snapshot appears here once an improvement run takes one." />
+                  ) : (
+                    <div className="divide-y divide-border/50">
+                      {bundles.bundles.map((bundle) => (
+                        <BundleRow key={bundle.bundle_id} bundle={bundle} selected={bundle.bundle_id === selectedBundleId} active={bundle.bundle_id === activeBundleId} onOpen={openBundle} />
                       ))}
                     </div>
-                  </details>
-                )}
-              </div>
-            </div>
-            {status.durability !== null && status.durability !== "" && <p className="text-xs text-muted-foreground">durability: {status.durability}</p>}
-          </div>
-        )}
-      </Block>
-
-      {/* ── Start ───────────────────────────────────────────────────────── */}
-      <Block
-        title="Start an improvement run"
-        hint="One task contract, driven to its first stopping point. Expected to be refused while no baseline bundle exists and no executor is wired — the refusal is the honest answer, not a bug to hide the form for."
-      >
-        <div className="space-y-2">
-          <textarea
-            className={`${inputCls} min-h-20`}
-            value={startTask}
-            onChange={(e) => setStartTask(e.target.value)}
-            placeholder="Task: what should run under the current harness, and then under candidates?"
-          />
-          <textarea
-            className={`${inputCls} min-h-16`}
-            value={startOutcome}
-            onChange={(e) => setStartOutcome(e.target.value)}
-            placeholder="Outcome: the measurable result that tells whether the task succeeded"
-          />
-          <div className="flex items-center gap-2 flex-wrap">
-            <Btn onClick={submitStart} disabled={busy}>
-              <FlaskConical className="size-3.5" />
-              Start run
-            </Btn>
-            <span className="text-xs text-muted-foreground">
-              Both fields are required; the client refuses an empty field locally with the same bound the server would 422 on. A refusal such as{" "}
-              <span className="font-mono">409 harness_baseline_absent</span> is rendered verbatim above.
-            </span>
-          </div>
-        </div>
-      </Block>
-
-      {/* ── Runs ────────────────────────────────────────────────────────── */}
-      <Block
-        title="Improvement runs"
-        hint="Newest-first timeline rows. Open one for the full record, its journal tail, and the resume/cancellation controls."
-        actions={bundles === null && runs === null ? undefined : <Btn variant="ghost" onClick={loadRuns} disabled={runsLoading}>Reload runs</Btn>}
-      >
-        <div className="space-y-2">
-          {runsLoading && runs === null ? (
-            <LoadingRows what="the run timeline (/api/harness/runs)" rows={2} />
-          ) : runsError !== null ? (
-            <UnavailableNotice what="the run timeline" reason={runsError} onRetry={loadRuns} retrying={runsLoading} />
-          ) : runs === null ? null : (
-            <>
-              {runs.complete === false && <Notice tone="warn" message="The run list is partial: the store reported that it could not be read completely, so absent run ids below are not a claim that no run exists." />}
-              {runs.unreadable !== null && runs.unreadable.length > 0 && (
-                <Notice tone="warn" message={`${runs.unreadable.length} run file(s) could not be read and are not shown: ${runs.unreadable.join(", ")}`} />
-              )}
-              {runs.runs === null ? (
-                <EmptyState title="The Gateway sent no run list" hint="That is not a claim that no run exists — the list itself did not arrive." />
-              ) : runs.runs.length === 0 ? (
-                <EmptyState title="No improvement runs yet" hint="A run appears here after the Gateway accepts a task contract." />
-              ) : (
-                <div className="divide-y divide-border/50">
-                  {runs.runs.map((run) => (
-                    <RunRow key={run.run_id} run={run} selected={run.run_id === selectedRunId} onOpen={openRun} />
-                  ))}
-                </div>
-              )}
-              {runDetailLoading || runDetail !== null || runDetailError !== null ? (
-                <RunDetailPanel
-                  detail={runDetail}
-                  loading={runDetailLoading}
-                  error={runDetailError}
-                  cancelReason={cancelReason}
-                  onCancelReasonChange={setCancelReason}
-                  onResume={() => {
-                    if (selectedRunId !== null) void submitResume(selectedRunId);
-                  }}
-                  onCancel={() => {
-                    if (selectedRunId !== null) void submitCancel(selectedRunId);
-                  }}
-                  busy={busy}
-                />
-              ) : null}
-            </>
-          )}
-        </div>
-      </Block>
-
-      {/* ── Bundles ─────────────────────────────────────────────────────── */}
-      <Block
-        title="Bundle tree"
-        hint="Immutable content-addressed snapshots. A candidate is a new bundle whose parent is the baseline — never an edit to the active one."
-      >
-        <div className="space-y-2">
-          {bundlesLoading && bundles === null ? (
-            <LoadingRows what="the bundle tree (/api/harness/bundles)" rows={2} />
-          ) : bundlesError !== null ? (
-            <UnavailableNotice what="the bundle tree" reason={bundlesError} onRetry={loadBundles} retrying={bundlesLoading} />
-          ) : bundles === null ? null : (
-            <>
-              <div className="text-xs text-muted-foreground" data-harness-active-pointer>
-                {bundles.active_bundle === null
-                  ? "No active bundle is recorded."
-                  : `Active bundle: ${bundles.active_bundle.bundle_id || "id not reported"}${bundles.active_bundle.previous_bundle_id !== null ? ` (previous ${bundles.active_bundle.previous_bundle_id})` : " (no previous bundle recorded)"}.`}
-              </div>
-              {bundles.complete === false && <Notice tone="warn" message="The bundle listing is partial: the store reported that it could not be read completely." />}
-              {bundles.unreadable !== null && bundles.unreadable.length > 0 && (
-                <Notice tone="warn" message={`${bundles.unreadable.length} bundle file(s) could not be read and are not shown: ${bundles.unreadable.join(", ")}`} />
-              )}
-              {bundles.bundles === null ? (
-                <EmptyState title="The Gateway sent no bundle list" hint="That is not a claim that the tree is empty — the list itself did not arrive." />
-              ) : bundles.bundles.length === 0 ? (
-                <EmptyState title="No bundles are stored yet" hint="A baseline snapshot appears here once an improvement run takes one." />
-              ) : (
-                <div className="divide-y divide-border/50">
-                  {bundles.bundles.map((bundle) => (
-                    <BundleRow key={bundle.bundle_id} bundle={bundle} selected={bundle.bundle_id === selectedBundleId} active={bundle.bundle_id === activeBundleId} onOpen={openBundle} />
-                  ))}
-                </div>
-              )}
-              {bundleDetailLoading || bundleDetail !== null || bundleDetailError !== null ? (
-                <>
-                  <BundleDetailPanel detail={bundleDetail} loading={bundleDetailLoading} error={bundleDetailError} />
-                  <BundleDiffPanel diff={diff} loading={diffLoading} error={diffError} />
+                  )}
+                  {bundleDetailLoading || bundleDetail !== null || bundleDetailError !== null ? (
+                    <>
+                      <BundleDetailPanel detail={bundleDetail} loading={bundleDetailLoading} error={bundleDetailError} />
+                      <BundleDiffPanel diff={diff} loading={diffLoading} error={diffError} />
+                    </>
+                  ) : null}
                 </>
-              ) : null}
-            </>
-          )}
-        </div>
-      </Block>
-
-      {/* ── Promotion ───────────────────────────────────────────────────── */}
-      <Block
-        title="Promotion ladder"
-        hint="The ladder is read from the Gateway, never pinned here. Approving records a decision; activating swaps the pointer; rolling back restores the prior known-good bundle. Every refusal is rendered with the server's own words."
-      >
-        <div className="space-y-2" data-harness-promotions>
-          {promotionsLoading && promotions === null ? (
-            <LoadingRows what="the promotion history (/api/harness/promotions)" rows={2} />
-          ) : promotionsError !== null ? (
-            <UnavailableNotice what="the promotion history" reason={promotionsError} onRetry={loadPromotions} retrying={promotionsLoading} />
-          ) : promotions === null ? null : (
-            <>
-              {promotions.ladder === null ? (
-                <p className="text-xs text-muted-foreground">The Gateway sent no ladder; the stage transitions are not reported here.</p>
-              ) : (
-                <div className="flex items-center gap-1.5 flex-wrap text-xs" data-harness-ladder>
-                  {Object.entries(promotions.ladder).map(([from, to]) => (
-                    <Badge key={from} tone="gray" title="One forward edge of the promotion ladder, as the Gateway reports it">
-                      {from} → {to}
-                    </Badge>
-                  ))}
-                </div>
               )}
+            </div>
+          </Block>
+        )}
 
-              {promotions.pointer_error !== null && (
-                <ErrorBox message={`The promotion pointer could not be read: ${promotions.pointer_error}`} />
-              )}
-              {promotions.pointer_error === null && promotions.pointer === null && (
-                <p className="text-xs text-muted-foreground">No active bundle is recorded, so there is nothing to roll back.</p>
-              )}
+        {/* ── Promotion ───────────────────────────────────────────────────── */}
+        {tab === "promotion" && (
+          <Block
+            title="Promotion ladder"
+            hint="The ladder is read from the Gateway, never pinned here. Approving records a decision; activating swaps the pointer; rolling back restores the prior known-good bundle. Every refusal is rendered with the server's own words."
+          >
+            <div className="space-y-2" data-harness-promotions>
+              {promotionsLoading && promotions === null ? (
+                <LoadingRows what="the promotion history (/api/harness/promotions)" rows={2} />
+              ) : promotionsError !== null ? (
+                <UnavailableNotice what="the promotion history" reason={promotionsError} onRetry={loadPromotions} retrying={promotionsLoading} />
+              ) : promotions === null ? null : (
+                <>
+                  {promotions.ladder === null ? (
+                    <p className="text-xs text-muted-foreground">The Gateway sent no ladder; the stage transitions are not reported here.</p>
+                  ) : (
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs" data-harness-ladder>
+                      {Object.entries(promotions.ladder).map(([from, to]) => (
+                        <Badge key={from} tone="gray" title="One forward edge of the promotion ladder, as the Gateway reports it">
+                          {from} → {to}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
 
-              <div className="rounded-xl border border-border/60 p-3 space-y-2">
-                <p className="text-xs font-medium">
-                  Actions {selectedBundleId === null ? "— select a bundle above first" : `on ${selectedBundleId}`}
-                </p>
-                <input
-                  className={inputCls}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Reason (optional; the server records its own default when empty)"
-                />
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {HARNESS_APPROVAL_KINDS.map((kind) => (
-                    <label key={kind} className="flex items-center gap-1 text-xs text-muted-foreground">
+                  {promotions.pointer_error !== null && (
+                    <ErrorBox message={`The promotion pointer could not be read: ${promotions.pointer_error}`} />
+                  )}
+                  {promotions.pointer_error === null && promotions.pointer === null && (
+                    <p className="text-xs text-muted-foreground">No active bundle is recorded, so there is nothing to roll back.</p>
+                  )}
+
+                  <SettingsCard title={`Actions ${selectedBundleId === null ? "— select a bundle above first" : `on ${selectedBundleId}`}`}>
+                    <SettingsRow label="Reason" description="Optional; the server records its own default when empty">
                       <input
-                        type="checkbox"
-                        checked={approvals[kind] === true}
-                        onChange={(e) => setApprovals((prev) => ({ ...prev, [kind]: e.target.checked }))}
+                        className={inputCls}
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                        placeholder="Reason (optional; the server records its own default when empty)"
                       />
-                      grant approval: {kind}
-                    </label>
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  An approval is recorded, not applied — it can never satisfy a substantive gate, and a granted kind the server does not consider pending is refused by name. The server stays the authority on which approvals are pending.
-                </p>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <Btn onClick={submitApprove} disabled={busy || selectedBundleId === null}>
-                    Approve candidate
-                  </Btn>
-                  <Btn variant="ghost" onClick={submitReject} disabled={busy || selectedBundleId === null}>
-                    Reject candidate
-                  </Btn>
-                  <Btn onClick={submitActivate} disabled={busy || selectedBundleId === null}>
-                    Activate
-                  </Btn>
-                  <Btn variant="danger" onClick={submitRollback} disabled={busy || activeBundleId === null} ariaLabel="Roll back the active bundle: restores the active pointer's previous known-good bundle">
-                    Roll back the active bundle
-                  </Btn>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Nothing is painted as promoted from a click: every decision re-reads the promotion log, the bundle tree and the posture, and a refusal is shown exactly as the server wrote it.
-                </p>
-              </div>
+                    </SettingsRow>
+                    <SettingsRow
+                      label="Approvals"
+                      description="An approval is recorded, not applied — it can never satisfy a substantive gate, and a granted kind the server does not consider pending is refused by name. The server stays the authority on which approvals are pending."
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {HARNESS_APPROVAL_KINDS.map((kind) => (
+                          <label key={kind} className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <input
+                              type="checkbox"
+                              checked={approvals[kind] === true}
+                              onChange={(e) => setApprovals((prev) => ({ ...prev, [kind]: e.target.checked }))}
+                            />
+                            grant approval: {kind}
+                          </label>
+                        ))}
+                      </div>
+                    </SettingsRow>
+                    <SettingsRow
+                      label="Decisions"
+                      description="Nothing is painted as promoted from a click: every decision re-reads the promotion log, the bundle tree and the posture, and a refusal is shown exactly as the server wrote it."
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Btn onClick={submitApprove} disabled={busy || selectedBundleId === null}>
+                          Approve candidate
+                        </Btn>
+                        <Btn variant="ghost" onClick={submitReject} disabled={busy || selectedBundleId === null}>
+                          Reject candidate
+                        </Btn>
+                        <Btn onClick={submitActivate} disabled={busy || selectedBundleId === null}>
+                          Activate
+                        </Btn>
+                        <Btn variant="danger" onClick={submitRollback} disabled={busy || activeBundleId === null} ariaLabel="Roll back the active bundle: restores the active pointer's previous known-good bundle">
+                          Roll back the active bundle
+                        </Btn>
+                      </div>
+                    </SettingsRow>
+                  </SettingsCard>
 
-              {promotions.unreadable !== null && promotions.unreadable.length > 0 && (
-                <Notice tone="warn" message={`${promotions.unreadable.length} promotion log file(s) could not be read and are not shown: ${promotions.unreadable.join(", ")}`} />
+                  {promotions.unreadable !== null && promotions.unreadable.length > 0 && (
+                    <Notice tone="warn" message={`${promotions.unreadable.length} promotion log file(s) could not be read and are not shown: ${promotions.unreadable.join(", ")}`} />
+                  )}
+                  {promotions.events === null ? (
+                    <EmptyState title="The Gateway sent no promotion log" hint="That is not a claim that nothing was ever promoted — the log itself did not arrive." />
+                  ) : promotions.events.length === 0 ? (
+                    <EmptyState title="No promotion decisions recorded yet" hint="Approvals, activations and rollbacks appear here in the durable log." />
+                  ) : (
+                    <div className="divide-y divide-border/50">
+                      {promotions.events.map((event, index) => (
+                        <PromotionEventRow key={`${index}-${event.at ?? "at"}-${event.bundle_id ?? "bundle"}`} event={event} />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
-              {promotions.events === null ? (
-                <EmptyState title="The Gateway sent no promotion log" hint="That is not a claim that nothing was ever promoted — the log itself did not arrive." />
-              ) : promotions.events.length === 0 ? (
-                <EmptyState title="No promotion decisions recorded yet" hint="Approvals, activations and rollbacks appear here in the durable log." />
-              ) : (
-                <div className="divide-y divide-border/50">
-                  {promotions.events.map((event, index) => (
-                    <PromotionEventRow key={`${index}-${event.at ?? "at"}-${event.bundle_id ?? "bundle"}`} event={event} />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </Block>
+            </div>
+          </Block>
+        )}
 
-      {/* ── Experiences ─────────────────────────────────────────────────── */}
-      <Block
-        title="Experience library"
-        hint="Lessons with their evidence and their computed staleness. Staleness is reported, not applied: a stale entry is shown here, never silently hidden."
-      >
-        <div className="space-y-2">
-          {experiencesLoading && experiences === null ? (
-            <LoadingRows what="the experience library (/api/harness/experiences)" rows={2} />
-          ) : experiencesError !== null ? (
-            <UnavailableNotice what="the experience library" reason={experiencesError} onRetry={loadExperiences} retrying={experiencesLoading} />
-          ) : experiences === null ? null : (
-            <>
-              {experiences.complete === false && <Notice tone="warn" message="The experience listing is partial: the store reported that it could not be read completely." />}
-              {experiences.unreadable !== null && experiences.unreadable.length > 0 && (
-                <Notice tone="warn" message={`${experiences.unreadable.length} experience file(s) could not be read and are not shown: ${experiences.unreadable.join(", ")}`} />
+        {/* ── Experiences ─────────────────────────────────────────────────── */}
+        {tab === "experiences" && (
+          <Block
+            title="Experience library"
+            hint="Lessons with their evidence and their computed staleness. Staleness is reported, not applied: a stale entry is shown here, never silently hidden."
+          >
+            <div className="space-y-2">
+              {experiencesLoading && experiences === null ? (
+                <LoadingRows what="the experience library (/api/harness/experiences)" rows={2} />
+              ) : experiencesError !== null ? (
+                <UnavailableNotice what="the experience library" reason={experiencesError} onRetry={loadExperiences} retrying={experiencesLoading} />
+              ) : experiences === null ? null : (
+                <>
+                  {experiences.complete === false && <Notice tone="warn" message="The experience listing is partial: the store reported that it could not be read completely." />}
+                  {experiences.unreadable !== null && experiences.unreadable.length > 0 && (
+                    <Notice tone="warn" message={`${experiences.unreadable.length} experience file(s) could not be read and are not shown: ${experiences.unreadable.join(", ")}`} />
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    total reported: {countText(experiences.total)} · limit {countText(experiences.limit)}
+                  </p>
+                  {experiences.experiences === null ? (
+                    <EmptyState title="The Gateway sent no experience list" hint="That is not a claim that the library is empty — the list itself did not arrive." />
+                  ) : experiences.experiences.length === 0 ? (
+                    <EmptyState title="No experiences recorded yet" hint="A lesson is recorded only when a contrast supports it or records an explicit regression." />
+                  ) : (
+                    <div className="divide-y divide-border/50">
+                      {experiences.experiences.map((entry) => (
+                        <ExperienceRow key={entry.experience_id} entry={entry} />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
-              <p className="text-xs text-muted-foreground">
-                total reported: {countText(experiences.total)} · limit {countText(experiences.limit)}
-              </p>
-              {experiences.experiences === null ? (
-                <EmptyState title="The Gateway sent no experience list" hint="That is not a claim that the library is empty — the list itself did not arrive." />
-              ) : experiences.experiences.length === 0 ? (
-                <EmptyState title="No experiences recorded yet" hint="A lesson is recorded only when a contrast supports it or records an explicit regression." />
-              ) : (
-                <div className="divide-y divide-border/50">
-                  {experiences.experiences.map((entry) => (
-                    <ExperienceRow key={entry.experience_id} entry={entry} />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </Block>
+            </div>
+          </Block>
+        )}
 
-      {/* ── Budgets ─────────────────────────────────────────────────────── */}
-      <Block
-        title="Budget ledger"
-        hint="Ceilings are the declared limits; ledger rows are what was measured. An unreported dimension stays null rather than reading as a spend of zero."
-      >
-        <div className="space-y-2">
-          {budgetsLoading && budgets === null ? (
-            <LoadingRows what="the budget ledger (/api/harness/budgets)" rows={2} />
-          ) : budgetsError !== null ? (
-            <UnavailableNotice what="the budget ledger" reason={budgetsError} onRetry={loadBudgets} retrying={budgetsLoading} />
-          ) : budgets === null ? null : (
-            <>
-              <div className="flex items-center gap-2 flex-wrap">
-                <StatCard label="measured model calls" value={countText(budgets.measured_model_calls)} sub="rows in the ledger" />
-                {budgets.ceilings === null ? (
-                  <StatCard label="ceilings" value="not reported" sub="no cap was read" />
-                ) : (
-                  Object.entries(budgets.ceilings).map(([key, value]) => <StatCard key={key} label={key} value={scalarText(value)} />)
-                )}
-              </div>
-              {budgets.note !== null && budgets.note !== "" && <p className="text-xs text-muted-foreground">{budgets.note}</p>}
-              {budgets.complete === false && <Notice tone="warn" message="The ledger is partial: the store reported that it could not be read completely." />}
-              {budgets.unreadable !== null && budgets.unreadable.length > 0 && (
-                <Notice tone="warn" message={`${budgets.unreadable.length} ledger file(s) could not be read and are not shown: ${budgets.unreadable.join(", ")}`} />
+        {/* ── Budgets ─────────────────────────────────────────────────────── */}
+        {tab === "budgets" && (
+          <Block
+            title="Budget ledger"
+            hint="Ceilings are the declared limits; ledger rows are what was measured. An unreported dimension stays null rather than reading as a spend of zero."
+          >
+            <div className="space-y-2">
+              {budgetsLoading && budgets === null ? (
+                <LoadingRows what="the budget ledger (/api/harness/budgets)" rows={2} />
+              ) : budgetsError !== null ? (
+                <UnavailableNotice what="the budget ledger" reason={budgetsError} onRetry={loadBudgets} retrying={budgetsLoading} />
+              ) : budgets === null ? null : (
+                <>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <StatCard label="measured model calls" value={countText(budgets.measured_model_calls)} sub="rows in the ledger" />
+                    {budgets.ceilings === null ? (
+                      <StatCard label="ceilings" value="not reported" sub="no cap was read" />
+                    ) : (
+                      Object.entries(budgets.ceilings).map(([key, value]) => <StatCard key={key} label={key} value={scalarText(value)} />)
+                    )}
+                  </div>
+                  {budgets.note !== null && budgets.note !== "" && <p className="text-xs text-muted-foreground">{budgets.note}</p>}
+                  {budgets.complete === false && <Notice tone="warn" message="The ledger is partial: the store reported that it could not be read completely." />}
+                  {budgets.unreadable !== null && budgets.unreadable.length > 0 && (
+                    <Notice tone="warn" message={`${budgets.unreadable.length} ledger file(s) could not be read and are not shown: ${budgets.unreadable.join(", ")}`} />
+                  )}
+                  {budgets.ledger === null ? (
+                    <EmptyState title="The Gateway sent no budget ledger" hint="That is not a claim that nothing was spent — the ledger itself did not arrive." />
+                  ) : budgets.ledger.length === 0 ? (
+                    <EmptyState title="The ledger is empty" hint="Nothing has been measured yet; the next run records its stage charges here." />
+                  ) : (
+                    <div className="divide-y divide-border/50">
+                      {budgets.ledger.map((row, index) => (
+                        <BudgetRow key={`${index}-${row.run_id ?? "run"}-${row.stage ?? "stage"}`} row={row} />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
-              {budgets.ledger === null ? (
-                <EmptyState title="The Gateway sent no budget ledger" hint="That is not a claim that nothing was spent — the ledger itself did not arrive." />
-              ) : budgets.ledger.length === 0 ? (
-                <EmptyState title="The ledger is empty" hint="Nothing has been measured yet; the next run records its stage charges here." />
-              ) : (
-                <div className="divide-y divide-border/50">
-                  {budgets.ledger.map((row, index) => (
-                    <BudgetRow key={`${index}-${row.run_id ?? "run"}-${row.stage ?? "stage"}`} row={row} />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+            </div>
+          </Block>
+        )}
         </div>
-      </Block>
-    </Section>
+      </div>
+    </div>
   );
 }

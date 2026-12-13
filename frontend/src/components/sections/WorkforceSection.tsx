@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { EmptyState, ErrorBox, Btn, Badge, Field, inputCls } from "@/components/ui";
 import { SearchField } from "@/components/primitives";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { MasterDetail, PageHeader } from "@/components/patterns";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { ollamaOriginUrl } from "@/lib/phoenix/endpoints";
@@ -28,8 +28,8 @@ import {
   type MetaLineageData, type PerpetualStatusData, type AutonomousTaskItem,
 } from "@/lib/workforce";
 import {
-  RefreshCw, Send, Inbox, Users, Wrench, CalendarClock, Scale, Activity, Radio, ShieldAlert,
-  Check, Ban, CheckCircle2, AlertTriangle, DollarSign, Layers, ChevronDown, ChevronLeft, ChevronRight,
+  RefreshCw, Send, Activity, ShieldAlert,
+  Check, Ban, CheckCircle2, AlertTriangle, DollarSign, Layers, ChevronDown, ChevronRight,
   ShieldCheck, CheckSquare, Trophy, Eye, Save, RotateCcw,
   Dna, Compass, Play, Plus, Zap, Sparkles, Repeat, SlidersHorizontal,
   ExternalLink,
@@ -42,29 +42,29 @@ export interface WorkforceBot {
 
 type TabId = "warroom" | "inbox" | "presence" | "curator" | "automation" | "oversight" | "insights";
 
-/** One workspace queue: a roster row and the detail pane it opens. */
+/** One workspace queue: its tab label and the hint shown above its panel. */
 interface WorkforceQueue {
   id: TabId;
   label: string;
   hint: string;
-  icon: React.ComponentType<{ className?: string }>;
 }
 
 /**
  * The queue roster, in the order the old tab strip rendered it.
  *
- * The hints are the search vocabulary as well as the row subtitle: "cost"
- * finds the war room, "skills" the curator, "council" the oversight queue,
- * because the thing the operator remembers is often in the detail.
+ * The hints are the panel subtitles: "cost" finds the war room, "skills" the
+ * curator, "council" the oversight queue, because the thing the operator
+ * remembers is often in the detail. Exported for the unit test that pins the
+ * complete seven-queue set.
  */
-const QUEUES: WorkforceQueue[] = [
-  { id: "warroom", label: "War Room", hint: "Approvals, standup, cost, contracts, presence, canary, checkpoints, lineage and daemon telemetry.", icon: Radio },
-  { id: "inbox", label: "Bot Inbox", hint: "Send a direct message to a bot and read its inbox.", icon: Inbox },
-  { id: "presence", label: "Presence", hint: "Who is on the selected project, and its canonical state snapshot.", icon: Users },
-  { id: "curator", label: "Curator", hint: "Skill lifecycle states and the usage telemetry feeding the curator.", icon: Wrench },
-  { id: "automation", label: "Automation", hint: "Schedule blueprints and run the evaluation suites.", icon: CalendarClock },
-  { id: "oversight", label: "Oversight", hint: "Pending human approvals and independent council cases.", icon: Scale },
-  { id: "insights", label: "Insights", hint: "Week digest, autonomy advice and local endpoint health.", icon: Activity },
+export const QUEUES: WorkforceQueue[] = [
+  { id: "warroom", label: "War Room", hint: "Approvals, standup, cost, contracts, presence, canary, checkpoints, lineage and daemon telemetry." },
+  { id: "inbox", label: "Bot Inbox", hint: "Send a direct message to a bot and read its inbox." },
+  { id: "presence", label: "Presence", hint: "Who is on the selected project, and its canonical state snapshot." },
+  { id: "curator", label: "Curator", hint: "Skill lifecycle states and the usage telemetry feeding the curator." },
+  { id: "automation", label: "Automation", hint: "Schedule blueprints and run the evaluation suites." },
+  { id: "oversight", label: "Oversight", hint: "Pending human approvals and independent council cases." },
+  { id: "insights", label: "Insights", hint: "Week digest, autonomy advice and local endpoint health." },
 ];
 
 /**
@@ -81,82 +81,18 @@ export function filterQueues(queues: WorkforceQueue[], query: string): Workforce
 }
 
 function Panel(props: { title: string; hint?: string; actions?: React.ReactNode; children: React.ReactNode }) {
+  const titleId = React.useId();
   return (
-    <div className="rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-3.5">
+    <section aria-labelledby={titleId} className="rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-3.5">
       <div className="flex items-start justify-between gap-2 flex-wrap mb-2">
         <div>
-          <h3 className="text-sm font-semibold tracking-tight text-agent-ink-primary">{props.title}</h3>
+          <h3 id={titleId} className="text-sm font-semibold tracking-tight text-agent-ink-primary">{props.title}</h3>
           {props.hint && <p className="text-xs text-agent-ink-secondary mt-0.5">{props.hint}</p>}
         </div>
         {props.actions && <div className="flex items-center gap-1.5">{props.actions}</div>}
       </div>
       {props.children}
-    </div>
-  );
-}
-
-/**
- * The master list: a search field and one real button per queue.
- *
- * A button - not a clickable row - is what gives Enter and Space activation
- * for free, and `aria-current` tells assistive tech which queue owns the
- * detail pane. The list is a `nav` with its own name because it is the page's
- * queue navigation, not decoration.
- */
-export function QueueList(props: {
-  queues: WorkforceQueue[];
-  query: string;
-  onQueryChange: (query: string) => void;
-  selected: TabId | null;
-  onSelect: (id: TabId) => void;
-}) {
-  return (
-    <nav aria-label="Workforce queues" className="flex flex-col gap-2">
-      <SearchField
-        value={props.query}
-        onChange={props.onQueryChange}
-        aria-label="Search workforce queues"
-        placeholder="Search queues…"
-        clearLabel="Clear queue search"
-      />
-      {props.queues.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-agent-line-subtle px-3 py-4 text-xs text-agent-ink-secondary">
-          No queue matches “{props.query}”. Try “war room”, “inbox”, “skills”, or clear the search.
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {props.queues.map((queue) => {
-            const isSelected = queue.id === props.selected;
-            const Icon = queue.icon;
-            return (
-              <li key={queue.id}>
-                <button
-                  type="button"
-                  aria-current={isSelected ? "true" : undefined}
-                  onClick={() => props.onSelect(queue.id)}
-                  className={`group flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${
-                    isSelected
-                      ? "border-agent-line-strong bg-agent-surface-raised"
-                      : "border-agent-line-subtle hover:bg-agent-surface-raised"
-                  }`}
-                >
-                  <span aria-hidden="true" className="mt-0.5 text-agent-ink-tertiary group-hover:text-agent-ink-primary">
-                    <Icon className="size-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className={`block text-xs font-semibold ${isSelected ? "text-agent-ink-primary" : "text-agent-ink-secondary"}`}>
-                      {queue.label}
-                    </span>
-                    <span className="mt-0.5 block text-xs text-agent-ink-tertiary">{queue.hint}</span>
-                  </span>
-                  <ChevronRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-agent-ink-tertiary" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </nav>
+    </section>
   );
 }
 
@@ -235,33 +171,37 @@ function InboxTab(props: { bots: WorkforceBot[]; refreshToken: number }) {
         {notice && <p className="text-xs text-muted-foreground mt-2">{notice}</p>}
       </Panel>
       <Panel title={`Inbox — ${bot || "—"}`} hint="Newest first." actions={<Btn variant="ghost" onClick={inbox.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
-        {inbox.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : inbox.error ? <ErrorBox message={inbox.error} onRetry={inbox.reload} />
-          : !inbox.data || inbox.data.messages.length === 0 ? <EmptyState title="Inbox empty" hint="No DMs yet for this bot." />
-          : (
-            <ul className="space-y-2">
-              {inbox.data.messages.map((m) => (
-                <li key={m.delivery_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    <strong>{m.sender}</strong>
-                    <Badge tone={m.status === "unread" ? "blue" : "gray"}>{m.status}</Badge>
-                    {/* DMInboxMessage.created_at is epoch seconds from
-                        alpha/bots/inbox.py — parseTime handles that shape. */}
-                    <time
-                      dateTime={absoluteStamp(m.created_at) ?? undefined}
-                      title={absoluteStamp(m.created_at) ?? undefined}
-                      className="text-xs text-agent-ink-secondary tabular-nums"
-                    >
-                      {relTime(m.created_at) ?? "no time recorded"}
-                    </time>
-                    <span className="ml-auto" />
-                    {m.status !== "acked" && <Btn variant="ghost" onClick={() => ack(m.delivery_id)}>Ack</Btn>}
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{m.body}</p>
-                </li>
-              ))}
-            </ul>
-          )}
+        <StateBoundary
+          loading={inbox.loading}
+          error={inbox.error}
+          onRetry={inbox.reload}
+          empty={(inbox.data?.messages.length ?? 0) === 0}
+          emptyState={<EmptyState title="Inbox empty" hint="No DMs yet for this bot." />}
+          skeleton={inbox.loading ? <p className="text-xs text-muted-foreground">Loading…</p> : null}
+        >
+          <ul className="space-y-2">
+            {(inbox.data?.messages ?? []).map((m) => (
+              <li key={m.delivery_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <strong>{m.sender}</strong>
+                  <Badge tone={m.status === "unread" ? "blue" : "gray"}>{m.status}</Badge>
+                  {/* DMInboxMessage.created_at is epoch seconds from
+                      alpha/bots/inbox.py — parseTime handles that shape. */}
+                  <time
+                    dateTime={absoluteStamp(m.created_at) ?? undefined}
+                    title={absoluteStamp(m.created_at) ?? undefined}
+                    className="text-xs text-agent-ink-secondary tabular-nums"
+                  >
+                    {relTime(m.created_at) ?? "no time recorded"}
+                  </time>
+                  <span className="ml-auto" />
+                  {m.status !== "acked" && <Btn variant="ghost" onClick={() => ack(m.delivery_id)}>Ack</Btn>}
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{m.body}</p>
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
       </Panel>
     </div>
   );
@@ -351,39 +291,47 @@ function PresenceTab(props: {
             )}
           </span>
         }>
-        {presence.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : presence.error ? <ErrorBox message={presence.error} onRetry={presence.reload} />
-          : !presence.data || presence.data.length === 0 ? <EmptyState title="Nobody here" hint="Join a bot to this project to staff it." />
-          : (
-            <ul className="space-y-2">
-              {presence.data.map((m) => (
-                <li key={m.bot_name} className="rounded-xl border border-border/60 p-2.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    <strong>{m.bot_name}</strong>
-                    <Badge tone={m.status === "active" ? "green" : "gray"}>{m.status}</Badge>
-                    <span className="text-muted-foreground">{m.role_in_project}</span>
-                  </div>
-                  {m.current_task_id && <p className="mt-1 text-muted-foreground">Task: {m.current_task_id}</p>}
-                  {m.blocked_reason && <p className="mt-1 text-agent-status-attention">Blocked: {m.blocked_reason}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
+        <StateBoundary
+          loading={presence.loading}
+          error={presence.error}
+          onRetry={presence.reload}
+          empty={(presence.data?.length ?? 0) === 0}
+          emptyState={<EmptyState title="Nobody here" hint="Join a bot to this project to staff it." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <ul className="space-y-2">
+            {(presence.data ?? []).map((m) => (
+              <li key={m.bot_name} className="rounded-xl border border-border/60 p-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <strong>{m.bot_name}</strong>
+                  <Badge tone={m.status === "active" ? "green" : "gray"}>{m.status}</Badge>
+                  <span className="text-muted-foreground">{m.role_in_project}</span>
+                </div>
+                {m.current_task_id && <p className="mt-1 text-muted-foreground">Task: {m.current_task_id}</p>}
+                {m.blocked_reason && <p className="mt-1 text-agent-status-attention">Blocked: {m.blocked_reason}</p>}
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
       </Panel>
       <Panel title="Project state" hint="Canonical snapshot folded from the event bus.">
-        {state.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : state.error ? <ErrorBox message={state.error} onRetry={state.reload} />
-          : !state.data ? <EmptyState title="No state" hint="Pick a project to inspect." />
-          : (
-            <dl className="grid grid-cols-2 gap-2 text-xs">
-              {STATE_FIELDS.map(({ key, label }) => (
-                <div key={key} className="rounded-lg bg-muted/50 px-2.5 py-1.5">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="font-semibold">{String(state.data?.[key] ?? "—")}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
+        <StateBoundary
+          loading={state.loading}
+          error={state.error}
+          onRetry={state.reload}
+          empty={!state.data}
+          emptyState={<EmptyState title="No state" hint="Pick a project to inspect." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <dl className="grid grid-cols-2 gap-2 text-xs">
+            {STATE_FIELDS.map(({ key, label }) => (
+              <div key={key} className="rounded-lg bg-muted/50 px-2.5 py-1.5">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="font-semibold">{String(state.data?.[key] ?? "—")}</dd>
+              </div>
+            ))}
+          </dl>
+        </StateBoundary>
       </Panel>
     </div>
   );
@@ -413,42 +361,49 @@ function CuratorTab(props: { refreshToken: number }) {
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Skill curator" hint="Lifecycle states. Archives are recoverable; nothing is deleted."
         actions={<Btn variant="ghost" onClick={run} disabled={running}>{running ? "Running…" : "Dry-run pass"}</Btn>}>
-        {report.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : report.error ? <ErrorBox message={report.error} onRetry={report.reload} />
-          : (
-            <div className="text-xs space-y-1.5">
-              {/* `?? 0` printed a measured-looking "runs: 0" for a build that did
-                  not report the counter. Only a real measurement is a number. */}
-              <p className="text-muted-foreground">
-                {states?.last_summary || "No run yet."} ·{" "}
-                {typeof states?.run_count === "number"
-                  ? `runs: ${states.run_count}`
-                  : "runs: not reported"}
-              </p>
-              {result && <p>{result}</p>}
-              <ul className="space-y-1">
-                {Object.entries(states?.states || {}).map(([name, st]) => (
-                  <li key={name} className="flex items-center gap-2"><span className="font-mono">{name}</span><Badge tone={st === "active" ? "green" : "amber"}>{st}</Badge></li>
-                ))}
-              </ul>
-            </div>
-          )}
-      </Panel>
-      <Panel title="Skill usage" hint="Telemetry feeding the curator.">
-        {usage.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : usage.error ? <ErrorBox message={usage.error} onRetry={usage.reload} />
-          : !usage.data || usage.data.length === 0 ? <EmptyState title="No telemetry" hint="Use skills and counts appear here." />
-          : (
-            <ul className="space-y-1 text-xs">
-              {(usage.data as Array<{ name?: string; uses?: number; created_by?: string }>).slice(0, 20).map((u, i) => (
-                <li key={i} className="flex items-center gap-2">
-                  <span className="font-mono">{u.name}</span>
-                  <span className="text-muted-foreground">×{u.uses}</span>
-                  <Badge tone="gray">{u.created_by}</Badge>
-                </li>
+        <StateBoundary
+          loading={report.loading}
+          error={report.error}
+          onRetry={report.reload}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <div className="text-xs space-y-1.5">
+            {/* `?? 0` printed a measured-looking "runs: 0" for a build that did
+                not report the counter. Only a real measurement is a number. */}
+            <p className="text-muted-foreground">
+              {states?.last_summary || "No run yet."} ·{" "}
+              {typeof states?.run_count === "number"
+                ? `runs: ${states.run_count}`
+                : "runs: not reported"}
+            </p>
+            {result && <p>{result}</p>}
+            <ul className="space-y-1">
+              {Object.entries(states?.states || {}).map(([name, st]) => (
+                <li key={name} className="flex items-center gap-2"><span className="font-mono">{name}</span><Badge tone={st === "active" ? "green" : "amber"}>{st}</Badge></li>
               ))}
             </ul>
-          )}
+          </div>
+        </StateBoundary>
+      </Panel>
+      <Panel title="Skill usage" hint="Telemetry feeding the curator.">
+        <StateBoundary
+          loading={usage.loading}
+          error={usage.error}
+          onRetry={usage.reload}
+          empty={(usage.data?.length ?? 0) === 0}
+          emptyState={<EmptyState title="No telemetry" hint="Use skills and counts appear here." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <ul className="space-y-1 text-xs">
+            {((usage.data ?? []) as Array<{ name?: string; uses?: number; created_by?: string }>).slice(0, 20).map((u, i) => (
+              <li key={i} className="flex items-center gap-2">
+                <span className="font-mono">{u.name}</span>
+                <span className="text-muted-foreground">×{u.uses}</span>
+                <Badge tone="gray">{u.created_by}</Badge>
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
       </Panel>
     </div>
   );
@@ -485,45 +440,55 @@ function AutomationTab(props: { refreshToken: number }) {
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Schedule blueprints" hint="One-click recurring work.">
-        {blueprints.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : blueprints.error ? <ErrorBox message={blueprints.error} onRetry={blueprints.reload} />
-          : (
-            <ul className="space-y-2">
-              {(blueprints.data as Array<{ blueprint_id: string; title: string; description: string; cron_expression: string }>).map((b) => (
-                <li key={b.blueprint_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    <strong>{b.title}</strong>
-                    <span className="ml-auto font-mono text-muted-foreground">{b.cron_expression}</span>
-                    <Btn variant="ghost" onClick={() => launch(b.blueprint_id)} disabled={launching === b.blueprint_id}>
-                      {launching === b.blueprint_id ? "…" : "Schedule"}
-                    </Btn>
-                  </div>
-                  <p className="mt-1 text-muted-foreground">{b.description}</p>
-                </li>
-              ))}
-            </ul>
-          )}
+        <StateBoundary
+          loading={blueprints.loading}
+          error={blueprints.error}
+          onRetry={blueprints.reload}
+          empty={(blueprints.data?.length ?? 0) === 0}
+          emptyState={<EmptyState title="No blueprints" hint="Schedulable blueprint definitions appear here." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <ul className="space-y-2">
+            {((blueprints.data ?? []) as Array<{ blueprint_id: string; title: string; description: string; cron_expression: string }>).map((b) => (
+              <li key={b.blueprint_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <strong>{b.title}</strong>
+                  <span className="ml-auto font-mono text-muted-foreground">{b.cron_expression}</span>
+                  <Btn variant="ghost" onClick={() => launch(b.blueprint_id)} disabled={launching === b.blueprint_id}>
+                    {launching === b.blueprint_id ? "…" : "Schedule"}
+                  </Btn>
+                </div>
+                <p className="mt-1 text-muted-foreground">{b.description}</p>
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
         {notice && <p className="text-xs text-muted-foreground mt-2">{notice}</p>}
       </Panel>
       <Panel title="Eval suites" hint="Deterministic nightly-grade checks, runnable now.">
-        {suites.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : suites.error ? <ErrorBox message={suites.error} onRetry={suites.reload} />
-          : (
-            <ul className="space-y-2">
-              {(suites.data as Array<{ name: string; version: string; cases: number }>).map((s) => (
-                <li key={s.name} className="rounded-xl border border-border/60 p-2.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-semibold">{s.name}</span>
-                    <Badge tone="gray">{s.version} · {s.cases} cases</Badge>
-                    <span className="ml-auto" />
-                    <Btn variant="ghost" onClick={() => runSuite(s.name)} disabled={runningSuite === s.name}>
-                      {runningSuite === s.name ? "…" : "Run"}
-                    </Btn>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+        <StateBoundary
+          loading={suites.loading}
+          error={suites.error}
+          onRetry={suites.reload}
+          empty={(suites.data?.length ?? 0) === 0}
+          emptyState={<EmptyState title="No eval suites" hint="Benchmark suites appear here when the server reports them." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <ul className="space-y-2">
+            {((suites.data ?? []) as Array<{ name: string; version: string; cases: number }>).map((s) => (
+              <li key={s.name} className="rounded-xl border border-border/60 p-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-semibold">{s.name}</span>
+                  <Badge tone="gray">{s.version} · {s.cases} cases</Badge>
+                  <span className="ml-auto" />
+                  <Btn variant="ghost" onClick={() => runSuite(s.name)} disabled={runningSuite === s.name}>
+                    {runningSuite === s.name ? "…" : "Run"}
+                  </Btn>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
       </Panel>
     </div>
   );
@@ -543,41 +508,49 @@ function OversightTab(props: { refreshToken: number }) {
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Pending approvals" hint="Human decisions for risky actions."
         actions={<Btn variant="ghost" onClick={approvals.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
-        {approvals.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : approvals.error ? <ErrorBox message={approvals.error} onRetry={approvals.reload} />
-          : !approvals.data || approvals.data.length === 0 ? <EmptyState title="Nothing pending" hint="Approval requests appear here." />
-          : (
-            <ul className="space-y-2">
-              {(approvals.data as Array<{ request_id: string; action: string; actor: string; reason: string }>).map((a) => (
-                <li key={a.request_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
-                  <p className="font-mono font-semibold">{a.action}</p>
-                  <p className="text-muted-foreground">by {a.actor}{a.reason ? ` — ${a.reason}` : ""}</p>
-                  <div className="mt-1.5 flex gap-1.5">
-                    <Btn variant="ghost" onClick={() => decide(a.request_id, true)}>Approve</Btn>
-                    <Btn variant="ghost" onClick={() => decide(a.request_id, false)}>Reject</Btn>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+        <StateBoundary
+          loading={approvals.loading}
+          error={approvals.error}
+          onRetry={approvals.reload}
+          empty={(approvals.data?.length ?? 0) === 0}
+          emptyState={<EmptyState title="Nothing pending" hint="Approval requests appear here." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <ul className="space-y-2">
+            {((approvals.data ?? []) as Array<{ request_id: string; action: string; actor: string; reason: string }>).map((a) => (
+              <li key={a.request_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
+                <p className="font-mono font-semibold">{a.action}</p>
+                <p className="text-muted-foreground">by {a.actor}{a.reason ? ` — ${a.reason}` : ""}</p>
+                <div className="mt-1.5 flex gap-1.5">
+                  <Btn variant="ghost" onClick={() => decide(a.request_id, true)}>Approve</Btn>
+                  <Btn variant="ghost" onClick={() => decide(a.request_id, false)}>Reject</Btn>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
       </Panel>
       <Panel title="Council cases" hint="Independent quorum over tier-1 artifacts."
         actions={<Btn variant="ghost" onClick={cases.reload}><RefreshCw className="size-3.5" /> Refresh</Btn>}>
-        {cases.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : cases.error ? <ErrorBox message={cases.error} onRetry={cases.reload} />
-          : !cases.data || cases.data.length === 0 ? <EmptyState title="No cases" hint="Open a case from the API when shipping risky artifacts." />
-          : (
-            <ul className="space-y-2">
-              {(cases.data as Array<{ case_id: string; artifact_id: string; status: string }>).map((c) => (
-                <li key={c.case_id} className="flex items-center gap-2 rounded-xl border border-border/60 p-2.5 text-xs">
-                  <span className="font-mono">{c.case_id}</span>
-                  <span className="text-muted-foreground truncate">{c.artifact_id}</span>
-                  <span className="ml-auto" />
-                  <Badge tone={c.status === "ship" ? "green" : c.status === "hold" ? "amber" : "gray"}>{c.status}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
+        <StateBoundary
+          loading={cases.loading}
+          error={cases.error}
+          onRetry={cases.reload}
+          empty={(cases.data?.length ?? 0) === 0}
+          emptyState={<EmptyState title="No cases" hint="Open a case from the API when shipping risky artifacts." />}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <ul className="space-y-2">
+            {((cases.data ?? []) as Array<{ case_id: string; artifact_id: string; status: string }>).map((c) => (
+              <li key={c.case_id} className="flex items-center gap-2 rounded-xl border border-border/60 p-2.5 text-xs">
+                <span className="font-mono">{c.case_id}</span>
+                <span className="text-muted-foreground truncate">{c.artifact_id}</span>
+                <span className="ml-auto" />
+                <Badge tone={c.status === "ship" ? "green" : c.status === "hold" ? "amber" : "gray"}>{c.status}</Badge>
+              </li>
+            ))}
+          </ul>
+        </StateBoundary>
       </Panel>
     </div>
   );
@@ -590,30 +563,51 @@ function InsightsTab(props: { refreshToken: number }) {
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Week digest" hint="Runs, models, activity, top skills.">
-        {digest.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-          : digest.error ? <ErrorBox message={digest.error} onRetry={digest.reload} />
-          : <pre className="whitespace-pre-wrap text-xs text-muted-foreground">{digest.data?.digest || "No activity."}</pre>}
+        <StateBoundary
+          loading={digest.loading}
+          error={digest.error}
+          onRetry={digest.reload}
+          empty={!digest.data?.digest}
+          emptyState={<p className="text-xs text-muted-foreground">No activity.</p>}
+          skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+        >
+          <pre className="whitespace-pre-wrap text-xs text-muted-foreground">{digest.data?.digest}</pre>
+        </StateBoundary>
       </Panel>
       <div className="grid gap-3">
         <Panel title="Autonomy advice" hint="What the resource monitor recommends.">
-          {advice.loading ? <p className="text-xs text-muted-foreground">Loading…</p>
-            : advice.error ? <ErrorBox message={advice.error} onRetry={advice.reload} />
-            : advice.data && (
+          <StateBoundary
+            loading={advice.loading}
+            error={advice.error}
+            onRetry={advice.reload}
+            empty={!advice.data}
+            emptyState={<p className="text-xs text-muted-foreground">No autonomy advice reported.</p>}
+            skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
+          >
+            {advice.data && (
               <div className="text-xs space-y-1">
                 <p><Badge tone="blue">{advice.data.recommendation}</Badge> · max workers {advice.data.max_workers} · {advice.data.model_class} models</p>
                 {advice.data.reasons.map((r, i) => (<p key={i} className="text-muted-foreground">• {r}</p>))}
               </div>
             )}
+          </StateBoundary>
         </Panel>
         <Panel title="Local endpoint" hint="Ollama default probe.">
-          {health.loading ? <p className="text-xs text-muted-foreground">Probing…</p>
-            : health.error ? <ErrorBox message={health.error} onRetry={health.reload} />
-            : health.data && (
+          <StateBoundary
+            loading={health.loading}
+            error={health.error}
+            onRetry={health.reload}
+            empty={!health.data}
+            emptyState={<p className="text-xs text-muted-foreground">No endpoint health reported.</p>}
+            skeleton={<p className="text-xs text-muted-foreground">Probing…</p>}
+          >
+            {health.data && (
               <p className="text-xs">
                 <Badge tone={health.data.reachable ? "green" : "gray"}>{health.data.reachable ? "reachable" : "offline"}</Badge>
                 {" "}{health.data.reachable ? `${health.data.models.length} model(s): ${health.data.models.slice(0, 5).join(", ")}` : health.data.reason}
               </p>
             )}
+          </StateBoundary>
         </Panel>
       </div>
     </div>
@@ -1007,52 +1001,53 @@ function WarRoomTab(props: {
           onRetry={() => setProjectsNonce((nonce) => nonce + 1)}
         />
       )}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-muted-foreground">Project Workspace:</label>
-          {/* `aria-label` rather than `htmlFor`/`id`: the visible label is not
-              programmatically associated without them, so a screen reader
-              announced this as an unlabelled combo box. */}
-          <select
-            aria-label="Project workspace"
-            value={selectedProject}
-            onChange={(e) => setSelectedProject(e.target.value)}
-            className="text-xs bg-muted/50 border border-border/60 rounded-lg px-2.5 py-1"
-          >
-            {/* The honest absence. This used to be
-                `<option value="default">default</option>` — a project offered to
-                the user that the server has never heard of, whose every read 404s.
-                A disabled option cannot be chosen, so it cannot be a control that
-                looks actionable and cannot succeed. */}
-            {projects.length === 0 && (
-              <option value="" disabled>
-                {projectsError ? "Projects could not be listed" : "No projects exist yet"}
-              </option>
-            )}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
-            ))}
-          </select>
-          {/* The war room shows telemetry *about* this project; the drill-down
-              is the rest of the read, and the picker defaults to whichever
-              project was focused — so this is the one control that can move
-              from "watching" to "reading" without a trip through the list. */}
-          {selectedProject && props.onOpenProjectDetails && (
-            <button
-              type="button"
-              onClick={() => props.onOpenProjectDetails?.(selectedProject)}
-              className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted transition-colors cursor-pointer"
-              title="Open this project's full read: staff, crew, runs, memory and health"
-              aria-label="Open full project details"
+      <SettingsCard title="War Room scope" description="The project this telemetry is read from.">
+        <SettingsRow label="Project Workspace" description="Reads stay dormant until a real project is selected.">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            {/* `aria-label` rather than `htmlFor`/`id`: the visible label is not
+                programmatically associated without them, so a screen reader
+                announced this as an unlabelled combo box. */}
+            <select
+              aria-label="Project workspace"
+              value={selectedProject}
+              onChange={(e) => setSelectedProject(e.target.value)}
+              className="text-xs bg-muted/50 border border-border/60 rounded-lg px-2.5 py-1"
             >
-              <ExternalLink className="size-3.5" />
-            </button>
-          )}
-        </div>
-        <Btn variant="ghost" onClick={() => warRoom.reload()}>
-          <RefreshCw className="size-3 mr-1" /> Refresh Telemetry
-        </Btn>
-      </div>
+              {/* The honest absence. This used to be
+                  `<option value="default">default</option>` — a project offered to
+                  the user that the server has never heard of, whose every read 404s.
+                  A disabled option cannot be chosen, so it cannot be a control that
+                  looks actionable and cannot succeed. */}
+              {projects.length === 0 && (
+                <option value="" disabled>
+                  {projectsError ? "Projects could not be listed" : "No projects exist yet"}
+                </option>
+              )}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
+              ))}
+            </select>
+            {/* The war room shows telemetry *about* this project; the drill-down
+                is the rest of the read, and the picker defaults to whichever
+                project was focused — so this is the one control that can move
+                from "watching" to "reading" without a trip through the list. */}
+            {selectedProject && props.onOpenProjectDetails && (
+              <button
+                type="button"
+                onClick={() => props.onOpenProjectDetails?.(selectedProject)}
+                className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted transition-colors cursor-pointer"
+                title="Open this project's full read: staff, crew, runs, memory and health"
+                aria-label="Open full project details"
+              >
+                <ExternalLink className="size-3.5" />
+              </button>
+            )}
+            <Btn variant="ghost" onClick={() => warRoom.reload()}>
+              <RefreshCw className="size-3 mr-1" /> Refresh Telemetry
+            </Btn>
+          </div>
+        </SettingsRow>
+      </SettingsCard>
 
       {approvalNotice && (
         <div className="text-xs p-2.5 rounded-xl border border-primary/30 bg-primary/10 text-primary flex items-center justify-between">
@@ -1061,15 +1056,14 @@ function WarRoomTab(props: {
         </div>
       )}
 
-      {warRoom.loading ? (
-        <p className="text-xs text-muted-foreground">Connecting to War Room telemetry...</p>
-      ) : warRoom.error ? (
-        <ErrorBox message={warRoom.error} onRetry={warRoom.reload} />
-      ) : warRoom.data ? (
+      <StateBoundary
+        loading={warRoom.loading}
+        error={warRoom.error}
+        onRetry={warRoom.reload}
+        skeleton={<p className="text-xs text-muted-foreground">Connecting to War Room telemetry...</p>}
+      >
+        {warRoom.data ? (
         <div className="space-y-3">
-          {selfConfig.error && <ErrorBox message={selfConfig.error} onRetry={selfConfig.reload} />}
-          {metaLineage.error && <ErrorBox message={metaLineage.error} onRetry={metaLineage.reload} />}
-          {perpetualStatus.error && <ErrorBox message={perpetualStatus.error} onRetry={perpetualStatus.reload} />}
           {/* Top: Emergency Status Bar */}
           <div className="flex items-center justify-between p-3 rounded-xl border border-border/60 bg-muted/20">
             <div className="flex items-center gap-2">
@@ -1097,6 +1091,7 @@ function WarRoomTab(props: {
             </div>
           </div>
 
+          <h2 className="pt-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">Approvals &amp; operations</h2>
           {/* 1. Human-in-the-Loop Approval Queue */}
           <Panel
             title={`Human Approval Queue (${pendingApprovals.length})`}
@@ -1355,6 +1350,7 @@ function WarRoomTab(props: {
             </Panel>
           )}
 
+          <h2 className="pt-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">Fleet &amp; evidence</h2>
           {/* 6. Presence & Concurrency Locks */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Active Members & Presence */}
@@ -1544,6 +1540,7 @@ function WarRoomTab(props: {
             </Panel>
           )}
 
+          <h2 className="pt-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">Evolution previews</h2>
           {/* 11. AVO Genetic Optimization Lineage & Pareto Frontier */}
           <Panel
             title="AVO Lineage Preview"
@@ -1793,6 +1790,7 @@ function WarRoomTab(props: {
               </div>
             }
           >
+            <StateBoundary error={selfConfig.error} onRetry={selfConfig.reload}>
             <div className="space-y-3 text-xs">
               {/* Intent Analysis Input */}
               <div className="p-3 rounded-xl border border-border/60 bg-muted/20 space-y-2">
@@ -1880,6 +1878,7 @@ function WarRoomTab(props: {
                 </div>
               </div>
             </div>
+            </StateBoundary>
           </Panel>
 
           {/* 16. Recursive Agent Meta-Compiler & Self-Replication */}
@@ -1899,6 +1898,7 @@ function WarRoomTab(props: {
               </div>
             }
           >
+            <StateBoundary error={metaLineage.error} onRetry={metaLineage.reload}>
             <div className="space-y-3 text-xs">
               {/* Active Head Card */}
               {metaLineage.data?.active_head && (
@@ -1995,6 +1995,7 @@ function WarRoomTab(props: {
                 </div>
               </div>
             </div>
+            </StateBoundary>
           </Panel>
 
           {/* 17. Perpetual Never-Ending Autonomous Daemon ("Will Never Stop") */}
@@ -2024,6 +2025,7 @@ function WarRoomTab(props: {
               </div>
             }
           >
+            <StateBoundary error={perpetualStatus.error} onRetry={perpetualStatus.reload}>
             <div className="space-y-3 text-xs">
               {/* Telemetry Vitals Grid */}
               {perpetualStatus.data?.telemetry && (
@@ -2131,8 +2133,10 @@ function WarRoomTab(props: {
                 </div>
               )}
             </div>
+            </StateBoundary>
           </Panel>
 
+          <h2 className="pt-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">Audit trail</h2>
           {/* 18. Flight Recorder Stream */}
           <Panel title="Flight Recorder (Event Stream)" hint="Audit timeline of autonomous decisions and tool operations">
             {!eventList.reported ? (
@@ -2155,7 +2159,8 @@ function WarRoomTab(props: {
             )}
           </Panel>
         </div>
-      ) : null}
+        ) : null}
+      </StateBoundary>
     </div>
   );
 }
@@ -2199,14 +2204,12 @@ function QueueDetail(props: {
 }
 
 /**
- * The Workforce page: a queue roster on the left, the selected queue's panels
- * on the right.
+ * The Workforce page: one queue tab at a time over the shared PageHeader /
+ * PageTabs skeleton.
  *
- * The roster is the old seven-tab strip, searchable and rendered as real
- * buttons; the detail is the old tab body, unchanged. Selection starts on the
- * war room because that was the section's opening tab, and the empty slot is a
- * real state: clearing the selection (or narrowing the search to nothing while
- * on a narrow screen) says so instead of leaving a blank pane.
+ * Every queue keeps the content the old tab rendered, and the tabpanel is
+ * labelled by the queue it shows. Selection starts on the war room because
+ * that was the section's opening tab.
  */
 export function WorkforceSection(props: {
   bots: WorkforceBot[];
@@ -2214,12 +2217,24 @@ export function WorkforceSection(props: {
   /** Open the project these controls act on, in full, without leaving the tab. */
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
-  const [selected, setSelected] = useState<TabId | null>("warroom");
+  const [selected, setSelected] = useState<TabId>("warroom");
   const [query, setQuery] = useState("");
   const [refreshToken, setRefreshToken] = useState(0);
 
   const queues = filterQueues(QUEUES, query);
-  const selectedQueue = selected === null ? null : (QUEUES.find((queue) => queue.id === selected) ?? null);
+  const selectedQueue = queues.find((queue) => queue.id === selected) ?? null;
+
+  /**
+   * Keep the search and the selection consistent: narrowing the roster to a
+   * set that no longer contains the open queue moves to its first match, and
+   * clearing the search restores the whole roster without losing the choice.
+   */
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    const matches = filterQueues(QUEUES, next);
+    const first = matches[0];
+    if (first && !matches.some((queue) => queue.id === selected)) setSelected(first.id);
+  };
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -2236,41 +2251,45 @@ export function WorkforceSection(props: {
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
+          tabs={
+            <div className="flex flex-col gap-2">
+              <SearchField
+                value={query}
+                onChange={changeQuery}
+                aria-label="Search workforce queues"
+                placeholder="Search queues…"
+                clearLabel="Clear queue search"
+                className="max-w-sm"
+              />
+              <PageTabs
+                aria-label="Workforce queues"
+                variant="segmented"
+                value={selected}
+                onChange={(id) => {
+                  const next = queues.find((queue) => queue.id === id);
+                  if (next) setSelected(next.id);
+                }}
+                items={queues.map((queue) => ({ id: queue.id, label: queue.label }))}
+              />
+            </div>
+          }
         />
-        <MasterDetail
-          listLabel="Workforce queues"
-          listWidth={300}
-          list={
-            <QueueList
-              queues={queues}
-              query={query}
-              onQueryChange={setQuery}
-              selected={selected}
-              onSelect={(id) => setSelected(id)}
+        {selectedQueue ? (
+          <div role="tabpanel" aria-label={selectedQueue.label} className="flex flex-col gap-3">
+            <p className="text-xs text-agent-ink-tertiary">{selectedQueue.hint}</p>
+            <QueueDetail
+              queue={selectedQueue.id}
+              bots={props.bots}
+              focusedProjectId={props.focusedProjectId}
+              onOpenProjectDetails={props.onOpenProjectDetails}
+              refreshToken={refreshToken}
             />
-          }
-          detail={
-            selectedQueue === null ? null : (
-              <div className="flex flex-col gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelected(null)}
-                  className="inline-flex w-fit items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary lg:hidden"
-                >
-                  <ChevronLeft aria-hidden="true" className="size-3.5" /> All queues
-                </button>
-                <QueueDetail
-                  queue={selectedQueue.id}
-                  bots={props.bots}
-                  focusedProjectId={props.focusedProjectId}
-                  onOpenProjectDetails={props.onOpenProjectDetails}
-                  refreshToken={refreshToken}
-                />
-              </div>
-            )
-          }
-          empty={<EmptyState title="No queue selected" hint="Choose a queue from the list to open its panels." />}
-        />
+          </div>
+        ) : (
+          <p className="rounded-xl border border-dashed border-agent-line-subtle px-3 py-4 text-xs text-agent-ink-secondary">
+            No queue matches “{query}”. Try “war room”, “inbox”, “skills”, or clear the search.
+          </p>
+        )}
       </div>
     </div>
   );

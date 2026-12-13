@@ -11,7 +11,8 @@ import {
   PluginInventory,
   PluginInventoryItem,
 } from "@/lib/integration";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { EmptyState, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Plug, Blocks, Route, Layers, Radio, Cpu, Bus, Puzzle } from "lucide-react";
 
@@ -129,7 +130,7 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
     return (
       <div className="rounded-xl border border-border/60 p-3 text-xs text-muted-foreground">
         Autonomy supervisor state was not reported by <code>GET /api/ops/integration-health</code> — this is an
-        unmeasured reading, not an idle supervisor. The manifest coverage above is a separate, declared fact.
+        unmeasured reading, not an idle supervisor. The manifest coverage is a separate, declared fact.
       </div>
     );
   }
@@ -268,6 +269,11 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
   );
 }
 
+/**
+ * The plugin inventory is its own read, so it keeps its own loading, error and
+ * empty state: a failed health read above never blanks it, and its refresh
+ * never reloads the wiring picture.
+ */
 export function PluginInventoryPanel() {
   const [inventory, setInventory] = useState<PluginInventory | null>(null);
   const [loading, setLoading] = useState(true);
@@ -287,22 +293,71 @@ export function PluginInventoryPanel() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <div className="mt-4 rounded-xl border border-border/60 p-3" aria-label="Plugin inventory">
-      <div className="flex items-center gap-2">
-        <Puzzle className="size-3.5 text-muted-foreground" />
-        <h3 className="text-xs font-semibold">Plugin inventory</h3>
-        <Btn className="ml-auto" onClick={() => { void load(); }} disabled={loading}>
-          <RefreshCw className="size-3.5" /> Refresh plugins
-        </Btn>
+    <SettingsCard
+      title="Plugin inventory"
+      description="Backend-reported lifecycle state, category, dependencies, capabilities, permissions, and live health."
+      footer={
+        <div className="flex justify-end">
+          <Btn onClick={() => { void load(); }} disabled={loading}>
+            <RefreshCw className="size-3.5" /> Refresh plugins
+          </Btn>
+        </div>
+      }
+    >
+      <div className="py-3">
+        <StateBoundary
+          loading={loading && inventory === null}
+          error={error}
+          onRetry={() => { void load(); }}
+          skeleton={<SkeletonList rows={3} />}
+        >
+          {inventory !== null && <PluginInventoryRows inventory={inventory} />}
+        </StateBoundary>
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Backend-reported lifecycle state, category, dependencies, capabilities, permissions, and live health.
-      </p>
-      {loading && !inventory && <SkeletonList rows={3} />}
-      {error && <div className="mt-2"><ErrorBox message={error} /></div>}
-      {inventory && <PluginInventoryRows inventory={inventory} />}
+    </SettingsCard>
+  );
+}
+
+/** The page's real domains: the manifest, the runtime, the capability registry, the plugins. */
+type IntegrationTab = "coverage" | "runtime" | "capabilities" | "plugins";
+
+const INTEGRATION_TABS: ReadonlyArray<{ id: IntegrationTab; label: string }> = [
+  { id: "coverage", label: "Manifest coverage" },
+  { id: "runtime", label: "Autonomy & event bus" },
+  { id: "capabilities", label: "Opt-in capabilities" },
+  { id: "plugins", label: "Plugins" },
+];
+
+/** The one label source: the tab strip and each panel's `aria-label` read it. */
+function tabLabel(id: IntegrationTab): string {
+  return INTEGRATION_TABS.find((item) => item.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Inactive panels are hidden, not unmounted: the plugin inventory read fires on
+ * page open exactly as it always did, and a chosen capability kind filter
+ * survives a look at another domain.
+ */
+function IntegrationTabPanel(props: { id: IntegrationTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      role="tabpanel"
+      aria-label={tabLabel(props.id)}
+      hidden={!props.active}
+      className="space-y-4"
+    >
+      {props.children}
     </div>
   );
+}
+
+/** How the loops card cross-references manifest wiring against the runtime. */
+function loopRuntimeNote(health: IntegrationHealth): string {
+  if (!health.autonomy.reported) return "runtime state not reported by the Gateway";
+  if (health.autonomy.loops.length === 0) return "no loops reported at runtime";
+  return `${health.autonomy.loops.filter((l) => l.enabled).length}/${health.autonomy.loops.length} enabled at runtime`;
 }
 
 export function IntegrationSection() {
@@ -311,165 +366,252 @@ export function IntegrationSection() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<string>("all");
+  const [tab, setTab] = useState<IntegrationTab>("coverage");
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       setHealth(await fetchIntegrationHealth());
-    } catch (e) {
-      setError(errMsg(e));
+    } catch (cause) {
+      setError(errMsg(cause));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    load();
-  }, []);
+    void load();
+  }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
-  if (loading && !health) {
-    return (
-      <Section title="Integration" hint="Wiring status across the whole stack.">
-        <PluginInventoryPanel />
-        <SkeletonList rows={6} />
-      </Section>
-    );
-  }
-
-  if (error) {
-    return (
-      <Section title="Integration" hint="Wiring status across the whole stack.">
-        <PluginInventoryPanel />
-        <ErrorBox message={error} />
-        <Btn onClick={load}>
-          <RefreshCw className="size-3.5" /> Retry
-        </Btn>
-      </Section>
-    );
-  }
-
-  if (!health) return <PluginInventoryPanel />;
-
-  const caps = health.capabilities;
+  const caps = health?.capabilities ?? [];
   const kinds = Array.from(new Set(caps.map((c) => c.kind))).sort();
   const shown = kindFilter === "all" ? caps : caps.filter((c) => c.kind === kindFilter);
   const enabledCount = caps.filter((c) => c.enabled).length;
-  const totalUnwired = health.unwired.length;
-  // `coverage.loops` counts what the manifest declares. Whether any of them is
-  // actually switched on is `autonomy.loops.<id>.enabled`, a different fact that
-  // used to reach the client and be dropped. Naming both on the same card is the
-  // point: "8/8 wired" and "0/8 enabled" are not in tension, they are two
-  // questions, and only the second one tells an operator whether anything runs.
-  const loopRuntimeNote = !health.autonomy.reported
-    ? "runtime state not reported by the Gateway"
-    : health.autonomy.loops.length === 0
-      ? "no loops reported at runtime"
-      : `${health.autonomy.loops.filter((l) => l.enabled).length}/${health.autonomy.loops.length} enabled at runtime`;
+
+  /* A count appears only when its read actually answered: an absent list is not
+     a count of zero. Plugins own their read inside the panel, so their tab has
+     no page-level count. */
+  const tabCounts: Record<IntegrationTab, number | null> = {
+    coverage: health === null ? null : Object.keys(health.coverage).length,
+    runtime: health === null || !health.autonomy.reported ? null : health.autonomy.loops.length,
+    capabilities: health === null ? null : caps.length,
+    plugins: null,
+  };
+  const tabItems = INTEGRATION_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = INTEGRATION_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
+  const retry = () => { void load(); };
+
+  /*
+   * One health read feeds three domains, so each domain gets the same four
+   * honest states rather than one page-wide early return. The error keeps the
+   * server's own sentence; a refresh failure still replaces the stale reading,
+   * exactly as the single-page version did.
+   */
+  const healthBoundary = (children: React.ReactNode, skeletonRows: number) => (
+    <StateBoundary
+      loading={loading && health === null}
+      error={error}
+      onRetry={retry}
+      skeleton={<SkeletonList rows={skeletonRows} />}
+    >
+      {health !== null ? children : null}
+    </StateBoundary>
+  );
 
   return (
-    <Section
-      title="Integration"
-      hint="Every capability Phoenix ships and whether it is actually wired: manifest coverage, autonomy loops, the event bus, and opt-in subsystems."
-      actions={
-        <Btn onClick={() => { load(); flash("Refreshed."); }}>
-          <RefreshCw className="size-3.5" /> Refresh
-        </Btn>
-      }
-    >
-      {notice && <Notice message={notice} />}
-
-      <PluginInventoryPanel />
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {Object.entries(health.coverage).map(([name, cov]) => (
-          <CoverageCard key={name} name={name} cov={cov} runtimeNote={name === "loops" ? loopRuntimeNote : undefined} />
-        ))}
-      </div>
-
-      <div className="mt-4">
-        <h3 className="text-xs font-semibold">Autonomy supervisor &amp; event bus</h3>
-        <p className="mb-2 text-xs text-muted-foreground">
-          Measured runtime state from <code>GET /api/ops/integration-health</code>. Wiring above is what the
-          manifest declares; this is what the process is actually doing.
-        </p>
-        <AutonomyPanel health={health} />
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-        {health.manifest_found ? <Badge tone="green">manifest present</Badge> : <Badge tone="amber">manifest missing</Badge>}
-        <UnwiredBadge manifestFound={health.manifest_found} count={totalUnwired} />
-        <span className="text-muted-foreground">
-          capabilities: {enabledCount}/{caps.length} enabled
-        </span>
-        {health.generated_at && <span className="text-muted-foreground">generated {health.generated_at}</span>}
-      </div>
-
-      {totalUnwired > 0 && (
-        <div className="mt-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2 text-xs">
-          <strong className="font-semibold">Unwired:</strong> {health.unwired.slice(0, 10).join(", ")}
-          {health.unwired.length > 10 && ` … +${health.unwired.length - 10} more`}
-        </div>
-      )}
-
-      <div className="mt-4 flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-semibold">Opt-in capabilities</span>
-        <div className="flex gap-1 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setKindFilter("all")}
-            className={`px-2 py-0.5 rounded-lg text-xs font-semibold ${
-              kindFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            all
-          </button>
-          {kinds.map((k) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setKindFilter(k)}
-              className={`px-2 py-0.5 rounded-lg text-xs font-semibold capitalize ${
-                kindFilter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {k}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-2 space-y-1.5">
-        {shown.length === 0 && <EmptyState title="No capabilities in this group" />}
-        {shown.map((c) => (
-          <div key={c.id} className="rounded-xl border border-border bg-card p-2.5 flex items-start gap-2.5">
-            <span
-              className={`mt-0.5 size-2.5 rounded-full shrink-0 ${
-                !c.enabled ? "bg-muted-foreground/40" : c.loadable ? "bg-agent-status-online" : "bg-destructive"
-              }`}
-              title={!c.enabled ? "disabled" : c.loadable ? "enabled and loadable" : "enabled but failed to load"}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
+      <div className="max-w-6xl mx-auto space-y-4">
+        <PageHeader
+          title="Integration"
+          description="Every capability Phoenix ships and whether it is actually wired: manifest coverage, autonomy loops, the event bus, and opt-in subsystems."
+          actions={
+            <Btn onClick={() => { void load(); flash("Refreshed."); }}>
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Integration domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
             />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-semibold">{c.id}</span>
-                <Badge tone={c.enabled ? "green" : "gray"}>{c.enabled ? "on" : "off"}</Badge>
-                <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">{c.kind}</span>
-              </div>
-              <div className="text-xs text-muted-foreground">{c.description}</div>
-              <code className="text-xs text-muted-foreground break-all">
-                {c.module}:{c.target}
-              </code>
-              {c.error && <div className="text-xs text-destructive break-all">{c.error}</div>}
-            </div>
-          </div>
-        ))}
-      </div>
+          }
+        />
 
-      <div className="mt-4 text-xs text-muted-foreground">
-        Enable a capability under <code>capabilities:</code> in <code>config.yaml</code>, then restart the gateway.
+        {notice && <Notice message={notice} />}
+
+        {/* ── Manifest coverage ─────────────────────────────────────────── */}
+        <IntegrationTabPanel id="coverage" active={tab === "coverage"}>
+          {healthBoundary(
+            health !== null && (
+              <>
+                <SettingsCard
+                  title="Manifest coverage"
+                  description="Declared by the feature manifest and wired into this build, per class. A wired count is a manifest fact, not a health claim."
+                >
+                  <div className="py-3">
+                    {Object.keys(health.coverage).length === 0 ? (
+                      <EmptyState
+                        title="No coverage reported"
+                        hint="The Gateway returned no coverage classes; with no readable manifest there is nothing to diff."
+                      />
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {Object.entries(health.coverage).map(([name, cov]) => (
+                          <CoverageCard
+                            key={name}
+                            name={name}
+                            cov={cov}
+                            runtimeNote={name === "loops" ? loopRuntimeNote(health) : undefined}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard
+                  title="Manifest status"
+                  description="The Gateway's summary of the manifest read it performed."
+                >
+                  <SettingsRow label="Manifest">
+                    {health.manifest_found ? (
+                      <Badge tone="green">manifest present</Badge>
+                    ) : (
+                      <Badge tone="amber">manifest missing</Badge>
+                    )}
+                  </SettingsRow>
+                  <SettingsRow label="Unwired entries">
+                    <UnwiredBadge manifestFound={health.manifest_found} count={health.unwired.length} />
+                  </SettingsRow>
+                  {health.unwired.length > 0 && (
+                    <div className="py-3">
+                      <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2 text-xs">
+                        <strong className="font-semibold">Unwired:</strong> {health.unwired.slice(0, 10).join(", ")}
+                        {health.unwired.length > 10 && ` … +${health.unwired.length - 10} more`}
+                      </div>
+                    </div>
+                  )}
+                  <SettingsRow label="Capabilities">
+                    <span className="text-xs text-muted-foreground">{enabledCount}/{caps.length} enabled</span>
+                  </SettingsRow>
+                  {health.generated_at && (
+                    <SettingsRow label="Generated">
+                      <span className="text-xs text-muted-foreground">{health.generated_at}</span>
+                    </SettingsRow>
+                  )}
+                </SettingsCard>
+              </>
+            ),
+            4,
+          )}
+        </IntegrationTabPanel>
+
+        {/* ── Autonomy & event bus ──────────────────────────────────────── */}
+        <IntegrationTabPanel id="runtime" active={tab === "runtime"}>
+          {healthBoundary(
+            health !== null && (
+              <SettingsCard
+                title="Autonomy supervisor & event bus"
+                description="Measured runtime state from GET /api/ops/integration-health. Manifest coverage is what the manifest declares; this is what the process is actually doing."
+              >
+                <div className="py-3">
+                  <AutonomyPanel health={health} />
+                </div>
+              </SettingsCard>
+            ),
+            6,
+          )}
+        </IntegrationTabPanel>
+
+        {/* ── Opt-in capabilities ───────────────────────────────────────── */}
+        <IntegrationTabPanel id="capabilities" active={tab === "capabilities"}>
+          {healthBoundary(
+            health !== null && (
+              <SettingsCard
+                title="Opt-in capabilities"
+                description="Every capability the Gateway reports, on or off, with the module and target that backs it."
+                footer={
+                  <span className="text-xs text-muted-foreground">
+                    Enable a capability under <code>capabilities:</code> in <code>config.yaml</code>, then restart the gateway.
+                  </span>
+                }
+              >
+                <SettingsRow label="Filter by kind" description="All capabilities, or only one kind.">
+                  <div className="flex gap-1 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setKindFilter("all")}
+                      aria-pressed={kindFilter === "all"}
+                      className={`px-2 py-0.5 rounded-lg text-xs font-semibold ${
+                        kindFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      all
+                    </button>
+                    {kinds.map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setKindFilter(k)}
+                        aria-pressed={kindFilter === k}
+                        className={`px-2 py-0.5 rounded-lg text-xs font-semibold capitalize ${
+                          kindFilter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                </SettingsRow>
+
+                <div className="py-3 space-y-1.5">
+                  {shown.length === 0 && <EmptyState title="No capabilities in this group" />}
+                  {shown.map((c) => (
+                    <div key={c.id} className="rounded-xl border border-border bg-card p-2.5 flex items-start gap-2.5">
+                      <span
+                        className={`mt-0.5 size-2.5 rounded-full shrink-0 ${
+                          !c.enabled ? "bg-muted-foreground/40" : c.loadable ? "bg-agent-status-online" : "bg-destructive"
+                        }`}
+                        title={!c.enabled ? "disabled" : c.loadable ? "enabled and loadable" : "enabled but failed to load"}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-semibold">{c.id}</span>
+                          <Badge tone={c.enabled ? "green" : "gray"}>{c.enabled ? "on" : "off"}</Badge>
+                          <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">{c.kind}</span>
+                        </div>
+                        <div className="text-xs text-muted-foreground">{c.description}</div>
+                        <code className="text-xs text-muted-foreground break-all">
+                          {c.module}:{c.target}
+                        </code>
+                        {c.error && <div className="text-xs text-destructive break-all">{c.error}</div>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </SettingsCard>
+            ),
+            4,
+          )}
+        </IntegrationTabPanel>
+
+        {/* ── Plugins ───────────────────────────────────────────────────── */}
+        <IntegrationTabPanel id="plugins" active={tab === "plugins"}>
+          <PluginInventoryPanel />
+        </IntegrationTabPanel>
       </div>
-    </Section>
+    </div>
   );
 }

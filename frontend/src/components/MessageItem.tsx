@@ -268,18 +268,18 @@ export const MessageItem = React.memo(function MessageItem({
               <time
                 dateTime={stampFull ?? undefined}
                 title={stampFull ?? undefined}
-                className="text-[10px] font-normal text-muted-foreground tabular-nums"
+                className="text-[11px] font-normal text-muted-foreground tabular-nums"
               >
                 {stamp}
               </time>
             )}
             {isA2A && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 font-medium">
+              <span className="text-[11px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 font-medium">
                 Agent-to-Agent DM
               </span>
             )}
             {isGroupChat && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-400 font-medium">
+              <span className="text-[11px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-400 font-medium">
                 #{groupName}
               </span>
             )}
@@ -397,10 +397,10 @@ export const MessageItem = React.memo(function MessageItem({
               <span className="flex items-center gap-1 font-mono font-semibold text-primary">
                 ⚡ Auto-Triggered: {message.autonomousDetection.command}
               </span>
-              <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-primary/20 text-primary">
+              <span className="text-[11px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-primary/20 text-primary">
                 {message.autonomousDetection.phase}
               </span>
-              <span className="text-[10px] text-muted-foreground ml-auto">
+              <span className="text-[11px] text-muted-foreground ml-auto">
                 {Number.isFinite(message.autonomousDetection.confidence)
                   ? `${Math.round(message.autonomousDetection.confidence * 100)}% confidence`
                   : "—"}
@@ -431,7 +431,7 @@ export const MessageItem = React.memo(function MessageItem({
             <span className="text-muted-foreground text-[11px]">
               ➔ autonomous dispatch to team
             </span>
-            <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-mono font-medium flex items-center gap-1">
+            <span className="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-mono font-medium flex items-center gap-1">
               <ShieldCheck className="size-3" /> Server-Verified A2A Attribution
             </span>
           </div>
@@ -446,7 +446,7 @@ export const MessageItem = React.memo(function MessageItem({
               Multi-Agent Room Broadcast{" "}
               {groupSender ? `from @${groupSender}` : ""}
             </span>
-            <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-mono font-medium">
+            <span className="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-mono font-medium">
               Group Channel
             </span>
           </div>

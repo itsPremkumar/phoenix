@@ -300,7 +300,7 @@ export function NotificationsBell(props: {
               <Bell className="size-4 text-primary mt-0.5 shrink-0" aria-hidden="true" />
               <div className="flex-1 min-w-0">
                 <p className="text-[11px] font-bold truncate">{toast.title}</p>
-                {toast.body && <p className="text-[10px] text-muted-foreground line-clamp-2">{toast.body}</p>}
+                {toast.body && <p className="text-[11px] text-muted-foreground line-clamp-2">{toast.body}</p>}
                 {toast.room_id && <p className="text-[9px] text-muted-foreground">in {toast.room_id}</p>}
               </div>
               <button
@@ -314,7 +314,7 @@ export function NotificationsBell(props: {
             </div>
           ))}
           {toasts.queued > 0 && (
-            <p className="text-[10px] text-muted-foreground text-right">+{toasts.queued} more waiting</p>
+            <p className="text-[11px] text-muted-foreground text-right">+{toasts.queued} more waiting</p>
           )}
         </div>
       )}
@@ -355,21 +355,21 @@ export function NotificationsBell(props: {
             </div>
 
             {unreadError && (
-              <p className="text-[10px] text-destructive">
+              <p className="text-[11px] text-destructive">
                 Unread count unavailable — the badge is hidden, not zero. ({unreadError})
               </p>
             )}
 
             {/* ── Preferences ── */}
             <div className="rounded-lg border border-border/60 p-2 space-y-1.5">
-              <p className="text-[10px] font-bold text-muted-foreground">DELIVERY</p>
+              <p className="text-[11px] font-bold text-muted-foreground">DELIVERY</p>
               {prefsError ? (
                 <ErrorBox
                   message={`Preferences unavailable — sound state is unknown, not off. (${prefsError})`}
                   onRetry={() => void loadPrefs()}
                 />
               ) : prefs === null ? (
-                <p className="text-[10px] text-muted-foreground">Reading your delivery settings…</p>
+                <p className="text-[11px] text-muted-foreground">Reading your delivery settings…</p>
               ) : (
                 <>
                   <label className="flex items-center gap-2 text-[11px]">
@@ -420,7 +420,7 @@ export function NotificationsBell(props: {
                 history, because a gateway being offline and a notification
                 being unread are not the same fact. */}
             <div className="rounded-lg border border-border/60 p-2 space-y-1.5">
-              <p className="text-[10px] font-bold text-muted-foreground">WORKSPACE</p>
+              <p className="text-[11px] font-bold text-muted-foreground">WORKSPACE</p>
               <div className="flex items-start gap-1.5 text-[11px]">
                 <Sparkles className="size-3 text-primary mt-0.5 shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
@@ -431,7 +431,7 @@ export function NotificationsBell(props: {
                         ? "Gateway connected"
                         : "Connecting to Gateway…"}
                   </p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     {gatewayOk === false
                       ? "Views are showing local or cached state."
                       : gatewayOk
@@ -448,7 +448,7 @@ export function NotificationsBell(props: {
                       ? "Team messages not reported"
                       : `${teamUnread} unread message${teamUnread === 1 ? "" : "s"}`}
                   </p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     {teamUnread === null
                       ? "The roster read did not ask for the activity projection, so no count exists — this is not zero."
                       : "Across the bot roster. The Messages view carries the per-room detail."}
@@ -468,7 +468,7 @@ export function NotificationsBell(props: {
                 <ShieldCheck className="size-3 text-muted-foreground mt-0.5 shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
                   <p className="font-medium text-foreground">Service status</p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     Not reported here. The Supervisor, Integration and System views carry the measured
                     per-loop status and the reason any control is off.
                   </p>
@@ -502,7 +502,7 @@ export function NotificationsBell(props: {
                         <div className="flex-1 min-w-0">
                           <p className="text-[11px] font-semibold truncate">{notification.title}</p>
                           {notification.body && (
-                            <p className="text-[10px] text-muted-foreground line-clamp-2">{notification.body}</p>
+                            <p className="text-[11px] text-muted-foreground line-clamp-2">{notification.body}</p>
                           )}
                           <p className="text-[9px] text-muted-foreground">
                             {notification.priority ?? "priority not reported"}
@@ -515,7 +515,7 @@ export function NotificationsBell(props: {
                             type="button"
                             onClick={() => void onMarkOne(notification.notification_id)}
                             disabled={busy}
-                            className="text-[10px] text-primary hover:underline shrink-0 disabled:opacity-40"
+                            className="text-[11px] text-primary hover:underline shrink-0 disabled:opacity-40"
                             title="Mark as read"
                           >
                             Read

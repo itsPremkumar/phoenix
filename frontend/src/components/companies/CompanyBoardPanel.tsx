@@ -14,6 +14,7 @@ import {
   MeasuredCount,
   Tile,
 } from "./company-state";
+import { CompanyTabPanel, CompanyTabs } from "./company-tabs";
 
 const COLUMNS = ["todo", "in_progress", "in_review", "done", "blocked"];
 
@@ -278,22 +279,41 @@ export function CompanyBoardPanel({
   onReload: () => Promise<void>;
   onOpenBoard?: (() => void) | undefined;
 }): ReactElement {
+  const [view, setView] = useState<"board" | "approvals">("board");
+  const pendingApprovals = data.approvals.filter((approval) => approval.status === "pending").length;
   return (
     <div className="space-y-3">
-      <CompanyCard
-        title="Work board"
-        hint="This company's cards, their Definition of Done and their columns."
-        actions={
-          onOpenBoard ? (
-            <ActionButton onClick={onOpenBoard}>
-              <LayoutGrid aria-hidden="true" className="size-3.5" /> Open full board
-            </ActionButton>
-          ) : null
-        }
-      >
-        <WorkBoard data={data} onReload={onReload} />
-      </CompanyCard>
-      <ApprovalsCard data={data} onReload={onReload} />
+      <CompanyTabs
+        label="Board views"
+        tabs={[
+          {
+            id: "board",
+            label: "Work board",
+            count: data.work.reachable ? data.work.total_items ?? null : null,
+          },
+          { id: "approvals", label: "Approvals", count: pendingApprovals },
+        ]}
+        value={view}
+        onChange={(id) => setView(id === "approvals" ? "approvals" : "board")}
+      />
+      <CompanyTabPanel label="Work board" active={view === "board"}>
+        <CompanyCard
+          title="Work board"
+          hint="This company's cards, their Definition of Done and their columns."
+          actions={
+            onOpenBoard ? (
+              <ActionButton onClick={onOpenBoard}>
+                <LayoutGrid aria-hidden="true" className="size-3.5" /> Open full board
+              </ActionButton>
+            ) : null
+          }
+        >
+          <WorkBoard data={data} onReload={onReload} />
+        </CompanyCard>
+      </CompanyTabPanel>
+      <CompanyTabPanel label="Approvals" active={view === "approvals"}>
+        <ApprovalsCard data={data} onReload={onReload} />
+      </CompanyTabPanel>
     </div>
   );
 }

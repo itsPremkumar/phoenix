@@ -2,7 +2,7 @@
 
 // ProtocolsSection — the inter-agent + delivery + MoA planes, all previously invisible.
 //
-// Panels (every value from the real gateway, no mocks):
+// Domains (every value from the real gateway, no mocks):
 //   A2A           — /api/protocols/a2a (federation cards, delegation dispatch, registration)
 //   Agent messages— /api/threads/{id}/agent-messages (roster, direct/broadcast send, inbox)
 //   Deliveries    — /api/scheduled-tasks/* (exactly-once delivery ledger, blueprints, incidents)
@@ -44,9 +44,17 @@ import type {
 } from "@/lib/protocols";
 import { getMoaStatus, runMoaRound } from "@/lib/moa";
 import type { MoaRunResult, MoaStatus } from "@/lib/moa";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import {
+  DataTablePage,
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
-import { RefreshCw, Send, Radio, Wand2, Network, Hammer, ScrollText } from "lucide-react";
+import { RefreshCw, Send, Radio, Wand2, Network, Hammer } from "lucide-react";
 
 type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
@@ -79,39 +87,108 @@ function parseJsonOrThrow(text: string, what: string): Record<string, unknown> {
   }
 }
 
-type PanelId = "a2a" | "messages" | "deliveries" | "polish" | "moa";
+/* ══ Page shell ═════════════════════════════════════════════════════ */
+
+/**
+ * Every domain this page owns, in the order the tab strip shows them. The
+ * labels here are the tab labels *and* the panel labels, so the tablist and
+ * its panels cannot drift apart.
+ */
+const PROTOCOL_TABS = [
+  { id: "a2a", label: "A2A" },
+  { id: "messages", label: "Agent messages" },
+  { id: "deliveries", label: "Deliveries" },
+  { id: "polish", label: "Input polish" },
+  { id: "moa", label: "MoA" },
+] as const;
+
+type PanelId = (typeof PROTOCOL_TABS)[number]["id"];
+
+function tabLabel(id: PanelId): string {
+  return PROTOCOL_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
+/** Narrow a `PageTabs` selection back to this page's own tab union. */
+function isPanelId(value: string): value is PanelId {
+  return PROTOCOL_TABS.some((tab) => tab.id === value);
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Every panel stays mounted and is only hidden when inactive: each panel owns
+ * independent reads that must keep their state (an in-progress form, a fetched
+ * inbox, a measured count) across a tab switch. `PageTabs` emits no DOM ids, so
+ * each panel is named by its tab label instead.
+ */
+function TabPanel({
+  id,
+  active,
+  children,
+}: {
+  id: PanelId;
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      hidden={!active}
+      aria-label={tabLabel(id)}
+      tabIndex={0}
+      className="space-y-4 focus-visible:outline-none"
+    >
+      {children}
+    </div>
+  );
+}
 
 export function ProtocolsSection() {
   const [panel, setPanel] = useState<PanelId>("a2a");
   const [refreshKey, setRefreshKey] = useState(0);
 
+  const selectPanel = (id: string) => {
+    if (isPanelId(id)) setPanel(id);
+  };
+
   return (
-    <Section
-      title="Protocols"
-      hint="A2A federation, agent-to-agent messaging, the scheduled delivery ledger, input polish and Mixture-of-Agents — measured by the gateway, never simulated."
-      actions={
-        <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
-          <RefreshCw className="size-3.5" /> Refresh
-        </Btn>
-      }
-    >
-      <SubTabs
-        value={panel}
-        onChange={(v) => setPanel(v as PanelId)}
-        tabs={[
-          { id: "a2a", label: "A2A" },
-          { id: "messages", label: "Agent messages" },
-          { id: "deliveries", label: "Deliveries" },
-          { id: "polish", label: "Input polish" },
-          { id: "moa", label: "MoA" },
-        ]}
-      />
-      {panel === "a2a" && <A2APanel refreshKey={refreshKey} />}
-      {panel === "messages" && <MessagesPanel refreshKey={refreshKey} />}
-      {panel === "deliveries" && <DeliveriesPanel refreshKey={refreshKey} />}
-      {panel === "polish" && <PolishPanel />}
-      {panel === "moa" && <MoaPanel refreshKey={refreshKey} />}
-    </Section>
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Protocols"
+          description="A2A federation, agent-to-agent messaging, the scheduled delivery ledger, input polish and Mixture-of-Agents — measured by the gateway, never simulated."
+          actions={
+            <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Protocols domains"
+              items={PROTOCOL_TABS.map((tab) => ({ id: tab.id, label: tab.label }))}
+              value={panel}
+              onChange={selectPanel}
+            />
+          }
+        />
+
+        <TabPanel id="a2a" active={panel === "a2a"}>
+          <A2APanel refreshKey={refreshKey} />
+        </TabPanel>
+        <TabPanel id="messages" active={panel === "messages"}>
+          <MessagesPanel refreshKey={refreshKey} />
+        </TabPanel>
+        <TabPanel id="deliveries" active={panel === "deliveries"}>
+          <DeliveriesPanel refreshKey={refreshKey} />
+        </TabPanel>
+        <TabPanel id="polish" active={panel === "polish"}>
+          <PolishPanel />
+        </TabPanel>
+        <TabPanel id="moa" active={panel === "moa"}>
+          <MoaPanel refreshKey={refreshKey} />
+        </TabPanel>
+      </div>
+    </div>
   );
 }
 
@@ -186,120 +263,136 @@ function A2APanel(props: { refreshKey: number }) {
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {notice && <Notice message={notice} />}
-      {error && <ErrorBox message={`A2A registry: ${error}`} onRetry={load} />}
-      {loading && cards.length === 0 ? (
-        <SkeletonList rows={3} />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-2">
-            <Field label="Skill filter" hint="Exact skill string the registry filters on.">
-              <input
-                className={inputCls}
-                value={skillFilter}
-                onChange={(e) => setSkillFilter(e.target.value)}
-                placeholder="research"
-              />
-            </Field>
-            <Btn variant="ghost" onClick={() => void load()}>
-              <RefreshCw className="size-3.5" /> Reload
-            </Btn>
-            <Btn variant="ghost" onClick={() => setShowRegister((v) => !v)}>
-              <Network className="size-3.5" /> Register card
+
+      <SettingsCard
+        title="Capability registry"
+        description="Federation cards registered with this gateway process. The registry is in-process state, not durable storage."
+      >
+        <div className="flex flex-wrap items-end gap-2 py-3">
+          <Field label="Skill filter" hint="Exact skill string the registry filters on.">
+            <input
+              className={inputCls}
+              value={skillFilter}
+              onChange={(e) => setSkillFilter(e.target.value)}
+              placeholder="research"
+            />
+          </Field>
+          <Btn variant="ghost" onClick={() => void load()}>
+            <RefreshCw className="size-3.5" /> Reload
+          </Btn>
+          <Btn variant="ghost" onClick={() => setShowRegister((v) => !v)}>
+            <Network className="size-3.5" /> Register card
+          </Btn>
+        </div>
+
+        {showRegister && (
+          <div className="space-y-2 py-3">
+            <div className="text-xs font-semibold text-agent-ink-secondary">Register a capability card</div>
+            <div className="grid gap-2 md:grid-cols-2">
+              <Field label="Agent id" hint="Unique in the federation registry.">
+                <input className={inputCls} value={cardForm.agent_id} onChange={(e) => setCardForm({ ...cardForm, agent_id: e.target.value })} />
+              </Field>
+              <Field label="Name">
+                <input className={inputCls} value={cardForm.name} onChange={(e) => setCardForm({ ...cardForm, name: e.target.value })} />
+              </Field>
+              <Field label="Description">
+                <input className={inputCls} value={cardForm.description} onChange={(e) => setCardForm({ ...cardForm, description: e.target.value })} />
+              </Field>
+              <Field label="Skills" hint="Comma separated.">
+                <input className={inputCls} value={cardForm.skills} onChange={(e) => setCardForm({ ...cardForm, skills: e.target.value })} />
+              </Field>
+              <Field label="Availability" hint="available | busy | offline — the server stores what you send.">
+                <input className={inputCls} value={cardForm.availability} onChange={(e) => setCardForm({ ...cardForm, availability: e.target.value })} />
+              </Field>
+              <Field label="Endpoint URL (optional)">
+                <input className={inputCls} value={cardForm.endpoint_url} onChange={(e) => setCardForm({ ...cardForm, endpoint_url: e.target.value })} />
+              </Field>
+            </div>
+            <Btn disabled={busy || !cardForm.agent_id || !cardForm.name} onClick={registerCard}>
+              Register
             </Btn>
           </div>
+        )}
 
-          {showRegister && (
-            <div className="space-y-2 rounded-xl border border-border/60 p-3">
-              <div className="grid gap-2 md:grid-cols-2">
-                <Field label="Agent id" hint="Unique in the federation registry.">
-                  <input className={inputCls} value={cardForm.agent_id} onChange={(e) => setCardForm({ ...cardForm, agent_id: e.target.value })} />
-                </Field>
-                <Field label="Name">
-                  <input className={inputCls} value={cardForm.name} onChange={(e) => setCardForm({ ...cardForm, name: e.target.value })} />
-                </Field>
-                <Field label="Description">
-                  <input className={inputCls} value={cardForm.description} onChange={(e) => setCardForm({ ...cardForm, description: e.target.value })} />
-                </Field>
-                <Field label="Skills" hint="Comma separated.">
-                  <input className={inputCls} value={cardForm.skills} onChange={(e) => setCardForm({ ...cardForm, skills: e.target.value })} />
-                </Field>
-                <Field label="Availability" hint="available | busy | offline — the server stores what you send.">
-                  <input className={inputCls} value={cardForm.availability} onChange={(e) => setCardForm({ ...cardForm, availability: e.target.value })} />
-                </Field>
-                <Field label="Endpoint URL (optional)">
-                  <input className={inputCls} value={cardForm.endpoint_url} onChange={(e) => setCardForm({ ...cardForm, endpoint_url: e.target.value })} />
-                </Field>
-              </div>
-              <Btn disabled={busy || !cardForm.agent_id || !cardForm.name} onClick={registerCard}>
-                Register
-              </Btn>
-            </div>
-          )}
-
-          {cards.length === 0 ? (
-            <EmptyState title="No capability cards" hint="The in-process A2A registry returned nothing for this filter." />
-          ) : (
+        <div className="py-3">
+          <StateBoundary
+            loading={loading && cards.length === 0}
+            error={error ? `A2A registry: ${error}` : null}
+            empty={!loading && cards.length === 0}
+            emptyState={<EmptyState title="No capability cards" hint="The in-process A2A registry returned nothing for this filter." />}
+            skeleton={<SkeletonList rows={3} />}
+            onRetry={() => void load()}
+          >
             <div className="grid gap-2 md:grid-cols-2">
               {cards.map((card) => (
-                <div key={card.agent_id} className="rounded-xl border border-border/60 p-2.5 text-xs">
+                <div key={card.agent_id} className="rounded-xl border border-agent-line-subtle bg-agent-surface-panel p-3 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">{card.name || card.agent_id}</span>
+                    <span className="font-semibold text-agent-ink-primary">{card.name || card.agent_id}</span>
                     <Badge tone={toneFor(card.availability)}>{card.availability}</Badge>
-                    <span className="text-muted-foreground">{card.agent_id} · v{card.version}</span>
+                    <span className="text-agent-ink-secondary">{card.agent_id} · v{card.version}</span>
                   </div>
                   <p className="mt-1">{card.description}</p>
-                  <p className="text-muted-foreground">skills: {card.skills.length ? card.skills.join(", ") : "none declared"}</p>
-                  <p className="text-muted-foreground">protocols: {card.supported_protocols.join(", ")} · auth {card.auth_mode}</p>
-                  {card.endpoint_url && <p className="text-muted-foreground">endpoint: {card.endpoint_url}</p>}
+                  <p className="text-agent-ink-secondary">skills: {card.skills.length ? card.skills.join(", ") : "none declared"}</p>
+                  <p className="text-agent-ink-secondary">protocols: {card.supported_protocols.join(", ")} · auth {card.auth_mode}</p>
+                  {card.endpoint_url && <p className="text-agent-ink-secondary">endpoint: {card.endpoint_url}</p>}
                 </div>
               ))}
             </div>
-          )}
+          </StateBoundary>
+        </div>
+      </SettingsCard>
 
-          <div className="space-y-2 rounded-xl border border-border/60 p-3">
-            <div className="text-xs font-semibold text-muted-foreground">Delegate a task (real dispatch)</div>
-            <div className="grid gap-2 md:grid-cols-2">
-              <Field label="Target agent id" hint="Must match a registered card; unknown targets answer 400/404 with the registry's reason.">
-                <input className={inputCls} value={delegateForm.target_agent_id} onChange={(e) => setDelegateForm({ ...delegateForm, target_agent_id: e.target.value })} />
-              </Field>
-              <Field label="Deadline (seconds)">
-                <input className={inputCls} value={delegateForm.deadline_seconds} onChange={(e) => setDelegateForm({ ...delegateForm, deadline_seconds: e.target.value })} />
-              </Field>
+      <SettingsCard title="Delegate a task (real dispatch)">
+        <div className="grid gap-2 py-3 md:grid-cols-2">
+          <Field label="Target agent id" hint="Must match a registered card; unknown targets answer 400/404 with the registry's reason.">
+            <input className={inputCls} value={delegateForm.target_agent_id} onChange={(e) => setDelegateForm({ ...delegateForm, target_agent_id: e.target.value })} />
+          </Field>
+          <Field label="Deadline (seconds)">
+            <input className={inputCls} value={delegateForm.deadline_seconds} onChange={(e) => setDelegateForm({ ...delegateForm, deadline_seconds: e.target.value })} />
+          </Field>
+        </div>
+        <div className="py-3">
+          <Field label="Task objective">
+            <input className={inputCls} value={delegateForm.task_objective} onChange={(e) => setDelegateForm({ ...delegateForm, task_objective: e.target.value })} />
+          </Field>
+        </div>
+        <div className="py-3">
+          <Field label="Context data (JSON object, optional)">
+            <textarea className={inputCls} rows={2} value={delegateForm.context_data} onChange={(e) => setDelegateForm({ ...delegateForm, context_data: e.target.value })} />
+          </Field>
+        </div>
+        <div className="py-3">
+          <Btn disabled={busy || !delegateForm.target_agent_id || !delegateForm.task_objective} onClick={delegate}>
+            <Send className="size-3.5" /> Dispatch
+          </Btn>
+        </div>
+        {delegateError && (
+          <div className="py-3">
+            <ErrorBox message={`Delegation failed: ${delegateError}`} onRetry={() => setDelegateError(null)} />
+          </div>
+        )}
+        {delegation && (
+          <div className="space-y-1 py-3 text-xs">
+            <div className="flex items-center gap-2">
+              <Badge tone={toneFor(delegation.status)}>{delegation.status}</Badge>
+              <span className="text-agent-ink-secondary">{delegation.request_id} · {delegation.execution_seconds}s</span>
             </div>
-            <Field label="Task objective">
-              <input className={inputCls} value={delegateForm.task_objective} onChange={(e) => setDelegateForm({ ...delegateForm, task_objective: e.target.value })} />
-            </Field>
-            <Field label="Context data (JSON object, optional)">
-              <textarea className={inputCls} rows={2} value={delegateForm.context_data} onChange={(e) => setDelegateForm({ ...delegateForm, context_data: e.target.value })} />
-            </Field>
-            <Btn disabled={busy || !delegateForm.target_agent_id || !delegateForm.task_objective} onClick={delegate}>
-              <Send className="size-3.5" /> Dispatch
-            </Btn>
-            {delegateError && <ErrorBox message={`Delegation failed: ${delegateError}`} onRetry={() => setDelegateError(null)} />}
-            {delegation && (
-              <div className="space-y-1 rounded-lg border border-border/60 p-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <Badge tone={toneFor(delegation.status)}>{delegation.status}</Badge>
-                  <span className="text-muted-foreground">{delegation.request_id} · {delegation.execution_seconds}s</span>
-                </div>
-                {delegation.error && <p className="text-agent-status-error">{delegation.error}</p>}
-                {delegation.deliverable !== null && (
-                  <pre className="whitespace-pre-wrap break-words">{JSON.stringify(delegation.deliverable, null, 2)}</pre>
-                )}
-                {delegation.evidence.length > 0 && (
-                  <ul className="list-disc pl-4 text-muted-foreground">
-                    {delegation.evidence.map((e, i) => (
-                      <li key={i}>{e}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+            {delegation.error && <p className="text-agent-status-error">{delegation.error}</p>}
+            {delegation.deliverable !== null && (
+              <pre className="whitespace-pre-wrap break-words">{JSON.stringify(delegation.deliverable, null, 2)}</pre>
+            )}
+            {delegation.evidence.length > 0 && (
+              <ul className="list-disc pl-4 text-agent-ink-secondary">
+                {delegation.evidence.map((e, i) => (
+                  <li key={i}>{e}</li>
+                ))}
+              </ul>
             )}
           </div>
-        </>
-      )}
+        )}
+      </SettingsCard>
     </div>
   );
 }
@@ -309,25 +402,33 @@ function A2APanel(props: { refreshKey: number }) {
 function MessagesPanel(props: { refreshKey: number }) {
   const [threadId, setThreadId] = useState("");
   const [roster, setRoster] = useState<{ agents: RosterAgent[]; count: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [registerForm, setRegisterForm] = useState({ name: "", role: "worker", status: "idle" });
   const [sendForm, setSendForm] = useState({ sender_name: "", receiver_name: "", content: "", mode: "auto", kind: "message" });
   const [inboxAgent, setInboxAgent] = useState("");
   const [markRead, setMarkRead] = useState(false);
   const [inbox, setInbox] = useState<{ messages: Array<Record<string, unknown>>; count: number } | null>(null);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxError, setInboxError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadRoster = useCallback(async () => {
     if (!threadId.trim()) {
       setRoster(null);
+      setRosterError(null);
       return;
     }
+    setRosterLoading(true);
     try {
       setRoster(await listAgentRoster(threadId.trim()));
-      setError(null);
+      setRosterError(null);
     } catch (e) {
-      setError(errMsg(e));
+      setRosterError(errMsg(e));
+    } finally {
+      setRosterLoading(false);
     }
   }, [threadId]);
 
@@ -337,6 +438,7 @@ function MessagesPanel(props: { refreshKey: number }) {
 
   const register = async () => {
     setBusy(true);
+    setActionError(null);
     try {
       const agent = await registerRosterAgent(threadId.trim(), {
         name: registerForm.name.trim(),
@@ -346,7 +448,7 @@ function MessagesPanel(props: { refreshKey: number }) {
       setNotice(`Registered ${agent.name} (${agent.role}, ${agent.status})`);
       await loadRoster();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -354,6 +456,7 @@ function MessagesPanel(props: { refreshKey: number }) {
 
   const send = async () => {
     setBusy(true);
+    setActionError(null);
     try {
       const res = await sendAgentMessage(threadId.trim(), {
         sender_name: sendForm.sender_name.trim(),
@@ -365,7 +468,7 @@ function MessagesPanel(props: { refreshKey: number }) {
       setNotice(`Message ${res.status}`);
       await loadRoster();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -373,87 +476,79 @@ function MessagesPanel(props: { refreshKey: number }) {
 
   const openInbox = async () => {
     setBusy(true);
+    setInboxLoading(true);
+    setInboxError(null);
     try {
       setInbox(await getAgentInbox(threadId.trim(), inboxAgent.trim(), markRead));
-      setError(null);
     } catch (e) {
-      setError(errMsg(e));
+      setInboxError(errMsg(e));
     } finally {
+      setInboxLoading(false);
       setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-muted-foreground">
+    <div className="space-y-4">
+      <p className="text-xs text-agent-ink-secondary">
         The roster and mailboxes are process-local in-memory state (single worker by design) — restarting the
         gateway clears them. Access is owner-checked per thread.
       </p>
       {notice && <Notice message={notice} />}
-      {error && <ErrorBox message={`Agent messages: ${error}`} onRetry={() => void loadRoster()} />}
-      <div className="grid gap-2 md:grid-cols-2">
-        <Field label="Thread id" hint="Required — messaging is thread-scoped and owner-checked.">
-          <input className={inputCls} value={threadId} onChange={(e) => setThreadId(e.target.value)} placeholder="thread-1" />
-        </Field>
-        <div className="flex items-end gap-2">
+      {actionError && <ErrorBox message={`Agent messages: ${actionError}`} onRetry={() => setActionError(null)} />}
+
+      <SettingsCard
+        title={roster ? `Roster (${roster.count})` : "Roster"}
+        description="Agents registered in the current thread's process-local roster."
+      >
+        <div className="flex flex-wrap items-end gap-2 py-3">
+          <Field label="Thread id" hint="Required — messaging is thread-scoped and owner-checked.">
+            <input className={inputCls} value={threadId} onChange={(e) => setThreadId(e.target.value)} placeholder="thread-1" />
+          </Field>
           <Btn variant="ghost" onClick={() => void loadRoster()}>
             <RefreshCw className="size-3.5" /> Load roster
           </Btn>
         </div>
-      </div>
+        {(roster !== null || rosterError !== null || rosterLoading) && (
+          <div className="py-3">
+            <DataTablePage
+              caption="Thread roster"
+              columns={[
+                { id: "name", header: "Name", cell: (agent) => agent.name },
+                { id: "role", header: "Role", cell: (agent) => agent.role },
+                { id: "status", header: "Status", cell: (agent) => <Badge tone={toneFor(agent.status)}>{agent.status}</Badge> },
+              ]}
+              rows={roster?.agents ?? []}
+              rowKey={(agent) => agent.name}
+              empty={<EmptyState title="No agents in this thread's roster" hint="Register one below, or let a send auto-register its sender." />}
+              loading={rosterLoading}
+              error={rosterError}
+              onRetry={() => void loadRoster()}
+            />
+          </div>
+        )}
+      </SettingsCard>
 
-      {roster && (
-        <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-muted-foreground">Roster ({roster.count})</div>
-          {roster.agents.length === 0 ? (
-            <EmptyState title="No agents in this thread's roster" hint="Register one below, or let a send auto-register its sender." />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th className="py-1 pr-3">Name</th>
-                    <th className="py-1 pr-3">Role</th>
-                    <th className="py-1 pr-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {roster.agents.map((a) => (
-                    <tr key={a.name} className="border-t border-border/60">
-                      <td className="py-1.5 pr-3">{a.name}</td>
-                      <td className="py-1.5 pr-3">{a.role}</td>
-                      <td className="py-1.5 pr-3">
-                        <Badge tone={toneFor(a.status)}>{a.status}</Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+      <div className="grid gap-4 md:grid-cols-2">
+        <SettingsCard title="Register an agent">
+          <div className="space-y-2 py-3">
+            <Field label="Name" hint="1-64 chars: letters, digits, _ and - (server rule).">
+              <input className={inputCls} value={registerForm.name} onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })} />
+            </Field>
+            <Field label="Role">
+              <input className={inputCls} value={registerForm.role} onChange={(e) => setRegisterForm({ ...registerForm, role: e.target.value })} />
+            </Field>
+            <Field label="Status" hint="idle | busy | completed — the server rejects anything else with 422.">
+              <input className={inputCls} value={registerForm.status} onChange={(e) => setRegisterForm({ ...registerForm, status: e.target.value })} />
+            </Field>
+            <Btn disabled={busy || !threadId.trim() || !registerForm.name.trim()} onClick={register}>
+              Register
+            </Btn>
+          </div>
+        </SettingsCard>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="space-y-2 rounded-xl border border-border/60 p-3">
-          <div className="text-xs font-semibold text-muted-foreground">Register an agent</div>
-          <Field label="Name" hint="1-64 chars: letters, digits, _ and - (server rule).">
-            <input className={inputCls} value={registerForm.name} onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })} />
-          </Field>
-          <Field label="Role">
-            <input className={inputCls} value={registerForm.role} onChange={(e) => setRegisterForm({ ...registerForm, role: e.target.value })} />
-          </Field>
-          <Field label="Status" hint="idle | busy | completed — the server rejects anything else with 422.">
-            <input className={inputCls} value={registerForm.status} onChange={(e) => setRegisterForm({ ...registerForm, status: e.target.value })} />
-          </Field>
-          <Btn disabled={busy || !threadId.trim() || !registerForm.name.trim()} onClick={register}>
-            Register
-          </Btn>
-        </div>
-
-        <div className="space-y-2 rounded-xl border border-border/60 p-3">
-          <div className="text-xs font-semibold text-muted-foreground">Send a message</div>
-          <div className="grid gap-2 md:grid-cols-2">
+        <SettingsCard title="Send a message">
+          <div className="grid gap-2 py-3 md:grid-cols-2">
             <Field label="Sender name">
               <input className={inputCls} value={sendForm.sender_name} onChange={(e) => setSendForm({ ...sendForm, sender_name: e.target.value })} />
             </Field>
@@ -467,48 +562,57 @@ function MessagesPanel(props: { refreshKey: number }) {
               <input className={inputCls} value={sendForm.kind} onChange={(e) => setSendForm({ ...sendForm, kind: e.target.value })} />
             </Field>
           </div>
-          <Field label="Content">
-            <textarea className={inputCls} rows={2} value={sendForm.content} onChange={(e) => setSendForm({ ...sendForm, content: e.target.value })} />
-          </Field>
-          <Btn disabled={busy || !threadId.trim() || !sendForm.sender_name.trim() || !sendForm.receiver_name.trim() || !sendForm.content} onClick={send}>
-            <Send className="size-3.5" /> Send
-          </Btn>
-        </div>
+          <div className="py-3">
+            <Field label="Content">
+              <textarea className={inputCls} rows={2} value={sendForm.content} onChange={(e) => setSendForm({ ...sendForm, content: e.target.value })} />
+            </Field>
+          </div>
+          <div className="py-3">
+            <Btn disabled={busy || !threadId.trim() || !sendForm.sender_name.trim() || !sendForm.receiver_name.trim() || !sendForm.content} onClick={send}>
+              <Send className="size-3.5" /> Send
+            </Btn>
+          </div>
+        </SettingsCard>
       </div>
 
-      <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="text-xs font-semibold text-muted-foreground">Inbox</div>
-        <div className="flex flex-wrap items-end gap-2">
+      <SettingsCard title="Inbox">
+        <div className="flex flex-wrap items-end gap-2 py-3">
           <Field label="Agent name">
             <input className={inputCls} value={inboxAgent} onChange={(e) => setInboxAgent(e.target.value)} />
           </Field>
-          <label className="flex items-center gap-1.5 pb-2 text-xs">
-            <input type="checkbox" checked={markRead} onChange={(e) => setMarkRead(e.target.checked)} className="size-3.5" />
-            <span>mark as read (off by default — viewing never consumes messages)</span>
-          </label>
           <Btn variant="ghost" disabled={busy || !threadId.trim() || !inboxAgent.trim()} onClick={openInbox}>
             <Radio className="size-3.5" /> Fetch inbox
           </Btn>
         </div>
-        {inbox && (
-          inbox.messages.length === 0 ? (
-            <EmptyState title="Inbox empty" hint="No messages were returned for this agent — a measurement, not a delivery guarantee." />
-          ) : (
-            <ul className="space-y-1.5 text-xs">
-              {inbox.messages.map((m, i) => (
-                <li key={field(m, "id") || i} className="rounded-lg border border-border/60 px-2 py-1.5">
-                  <div className="flex flex-wrap gap-2 text-muted-foreground">
-                    <span>{field(m, "sender_name") || field(m, "sender")} → {field(m, "receiver_name") || field(m, "receiver")}</span>
-                    <Badge tone={toneFor(field(m, "kind") || "message")}>{field(m, "kind") || "message"}</Badge>
-                    <span>{field(m, "created_at")}</span>
-                  </div>
-                  <p>{field(m, "content")}</p>
-                </li>
-              ))}
-            </ul>
-          )
-        )}
-      </div>
+        <SettingsRow label="Mark as read" description="Off by default — viewing never consumes messages.">
+          <input type="checkbox" checked={markRead} onChange={(e) => setMarkRead(e.target.checked)} className="size-3.5" />
+        </SettingsRow>
+        <div className="py-3">
+          <StateBoundary
+            loading={inboxLoading}
+            error={inboxError}
+            empty={inbox !== null && inbox.messages.length === 0}
+            emptyState={<EmptyState title="Inbox empty" hint="No messages were returned for this agent — a measurement, not a delivery guarantee." />}
+            skeleton={<SkeletonList rows={2} />}
+            onRetry={openInbox}
+          >
+            {inbox && inbox.messages.length > 0 && (
+              <ul className="space-y-1.5 text-xs">
+                {inbox.messages.map((m, i) => (
+                  <li key={field(m, "id") || i} className="rounded-lg border border-agent-line-subtle px-2 py-1.5">
+                    <div className="flex flex-wrap gap-2 text-agent-ink-secondary">
+                      <span>{field(m, "sender_name") || field(m, "sender")} → {field(m, "receiver_name") || field(m, "receiver")}</span>
+                      <Badge tone={toneFor(field(m, "kind") || "message")}>{field(m, "kind") || "message"}</Badge>
+                      <span>{field(m, "created_at")}</span>
+                    </div>
+                    <p>{field(m, "content")}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </StateBoundary>
+        </div>
+      </SettingsCard>
     </div>
   );
 }
@@ -518,40 +622,92 @@ function MessagesPanel(props: { refreshKey: number }) {
 function DeliveriesPanel(props: { refreshKey: number }) {
   const [taskId, setTaskId] = useState("");
   const [deliveries, setDeliveries] = useState<{ deliveries: DeliveryRecord[]; count: number } | null>(null);
+  const [deliveriesLoading, setDeliveriesLoading] = useState(false);
+  const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
   const [incidents, setIncidents] = useState<Array<Record<string, unknown>>>([]);
+  const [incidentsLoading, setIncidentsLoading] = useState(false);
+  const [incidentsError, setIncidentsError] = useState<string | null>(null);
   const [blueprints, setBlueprints] = useState<Array<Record<string, unknown>>>([]);
+  const [blueprintsLoading, setBlueprintsLoading] = useState(true);
+  const [blueprintsError, setBlueprintsError] = useState<string | null>(null);
   const [unresolvedOnly, setUnresolvedOnly] = useState(true);
   const [claimOccurrence, setClaimOccurrence] = useState("");
   const [markForm, setMarkForm] = useState({ occurrence_id: "", status: "delivered", channel: "", artifact_ref: "", error: "" });
   const [blueprintValues, setBlueprintValues] = useState("{}");
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
+  const loadBlueprints = useCallback(async () => {
+    setBlueprintsLoading(true);
     try {
       setBlueprints(await listScheduledBlueprints());
-      if (taskId.trim()) {
-        setDeliveries(await listTaskDeliveries(taskId.trim()));
-        setIncidents((await listTaskIncidents(taskId.trim(), unresolvedOnly)).incidents);
-      }
-      setError(null);
+      setBlueprintsError(null);
     } catch (e) {
-      setError(errMsg(e));
+      setBlueprintsError(errMsg(e));
+    } finally {
+      setBlueprintsLoading(false);
+    }
+  }, []);
+
+  const loadDeliveries = useCallback(async () => {
+    if (!taskId.trim()) {
+      setDeliveries(null);
+      setDeliveriesError(null);
+      return;
+    }
+    setDeliveriesLoading(true);
+    try {
+      setDeliveries(await listTaskDeliveries(taskId.trim()));
+      setDeliveriesError(null);
+    } catch (e) {
+      setDeliveriesError(errMsg(e));
+    } finally {
+      setDeliveriesLoading(false);
+    }
+  }, [taskId]);
+
+  const loadIncidents = useCallback(async () => {
+    if (!taskId.trim()) {
+      setIncidents([]);
+      setIncidentsError(null);
+      return;
+    }
+    setIncidentsLoading(true);
+    try {
+      setIncidents((await listTaskIncidents(taskId.trim(), unresolvedOnly)).incidents);
+      setIncidentsError(null);
+    } catch (e) {
+      setIncidentsError(errMsg(e));
+    } finally {
+      setIncidentsLoading(false);
     }
   }, [taskId, unresolvedOnly]);
 
   useEffect(() => {
-    void load();
-  }, [load, props.refreshKey]);
+    void loadBlueprints();
+  }, [loadBlueprints, props.refreshKey]);
+
+  useEffect(() => {
+    void loadDeliveries();
+  }, [loadDeliveries, props.refreshKey]);
+
+  useEffect(() => {
+    void loadIncidents();
+  }, [loadIncidents, props.refreshKey]);
+
+  /** Re-read every delivery-plane read, as the single baseline `load` did. */
+  const reload = useCallback(async () => {
+    await Promise.all([loadBlueprints(), loadDeliveries(), loadIncidents()]);
+  }, [loadBlueprints, loadDeliveries, loadIncidents]);
 
   // The ledger header must not print a bare "0" for a state that was never
-  // measured. `error` is checked first: a failed read outranks the last good
+  // measured. An error is checked first: a failed read outranks the last good
   // value, because a stale count beside a visible error is the more misleading
   // of the two.
   const deliveryCountState = !taskId.trim()
     ? "no task selected"
-    : error
+    : deliveriesError
       ? "not read"
       : deliveries
         ? "measured"
@@ -565,12 +721,13 @@ function DeliveriesPanel(props: { refreshKey: number }) {
 
   const claim = async () => {
     setBusy(true);
+    setActionError(null);
     try {
       const res = await claimTaskDelivery(taskId.trim(), claimOccurrence.trim());
       setNotice(res.is_new ? "Delivery claimed (new record created)." : "Delivery already existed — claim is idempotent.");
-      await load();
+      await reload();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -578,6 +735,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
 
   const mark = async () => {
     setBusy(true);
+    setActionError(null);
     try {
       const rec = await markTaskDelivery(taskId.trim(), markForm.occurrence_id.trim(), {
         status: markForm.status,
@@ -586,9 +744,9 @@ function DeliveriesPanel(props: { refreshKey: number }) {
         error: markForm.error.trim() || null,
       });
       setNotice(`Delivery marked ${field(rec, "status") || markForm.status}.`);
-      await load();
+      await reload();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -596,11 +754,12 @@ function DeliveriesPanel(props: { refreshKey: number }) {
 
   const launch = async (id: string) => {
     setBusy(true);
+    setActionError(null);
     try {
       const job = await launchScheduledBlueprint(id, parseJsonOrThrow(blueprintValues, "Blueprint values"));
       setNotice(`Blueprint ${id} launched as job ${field(job, "id") || "(id not reported)"} (${field(job, "cron_expression") || "cron not reported"}).`);
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -608,77 +767,72 @@ function DeliveriesPanel(props: { refreshKey: number }) {
 
   const resolve = async (id: string) => {
     setBusy(true);
+    setActionError(null);
     try {
       await resolveTaskIncident(id);
       setNotice(`Incident ${id} resolved.`);
-      await load();
+      await reload();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-muted-foreground">
+    <div className="space-y-4">
+      <p className="text-xs text-agent-ink-secondary">
         The delivery ledger and incident tracker are in-process state recorded by this gateway process — the
         exactly-once claim/mark protocol is real, the storage is not durable.
       </p>
       {notice && <Notice message={notice} />}
-      {error && <ErrorBox message={`Deliveries: ${error}`} onRetry={() => void load()} />}
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Task id" hint="Scheduled task whose deliveries/incidents you want to audit.">
-          <input className={inputCls} value={taskId} onChange={(e) => setTaskId(e.target.value)} placeholder="task-1" />
-        </Field>
-        <label className="flex items-center gap-1.5 pb-2 text-xs">
-          <input type="checkbox" checked={unresolvedOnly} onChange={(e) => setUnresolvedOnly(e.target.checked)} className="size-3.5" />
-          <span>unresolved incidents only</span>
-        </label>
-        <Btn variant="ghost" onClick={() => void load()}>
-          <RefreshCw className="size-3.5" /> Load
-        </Btn>
-      </div>
+      {actionError && <ErrorBox message={`Deliveries: ${actionError}`} onRetry={() => setActionError(null)} />}
 
-      <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        {/* Three different states used to render the same measured-looking "0":
-            no task id entered yet, a request that failed, and a server that really
-            said zero. Only the third is a measurement. */}
-        <div className="text-xs font-semibold text-muted-foreground" data-delivery-count-state={deliveryCountState}>
-          Delivery ledger ({deliveryCountLabel})
+      <SettingsCard title="Audit a task">
+        <div className="flex flex-wrap items-end gap-2 py-3">
+          <Field label="Task id" hint="Scheduled task whose deliveries/incidents you want to audit.">
+            <input className={inputCls} value={taskId} onChange={(e) => setTaskId(e.target.value)} placeholder="task-1" />
+          </Field>
+          <Btn variant="ghost" onClick={() => void reload()}>
+            <RefreshCw className="size-3.5" /> Load
+          </Btn>
         </div>
-        {deliveries && deliveries.deliveries.length === 0 && (
-          <EmptyState title="No delivery records for this task" hint="Claim an occurrence below to create the first record." />
-        )}
-        {deliveries && deliveries.deliveries.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="text-muted-foreground">
-                <tr>
-                  <th className="py-1 pr-3">Occurrence</th>
-                  <th className="py-1 pr-3">Status</th>
-                  <th className="py-1 pr-3">Channel</th>
-                  <th className="py-1 pr-3">Artifact</th>
-                  <th className="py-1 pr-3">Error</th>
-                </tr>
-              </thead>
-              <tbody>
-                {deliveries.deliveries.map((d, i) => (
-                  <tr key={field(d, "occurrence_id") || i} className="border-t border-border/60 align-top">
-                    <td className="py-1.5 pr-3">{field(d, "occurrence_id") || "—"}</td>
-                    <td className="py-1.5 pr-3">
-                      <Badge tone={toneFor(field(d, "status") || "pending")}>{field(d, "status") || "pending"}</Badge>
-                    </td>
-                    <td className="py-1.5 pr-3">{field(d, "channel") || "—"}</td>
-                    <td className="py-1.5 pr-3">{field(d, "artifact_ref") || "—"}</td>
-                    <td className="py-1.5 pr-3 text-agent-status-error">{field(d, "error") || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <div className="grid gap-2 md:grid-cols-2">
+        <SettingsRow label="Unresolved incidents only" description="Filters the incident read to entries the gateway has not marked resolved.">
+          <input type="checkbox" checked={unresolvedOnly} onChange={(e) => setUnresolvedOnly(e.target.checked)} className="size-3.5" />
+        </SettingsRow>
+      </SettingsCard>
+
+      <SettingsCard title="Delivery ledger">
+        <div className="py-3" data-delivery-count-state={deliveryCountState}>
+          {/* Three different states used to render the same measured-looking "0":
+              no task id entered yet, a request that failed, and a server that really
+              said zero. Only the third is a measurement. */}
+          <DataTablePage
+            caption={`Delivery ledger (${deliveryCountLabel})`}
+            columns={[
+              { id: "occurrence", header: "Occurrence", cell: (d) => field(d, "occurrence_id") || "—" },
+              {
+                id: "status",
+                header: "Status",
+                cell: (d) => <Badge tone={toneFor(field(d, "status") || "pending")}>{field(d, "status") || "pending"}</Badge>,
+              },
+              { id: "channel", header: "Channel", cell: (d) => field(d, "channel") || "—" },
+              { id: "artifact", header: "Artifact", cell: (d) => field(d, "artifact_ref") || "—" },
+              {
+                id: "error",
+                header: "Error",
+                cell: (d) => <span className="text-agent-status-error">{field(d, "error") || "—"}</span>,
+              },
+            ]}
+            rows={deliveries?.deliveries ?? []}
+            rowKey={(d) => field(d, "occurrence_id") || JSON.stringify(d)}
+            empty={deliveries ? <EmptyState title="No delivery records for this task" hint="Claim an occurrence below to create the first record." /> : null}
+            loading={deliveriesLoading}
+            error={deliveriesError}
+            onRetry={() => void loadDeliveries()}
+          />
+        </div>
+        <div className="grid gap-2 py-3 md:grid-cols-2">
           <Field label="Claim occurrence id" hint="POST claim creates the record once; repeating it is idempotent.">
             <input className={inputCls} value={claimOccurrence} onChange={(e) => setClaimOccurrence(e.target.value)} />
           </Field>
@@ -688,7 +842,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
             </Btn>
           </div>
         </div>
-        <div className="grid gap-2 md:grid-cols-2">
+        <div className="grid gap-2 py-3 md:grid-cols-2">
           <Field label="Mark occurrence id">
             <input className={inputCls} value={markForm.occurrence_id} onChange={(e) => setMarkForm({ ...markForm, occurrence_id: e.target.value })} />
           </Field>
@@ -710,53 +864,76 @@ function DeliveriesPanel(props: { refreshKey: number }) {
             </Btn>
           </div>
         </div>
-      </div>
+      </SettingsCard>
 
-      <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-          <ScrollText className="size-3.5" /> Blueprints ({blueprints.length})
+      <SettingsCard
+        title={blueprintsLoading ? "Blueprints" : `Blueprints (${blueprints.length})`}
+        description="Blueprint store for this gateway process."
+      >
+        <div className="py-3">
+          <Field label="Launch values (JSON object)" hint="Rendered into the cron job the blueprint defines.">
+            <textarea className={inputCls} rows={2} value={blueprintValues} onChange={(e) => setBlueprintValues(e.target.value)} />
+          </Field>
         </div>
-        <Field label="Launch values (JSON object)" hint="Rendered into the cron job the blueprint defines.">
-          <textarea className={inputCls} rows={2} value={blueprintValues} onChange={(e) => setBlueprintValues(e.target.value)} />
-        </Field>
-        {blueprints.length === 0 ? (
-          <EmptyState title="No blueprints registered" hint="The blueprint store is empty in this process." />
-        ) : (
-          <ul className="space-y-1.5 text-xs">
-            {blueprints.map((b, i) => (
-              <li key={field(b, "id") || i} className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-2 py-1.5">
-                <span className="font-semibold">{field(b, "id") || "(no id)"}</span>
-                <span className="text-muted-foreground">{field(b, "name") || field(b, "description")}</span>
-                <Btn variant="ghost" disabled={busy} onClick={() => void launch(field(b, "id"))}>
-                  <Hammer className="size-3.5" /> Launch
-                </Btn>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+        <div className="py-3">
+          <StateBoundary
+            loading={blueprintsLoading}
+            error={blueprintsError}
+            empty={!blueprintsLoading && blueprints.length === 0}
+            emptyState={<EmptyState title="No blueprints registered" hint="The blueprint store is empty in this process." />}
+            skeleton={<SkeletonList rows={2} />}
+            onRetry={() => void loadBlueprints()}
+          >
+            <ul className="space-y-1.5 text-xs">
+              {blueprints.map((b, i) => (
+                <li key={field(b, "id") || i} className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle px-2 py-1.5">
+                  <span className="font-semibold">{field(b, "id") || "(no id)"}</span>
+                  <span className="text-agent-ink-secondary">{field(b, "name") || field(b, "description")}</span>
+                  <Btn variant="ghost" disabled={busy} onClick={() => void launch(field(b, "id"))}>
+                    <Hammer className="size-3.5" /> Launch
+                  </Btn>
+                </li>
+              ))}
+            </ul>
+          </StateBoundary>
+        </div>
+      </SettingsCard>
 
-      <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="text-xs font-semibold text-muted-foreground">Incidents ({incidents.length})</div>
-        {incidents.length === 0 ? (
-          <EmptyState title="No incidents recorded" hint={unresolvedOnly ? "No unresolved incidents for this task in this process." : "No incidents at all for this task in this process."} />
-        ) : (
-          <ul className="space-y-1.5 text-xs">
-            {incidents.map((inc, i) => (
-              <li key={field(inc, "incident_id") || i} className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-2 py-1.5">
-                <span className="font-semibold">{field(inc, "incident_id") || "(no id)"}</span>
-                <Badge tone={field(inc, "resolved") === "true" ? "green" : "red"}>
-                  {field(inc, "resolved") === "true" ? "resolved" : "unresolved"}
-                </Badge>
-                <span className="text-muted-foreground">{field(inc, "kind") || field(inc, "error")}</span>
-                <Btn variant="ghost" disabled={busy} onClick={() => void resolve(field(inc, "incident_id"))}>
-                  Resolve
-                </Btn>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <SettingsCard
+        title={incidentsLoading ? "Incidents" : `Incidents (${incidents.length})`}
+        description="Incident tracker for the selected task, recorded by this gateway process."
+      >
+        <div className="py-3">
+          <StateBoundary
+            loading={incidentsLoading}
+            error={incidentsError}
+            empty={!incidentsLoading && incidents.length === 0}
+            emptyState={
+              <EmptyState
+                title="No incidents recorded"
+                hint={unresolvedOnly ? "No unresolved incidents for this task in this process." : "No incidents at all for this task in this process."}
+              />
+            }
+            skeleton={<SkeletonList rows={2} />}
+            onRetry={() => void loadIncidents()}
+          >
+            <ul className="space-y-1.5 text-xs">
+              {incidents.map((inc, i) => (
+                <li key={field(inc, "incident_id") || i} className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle px-2 py-1.5">
+                  <span className="font-semibold">{field(inc, "incident_id") || "(no id)"}</span>
+                  <Badge tone={field(inc, "resolved") === "true" ? "green" : "red"}>
+                    {field(inc, "resolved") === "true" ? "resolved" : "unresolved"}
+                  </Badge>
+                  <span className="text-agent-ink-secondary">{field(inc, "kind") || field(inc, "error")}</span>
+                  <Btn variant="ghost" disabled={busy} onClick={() => void resolve(field(inc, "incident_id"))}>
+                    Resolve
+                  </Btn>
+                </li>
+              ))}
+            </ul>
+          </StateBoundary>
+        </div>
+      </SettingsCard>
     </div>
   );
 }
@@ -783,30 +960,35 @@ function PolishPanel() {
   };
 
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-muted-foreground">
-        A real model call rewrites the draft before sending (intent, entities, paths and any leading slash
-        command are preserved). The result is the model's output or an error — never a canned suggestion.
-      </p>
-      {error && <ErrorBox message={`Input polish failed: ${error}`} onRetry={() => setError(null)} />}
-      <Field label="Draft text">
-        <textarea className={inputCls} rows={4} value={text} onChange={(e) => setText(e.target.value)} />
-      </Field>
-      <Field label="Locale hint (optional)">
-        <input className={inputCls} value={locale} onChange={(e) => setLocale(e.target.value)} placeholder="en-US" />
-      </Field>
-      <Btn disabled={busy || !text.trim()} onClick={run}>
-        <Wand2 className="size-3.5" /> {busy ? "Polishing…" : "Polish draft"}
-      </Btn>
+    <SettingsCard
+      title="Polish a draft"
+      description="A real model call rewrites the draft before sending (intent, entities, paths and any leading slash command are preserved). The result is the model's output or an error — never a canned suggestion."
+    >
+      <div className="space-y-2 py-3">
+        <Field label="Draft text">
+          <textarea className={inputCls} rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+        </Field>
+        <Field label="Locale hint (optional)">
+          <input className={inputCls} value={locale} onChange={(e) => setLocale(e.target.value)} placeholder="en-US" />
+        </Field>
+        <Btn disabled={busy || !text.trim()} onClick={run}>
+          <Wand2 className="size-3.5" /> {busy ? "Polishing…" : "Polish draft"}
+        </Btn>
+      </div>
+      {error && (
+        <div className="py-3">
+          <ErrorBox message={`Input polish failed: ${error}`} onRetry={() => setError(null)} />
+        </div>
+      )}
       {result && (
-        <div className="space-y-1.5 rounded-xl border border-border/60 p-3 text-xs">
+        <div className="space-y-1.5 py-3 text-xs">
           <div className="flex items-center gap-2">
             <Badge tone={result.changed ? "green" : "gray"}>{result.changed ? "model changed the draft" : "model left it as-is"}</Badge>
           </div>
           <pre className="whitespace-pre-wrap break-words">{result.rewritten_text || "(the model returned an empty rewrite)"}</pre>
         </div>
       )}
-    </div>
+    </SettingsCard>
   );
 }
 
@@ -863,113 +1045,120 @@ function MoaPanel(props: { refreshKey: number }) {
   };
 
   return (
-    <div className="space-y-3">
-      {statusError && <ErrorBox message={`MoA status unavailable: ${statusError}`} onRetry={load} />}
-      {loading && !status && <SkeletonList rows={3} />}
-      {status && (
-        <div className="space-y-1.5 rounded-xl border border-border/60 p-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">Mixture-of-Agents</span>
-            {status.engine_error ? (
-              <Badge tone="red">capability registry: {status.engine_error}</Badge>
-            ) : (
-              <Badge tone={status.engine ? "green" : "amber"}>
-                {status.engine ? "engine registered" : "engine entry unavailable"}
-              </Badge>
+    <div className="space-y-4">
+      <SettingsCard
+        title="Mixture-of-Agents"
+        description="Engine status as reported by the gateway's capability registry."
+      >
+        <div className="py-3">
+          <StateBoundary
+            loading={loading && !status}
+            error={statusError ? `MoA status unavailable: ${statusError}` : null}
+            skeleton={<SkeletonList rows={3} />}
+            onRetry={load}
+          >
+            {status && (
+              <div className="space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-agent-ink-primary">Mixture-of-Agents</span>
+                  {status.engine_error ? (
+                    <Badge tone="red">capability registry: {status.engine_error}</Badge>
+                  ) : (
+                    <Badge tone={status.engine ? "green" : "amber"}>
+                      {status.engine ? "engine registered" : "engine entry unavailable"}
+                    </Badge>
+                  )}
+                  {status.tool.registered === true ? (
+                    <Badge tone="green">tool {field(status.tool, "name")} registered</Badge>
+                  ) : (
+                    <Badge tone="amber">
+                      tool {field(status.tool, "name") || "moa_multi_model_reasoning"} not registered
+                      {status.tool.error ? ` (${field(status.tool, "error")})` : ""}
+                    </Badge>
+                  )}
+                </div>
+                {status.command ? (
+                  <p className="text-agent-ink-secondary">
+                    command {field(status.command, "command")} · handler{" "}
+                    {status.command.handler_available === true ? "available" : "unavailable"}
+                    {status.command.handler_error ? ` (${field(status.command, "handler_error")})` : ""} ·{" "}
+                    {field(status.command, "usage")}
+                  </p>
+                ) : (
+                  <p className="text-agent-ink-secondary">command entry unavailable: {status.command_error ?? "no reason given"}</p>
+                )}
+                {status.limits_error ? (
+                  <p className="text-agent-ink-secondary">limits unavailable: {status.limits_error}</p>
+                ) : (
+                  <p className="text-agent-ink-secondary">
+                    limits: max_advisors {field(status.limits, "max_advisors") || "?"} · max_reference_chars{" "}
+                    {field(status.limits, "max_reference_chars") || "?"} · orchestrator workers{" "}
+                    {field(status.orchestrator, "max_workers") || field(status.orchestrator, "error") || "?"}
+                  </p>
+                )}
+                {"error" in status.redaction ? (
+                  <p className="text-agent-ink-secondary">redaction probe unavailable: {field(status.redaction, "error")}</p>
+                ) : (
+                  <p className="text-agent-ink-secondary">
+                    redaction probes: email {status.redaction.email_masked === true ? "masked" : "NOT masked"} · phone{" "}
+                    {status.redaction.phone_masked === true ? "masked" : "NOT masked"} · secret{" "}
+                    {status.redaction.secret_masked === true ? "masked" : "NOT masked"}
+                  </p>
+                )}
+              </div>
             )}
-            {status.tool.registered === true ? (
-              <Badge tone="green">tool {field(status.tool, "name")} registered</Badge>
-            ) : (
-              <Badge tone="amber">
-                tool {field(status.tool, "name") || "moa_multi_model_reasoning"} not registered
-                {status.tool.error ? ` (${field(status.tool, "error")})` : ""}
-              </Badge>
-            )}
-          </div>
-          {status.command ? (
-            <p className="text-muted-foreground">
-              command {field(status.command, "command")} · handler{" "}
-              {status.command.handler_available === true ? "available" : "unavailable"}
-              {status.command.handler_error ? ` (${field(status.command, "handler_error")})` : ""} ·{" "}
-              {field(status.command, "usage")}
-            </p>
-          ) : (
-            <p className="text-muted-foreground">command entry unavailable: {status.command_error ?? "no reason given"}</p>
-          )}
-          {status.limits_error ? (
-            <p className="text-muted-foreground">limits unavailable: {status.limits_error}</p>
-          ) : (
-            <p className="text-muted-foreground">
-              limits: max_advisors {field(status.limits, "max_advisors") || "?"} · max_reference_chars{" "}
-              {field(status.limits, "max_reference_chars") || "?"} · orchestrator workers{" "}
-              {field(status.orchestrator, "max_workers") || field(status.orchestrator, "error") || "?"}
-            </p>
-          )}
-          {"error" in status.redaction ? (
-            <p className="text-muted-foreground">redaction probe unavailable: {field(status.redaction, "error")}</p>
-          ) : (
-            <p className="text-muted-foreground">
-              redaction probes: email {status.redaction.email_masked === true ? "masked" : "NOT masked"} · phone{" "}
-              {status.redaction.phone_masked === true ? "masked" : "NOT masked"} · secret{" "}
-              {status.redaction.secret_masked === true ? "masked" : "NOT masked"}
-            </p>
-          )}
+          </StateBoundary>
         </div>
-      )}
+      </SettingsCard>
 
-      <div className="space-y-2 rounded-xl border border-border/60 p-3">
-        <div className="text-xs font-semibold text-muted-foreground">Run one real MoA round</div>
-        <Field label="Question / prompt" hint="The engine redacts PII and secrets before any advisor sees it; the response shows the redacted prompt actually used.">
-          <textarea className={inputCls} rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        </Field>
-        <Field label="Candidate models" hint="Comma separated model names. The server caps the panel at the engine's max_advisors and re-checks model:use authorization for every one.">
-          <input className={inputCls} value={modelsInput} onChange={(e) => setModelsInput(e.target.value)} placeholder="model-a, model-b" />
-        </Field>
-        <Btn disabled={busy || !prompt.trim() || candidateModels.length === 0} onClick={runRound}>
-          <Network className="size-3.5" /> {busy ? "Running round…" : "Run round"}
-        </Btn>
-        {runError && <ErrorBox message={`MoA round failed: ${runError}`} onRetry={() => setRunError(null)} />}
+      <SettingsCard title="Run one real MoA round">
+        <div className="space-y-2 py-3">
+          <Field label="Question / prompt" hint="The engine redacts PII and secrets before any advisor sees it; the response shows the redacted prompt actually used.">
+            <textarea className={inputCls} rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+          </Field>
+          <Field label="Candidate models" hint="Comma separated model names. The server caps the panel at the engine's max_advisors and re-checks model:use authorization for every one.">
+            <input className={inputCls} value={modelsInput} onChange={(e) => setModelsInput(e.target.value)} placeholder="model-a, model-b" />
+          </Field>
+          <Btn disabled={busy || !prompt.trim() || candidateModels.length === 0} onClick={runRound}>
+            <Network className="size-3.5" /> {busy ? "Running round…" : "Run round"}
+          </Btn>
+          {runError && <ErrorBox message={`MoA round failed: ${runError}`} onRetry={() => setRunError(null)} />}
+        </div>
         {run && (
-          <div className="space-y-2 text-xs">
+          <div className="space-y-2 py-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={evidenceTone(run.evidence_kind)}>evidence: {run.evidence_kind}</Badge>
-              <span className="text-muted-foreground">{run.total_duration_ms} ms total</span>
+              <span className="text-agent-ink-secondary">{run.total_duration_ms} ms total</span>
             </div>
-            <p className="text-muted-foreground">{run.evidence_note}</p>
-            <p className="text-muted-foreground">prompt actually used (redacted): {run.prompt}</p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th className="py-1 pr-3">Model</th>
-                    <th className="py-1 pr-3">Outcome</th>
-                    <th className="py-1 pr-3">Duration</th>
-                    <th className="py-1 pr-3">Response / error</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {run.candidates.map((c) => (
-                    <tr key={c.model_name} className="border-t border-border/60 align-top">
-                      <td className="py-1.5 pr-3">{c.model_name}</td>
-                      <td className="py-1.5 pr-3">
-                        <Badge tone={c.success ? "green" : "red"}>{c.success ? "ok" : "failed"}</Badge>
-                      </td>
-                      <td className="py-1.5 pr-3 tabular-nums">{c.duration_ms} ms</td>
-                      <td className="py-1.5 pr-3">
-                        {c.success ? c.response : <span className="text-agent-status-error">{c.error ?? "no error text"}</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="rounded-lg border border-border/60 p-2">
-              <div className="font-semibold">Consensus</div>
+            <p className="text-agent-ink-secondary">{run.evidence_note}</p>
+            <p className="text-agent-ink-secondary">prompt actually used (redacted): {run.prompt}</p>
+            <DataTablePage
+              caption="Advisor candidates"
+              columns={[
+                { id: "model", header: "Model", cell: (c) => c.model_name },
+                {
+                  id: "outcome",
+                  header: "Outcome",
+                  cell: (c) => <Badge tone={c.success ? "green" : "red"}>{c.success ? "ok" : "failed"}</Badge>,
+                },
+                { id: "duration", header: "Duration", cell: (c) => <span className="tabular-nums">{c.duration_ms} ms</span> },
+                {
+                  id: "response",
+                  header: "Response / error",
+                  cell: (c) => (c.success ? c.response : <span className="text-agent-status-error">{c.error ?? "no error text"}</span>),
+                },
+              ]}
+              rows={run.candidates}
+              rowKey={(c) => c.model_name}
+              empty={<span className="text-agent-ink-secondary">No advisor candidates were returned for this round.</span>}
+            />
+            <div className="rounded-lg border border-agent-line-subtle p-2">
+              <div className="font-semibold text-agent-ink-primary">Consensus</div>
               <pre className="whitespace-pre-wrap break-words">{run.consensus_response || "(no consensus text)"}</pre>
             </div>
           </div>
         )}
-      </div>
+      </SettingsCard>
     </div>
   );
 }

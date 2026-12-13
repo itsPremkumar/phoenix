@@ -312,10 +312,10 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                           />
                           <span className={`size-1.5 shrink-0 rounded-full ${healthDot(provider)}`} aria-hidden="true" />
                           <span className="text-[11px] font-semibold text-foreground truncate">{provider.name}</span>
-                          <span className="text-[10px] text-muted-foreground shrink-0">{healthLabel(provider)}</span>
+                          <span className="text-[11px] text-muted-foreground shrink-0">{healthLabel(provider)}</span>
                           {provider.eligibilityKnown ? (
                             <span
-                              className={`text-[10px] px-1 rounded-full shrink-0 ${
+                              className={`text-[11px] px-1 rounded-full shrink-0 ${
                                 provider.eligible
                                   ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                                   : "bg-muted text-muted-foreground"
@@ -326,18 +326,18 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                           ) : (
                             // Absent eligibility data is not the same as "not
                             // eligible", so it says which of the two it is.
-                            <span className="text-[10px] px-1 rounded-full bg-muted text-muted-foreground/80 shrink-0">
+                            <span className="text-[11px] px-1 rounded-full bg-muted text-muted-foreground/80 shrink-0">
                               eligibility not reported
                             </span>
                           )}
-                          <span className="ml-auto text-[10px] text-muted-foreground shrink-0 tabular-nums">
+                          <span className="ml-auto text-[11px] text-muted-foreground shrink-0 tabular-nums">
                             {modelCountText(provider)}
                           </span>
                         </button>
 
                         {isOpen ? (
                           <div className="px-2 pb-2 space-y-1.5">
-                            <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+                            <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
                               <dt>Latency</dt>
                               <dd className="tabular-nums">{latencyText(provider)}</dd>
                               <dt>Last checked</dt>
@@ -369,18 +369,18 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                             </dl>
 
                             {provider.failure ? (
-                              <p className="text-[10px] text-red-400 break-words">
+                              <p className="text-[11px] text-red-400 break-words">
                                 Last failure: {provider.failure}
                               </p>
                             ) : null}
                             {provider.discoveryError ? (
-                              <p className="text-[10px] text-amber-500 break-words">
+                              <p className="text-[11px] text-amber-500 break-words">
                                 Catalog discovery failed: {provider.discoveryError}
                               </p>
                             ) : null}
 
                             {provider.modelIds.length === 0 ? (
-                              <p className="text-[10px] text-muted-foreground">
+                              <p className="text-[11px] text-muted-foreground">
                                 No model IDs reported for this provider
                                 {provider.discoveryOk === false ? " — its catalog fetch failed." : "."}
                               </p>
@@ -390,7 +390,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                                   {provider.modelIds.map((id) => (
                                     <li
                                       key={id}
-                                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-[10px] font-mono text-foreground/90 break-all"
+                                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-[11px] font-mono text-foreground/90 break-all"
                                     >
                                       {id}
                                     </li>
@@ -404,7 +404,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                                   of the list that was cut.
                                 */}
                                 {truncationText(provider) ? (
-                                  <p className="text-[10px] text-muted-foreground/80">
+                                  <p className="text-[11px] text-muted-foreground/80">
                                     {truncationText(provider)}
                                   </p>
                                 ) : null}
@@ -424,7 +424,7 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 individually proven to answer. Rendered once rather than as a
                 per-row tint, which would overstate what was measured.
               */}
-              <p className="text-[10px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-2">
+              <p className="text-[11px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-2">
                 Health is measured per provider, not per model — a listed ID is served by a
                 gateway in that state, not individually proven.{" "}
                 {props.selectionMethod ? `${props.selectionMethod} ` : ""}

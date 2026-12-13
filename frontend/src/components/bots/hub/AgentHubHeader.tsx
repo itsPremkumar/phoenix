@@ -1,5 +1,5 @@
-import { Archive, ArrowUpRight, FlaskConical, PencilLine, RefreshCw, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { Archive, ArrowUpRight, FlaskConical, MoreHorizontal, PencilLine, RefreshCw, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/primitives/Button";
 import { botFaceDataUrl } from "@/lib/bot-face";
@@ -10,6 +10,32 @@ import { BotStatusBadge } from "../detail-primitives";
 /** A quiet chip for facts that have no status vocabulary of their own. */
 const CHIP =
   "inline-flex items-center rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs font-medium text-muted-foreground";
+
+/** One row in the overflow menu. Destructive rows wear the danger tone. */
+function MenuItem(props: {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={props.onClick}
+      disabled={props.disabled}
+      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs disabled:opacity-40 ${
+        props.destructive
+          ? "text-destructive hover:bg-destructive/10"
+          : "text-foreground hover:bg-muted/60"
+      }`}
+    >
+      {props.icon}
+      {props.label}
+    </button>
+  );
+}
 
 export interface AgentHubHeaderProps {
   name: string;
@@ -37,6 +63,13 @@ export interface AgentHubHeaderProps {
  * The Agent Hub header: the bot's face and the page's only h1, the handle, a
  * chip row of identity facts, and every action the page owns.
  *
+ * Hierarchy is deliberate: one primary action (Open chat), one secondary
+ * (Edit), and everything else behind a More menu - archive and delete stay
+ * destructive inside it, each with its own confirmation, so a mis-click on
+ * the page can never retire a bot. The handle line renders only when it
+ * differs from the display name; repeating "copywriter / copywriter" told the
+ * operator nothing.
+ *
  * Everything here is a control over a read that lives in the page, so the
  * header takes callbacks and disabled state rather than reading anything
  * itself. The avatar is a neutral tile on purpose - the old indigo gradient
@@ -62,6 +95,24 @@ export function AgentHubHeader({
   onConfirmArchive,
   onCancelArchive,
 }: AgentHubHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const displayName = bot ? botDisplayName(bot) : name;
+  const handle = displayName.trim().toLowerCase() === name.trim().toLowerCase() ? null : name;
+
+  // A press anywhere outside the menu dismisses it; so does a confirmed action.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [menuOpen]);
+
+  const close = () => setMenuOpen(false);
+
   return (
     <header className="flex flex-wrap items-start gap-4">
       <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border/60 bg-muted text-lg font-semibold text-muted-foreground">
@@ -73,8 +124,8 @@ export function AgentHubHeader({
       </div>
 
       <div className="min-w-0 flex-1">
-        <h1 className="text-3xl font-semibold tracking-tight">{bot ? botDisplayName(bot) : name}</h1>
-        <p className="mt-0.5 font-mono text-xs text-muted-foreground">{name}</p>
+        <h1 className="text-3xl font-semibold tracking-tight">{displayName}</h1>
+        {handle ? <p className="mt-0.5 font-mono text-xs text-muted-foreground">{handle}</p> : null}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <BotStatusBadge status={bot?.status ?? null} />
           {bot?.role ? <span className={CHIP}>{bot.role}</span> : null}
@@ -96,83 +147,94 @@ export function AgentHubHeader({
         >
           <PencilLine className="size-3.5" aria-hidden="true" /> Edit
         </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={onRunSmoke}
-          disabled={!bot || smokeBusy}
-          loading={smokeBusy}
-          title={
-            bot
-              ? "Run one real bot-scoped run and record the observed result"
-              : "The profile could not be read, so there is nothing to probe"
-          }
-        >
-          {!smokeBusy && <FlaskConical className="size-3.5" aria-hidden="true" />}
-          {smokeBusy ? "Probing…" : "Run smoke"}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onRefresh}>
-          <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
-        </Button>
-        {confirmingArchive ? (
-          <span className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={onConfirmArchive}
-              loading={archiveBusy}
-              title="Archive this bot: keep the profile and its history instead of deleting it"
-            >
-              <Archive className="size-3.5" aria-hidden="true" />
-              {archiveBusy ? "Archiving…" : "Confirm archive"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
-              Keep
-            </Button>
-          </span>
-        ) : (
+
+        <div ref={menuRef} className="relative">
           <Button
             size="sm"
-            variant="secondary"
-            onClick={onRequestArchive}
-            disabled={!bot || archiveBusy}
-            title={
-              bot
-                ? "Archive this bot: keep the profile for history (delete removes it)"
-                : "The profile could not be read, so there is nothing to archive"
-            }
+            variant="ghost"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+            title="More bot actions"
           >
-            <Archive className="size-3.5" aria-hidden="true" /> Archive
+            <MoreHorizontal className="size-3.5" aria-hidden="true" /> More
           </Button>
-        )}
-        {confirmingDelete ? (
-          <span className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="danger"
-              onClick={onConfirmDelete}
-              loading={deleteBusy}
-              title="Delete this bot, its model config, and its routines permanently"
+
+          {menuOpen && (
+            <div
+              role="menu"
+              aria-label="More bot actions"
+              className="absolute right-0 top-full z-20 mt-1 w-64 space-y-0.5 rounded-xl border border-border/70 bg-popover p-1 elev-3"
             >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              {deleteBusy ? "Deleting…" : "Confirm delete"}
-            </Button>
-            <Button size="sm" variant="secondary" onClick={onCancelDelete} disabled={deleteBusy}>
-              Keep
-            </Button>
-          </span>
-        ) : (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="text-destructive hover:text-destructive"
-            onClick={onRequestDelete}
-            disabled={!bot}
-            title={bot ? "Delete this bot permanently" : "The profile could not be read, so there is nothing to delete"}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" /> Delete
-          </Button>
-        )}
+              <MenuItem
+                icon={<FlaskConical className="size-3.5" aria-hidden="true" />}
+                label={smokeBusy ? "Probing…" : "Run smoke"}
+                onClick={() => {
+                  onRunSmoke();
+                  close();
+                }}
+                disabled={!bot || smokeBusy}
+              />
+              <MenuItem
+                icon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+                label="Refresh"
+                onClick={() => {
+                  onRefresh();
+                  close();
+                }}
+              />
+
+              <div className="my-1 border-t border-border/60" role="separator" />
+
+              {confirmingArchive ? (
+                <div className="space-y-1 px-1 py-1">
+                  <p className="text-xs text-muted-foreground">
+                    Archive keeps the profile and history. Continue?
+                  </p>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="secondary" onClick={onConfirmArchive} loading={archiveBusy}>
+                      {archiveBusy ? "Archiving…" : "Confirm archive"}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
+                      Keep
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <MenuItem
+                  icon={<Archive className="size-3.5" aria-hidden="true" />}
+                  label="Archive…"
+                  onClick={onRequestArchive}
+                  disabled={!bot || archiveBusy}
+                />
+              )}
+
+              {confirmingDelete ? (
+                <div className="space-y-1 px-1 py-1">
+                  <p className="text-xs text-destructive">
+                    Delete removes the bot, its model config and routines permanently.
+                  </p>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="danger" onClick={onConfirmDelete} loading={deleteBusy}>
+                      {deleteBusy ? "Deleting…" : "Confirm delete"}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={onCancelDelete} disabled={deleteBusy}>
+                      Keep
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <MenuItem
+                  icon={<Trash2 className="size-3.5" aria-hidden="true" />}
+                  label="Delete…"
+                  onClick={onRequestDelete}
+                  disabled={!bot}
+                  destructive
+                />
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

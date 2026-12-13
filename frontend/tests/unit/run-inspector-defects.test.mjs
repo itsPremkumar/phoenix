@@ -140,6 +140,38 @@ const a11yRef = emit(
   "a11y",
   `export function useFocusTrap() {} export function useScrollLock() {}`
 );
+// The inspector now opens with the shared page patterns from the
+// `@/components/patterns` barrel. The real patterns have their own behaviour
+// suite (`page-patterns.test.mjs`); this stub renders the slots the inspector
+// passes (header title/actions, the tablist and its items, the four boundary
+// states) so the rendered assertions below can still see them.
+const patternsRef = emit(
+  "patterns",
+  `
+const el = (type, props) => ({ $$typeof: Symbol.for("react.transitional.element"), type, key: null, ref: null, props, _owner: null });
+export function PageHeader(props) {
+  return el("header", { "data-stub": "page-header", children: [props.title, props.description, props.badge, props.actions, props.tabs] });
+}
+export function PageTabs(props) {
+  return el("div", {
+    role: "tablist",
+    "aria-label": props["aria-label"],
+    "data-items": props.items.map((item) => item.label).join("|"),
+    "data-value": props.value,
+    children: props.items.map((item) => el("button", { key: item.id, type: "button", role: "tab", "aria-selected": item.id === props.value, children: item.label })),
+  });
+}
+export function StateBoundary(props) {
+  if (props.error !== null && props.error !== undefined) return el("div", { role: "alert", "data-state": "error", children: props.error });
+  if (props.loading) return el("div", { "data-state": "loading", "aria-busy": "true", children: props.skeleton ?? null });
+  if (props.empty) return el("div", { "data-state": "empty", children: props.emptyState ?? null });
+  return el("div", { "data-state": "ready", children: props.children });
+}
+export function SettingsCard(props) {
+  return el("section", { "data-stub": "settings-card", children: [props.title, props.description, props.footer, props.children] });
+}
+`
+);
 const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef } }));
 const toolPillRef = emit(
   "ToolPill",
@@ -211,6 +243,7 @@ const componentRef = emit(
       "@/lib/runs-inspector-picker": pickerRef,
       "@/lib/context-window": contextWindowRef,
       "@/components/ui": uiRef,
+      "@/components/patterns": patternsRef,
       "@/components/ToolPill": toolPillRef,
       "./RunInspectorTimeline": timelineRef,
     },
@@ -996,6 +1029,7 @@ const runsSectionRef = emit(
       "@/lib/runs": runsRef,
       "@/lib/runs-inspector": inspectorRef,
       "@/components/ui": uiRef,
+      "@/components/patterns": patternsRef,
       // The three run-scoped surfaces, stubbed to a marker.
       "./RunInspectorSection": runsSectionStubsRef,
       "./RunUsagePanel": runsSectionStubsRef,

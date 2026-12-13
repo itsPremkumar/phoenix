@@ -26,7 +26,8 @@ import {
   summaryCountsLine,
   unavailableSourcesLine,
 } from "@/lib/intelligence";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { Activity, Blocks, BookOpen, History, ListChecks, RefreshCw, Settings2, Target } from "lucide-react";
 
@@ -53,6 +54,36 @@ const SECTION_ICONS: Record<SourceSectionId, React.ReactNode> = {
  * `errMsg`, and offers no control that writes. Coverage for every claim it
  * renders lives in `src/lib/intelligence.test.mjs`.
  */
+
+/* ══ Page shell ═════════════════════════════════════════════════════════ */
+
+/** The page's real domains: the whole-payload reading, the seven sources, and the metric list. */
+type IntelligenceTab = "overview" | "sources" | "metrics";
+
+const INTELLIGENCE_TABS: ReadonlyArray<{ id: IntelligenceTab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "sources", label: "Sources" },
+  { id: "metrics", label: "Metrics" },
+];
+
+/** The one label source: the tab strip and each panel's `aria-label` read it. */
+function tabLabel(id: IntelligenceTab): string {
+  return INTELLIGENCE_TABS.find((item) => item.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Every panel stays mounted and is only hidden when inactive: the page has one
+ * composed read, and switching tabs must not change what it says.
+ */
+function IntelligenceTabPanel(props: { id: IntelligenceTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
+      {props.children}
+    </div>
+  );
+}
 
 /** Facts for one source's `data`, once its envelope says the data is there. */
 function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.ReactNode {
@@ -241,19 +272,24 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
 
 /** One source's card: availability badge, the disclosure, then its facts. */
 function SourceCard(props: { id: SourceSectionId; envelope: SourceEnvelope<unknown> }) {
+  const titleId = React.useId();
   const disclosure = sectionDisclosure(props.envelope);
   return (
-    <div className="rounded-xl border border-border/60 p-3 space-y-2" data-intelligence-section={props.id}>
+    <section
+      aria-labelledby={titleId}
+      className="rounded-xl border border-border/60 p-3 space-y-2"
+      data-intelligence-section={props.id}
+    >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold flex items-center gap-1.5">
+        <h2 id={titleId} className="text-xs font-semibold flex items-center gap-1.5">
           {SECTION_ICONS[props.id]}
           {SECTION_LABELS[props.id]}
-        </span>
+        </h2>
         <Badge tone={props.envelope.available ? "blue" : "red"}>{props.envelope.available ? "read" : "unavailable"}</Badge>
       </div>
       {disclosure !== null && <p className="text-xs text-muted-foreground">{disclosure}</p>}
       {props.envelope.data !== null && <SectionFacts id={props.id} data={props.envelope.data} />}
-    </div>
+    </section>
   );
 }
 
@@ -263,12 +299,15 @@ function SourceCard(props: { id: SourceSectionId; envelope: SourceEnvelope<unkno
  * own `detail`; it is not dressed up as any of the seven composed sources.
  */
 function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
+  const titleId = React.useId();
   const collections = Object.entries(props.summary.collections).sort(([a], [b]) => a.localeCompare(b));
   const total = collections.reduce((sum, [, count]) => sum + count, 0);
   return (
-    <div className="rounded-xl border border-border/60 p-3 space-y-2" data-capability-summary>
+    <section aria-labelledby={titleId} className="rounded-xl border border-border/60 p-3 space-y-2" data-capability-summary>
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-xs font-semibold">Capability plane</span>
+        <h2 id={titleId} className="text-xs font-semibold">
+          Capability plane
+        </h2>
         <span className="flex items-center gap-1.5 flex-wrap">
           <Badge tone="blue">{props.summary.plane ?? "plane not reported"}</Badge>
           <Badge tone="gray">{props.summary.backend ?? "backend not reported"}</Badge>
@@ -290,7 +329,7 @@ function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
         </div>
       )}
       {props.summary.detail !== null && <p className="text-xs text-muted-foreground">{props.summary.detail}</p>}
-    </div>
+    </section>
   );
 }
 
@@ -299,6 +338,7 @@ export function IntelligenceSection() {
   const [error, setError] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<IntelligenceTab>("overview");
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -324,24 +364,44 @@ export function IntelligenceSection() {
 
   const summary = plane.summary;
   const unavailableLine = unavailableSourcesLine(summary.sources_unavailable);
+  const availableSources = SOURCE_SECTIONS.filter((id) => plane[id].available).length;
+
+  /* A count appears only when its read actually answered: an absent metric
+     list is not a count of zero, and the source count is the envelopes' own. */
+  const tabCounts: Record<IntelligenceTab, number | null> = {
+    overview: null,
+    sources: availableSources,
+    metrics: plane.metrics === null ? null : plane.metrics.length,
+  };
+  const tabItems = INTELLIGENCE_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = INTELLIGENCE_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
 
   return (
-    <Section
-      title="Intelligence control plane"
-      hint="One composed read of every intelligence source: mode, loop health, evidence, journal, capability fabric, replay and goals. Read-only — this view performs no mutations."
-      actions={
-        <>
-          <Badge tone={healthStateTone(summary.health_state)} title="The loop-health regime, mirrored from the Gateway">
-            {healthStateText(summary.health_state)}
-          </Badge>
-          <Btn onClick={() => void refresh()} disabled={busy} ariaLabel="Refresh: re-read every source">
-            <RefreshCw className="size-3.5" />
-            {busy ? "Refreshing…" : "Refresh"}
-          </Btn>
-        </>
-      }
-    >
-      <div className="space-y-4">
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          eyebrow="Control plane"
+          title="Intelligence"
+          description="One composed read of every intelligence source: mode, loop health, evidence, journal, capability fabric, replay and goals — read-only, because this view performs no mutations."
+          actions={
+            <>
+              <Badge tone={healthStateTone(summary.health_state)} title="The loop-health regime, mirrored from the Gateway">
+                {healthStateText(summary.health_state)}
+              </Badge>
+              <Btn onClick={() => void refresh()} disabled={busy} ariaLabel="Refresh: re-read every source">
+                <RefreshCw className="size-3.5" />
+                {busy ? "Refreshing…" : "Refresh"}
+              </Btn>
+            </>
+          }
+          tabs={<PageTabs aria-label="Intelligence domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+        />
+
         {error !== null && <Notice tone="warn" message={`The last control-plane read failed: ${error}`} />}
         {plane.capability_summary !== null ? (
           <Notice
@@ -357,7 +417,6 @@ export function IntelligenceSection() {
           )
         )}
         {unavailableLine !== null && <Notice tone="warn" message={unavailableLine} />}
-        <p className="text-xs text-muted-foreground">{summaryCountsLine(summary)}</p>
         {summary.unowned !== null && summary.unowned > 0 && (
           <Notice
             tone="neutral"
@@ -365,58 +424,76 @@ export function IntelligenceSection() {
           />
         )}
 
-        {plane.capability_summary !== null && <CapabilitySummaryCard summary={plane.capability_summary} />}
+        {/* ── Overview ────────────────────────────────────────────────── */}
+        <IntelligenceTabPanel id="overview" active={tab === "overview"}>
+          <SettingsCard
+            title="Composed summary"
+            description="Every count by basis, exactly as the Gateway reported it: an absent count reads 'not reported', never 0."
+          >
+            <div className="py-3">
+              <p className="text-xs text-muted-foreground">{summaryCountsLine(summary)}</p>
+            </div>
+          </SettingsCard>
+          {plane.capability_summary !== null && <CapabilitySummaryCard summary={plane.capability_summary} />}
+        </IntelligenceTabPanel>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="md:col-span-2">
-            <SourceCard id="loop_health" envelope={plane.loop_health} />
+        {/* ── Sources ─────────────────────────────────────────────────── */}
+        <IntelligenceTabPanel id="sources" active={tab === "sources"}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="md:col-span-2">
+              <SourceCard id="loop_health" envelope={plane.loop_health} />
+            </div>
+            {SOURCE_SECTIONS.filter((id) => id !== "loop_health").map((id) => (
+              <SourceCard key={id} id={id} envelope={plane[id]} />
+            ))}
           </div>
-          {SOURCE_SECTIONS.filter((id) => id !== "loop_health").map((id) => (
-            <SourceCard key={id} id={id} envelope={plane[id]} />
-          ))}
-        </div>
+        </IntelligenceTabPanel>
 
-        <div className="rounded-xl border border-border/60">
-          <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-semibold">Metrics</span>
-            <span className="text-xs text-muted-foreground">the basis decides what renders — only a measured metric shows a number</span>
-          </div>
-          {plane.metrics === null ? (
-            <div className="p-3">
-              <EmptyState title="The Gateway sent no metric list" hint="This is not a claim that there are zero metrics — no list arrived at all." />
-            </div>
-          ) : plane.metrics.length === 0 ? (
-            <div className="p-3">
-              <EmptyState title="The Gateway reported no metrics" hint="The composition answered with an empty list." />
-            </div>
-          ) : (
-            <div className="divide-y divide-border/40">
-              {plane.metrics.map((metric) => (
-                <div key={metric.name} className="px-3 py-2 space-y-1" data-metric={metric.name}>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs font-medium">{metric.name}</span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-xs font-mono">{metricValueText(metric)}</span>
-                      <Badge tone={metricBasisTone(metric.basis)} title={metric.reason || undefined}>
-                        {metricBasisLabel(metric.basis)}
-                      </Badge>
-                    </span>
+        {/* ── Metrics ─────────────────────────────────────────────────── */}
+        <IntelligenceTabPanel id="metrics" active={tab === "metrics"}>
+          <SettingsCard title="Metrics" description="the basis decides what renders — only a measured metric shows a number">
+            <div className="py-3">
+              <StateBoundary
+                empty={plane.metrics === null || plane.metrics.length === 0}
+                emptyState={
+                  plane.metrics === null ? (
+                    <EmptyState title="The Gateway sent no metric list" hint="This is not a claim that there are zero metrics — no list arrived at all." />
+                  ) : (
+                    <EmptyState title="The Gateway reported no metrics" hint="The composition answered with an empty list." />
+                  )
+                }
+              >
+                {plane.metrics !== null && (
+                  <div className="divide-y divide-border/40">
+                    {plane.metrics.map((metric) => (
+                      <div key={metric.name} className="px-3 py-2 space-y-1" data-metric={metric.name}>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-medium">{metric.name}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="text-xs font-mono">{metricValueText(metric)}</span>
+                            <Badge tone={metricBasisTone(metric.basis)} title={metric.reason || undefined}>
+                              {metricBasisLabel(metric.basis)}
+                            </Badge>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground">
+                          <span>{metric.reason || (metric.basis === "measured" ? "" : "no reason reported")}</span>
+                          <span>{[metric.unit, metric.source].filter(Boolean).join(" · ")}</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground">
-                    <span>{metric.reason || (metric.basis === "measured" ? "" : "no reason reported")}</span>
-                    <span>{[metric.unit, metric.source].filter(Boolean).join(" · ")}</span>
-                  </div>
-                </div>
-              ))}
+                )}
+              </StateBoundary>
             </div>
-          )}
-        </div>
+          </SettingsCard>
+        </IntelligenceTabPanel>
 
         <p className="text-xs text-muted-foreground">
           schema {plane.schema_version ?? "not reported"} · read-only route GET /api/intelligence/control-plane · every figure is read from the
           subsystem that owns it; nothing here is recomputed.
         </p>
       </div>
-    </Section>
+    </div>
   );
 }

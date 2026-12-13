@@ -173,7 +173,7 @@ export function OmnisearchModal({
               <X className="size-3.5" />
             </button>
           )}
-          <kbd className="px-1.5 py-0.5 rounded border border-border text-[10px] font-mono text-muted-foreground">
+          <kbd className="px-1.5 py-0.5 rounded border border-border text-[11px] font-mono text-muted-foreground">
             ESC
           </kbd>
         </div>
@@ -182,7 +182,7 @@ export function OmnisearchModal({
         <div className="overflow-y-auto p-3 space-y-4">
           {/* Quick Actions */}
           <div>
-            <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Quick Actions
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
@@ -225,7 +225,7 @@ export function OmnisearchModal({
           {/* AI Agents section */}
           {filteredBots.length > 0 && (
             <div>
-              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
                 <span>AI Agents ({filteredBots.length})</span>
                 <span className="text-[9px] font-normal lowercase">Select to switch bot</span>
               </p>
@@ -258,7 +258,7 @@ export function OmnisearchModal({
                 ))}
               </div>
               {hidden(bots.length, filteredBots.length) > 0 && (
-                <p className="px-2 pt-1.5 text-[10px] text-muted-foreground">
+                <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
                   +{hidden(bots.length, filteredBots.length)} more agents — type to search all
                 </p>
               )}
@@ -268,7 +268,7 @@ export function OmnisearchModal({
           {/* Projects section */}
           {filteredProjects.length > 0 && (
             <div>
-              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
                 <span>Projects ({filteredProjects.length})</span>
                 <span className="text-[9px] font-normal lowercase">Select to scope workspace</span>
               </p>
@@ -287,7 +287,7 @@ export function OmnisearchModal({
                       <Folder className="size-4 text-primary shrink-0" />
                       <div className="truncate">
                         <span className="text-xs font-medium text-foreground">{p.name || p.id}</span>
-                        <span className="text-[10px] text-muted-foreground ml-2 font-mono">
+                        <span className="text-[11px] text-muted-foreground ml-2 font-mono">
                           {projectStatusText(p.status)}
                         </span>
                       </div>
@@ -297,7 +297,7 @@ export function OmnisearchModal({
                 ))}
               </div>
               {hidden(projects.length, filteredProjects.length) > 0 && (
-                <p className="px-2 pt-1.5 text-[10px] text-muted-foreground">
+                <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
                   +{hidden(projects.length, filteredProjects.length)} more projects — type to search all
                 </p>
               )}
@@ -307,7 +307,7 @@ export function OmnisearchModal({
           {/* Conversations section */}
           {filteredThreads.length > 0 && (
             <div>
-              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
                 <span>Recent Conversations ({filteredThreads.length})</span>
               </p>
               <div className="space-y-1">
@@ -327,14 +327,14 @@ export function OmnisearchModal({
                         {threadTitle(t as unknown as Record<string, unknown>)}
                       </span>
                     </div>
-                    <span className="text-[10px] text-muted-foreground font-mono shrink-0">
+                    <span className="text-[11px] text-muted-foreground font-mono shrink-0">
                       {t.thread_id.slice(0, 8)}
                     </span>
                   </button>
                 ))}
               </div>
               {hidden(threads.length, filteredThreads.length) > 0 && (
-                <p className="px-2 pt-1.5 text-[10px] text-muted-foreground">
+                <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">
                   +{hidden(threads.length, filteredThreads.length)} more conversations — type to search all
                 </p>
               )}

@@ -186,7 +186,7 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
 
           <div className="space-y-1 max-h-72 overflow-y-auto">
             {hiddenRows > 0 && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 {hiddenRows} earlier replayed row{hiddenRows === 1 ? "" : "s"} not rendered (showing the last {MAX_RENDERED_ROWS}).
               </p>
             )}
@@ -200,7 +200,7 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
                   }`}
                 >
                   <Badge tone={severityTone(severity)}>{severity}</Badge>
-                  <span className="font-mono text-[10px] text-muted-foreground w-10 shrink-0">
+                  <span className="font-mono text-[11px] text-muted-foreground w-10 shrink-0">
                     {e.seq === null ? "—" : e.seq}
                   </span>
                   <div className="min-w-0">
@@ -210,7 +210,7 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
                     </div>
                     <div className="text-muted-foreground font-mono break-words">{summarizeRunEvent(e, 160) || "(no readable content)"}</div>
                   </div>
-                  {e.created_at && <span className="ml-auto text-[10px] text-muted-foreground shrink-0">{eventTime(e.created_at)}</span>}
+                  {e.created_at && <span className="ml-auto text-[11px] text-muted-foreground shrink-0">{eventTime(e.created_at)}</span>}
                 </div>
               );
             })}

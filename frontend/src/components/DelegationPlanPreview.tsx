@@ -87,7 +87,7 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
 
   if (state.kind === "loading") {
     return (
-      <span className="flex items-center gap-1 text-[10px] text-muted-foreground" aria-live="polite">
+      <span className="flex items-center gap-1 text-[11px] text-muted-foreground" aria-live="polite">
         <Loader2 className="size-3 animate-spin" />
         Reading the draft for a delegation shape
       </span>
@@ -96,7 +96,7 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
 
   if (state.kind === "failed") {
     return (
-      <span className="flex items-center gap-1 text-[10px] text-amber-600" role="status">
+      <span className="flex items-center gap-1 text-[11px] text-amber-600" role="status">
         <AlertTriangle className="size-3 shrink-0" />
         Delegation preview unavailable: {state.reason}
       </span>
@@ -107,7 +107,7 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
   if (!planIsNoteworthy(plan)) return null;
 
   return (
-    <div className="flex max-w-xl flex-col gap-0.5 text-[10px] text-muted-foreground" aria-live="polite">
+    <div className="flex max-w-xl flex-col gap-0.5 text-[11px] text-muted-foreground" aria-live="polite">
       <span className="flex items-center gap-1">
         <Compass className="size-3 shrink-0" />
         <span className="font-medium text-foreground">{planHeadline(plan)}</span>

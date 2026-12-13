@@ -950,14 +950,14 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold text-foreground">Milo the lion</p>
-              <p className="text-[10px] text-muted-foreground">{skin.label} · local companion · no prompt data stored</p>
+              <p className="text-[11px] text-muted-foreground">{skin.label} · local companion · no prompt data stored</p>
             </div>
             <button type="button" className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Close lion settings"><X className="size-3.5" /></button>
           </div>
           <div className="lion-pet-menu-divider" />
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground"><Palette className="size-3.5" /> Lion look</span>
-            <span className="text-[10px] text-muted-foreground">{skin.description}</span>
+            <span className="text-[11px] text-muted-foreground">{skin.description}</span>
           </div>
           <div className="lion-pet-skin-grid" role="group" aria-label="Choose lion look">
             {SKIN_OPTIONS.map((skinId) => {
@@ -980,7 +980,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
           <div className="lion-pet-menu-divider" />
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground"><Sparkles className="size-3.5" /> Try an action</span>
-            <span className="text-[10px] text-muted-foreground">walk/run roam</span>
+            <span className="text-[11px] text-muted-foreground">walk/run roam</span>
           </div>
           <div className="lion-pet-action-grid" role="group" aria-label="Lion actions">
             {ACTION_OPTIONS.map((actionOption) => (
@@ -1007,27 +1007,27 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
             <span className="flex items-center gap-2"><Maximize2 className="size-3.5" /> Size</span>
             <span className="flex items-center gap-1">
               <button type="button" className="icon-button" onClick={() => updateSettings({ scale: Math.max(0.7, settings.scale - 0.1) })} aria-label="Make lion smaller"><Minus className="size-3" /></button>
-              <span className="w-7 text-center font-mono text-[10px]">{Math.round(settings.scale * 100)}%</span>
+              <span className="w-7 text-center font-mono text-[11px]">{Math.round(settings.scale * 100)}%</span>
               <button type="button" className="icon-button" onClick={() => updateSettings({ scale: Math.min(1.35, settings.scale + 0.1) })} aria-label="Make lion larger"><Plus className="size-3" /></button>
             </span>
           </label>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
             <span className="flex items-center gap-2"><Monitor className="size-3.5" /> Desktop overlay</span>
             {desktopBridge()?.setLionPetVisible ? (
-              <button type="button" className="text-[10px] text-amber-200 hover:text-amber-100" onClick={() => void toggleDesktopOverlay()}>
+              <button type="button" className="text-[11px] text-amber-200 hover:text-amber-100" onClick={() => void toggleDesktopOverlay()}>
                 {settings.desktopOverlay ? "Return" : "Detach"}
               </button>
             ) : (
-              <span className="text-[10px] text-muted-foreground">Windows app only</span>
+              <span className="text-[11px] text-muted-foreground">Windows app only</span>
             )}
           </div>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
             <span className="flex items-center gap-2"><Eye className="size-3.5" /> Show companion</span>
-            <button type="button" className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground" onClick={toggleVisible}><EyeOff className="size-3" /> Hide</button>
+            <button type="button" className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground" onClick={toggleVisible}><EyeOff className="size-3" /> Hide</button>
           </div>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
             <span className="flex items-center gap-2"><RotateCcw className="size-3.5" /> Position</span>
-            <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={resetPosition}>Reset</button>
+            <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={resetPosition}>Reset</button>
           </div>
           {onOpenChat && (
             <button type="button" className="lion-pet-primary-action" onClick={() => { setMenuOpen(false); onOpenChat(); }}>

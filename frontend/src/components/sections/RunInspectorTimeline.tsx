@@ -87,13 +87,13 @@ function Payload(props: { value: unknown; label: string; maxChars?: number }) {
     // let a short payload read as the whole record.
     return (
       <div className="space-y-1">
-        <p className="text-[10px] font-semibold text-muted-foreground">
+        <p className="text-[11px] font-semibold text-muted-foreground">
           {props.label} — first {limit} of {body.length} characters
         </p>
-        <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[10px] font-mono whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
+        <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] font-mono whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
           {body.slice(0, limit)}
         </pre>
-        <p className="text-[10px] text-amber-700 dark:text-amber-400">
+        <p className="text-[11px] text-agent-status-attention">
           {body.length - limit} more characters are not shown; this preview is bounded, not the whole {props.label}.
         </p>
       </div>
@@ -101,8 +101,8 @@ function Payload(props: { value: unknown; label: string; maxChars?: number }) {
   }
   return (
     <div className="space-y-1">
-      <p className="text-[10px] font-semibold text-muted-foreground">{props.label}</p>
-      <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[10px] font-mono whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
+      <p className="text-[11px] font-semibold text-muted-foreground">{props.label}</p>
+      <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] font-mono whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
         {body}
       </pre>
     </div>
@@ -156,7 +156,7 @@ function FilterButton(props: {
     >
       <FilterIcon id={option.id} />
       {option.label}
-      <span className="font-mono text-[10px] text-muted-foreground">{props.count}</span>
+      <span className="font-mono text-[11px] text-muted-foreground">{props.count}</span>
     </button>
   );
 }
@@ -167,7 +167,7 @@ function EventRow(props: { event: TimelineEvent }) {
   const { event } = props;
   return (
     <li className="rounded-lg bg-muted/30 px-2.5 py-1.5">
-      <div className="flex items-center gap-2 flex-wrap text-[10px]">
+      <div className="flex items-center gap-2 flex-wrap text-[11px]">
         {/*
           The severity badge names its own source. `runEventSeverity` is a
           client-side classification over the event type — it is not a severity
@@ -204,7 +204,7 @@ function EventRow(props: { event: TimelineEvent }) {
       </div>
       <details className="mt-1">
         <summary
-          className="text-[10px] text-muted-foreground cursor-pointer select-none"
+          className="text-[11px] text-muted-foreground cursor-pointer select-none"
           title="Expand the raw payload and metadata exactly as the Gateway persisted them"
         >
           payload &amp; metadata
@@ -229,7 +229,7 @@ function SummaryLine(props: { summary: TimelineSummary }) {
   const { summary } = props;
   return (
     <p
-      className="text-[10px] text-muted-foreground font-mono"
+      className="text-[11px] text-muted-foreground font-mono"
       title={`first ${stamp(summary.first)} · last ${stamp(summary.last)}`}
     >
       {summary.errors} error{summary.errors === 1 ? "" : "s"} · {summary.warnings} warning
@@ -310,14 +310,14 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
           )}
 
           {visible.length < summary.total && (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               Showing {visible.length} of {summary.total} events. The other {summary.total - visible.length} are hidden
               by the {timelineFilterLabel(filter)} filter, not dropped.
             </p>
           )}
 
           {!props.timeline.complete && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+            <p className="text-[11px] text-agent-status-attention">
               Partial: the bounded read stopped before the end of this run&rsquo;s event stream, so later events are not
               shown.
             </p>

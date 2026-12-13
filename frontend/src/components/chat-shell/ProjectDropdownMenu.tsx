@@ -148,7 +148,7 @@ export function ProjectDropdownMenu({
         >
           <Folder className="size-3.5 text-primary shrink-0" />
           <span className="font-semibold text-foreground truncate max-w-40">{projectName}</span>
-          <span className="text-[10px] text-muted-foreground shrink-0">
+          <span className="text-[11px] text-muted-foreground shrink-0">
             • {project ? `${threadCount} chats` : "No project"}
           </span>
           <ChevronDown
@@ -175,13 +175,13 @@ export function ProjectDropdownMenu({
                 <span className="font-semibold text-xs text-foreground block truncate">
                   {projectName}
                 </span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   {project ? `${threadCount} conversations in project` : "Individual chat outside any project"}
                 </span>
               </div>
             </div>
             {project && (
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold uppercase tracking-wider shrink-0">
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold uppercase tracking-wider shrink-0">
                 {projectStatusText(project.status)}
               </span>
             )}
@@ -203,7 +203,7 @@ export function ProjectDropdownMenu({
               <SquareStack className="size-3.5 text-primary shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">Project overview</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   Inspect goals, instructions & details
                 </span>
               </div>
@@ -228,7 +228,7 @@ export function ProjectDropdownMenu({
                 <FolderSearch className="size-3.5 text-primary shrink-0" />
                 <div className="min-w-0 flex-1">
                   <span className="font-medium block truncate">Full project details</span>
-                  <span className="text-[10px] text-muted-foreground block truncate">
+                  <span className="text-[11px] text-muted-foreground block truncate">
                     Staff, crew, runs, memory & health
                   </span>
                 </div>
@@ -248,7 +248,7 @@ export function ProjectDropdownMenu({
               <Plus className="size-3.5 text-primary shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">New conversation</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   {project ? `Start chat inside ${project.name}` : "Start standalone chat"}
                 </span>
               </div>
@@ -266,7 +266,7 @@ export function ProjectDropdownMenu({
                   <MessageSquare className="size-3.5 text-muted-foreground shrink-0" />
                   <div className="min-w-0">
                     <span className="font-medium block truncate">Existing project conversations</span>
-                    <span className="text-[10px] text-muted-foreground block truncate">
+                    <span className="text-[11px] text-muted-foreground block truncate">
                       {threadCount > 0 ? `${threadCount} conversations recorded` : "No chats in this project yet"}
                     </span>
                   </div>
@@ -327,7 +327,7 @@ export function ProjectDropdownMenu({
                 <FileText className="size-3.5 text-muted-foreground shrink-0" />
                 <div className="min-w-0 flex-1">
                   <span className="font-medium block truncate">Files &amp; Knowledge</span>
-                  <span className="text-[10px] text-muted-foreground block truncate">
+                  <span className="text-[11px] text-muted-foreground block truncate">
                     Inspect workspace documents &amp; memory
                   </span>
                 </div>
@@ -348,7 +348,7 @@ export function ProjectDropdownMenu({
               <ListTodo className="size-3.5 text-muted-foreground shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">Tasks</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   View project kanban & backlog
                 </span>
               </div>
@@ -368,7 +368,7 @@ export function ProjectDropdownMenu({
               <Settings className="size-3.5 text-muted-foreground shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">Project settings</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   Edit instructions, members & status
                 </span>
               </div>
@@ -380,7 +380,7 @@ export function ProjectDropdownMenu({
             <button
               type="button"
               onClick={() => setSwitchOpen((v) => !v)}
-              className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wide hover:text-foreground transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide hover:text-foreground transition-colors cursor-pointer"
             >
               <span>Switch Project ({projects.length})</span>
               <ChevronRight
@@ -430,7 +430,7 @@ export function ProjectDropdownMenu({
                         <Folder className="size-3.5 shrink-0" />
                         <span className="truncate">{projectOptionLabel(p, projects)}</span>
                       </div>
-                      <span className="text-[10px] opacity-75">{projectStatusText(p.status)}</span>
+                      <span className="text-[11px] opacity-75">{projectStatusText(p.status)}</span>
                     </button>
                   );
                 })}

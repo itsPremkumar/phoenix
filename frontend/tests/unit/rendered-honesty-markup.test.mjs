@@ -81,6 +81,44 @@ const a11yStubUrl = stub(
   "export function useFocusTrap() {} export function useScrollLock() {}",
 );
 
+// ChannelsSection opens with the shared page patterns from the
+// `@/components/patterns` barrel. The real patterns have their own behaviour
+// suite (`page-patterns.test.mjs`); this stub renders the slots the section
+// passes (header title/description/actions/tabs, tablist items, the boundary
+// states, card and row content) so the pre-load markup assertions below still
+// see the real tree instead of an empty one.
+const patternsStubUrl = stub(
+  "patterns",
+  `
+import { createElement as h } from "${resolve("react")}";
+export function PageHeader(props) {
+  return h("div", { "data-stub": "page-header" }, props.title, props.description, props.actions, props.tabs);
+}
+export function PageTabs(props) {
+  return h("div", { role: "tablist", "aria-label": props["aria-label"] },
+    props.items.map((item) => h("button", {
+      key: item.id,
+      type: "button",
+      role: "tab",
+      "aria-selected": item.id === props.value,
+      disabled: item.disabled,
+    }, item.label, typeof item.count === "number" ? h("span", null, String(item.count)) : null)));
+}
+export function StateBoundary(props) {
+  if (props.error !== null && props.error !== undefined) return h("div", { role: "alert" }, props.error);
+  if (props.loading) return h("div", { "aria-busy": "true" }, props.skeleton ?? null);
+  if (props.empty) return h("div", null, props.emptyState ?? null);
+  return h("div", null, props.children);
+}
+export function SettingsCard(props) {
+  return h("section", null, h("h2", null, props.title), props.description ?? null, props.children, props.footer ?? null);
+}
+export function SettingsRow(props) {
+  return h("div", null, h("span", null, props.label), props.description ?? null, props.children);
+}
+`,
+);
+
 const teamopsStubUrl = stub("teamops", `
 export async function orgChart() { return {}; }
 export async function fleetHealth() { return {}; }
@@ -138,6 +176,7 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "@/lib/projects"': `from "${projectsStubUrl}"`,
     'from "@/types/bots"': `from "${typesBotsStubUrl}"`,
     'from "@/types/chat"': `from "${typesChatStubUrl}"`,
+    'from "@/components/patterns"': `from "${patternsStubUrl}"`,
     'from "@/components/primitives/overlays/ConfirmDialog"': `from "${confirmDialog}"`,
     'from "./api-client"': `from "${apiClientStubUrl}"`,
     ...extraRewrites,

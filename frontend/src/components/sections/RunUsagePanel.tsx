@@ -75,26 +75,26 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div className="rounded-xl bg-muted/40 p-2.5 text-center">
           <div className="text-sm font-bold">{formatTokenCount(totalTokens)}</div>
-          <div className="text-[10px] text-muted-foreground">total tokens</div>
+          <div className="text-[11px] text-muted-foreground">total tokens</div>
         </div>
         <div className="rounded-xl bg-muted/40 p-2.5 text-center">
           <div className="text-sm font-bold">
             {formatTokenCount(usage ? usage.total_input_tokens : run.total_input_tokens)}
-            <span className="text-[10px] font-normal text-muted-foreground"> in</span>
+            <span className="text-[11px] font-normal text-muted-foreground"> in</span>
           </div>
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-[11px] text-muted-foreground">
             {formatTokenCount(usage ? usage.total_output_tokens : run.total_output_tokens)} out
           </div>
         </div>
         <div className="rounded-xl bg-muted/40 p-2.5 text-center">
           <div className="text-sm font-bold">{formatTokenCount(callCount)}</div>
-          <div className="text-[10px] text-muted-foreground">LLM calls</div>
+          <div className="text-[11px] text-muted-foreground">LLM calls</div>
         </div>
         <div className="rounded-xl bg-muted/40 p-2.5 text-center">
           <div className="text-sm font-bold flex items-center justify-center gap-1">
             <Coins className="size-3.5 text-primary" /> {formatCost(totalCost, usage?.currency ?? null) ?? "—"}
           </div>
-          <div className="text-[10px] text-muted-foreground">{usage?.pricing_configured ? "estimated cost" : "cost unavailable"}</div>
+          <div className="text-[11px] text-muted-foreground">{usage?.pricing_configured ? "estimated cost" : "cost unavailable"}</div>
         </div>
       </div>
 
@@ -155,7 +155,7 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
               <div className="space-y-1 max-h-72 overflow-y-auto">
                 {usage.calls.slice(0, MAX_CALL_ROWS).map((row, i) => (
                   <div key={`${row.seq ?? "?"}-${row.source}-${i}`} className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-[10px] text-muted-foreground w-8 shrink-0">{row.seq ?? "—"}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">{row.seq ?? "—"}</span>
                     <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
                     <Badge tone={row.source === "subagent" ? "purple" : "blue"}>{row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}</Badge>
                     {row.status && <Badge tone={row.status === "completed" ? "green" : "red"}>{row.status}</Badge>}
@@ -168,7 +168,7 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
                   </div>
                 ))}
                 {usage.calls.length > MAX_CALL_ROWS && (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     Showing the first {MAX_CALL_ROWS} of {usage.calls.length} usage rows.
                   </p>
                 )}

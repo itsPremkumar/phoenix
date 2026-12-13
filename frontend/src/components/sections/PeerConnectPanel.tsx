@@ -24,6 +24,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Link2, QrCode, RefreshCw, ScanLine, ShieldAlert, Upload, X } from "lucide-react";
 import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
+import { PageTabs } from "@/components/patterns";
 import {
   buildInvite,
   pairPeer,
@@ -61,16 +62,20 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
   const [tab, setTab] = useState<Tab>("share");
   const enabled = status?.enabled === true;
 
+  // The inner strip is the same tablist pattern as the page's, so a keyboard
+  // user gets one consistent model. Both panels stay mounted: the minted invite
+  // and a half-pasted connection string survive a look at the other one.
+  const tabItems = [
+    { id: "share", label: "Share this Phoenix" },
+    { id: "join", label: "Add a friend" },
+  ];
+  const selectTab = (id: string) => {
+    if (id === "share" || id === "join") setTab(id);
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-1 rounded-xl bg-muted/60 p-1 w-fit">
-        <TabButton active={tab === "share"} onClick={() => setTab("share")}>
-          Share this Phoenix
-        </TabButton>
-        <TabButton active={tab === "join"} onClick={() => setTab("join")}>
-          Add a friend
-        </TabButton>
-      </div>
+      <PageTabs aria-label="Connect a Phoenix" items={tabItems} value={tab} onChange={selectTab} variant="segmented" />
 
       {!enabled && (
         <Notice
@@ -79,27 +84,13 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
         />
       )}
 
-      {tab === "share" ? (
+      <div role="tabpanel" aria-label="Share this Phoenix" hidden={tab !== "share"} className="space-y-3">
         <ShareInvite enabled={enabled} />
-      ) : (
+      </div>
+      <div role="tabpanel" aria-label="Add a friend" hidden={tab !== "join"} className="space-y-3">
         <JoinInvite enabled={enabled} onConnected={onConnected} />
-      )}
+      </div>
     </div>
-  );
-}
-
-function TabButton(props: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={props.onClick}
-      aria-pressed={props.active}
-      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-        props.active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-      }`}
-    >
-      {props.children}
-    </button>
   );
 }
 
@@ -113,7 +104,6 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
   const [busy, setBusy] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const fullCopy = useCopyButton();
-  const addressCopy = useCopyButton();
 
   const load = useCallback(
     async (includeSecret: boolean) => {
@@ -136,17 +126,11 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
   // separate reads because they are two different secrets.
   useEffect(() => {
     if (enabled) void load(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled]);
+  }, [enabled, load]);
 
-  if (!enabled) {
-    return (
-      <div className="rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 text-xs text-muted-foreground">
-        Connection sharing is unavailable while the peer network is disabled.
-      </div>
-    );
-  }
-
+  // `load` stays stable, but `matrix` must still be the same hook on every
+  // render: it sits above the disabled early return so `enabled` flipping from
+  // false to true cannot change the hook order.
   const matrix = useMemo(() => {
     if (!showQr || !invite?.invite) return null;
     try {
@@ -158,6 +142,14 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
       return null;
     }
   }, [showQr, invite?.invite]);
+
+  if (!enabled) {
+    return (
+      <div className="rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 text-xs text-muted-foreground">
+        Connection sharing is unavailable while the peer network is disabled.
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">
@@ -621,6 +613,14 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(true);
 
+  // The decode callback is read through a ref so the camera effect can stay
+  // mount-scoped without suppressing exhaustive-deps: restarting the stream on
+  // every parent render would tear down the camera the scan depends on.
+  const onDecodedRef = useRef(props.onDecoded);
+  useEffect(() => {
+    onDecodedRef.current = props.onDecoded;
+  }, [props.onDecoded]);
+
   useEffect(() => {
     let stream: MediaStream | null = null;
     let frame = 0;
@@ -674,7 +674,7 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
               const text = decodeQrFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
               if (text) {
                 stream?.getTracks().forEach((track) => track.stop());
-                props.onDecoded(text);
+                onDecodedRef.current(text);
                 return;
               }
             } catch {
@@ -707,7 +707,6 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
       // dialog and leaving a hardware indicator light on for the rest of the day.
       stream?.getTracks().forEach((track) => track.stop());
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

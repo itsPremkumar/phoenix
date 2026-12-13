@@ -230,6 +230,38 @@ export function ListState<T>({
   return <>{children(list)}</>;
 }
 
+/**
+ * A collapsed "how this is read" disclosure.
+ *
+ * Long server policy prose ("employment is indexed on ...") is documentation,
+ * not data: it belongs behind a summary an operator can open, not in the
+ * reading path of the values it explains. `<details>` keeps it in the DOM and
+ * keyboard-accessible without any state.
+ */
+export function InfoDisclosure({
+  summary = "How this is read",
+  children,
+}: {
+  summary?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+      <summary className="cursor-pointer select-none font-medium">{summary}</summary>
+      <div className="mt-1.5 leading-relaxed">{children}</div>
+    </details>
+  );
+}
+
+/** A heading that groups several sections inside one tab. */
+export function GroupHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <h2 className="flex items-center gap-2 border-b border-border/60 pb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground lg:col-span-2">
+      {children}
+    </h2>
+  );
+}
+
 /** A link out to the workspace view that owns a deeper record for this data. */
 export function ViewLink({ view, children }: { view: WorkspaceView; children: React.ReactNode }) {
   return (

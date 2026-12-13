@@ -81,6 +81,13 @@ export function Field() { return null; }
 export function SkeletonList() { return null; }
 `);
 const confirmUrl = toUrl("export function ConfirmDialog() { return null; }");
+const patternsUrl = toUrl(`
+export function PageHeader() { return null; }
+export function PageTabs() { return null; }
+export function StateBoundary(props) { return props.children ?? null; }
+export function SettingsCard(props) { return props.children ?? null; }
+export function SettingsRow(props) { return props.children ?? null; }
+`);
 const mentionUrl = toUrl("export function MentionComposer() { return null; }");
 const arenaUrl = toUrl("export function ArenaPanel() { return null; }");
 const useNoticeUrl = toUrl(`
@@ -105,6 +112,7 @@ for (const [from, to] of [
   ['from "@/lib/time"', `from "${timeUrl}"`],
   ['from "@/lib/use-notice"', `from "${useNoticeUrl}"`],
   ['from "@/components/ui"', `from "${uiUrl}"`],
+  ['from "@/components/patterns"', `from "${patternsUrl}"`],
   ['from "@/components/primitives/overlays/ConfirmDialog"', `from "${confirmUrl}"`],
   ['from "@/components/groups/MentionComposer"', `from "${mentionUrl}"`],
   ['from "@/components/sections/ArenaPanel"', `from "${arenaUrl}"`],

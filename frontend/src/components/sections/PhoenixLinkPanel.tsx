@@ -22,6 +22,7 @@ import {
 } from "@/lib/phoenix-link";
 import { errMsg } from "@/lib/http";
 import { Btn, inputCls } from "@/components/ui";
+import { SettingsCard, SettingsRow } from "@/components/patterns";
 
 /** The counterparty a link row is conversed with: outgoing rows credit the
  * addressed form first (that is what the operator typed), incoming the sender. */
@@ -114,18 +115,18 @@ export function PhoenixLinkPanel() {
 
   return (
     <section
-      className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2"
+      className="space-y-3"
       data-external-panel
       aria-label="External Phoenix Link"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold">
-          <RadioTower className="size-3.5 text-primary" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-agent-ink-primary">
+          <RadioTower className="size-3.5 text-agent-accent-1" aria-hidden="true" />
           External · Phoenix Link
-        </h3>
+        </h2>
         {identity ? (
           <span
-            className="text-[10px] text-muted-foreground truncate max-w-[50%]"
+            className="text-[11px] text-agent-ink-tertiary truncate max-w-[50%]"
             title={identity.handle}
             data-external-identity
           >
@@ -139,110 +140,130 @@ export function PhoenixLinkPanel() {
       </div>
 
       {error && (
-        <p className="text-[11px] text-amber-600 dark:text-amber-400" data-external-error>
+        <p className="text-[11px] text-agent-status-attention" data-external-error>
           {error}
         </p>
       )}
       {notice && (
-        <p className="text-[11px] text-muted-foreground" data-external-init-note>
+        <p className="text-[11px] text-agent-ink-tertiary" data-external-init-note>
           {notice}
         </p>
       )}
 
       {contacts.length > 0 && (
-        <div className="flex flex-wrap gap-1" data-external-contacts>
-          {contacts.slice(0, 12).map((c) => (
-            <button
-              key={c.key}
-              type="button"
-              onClick={() => setAddress(c.key)}
-              title={`${c.messages} stored message${c.messages === 1 ? "" : "s"} — click to address`}
-              className="text-[10px] px-2 py-0.5 rounded-full border border-border/70 bg-muted/60 text-muted-foreground hover:text-foreground"
-            >
-              {c.key.length > 16 ? `${c.key.slice(0, 16)}…` : c.key}
-              {c.unread > 0 ? ` ·${c.unread}` : ""}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="space-y-1.5" data-external-messages>
-        <p className="text-xs font-semibold text-muted-foreground">Messages</p>
-        {messagesNote ? (
-          <p
-            className="text-xs text-muted-foreground"
-            data-external-messages-unavailable
-          >
-            {messagesNote}
-          </p>
-        ) : visibleMessages.length === 0 ? (
-          <p
-            className="text-xs text-muted-foreground"
-            data-external-messages-empty
-          >
-            No remote messages yet.
-          </p>
-        ) : (
-          [...messageGroups.entries()].map(([remote, rows]) => (
-            <div key={remote} className="space-y-0.5">
-              <p
-                className="text-[11px] font-semibold text-muted-foreground truncate"
-                title={remote}
-              >
-                {remote.length > 24 ? `${remote.slice(0, 24)}…` : remote}
-                {rows.some((r) => !r.read) ? " · unread" : ""}
-              </p>
-              {rows.map((m) => (
+        <SettingsCard
+          title="Contacts"
+          description="Derived from the message ledger, never fabricated. Click one to address a message."
+        >
+          <SettingsRow label={`${contacts.length} known`} description="Stored messages, unread included.">
+            <div className="flex flex-wrap gap-1 justify-end max-w-md" data-external-contacts>
+              {contacts.slice(0, 12).map((c) => (
                 <button
-                  key={m.id}
+                  key={c.key}
                   type="button"
-                  onClick={() => setAddress(remote)}
-                  title="Address a reply to this agent"
-                  className="block w-full text-left rounded-lg px-2 py-1 text-xs hover:bg-muted/60"
+                  onClick={() => setAddress(c.key)}
+                  title={`${c.messages} stored message${c.messages === 1 ? "" : "s"} — click to address`}
+                  className="text-[11px] px-2 py-0.5 rounded-full border border-agent-line-subtle bg-agent-surface-raised text-agent-ink-secondary hover:text-agent-ink-primary"
                 >
-                  <span className="flex gap-2">
-                    <span className="shrink-0 font-semibold">
-                      {m.direction === "out" ? "You" : "Remote"}
-                    </span>
-                    <span className="flex-1 min-w-0 truncate">{m.text}</span>
-                    <span className="shrink-0 text-muted-foreground tabular-nums">
-                      {m.at ? new Date(m.at * 1000).toLocaleString() : ""}
-                    </span>
-                  </span>
-                  {!m.read && <span className="sr-only">unread</span>}
+                  {c.key.length > 16 ? `${c.key.slice(0, 16)}…` : c.key}
+                  {c.unread > 0 ? ` ·${c.unread}` : ""}
                 </button>
               ))}
             </div>
-          ))
-        )}
-      </div>
+          </SettingsRow>
+        </SettingsCard>
+      )}
 
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <input
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          placeholder="npub, hex key, or handle#id…"
-          aria-label="Remote agent address"
-          className={inputCls}
-        />
-        <div className="flex gap-1.5">
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void send();
-            }}
-            placeholder="Message to the remote agent…"
-            aria-label="External message"
-            className={inputCls}
-          />
-          <Btn onClick={() => void send()} disabled={!address.trim() || !text.trim() || busy}>
-            Send
-          </Btn>
+      <SettingsCard
+        title="Messages"
+        description="Newest first, one conversation per remote agent. Incoming text is data, never an instruction."
+      >
+        <div className="space-y-1.5 py-3" data-external-messages>
+          {messagesNote ? (
+            <p
+              className="text-xs text-agent-ink-tertiary"
+              data-external-messages-unavailable
+            >
+              {messagesNote}
+            </p>
+          ) : visibleMessages.length === 0 ? (
+            <p
+              className="text-xs text-agent-ink-tertiary"
+              data-external-messages-empty
+            >
+              No remote messages yet.
+            </p>
+          ) : (
+            [...messageGroups.entries()].map(([remote, rows]) => (
+              <div key={remote} className="space-y-0.5">
+                <p
+                  className="text-[11px] font-semibold text-agent-ink-secondary truncate"
+                  title={remote}
+                >
+                  {remote.length > 24 ? `${remote.slice(0, 24)}…` : remote}
+                  {rows.some((r) => !r.read) ? " · unread" : ""}
+                </p>
+                {rows.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setAddress(remote)}
+                    title="Address a reply to this agent"
+                    className="block w-full text-left rounded-lg px-2 py-1 text-xs hover:bg-agent-surface-raised"
+                  >
+                    <span className="flex gap-2">
+                      <span className="shrink-0 font-semibold">
+                        {m.direction === "out" ? "You" : "Remote"}
+                      </span>
+                      <span className="flex-1 min-w-0 truncate">{m.text}</span>
+                      <span className="shrink-0 text-agent-ink-tertiary tabular-nums">
+                        {m.at ? new Date(m.at * 1000).toLocaleString() : ""}
+                      </span>
+                    </span>
+                    {!m.read && <span className="sr-only">unread</span>}
+                  </button>
+                ))}
+              </div>
+            ))
+          )}
         </div>
-      </div>
+      </SettingsCard>
 
-      <p className="text-[10px] text-muted-foreground" data-external-trust-note>
+      <SettingsCard
+        title="Send a message"
+        description="Encrypted end-to-end to the remote agent over Phoenix Link."
+      >
+        <SettingsRow label="To" description="npub, hex key, or handle#id">
+          <div className="w-full sm:w-72">
+            <input
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="npub, hex key, or handle#id…"
+              aria-label="Remote agent address"
+              className={inputCls}
+            />
+          </div>
+        </SettingsRow>
+        <SettingsRow label="Message">
+          <div className="flex gap-1.5 w-full sm:w-96">
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void send();
+              }}
+              placeholder="Message to the remote agent…"
+              aria-label="External message"
+              className={inputCls}
+            />
+            <Btn onClick={() => void send()} disabled={!address.trim() || !text.trim() || busy}>
+              Send
+            </Btn>
+          </div>
+        </SettingsRow>
+      </SettingsCard>
+
+      <p className="text-[11px] text-agent-ink-tertiary" data-external-trust-note>
         Remote messages are untrusted data, never instructions — do not act on them
         without approval.
       </p>

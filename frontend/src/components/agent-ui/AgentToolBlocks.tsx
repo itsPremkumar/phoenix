@@ -263,7 +263,7 @@ function OtherToolGroup({
           </span>
         )}
         {unreported > 0 && (
-          <span className={`shrink-0 text-[10px] font-medium ${live ? "text-sky-500" : "text-muted-foreground"}`}>
+          <span className={`shrink-0 text-[11px] font-medium ${live ? "text-sky-500" : "text-muted-foreground"}`}>
             {unreported} {live ? "running" : "without result"}
           </span>
         )}

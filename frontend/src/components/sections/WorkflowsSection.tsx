@@ -81,7 +81,6 @@ import type {
   AttemptStatus,
 } from "@/lib/goals";
 import {
-  Section,
   EmptyState,
   ErrorBox,
   Notice,
@@ -91,6 +90,13 @@ import {
   SkeletonList,
   inputCls,
 } from "@/components/ui";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { WorkflowRunInspector } from "@/components/sections/WorkflowRunInspector";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -177,7 +183,7 @@ function parseJson(text: string, what: string): unknown {
 function SubTabs(props: {
   value: string;
   onChange: (v: string) => void;
-  tabs: Array<{ id: string; label: string }>;
+  tabs: Array<{ id: string; label: string; title?: string }>;
 }) {
   return (
     <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap">
@@ -189,6 +195,7 @@ function SubTabs(props: {
           key={t.id}
           type="button"
           onClick={() => props.onChange(t.id)}
+          title={t.title}
           className={`px-3 py-1.5 min-h-6 inline-flex items-center rounded-lg text-xs font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
         >
           {t.label}
@@ -198,51 +205,163 @@ function SubTabs(props: {
   );
 }
 
-type PanelId = "workflows" | "goals" | "ops";
+/**
+ * A titled card for one independent block inside a tab.
+ *
+ * `SettingsCard` is for settings-shaped content; a read or a result needs a
+ * header that can carry badges and actions beside its title, which is why this
+ * stays local to the page.
+ */
+function Block(props: {
+  title: string;
+  description?: string;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const titleId = React.useId();
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel"
+    >
+      <header className="flex flex-wrap items-start justify-between gap-2 border-b border-agent-line-subtle px-4 py-3">
+        <div className="min-w-0">
+          <h2
+            id={titleId}
+            className="text-sm font-semibold text-agent-ink-primary"
+          >
+            {props.title}
+          </h2>
+          {props.description ? (
+            <p className="mt-1 text-xs text-agent-ink-secondary">
+              {props.description}
+            </p>
+          ) : null}
+        </div>
+        {props.aside ? (
+          <div className="flex flex-wrap items-center gap-2">{props.aside}</div>
+        ) : null}
+      </header>
+      <div className="space-y-3 px-4 py-3">{props.children}</div>
+    </section>
+  );
+}
+
+type PanelId =
+  | "workflows"
+  | "dynamic"
+  | "runs"
+  | "goals"
+  | "missions"
+  | "operations";
+
+type WorkflowView = "definitions" | "dynamic" | "runs";
+
+type GoalsView = "goals" | "missions";
+
+const PANELS: Array<{ id: PanelId; label: string }> = [
+  { id: "workflows", label: "Workflows" },
+  { id: "dynamic", label: "Dynamic graph" },
+  { id: "runs", label: "Runs & events" },
+  { id: "goals", label: "Goals" },
+  { id: "missions", label: "Missions" },
+  { id: "operations", label: "Checkpoints & jobs" },
+];
+
+/** The tab title for the panel currently rendered. */
+function panelLabel(id: PanelId): string {
+  return PANELS.find((panel) => panel.id === id)?.label ?? "Workflows";
+}
 
 export function WorkflowsSection() {
   const [panel, setPanel] = useState<PanelId>("workflows");
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [showCreate, setShowCreate] = useState(false);
 
   const { flash } = useNoticeTimer(setNotice, 6000);
 
+  const workflowView: WorkflowView | null =
+    panel === "workflows"
+      ? "definitions"
+      : panel === "dynamic"
+        ? "dynamic"
+        : panel === "runs"
+          ? "runs"
+          : null;
+
   return (
-    <Section
-      title="Workflows"
-      hint="Dynamic workflow engine, goal contracts, missions, checkpoints & background jobs — every value below comes straight from the gateway APIs."
-      actions={
-        <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
-          <RefreshCw className="size-3.5" /> Refresh
-        </Btn>
-      }
-    >
-      <SubTabs
-        value={panel}
-        onChange={(v) => setPanel(v as PanelId)}
-        tabs={[
-          { id: "workflows", label: "Workflows" },
-          { id: "goals", label: "Goals & Missions" },
-          { id: "ops", label: "Checkpoints & Jobs" },
-        ]}
-      />
-      {notice && <Notice message={notice} />}
-      {panel === "workflows" && (
-        <WorkflowsPanel refreshKey={refreshKey} onNotice={flash} />
-      )}
-      {panel === "goals" && (
-        <GoalsPanel refreshKey={refreshKey} onNotice={flash} />
-      )}
-      {panel === "ops" && <OpsPanel refreshKey={refreshKey} onNotice={flash} />}
-    </Section>
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Workflows"
+          description="Dynamic workflow engine, goal contracts, missions, checkpoints & background jobs — every value below comes straight from the gateway APIs."
+          actions={
+            <>
+              <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
+                <RefreshCw className="size-3.5" /> Refresh
+              </Btn>
+              <Btn
+                onClick={() => {
+                  setPanel("workflows");
+                  setShowCreate((v) => !v);
+                }}
+              >
+                <Plus className="size-3.5" /> Register workflow
+              </Btn>
+            </>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Workflow domains"
+              value={panel}
+              onChange={(id) => setPanel(id as PanelId)}
+              items={PANELS}
+            />
+          }
+        />
+        {notice && <Notice message={notice} />}
+        <div
+          role="tabpanel"
+          aria-label={panelLabel(panel)}
+          className="min-w-0"
+        >
+          {workflowView && (
+            <WorkflowsPanel
+              view={workflowView}
+              refreshKey={refreshKey}
+              onNotice={flash}
+              showCreate={showCreate}
+              onShowCreateChange={setShowCreate}
+            />
+          )}
+          {panel === "goals" && (
+            <GoalsPanel view="goals" refreshKey={refreshKey} onNotice={flash} />
+          )}
+          {panel === "missions" && (
+            <GoalsPanel
+              view="missions"
+              refreshKey={refreshKey}
+              onNotice={flash}
+            />
+          )}
+          {panel === "operations" && (
+            <OpsPanel refreshKey={refreshKey} onNotice={flash} />
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
 /* ══ Panel 1: Workflows ═════════════════════════════════════════════ */
 
 function WorkflowsPanel(props: {
+  view: WorkflowView;
   refreshKey: number;
   onNotice: (m: string) => void;
+  showCreate: boolean;
+  onShowCreateChange: (show: boolean) => void;
 }) {
   const [workflows, setWorkflows] = useState<WorkflowListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -253,7 +372,6 @@ function WorkflowsPanel(props: {
     null,
   );
   const [hydrating, setHydrating] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
   const [draft, setDraft] = useState({
     id: "",
     name: "",
@@ -417,7 +535,7 @@ function WorkflowsPanel(props: {
           : `Registered "${created.name}" (${created.id}).`,
       );
       setDraft({ id: "", name: "", description: "", graphJson: "" });
-      setShowCreate(false);
+      props.onShowCreateChange(false);
       await load();
     } catch (e) {
       setDetailError(errMsg(e));
@@ -656,6 +774,10 @@ function WorkflowsPanel(props: {
   const runIds = Array.from(
     new Set([...Object.keys(runs), ...Object.keys(runErrors)]),
   );
+  const runLabel = (id: string): string => {
+    const run = runs[id];
+    return run ? `${id} · ${run.status}` : id;
+  };
 
   return (
     <div className="space-y-4">
@@ -663,681 +785,774 @@ function WorkflowsPanel(props: {
         <ErrorBox message={detailError} onRetry={() => setDetailError(null)} />
       )}
 
-      {/* Dynamic workflow graph — POST /workflows/dynamic/perceive & /execute */}
-      <div className="rounded-xl border border-primary/30 bg-card p-4 space-y-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Sparkles className="size-4 text-primary" />
-          <p className="text-sm font-semibold flex-1">
-            Dynamic Workflow Graph (boost intent)
-          </p>
-          <Badge tone="blue">Graph execution</Badge>
-          <Badge tone="purple">Perception · DAG · Saga · Self-healing</Badge>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Enter a natural-language goal. The{" "}
-          <span className="font-mono">boost</span> intent keyword (and other
-          catalog-valid commands) automatically perceives intent &amp; risk,
-          decomposes dependencies into parallel execution waves, assembles
-          specialists &amp; tools, compiles a live Workflow DAG. Execution uses
-          only bound executors; the default digest is a graph projection, never
-          presented as domain-task completion.
-        </p>
-        <div className="flex gap-2 flex-wrap">
-          <input
-            value={dynamicPrompt}
-            onChange={(e) => {
-              setDynamicPrompt(e.target.value);
-              setDynamicPreview(null);
-              setDynamicResult(null);
-            }}
-            /* A placeholder is not a label — it disappears once the field has content.
-               Measured as `unlabelled_inputs: INPUT[text]` on this view. */
-            aria-label="Dynamic workflow intent"
-            placeholder="boost intent: implement, test, and verify a production feature..."
-            className={inputCls + " flex-1 min-w-[260px]"}
-          />
-          <Btn
-            variant="ghost"
-            disabled={dynamicExecuting}
-            onClick={() => onPerceive()}
-            title="Perceive intent, decompose DAG, and assemble resources without starting a run"
+      {props.view === "dynamic" && (
+        <>
+          {/* Dynamic workflow graph — POST /workflows/dynamic/perceive & /execute */}
+          <Block
+            title="Dynamic Workflow Graph (boost intent)"
+            aside={
+              <>
+                <Badge tone="blue">Graph execution</Badge>
+                <Badge tone="purple">Perception · DAG · Saga · Self-healing</Badge>
+              </>
+            }
           >
-            <Eye className="size-3.5" /> Perceive &amp; Preview DAG
-          </Btn>
-          <Btn
-            disabled={dynamicExecuting}
-            onClick={() => onDynamicExecute()}
-            title="Compile and execute the dynamic workflow graph through its bound executors"
-          >
-            <Rocket className="size-3.5" />{" "}
-            {dynamicExecuting ? "Executing…" : "Execute dynamic graph"}
-          </Btn>
-        </div>
-        <div className="flex gap-1.5 flex-wrap text-xs">
-          <span className="text-muted-foreground py-0.5">Quick presets:</span>
-          {[
-            "boost Build and verify end-to-end workflow automation",
-            "boost Audit security, run full test suite, and fix regressions",
-            "boost Refactor module architecture and validate contracts",
-          ].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => {
-                setDynamicPrompt(preset);
-                void onPerceive(preset);
-              }}
-              className="rounded-md border border-border/60 bg-muted/40 hover:bg-muted px-2 py-0.5 font-mono text-xs transition"
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
-
-        {dynamicPreview && (
-          <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2 text-xs">
-            {/* Every resource sentence comes from the pure module, so the panel
-                holds no claim of its own about what is available. */}
-            {(() => {
-              const planResources = planResourceView(dynamicPreview.resources);
-              return (
-                <>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold">Perceived Goal:</span>
-              <span className="font-mono">
-                {dynamicPreview.goal.title ||
-                  dynamicPreview.perception.raw_prompt}
-              </span>
-              <Badge tone="blue">
-                {dynamicPreview.perception.primary_domain}
-              </Badge>
-              <Badge
-                tone={statusTone(dynamicPreview.perception.execution_tier)}
-              >
-                tier: {dynamicPreview.perception.execution_tier}
-              </Badge>
-              <Badge tone="gray">
-                complexity:{" "}
-                {Math.round(dynamicPreview.perception.complexity_score * 100)}%
-              </Badge>
-              <Badge tone="green">
-                {dynamicPreview.goal.tasks.length} tasks ·{" "}
-                {dynamicPreview.goal.execution_waves.length} wave(s)
-              </Badge>
+              <Sparkles className="size-4 text-primary" />
+              <p className="text-xs text-muted-foreground">
+                Enter a natural-language goal. The{" "}
+                <span className="font-mono">boost</span> intent keyword (and other
+                catalog-valid commands) automatically perceives intent &amp; risk,
+                decomposes dependencies into parallel execution waves, assembles
+                specialists &amp; tools, compiles a live Workflow DAG. Execution uses
+                only bound executors; the default digest is a graph projection, never
+                presented as domain-task completion.
+              </p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              <div className="rounded-md border border-border/40 bg-background/60 p-2 space-y-1">
-                <p className="text-xs font-semibold">
-                  Execution Waves &amp; Saga Compensations
-                </p>
-                {dynamicPreview.goal.execution_waves.map((wave, idx) => (
-                  <div
-                    key={idx}
-                    className="text-xs flex items-center gap-1.5 flex-wrap"
-                  >
-                    <Badge tone="purple">Wave {idx + 1}</Badge>
-                    <span className="font-mono">{wave.join(" → ")}</span>
-                  </div>
-                ))}
-                {dynamicPreview.goal.saga_compensations.length > 0 && (
-                  <p className="text-xs text-muted-foreground pt-1">
-                    Compensations:{" "}
-                    {dynamicPreview.goal.saga_compensations
-                      .map((c) => c.action_id)
-                      .join(", ")}
-                  </p>
-                )}
+            <div className="flex gap-2 flex-wrap">
+              <input
+                value={dynamicPrompt}
+                onChange={(e) => {
+                  setDynamicPrompt(e.target.value);
+                  setDynamicPreview(null);
+                  setDynamicResult(null);
+                }}
+                /* A placeholder is not a label — it disappears once the field has content.
+                   Measured as `unlabelled_inputs: INPUT[text]` on this view. */
+                aria-label="Dynamic workflow intent"
+                placeholder="boost intent: implement, test, and verify a production feature..."
+                className={inputCls + " flex-1 min-w-[260px]"}
+              />
+              <Btn
+                variant="ghost"
+                disabled={dynamicExecuting}
+                onClick={() => onPerceive()}
+                title="Perceive intent, decompose DAG, and assemble resources without starting a run"
+              >
+                <Eye className="size-3.5" /> Perceive &amp; Preview DAG
+              </Btn>
+              <Btn
+                disabled={dynamicExecuting}
+                onClick={() => onDynamicExecute()}
+                title="Compile and execute the dynamic workflow graph through its bound executors"
+              >
+                <Rocket className="size-3.5" />{" "}
+                {dynamicExecuting ? "Executing…" : "Execute dynamic graph"}
+              </Btn>
+            </div>
+            <div className="flex gap-1.5 flex-wrap text-xs">
+              <span className="text-muted-foreground py-0.5">Quick presets:</span>
+              {[
+                "boost Build and verify end-to-end workflow automation",
+                "boost Audit security, run full test suite, and fix regressions",
+                "boost Refactor module architecture and validate contracts",
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setDynamicPrompt(preset);
+                    void onPerceive(preset);
+                  }}
+                  className="rounded-md border border-border/60 bg-muted/40 hover:bg-muted px-2 py-0.5 font-mono text-xs transition"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            {dynamicPreview && (
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2 text-xs">
+                {/* Every resource sentence comes from the pure module, so the panel
+                    holds no claim of its own about what is available. */}
+                {(() => {
+                  const planResources = planResourceView(dynamicPreview.resources);
+                  return (
+                    <>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold">Perceived Goal:</span>
+                        <span className="font-mono">
+                          {dynamicPreview.goal.title ||
+                            dynamicPreview.perception.raw_prompt}
+                        </span>
+                        <Badge tone="blue">
+                          {dynamicPreview.perception.primary_domain}
+                        </Badge>
+                        <Badge
+                          tone={statusTone(dynamicPreview.perception.execution_tier)}
+                        >
+                          tier: {dynamicPreview.perception.execution_tier}
+                        </Badge>
+                        <Badge tone="gray">
+                          complexity:{" "}
+                          {Math.round(dynamicPreview.perception.complexity_score * 100)}%
+                        </Badge>
+                        <Badge tone="green">
+                          {dynamicPreview.goal.tasks.length} tasks ·{" "}
+                          {dynamicPreview.goal.execution_waves.length} wave(s)
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <div className="rounded-md border border-border/40 bg-background/60 p-2 space-y-1">
+                          <p className="text-xs font-semibold">
+                            Execution Waves &amp; Saga Compensations
+                          </p>
+                          {dynamicPreview.goal.execution_waves.map((wave, idx) => (
+                            <div
+                              key={idx}
+                              className="text-xs flex items-center gap-1.5 flex-wrap"
+                            >
+                              <Badge tone="purple">Wave {idx + 1}</Badge>
+                              <span className="font-mono">{wave.join(" → ")}</span>
+                            </div>
+                          ))}
+                          {dynamicPreview.goal.saga_compensations.length > 0 && (
+                            <p className="text-xs text-muted-foreground pt-1">
+                              Compensations:{" "}
+                              {dynamicPreview.goal.saga_compensations
+                                .map((c) => c.action_id)
+                                .join(", ")}
+                            </p>
+                          )}
+                        </div>
+                        <div className="rounded-md border border-border/40 bg-background/60 p-2 space-y-1">
+                          {/* The heading follows the payload, not the other way round.
+                              "Assembled" is a claim about provisioning; the live payload
+                              returns `metadata.provisioned: false`, so the honest heading
+                              says "Planned". */}
+                          <p className="text-xs font-semibold">
+                            {planResources.heading}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Specialists:{" "}
+                            <span className="font-mono text-foreground">
+                              {Object.keys(dynamicPreview.resources.bots).join(", ") ||
+                                "none named by the server"}
+                            </span>
+                          </p>
+                          {/* `Tools: {tools.join(", ")}` printed 12-17 names of which at
+                              most three could resolve: the same payload's
+                              `metadata.unavailable_tools` listed the rest. It read as a
+                              capability list and was a wish list. The shortfall is now the
+                              sentence, and only the resolvable names are listed as tools. */}
+                          <p className="text-xs text-muted-foreground">
+                            {planResources.tools.sentence}
+                          </p>
+                          {planResources.tools.available.length > 0 && (
+                            <p className="text-xs text-muted-foreground">
+                              Available:{" "}
+                              <span className="font-mono text-foreground">
+                                {planResources.tools.available.join(", ")}
+                              </span>
+                            </p>
+                          )}
+                          {planResources.tools.blocked.length > 0 && (
+                            <p className="text-xs text-agent-status-attention">
+                              Unavailable:{" "}
+                              <span className="font-mono">
+                                {planResources.tools.blocked.join(", ")}
+                              </span>
+                            </p>
+                          )}
+                          <p className="text-xs text-muted-foreground">
+                            {planResources.provisioning.sentence}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Skills: {planResources.provisioning.skillSentence}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            MCP: {planResources.provisioning.mcpSentence}
+                          </p>
+                          {dynamicPreview.resources.mcp_servers.length > 0 && (
+                            <p className="text-xs text-muted-foreground">
+                              MCP servers:{" "}
+                              <span className="font-mono text-foreground">
+                                {dynamicPreview.resources.mcp_servers.join(", ")}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
-              <div className="rounded-md border border-border/40 bg-background/60 p-2 space-y-1">
-                {/* The heading follows the payload, not the other way round.
-                    "Assembled" is a claim about provisioning; the live payload
-                    returns `metadata.provisioned: false`, so the honest heading
-                    says "Planned". */}
-                <p className="text-xs font-semibold">
-                  {planResources.heading}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Specialists:{" "}
-                  <span className="font-mono text-foreground">
-                    {Object.keys(dynamicPreview.resources.bots).join(", ") ||
-                      "none named by the server"}
+            )}
+
+            {dynamicResult && (
+              <div
+                className={`rounded-lg border p-3 space-y-1.5 text-xs ${
+                  dynamicResult.status === "completed" &&
+                  dynamicResult.metadata.acceptance_passed === true
+                    ? "border-agent-status-online/30 bg-agent-status-online/5"
+                    : dynamicResult.status === "failed"
+                      ? "border-destructive/30 bg-destructive/5"
+                      : "border-agent-status-attention/30 bg-agent-status-attention/5"
+                }`}
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold">Dynamic Execution Result:</span>
+                  <Badge tone={statusTone(dynamicResult.status)}>
+                    {dynamicResult.status}
+                  </Badge>
+                  <span className="font-mono">
+                    workflow: {dynamicResult.workflow_id}
                   </span>
-                </p>
-                {/* `Tools: {tools.join(", ")}` printed 12-17 names of which at
-                    most three could resolve: the same payload's
-                    `metadata.unavailable_tools` listed the rest. It read as a
-                    capability list and was a wish list. The shortfall is now the
-                    sentence, and only the resolvable names are listed as tools. */}
-                <p className="text-xs text-muted-foreground">
-                  {planResources.tools.sentence}
-                </p>
-                {planResources.tools.available.length > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    Available:{" "}
-                    <span className="font-mono text-foreground">
-                      {planResources.tools.available.join(", ")}
-                    </span>
-                  </p>
-                )}
-                {planResources.tools.blocked.length > 0 && (
-                  <p className="text-xs text-agent-status-attention">
-                    Unavailable:{" "}
-                    <span className="font-mono">{planResources.tools.blocked.join(", ")}</span>
-                  </p>
-                )}
-                <p className="text-xs text-muted-foreground">{planResources.provisioning.sentence}</p>
-                <p className="text-xs text-muted-foreground">
-                  Skills: {planResources.provisioning.skillSentence}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  MCP: {planResources.provisioning.mcpSentence}
-                </p>
-                {dynamicPreview.resources.mcp_servers.length > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    MCP servers:{" "}
-                    <span className="font-mono text-foreground">
-                      {dynamicPreview.resources.mcp_servers.join(", ")}
-                    </span>
-                  </p>
-                )}
+                  {dynamicResult.run_id && (
+                    <span className="font-mono">run: {dynamicResult.run_id}</span>
+                  )}
+                  <span>
+                    (
+                    {dynamicResult.completed_count ??
+                      dynamicResult.completed_nodes.length}
+                    /{dynamicResult.task_count ?? dynamicResult.total_steps} tasks
+                    completed
+                    {dynamicResult.waves
+                      ? ` across ${dynamicResult.waves.length} waves`
+                      : ""}
+                    )
+                  </span>
+                </div>
+                {/* The acceptance posture and the verification posture come from the
+                    server's own words. The panel previously said only "Graph
+                    mechanics completed only", which is true and names none of:
+                    which nodes declared a verification, that the named check was NOT
+                    RUN, or that the posture is the digest projection's deliberate
+                    limitation rather than a judgement on the work. */}
+                {(() => {
+                  const verification = runVerificationView(
+                    dynamicResult.metadata,
+                    // The same events the run inspector renders. `loadRun(res.run_id)`
+                    // already fetched them above, so this reads state rather than
+                    // issuing a second request for the same log.
+                    events?.events,
+                  );
+                  return (
+                    <>
+                      <p
+                        className={
+                          verification.acceptance.tone === "green"
+                            ? "text-agent-status-online"
+                            : verification.acceptance.tone === "amber"
+                              ? "text-agent-status-attention"
+                              : "text-muted-foreground"
+                        }
+                      >
+                        {verification.acceptance.sentence}
+                      </p>
+                      {verification.acceptance.executionLabel && (
+                        <p className="text-xs text-muted-foreground">
+                          executor:{" "}
+                          <span className="font-mono">
+                            {verification.acceptance.executionLabel}
+                          </span>
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        Verification: {verification.posture.sentence}
+                      </p>
+                      {verification.posture.declaredNodes.length > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          Declared on:{" "}
+                          <span className="font-mono">
+                            {verification.posture.declaredNodes.join(", ")}
+                          </span>
+                        </p>
+                      )}
+                      {verification.declaredNote && (
+                        <p className="text-xs text-muted-foreground">
+                          {verification.declaredNote}
+                        </p>
+                      )}
+                      {verification.nodes.map((n, i) => (
+                        <p
+                          key={`${n.nodeId ?? "unknown"}-${i}`}
+                          className={
+                            n.tone === "green"
+                              ? "text-xs text-agent-status-online"
+                              : n.tone === "red"
+                                ? "text-xs text-destructive"
+                                : n.tone === "amber"
+                                  ? "text-xs text-agent-status-attention"
+                                  : "text-xs text-muted-foreground"
+                          }
+                        >
+                          <span className="font-mono">
+                            {n.nodeId ?? "unknown node"}
+                          </span>
+                          {n.command ? (
+                            <>
+                              {" "}
+                              · <span className="font-mono">{n.command}</span>
+                            </>
+                          ) : null}
+                          {" — "}
+                          {n.sentence}
+                        </p>
+                      ))}
+                    </>
+                  );
+                })()}
               </div>
-            </div>
-                </>
-              );
-            })()}
-          </div>
-        )}
-
-        {dynamicResult && (
-          <div
-            className={`rounded-lg border p-3 space-y-1.5 text-xs ${
-              dynamicResult.status === "completed" &&
-              dynamicResult.metadata.acceptance_passed === true
-                ? "border-agent-status-online/30 bg-agent-status-online/5"
-                : dynamicResult.status === "failed"
-                  ? "border-destructive/30 bg-destructive/5"
-                  : "border-agent-status-attention/30 bg-agent-status-attention/5"
-            }`}
-          >
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold">Dynamic Execution Result:</span>
-              <Badge tone={statusTone(dynamicResult.status)}>
-                {dynamicResult.status}
-              </Badge>
-              <span className="font-mono">
-                workflow: {dynamicResult.workflow_id}
-              </span>
-              {dynamicResult.run_id && (
-                <span className="font-mono">run: {dynamicResult.run_id}</span>
-              )}
-              <span>
-                (
-                {dynamicResult.completed_count ??
-                  dynamicResult.completed_nodes.length}
-                /{dynamicResult.task_count ?? dynamicResult.total_steps} tasks
-                completed
-                {dynamicResult.waves
-                  ? ` across ${dynamicResult.waves.length} waves`
-                  : ""}
-                )
-              </span>
-            </div>
-            {/* The acceptance posture and the verification posture come from the
-                server's own words. The panel previously said only "Graph
-                mechanics completed only", which is true and names none of:
-                which nodes declared a verification, that the named check was NOT
-                RUN, or that the posture is the digest projection's deliberate
-                limitation rather than a judgement on the work. */}
-            {(() => {
-              const verification = runVerificationView(
-                dynamicResult.metadata,
-                // The same events the run inspector renders. `loadRun(res.run_id)`
-                // already fetched them above, so this reads state rather than
-                // issuing a second request for the same log.
-                events?.events,
-              );
-              return (
-                <>
-                  <p
-                    className={
-                      verification.acceptance.tone === "green"
-                        ? "text-agent-status-online"
-                        : verification.acceptance.tone === "amber"
-                          ? "text-agent-status-attention"
-                          : "text-muted-foreground"
-                    }
-                  >
-                    {verification.acceptance.sentence}
-                  </p>
-                  {verification.acceptance.executionLabel && (
-                    <p className="text-xs text-muted-foreground">
-                      executor: <span className="font-mono">{verification.acceptance.executionLabel}</span>
-                    </p>
-                  )}
-                  <p className="text-xs text-muted-foreground">
-                    Verification: {verification.posture.sentence}
-                  </p>
-                  {verification.posture.declaredNodes.length > 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      Declared on:{" "}
-                      <span className="font-mono">{verification.posture.declaredNodes.join(", ")}</span>
-                    </p>
-                  )}
-                  {verification.declaredNote && (
-                    <p className="text-xs text-muted-foreground">{verification.declaredNote}</p>
-                  )}
-                  {verification.nodes.map((n, i) => (
-                    <p
-                      key={`${n.nodeId ?? "unknown"}-${i}`}
-                      className={
-                        n.tone === "green"
-                          ? "text-xs text-agent-status-online"
-                          : n.tone === "red"
-                            ? "text-xs text-destructive"
-                            : n.tone === "amber"
-                              ? "text-xs text-agent-status-attention"
-                              : "text-xs text-muted-foreground"
-                      }
-                    >
-                      <span className="font-mono">{n.nodeId ?? "unknown node"}</span>
-                      {n.command ? <> · <span className="font-mono">{n.command}</span></> : null}
-                      {" — "}
-                      {n.sentence}
-                    </p>
-                  ))}
-                </>
-              );
-            })()}
-          </div>
-        )}
-      </div>
-
-      {/* Durability status — honest journal health (GET /workflows/system/durability) */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="text-sm font-semibold flex-1">
-            Event-journal durability
-          </p>
-          {durability && (
-            <>
-              <Badge tone={durability.store.writable ? "green" : "amber"}>
-                store {durability.store.writable ? "writable" : "NOT writable"}
-              </Badge>
-              <Badge tone={durability.dispatcher.attached ? "green" : "amber"}>
-                sink {durability.dispatcher.attached ? "attached" : "detached"}
-              </Badge>
-              <Badge
-                tone={durability.dispatcher.write_failures > 0 ? "red" : "gray"}
-              >
-                {durability.dispatcher.write_failures} write failure(s)
-              </Badge>
-            </>
-          )}
-        </div>
-        {durabilityError && (
-          <ErrorBox
-            message={`Durability status unavailable: ${durabilityError}`}
-            onRetry={load}
-          />
-        )}
-        {durability && (
-          <div className="space-y-1 text-xs text-muted-foreground">
-            <p className="font-mono break-all">
-              store: {durability.store.store_dir || "—"}
-            </p>
-            {durability.store.writable_detail && (
-              <p>detail: {durability.store.writable_detail}</p>
             )}
-            {durability.dispatcher.last_error && (
-              <p className="text-destructive">
-                last sink error: {durability.dispatcher.last_error}
-              </p>
-            )}
-            <p>
-              persisted runs on disk: {durability.store.persisted_run_count}
-              {durability.store.persisted_runs.length > 0 &&
-                ` (${durability.store.persisted_runs.slice(0, 8).join(", ")}${durability.store.persisted_runs.length > 8 ? ", …" : ""})`}
-            </p>
-          </div>
-        )}
-        <div className="flex gap-2 flex-wrap">
-          <Btn
-            variant="ghost"
-            disabled={hydrating}
-            onClick={onHydrate}
-            title="Install persisted runs into this process (POST /workflows/hydrate)"
-          >
-            {hydrating ? "Hydrating…" : "Hydrate persisted runs"}
-          </Btn>
-        </div>
-        {hydrateReport && (
-          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
-            <p className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold">Hydration report:</span>
-              <Badge tone={statusTone(hydrateReport.status)}>
-                {hydrateReport.status}
-              </Badge>
-              <span>
-                {hydrateReport.hydrated_runs.length} installed ·{" "}
-                {hydrateReport.skipped_existing.length} already present ·{" "}
-                {hydrateReport.corrupt_runs.length} corrupt ·{" "}
-                {hydrateReport.stale_projections.length} stale
-              </span>
-            </p>
-            {[
-              ...hydrateReport.corrupt_runs.map(
-                (c) => `${c.run_id}: ${c.error}`,
-              ),
-              ...hydrateReport.stale_projections.map(
-                (s) => `${s.run_id}: ${s.detail}`,
-              ),
-              ...hydrateReport.disclosures,
-            ].map((line, i) => (
-              <p
-                key={i}
-                className="text-agent-status-attention break-all"
-              >
-                {line}
-              </p>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Register a workflow definition */}
-      <div className="flex gap-2 flex-wrap">
-        <Btn onClick={() => setShowCreate((v) => !v)}>
-          <Plus className="size-3.5" /> Register workflow
-        </Btn>
-      </div>
-      {showCreate && (
-        <div className="rounded-2xl border border-primary/30 bg-card p-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Id" hint="Unique id, e.g. nightly-report.">
-              <input
-                value={draft.id}
-                onChange={(e) => setDraft({ ...draft, id: e.target.value })}
-                placeholder="nightly-report"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Name">
-              <input
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                placeholder="Nightly report"
-                className={inputCls}
-              />
-            </Field>
-          </div>
-          <Field label="Description">
-            <input
-              value={draft.description}
-              onChange={(e) =>
-                setDraft({ ...draft, description: e.target.value })
-              }
-              placeholder="What this workflow does"
-              className={inputCls}
-            />
-          </Field>
-          <Field
-            label="Graph (JSON, required)"
-            hint='WorkflowGraph shape: {"version":1,"nodes":{...},"edges":[...]}. The server requires at least one node and validates every reference.'
-          >
-            <textarea
-              value={draft.graphJson}
-              onChange={(e) =>
-                setDraft({ ...draft, graphJson: e.target.value })
-              }
-              rows={4}
-              placeholder='{"nodes": {"n1": {"id": "n1", "type": "tool"}}, "edges": []}'
-              className={`${inputCls} font-mono`}
-            />
-          </Field>
-          <div className="flex gap-2">
-            <Btn onClick={onRegister}>Save workflow</Btn>
-            <Btn variant="ghost" onClick={() => setShowCreate(false)}>
-              Cancel
-            </Btn>
-          </div>
-        </div>
+          </Block>
+        </>
       )}
 
-      {/* Workflow definitions list */}
-      {loading ? (
-        <SkeletonList rows={3} />
-      ) : error ? (
-        <ErrorBox message={error} onRetry={load} />
-      ) : workflows.length === 0 ? (
-        <EmptyState
-          title="No workflows registered"
-          hint="The dynamic-workflow engine has no definitions yet. Register one above, or run a turn below — the meta-planner expresses prompts as workflows when it can."
-          action={
-            <Btn onClick={() => setShowCreate(true)}>
-              <Plus className="size-3.5" /> Register workflow
-            </Btn>
-          }
-        />
-      ) : (
-        <div className="space-y-2">
-          {workflows.map((w) => {
-            const plan = plans[w.id];
-            return (
-            <div
-              key={w.id}
-              className="rounded-xl border border-border/60 bg-card p-4"
-            >
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-semibold flex-1 min-w-40">
-                  {w.name}
-                </p>
-                <Badge tone="blue">v{w.version}</Badge>
-                <Badge tone="gray">{w.node_count} node(s)</Badge>
-              </div>
-              <p className="text-xs font-mono text-muted-foreground mt-0.5">
-                {w.id}
-              </p>
-              {w.description && (
-                <p className="text-xs text-muted-foreground mt-1">
-                  {w.description}
-                </p>
-              )}
-              <div className="flex gap-2 mt-2.5 flex-wrap">
-                <Btn onClick={() => onStartRun(w.id)}>
-                  <Zap className="size-3.5" /> Start run
-                </Btn>
-                <Btn variant="ghost" onClick={() => onLoadPlans(w.id)}>
-                  Version history
-                </Btn>
-                <Btn variant="ghost" onClick={() => onRecordPlan(w.id)}>
-                  Record revision
-                </Btn>
-                <Btn variant="ghost" onClick={() => onInspect(w.id)}>
-                  <Search className="size-3.5" /> Inspect
-                </Btn>
-              </div>
-              {plan && (
-                <p className="text-xs text-muted-foreground mt-2">
-                  revisions:{" "}
-                  {plan.versions.length > 0
-                    ? plan.versions.join(", ")
-                    : "none"}{" "}
-                  · latest source: {plan.latest_source ?? "—"}
-                </p>
-              )}
-              {definition && definition.id === w.id && (
-                <div className="mt-2 rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1">
-                  <p className="text-xs font-semibold">
-                    Graph v{definition.graph.version} —{" "}
-                    {Object.keys(definition.graph.nodes).length} node(s),{" "}
-                    {definition.graph.edges.length} edge(s)
-                  </p>
-                  {Object.values(definition.graph.nodes).map((n) => (
-                    <p
-                      key={n.id}
-                      className="text-xs font-mono text-muted-foreground"
+      {props.view === "definitions" && (
+        <>
+          {/* Register a workflow definition */}
+          <SettingsCard
+            title="Register a workflow"
+            description="Create a workflow definition from a graph JSON document."
+          >
+            <div className="py-3 space-y-3">
+              {props.showCreate ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field label="Id" hint="Unique id, e.g. nightly-report.">
+                      <input
+                        value={draft.id}
+                        onChange={(e) =>
+                          setDraft({ ...draft, id: e.target.value })
+                        }
+                        placeholder="nightly-report"
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Name">
+                      <input
+                        value={draft.name}
+                        onChange={(e) =>
+                          setDraft({ ...draft, name: e.target.value })
+                        }
+                        placeholder="Nightly report"
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Description">
+                    <input
+                      value={draft.description}
+                      onChange={(e) =>
+                        setDraft({ ...draft, description: e.target.value })
+                      }
+                      placeholder="What this workflow does"
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field
+                    label="Graph (JSON, required)"
+                    hint='WorkflowGraph shape: {"version":1,"nodes":{...},"edges":[...]}. The server requires at least one node and validates every reference.'
+                  >
+                    <textarea
+                      value={draft.graphJson}
+                      onChange={(e) =>
+                        setDraft({ ...draft, graphJson: e.target.value })
+                      }
+                      rows={4}
+                      placeholder='{"nodes": {"n1": {"id": "n1", "type": "tool"}}, "edges": []}'
+                      className={`${inputCls} font-mono`}
+                    />
+                  </Field>
+                  <div className="flex gap-2">
+                    <Btn onClick={onRegister}>Save workflow</Btn>
+                    <Btn
+                      variant="ghost"
+                      onClick={() => props.onShowCreateChange(false)}
                     >
-                      {n.id} · {n.type}
-                      {n.requires_approval ? " · requires approval" : ""}
-                      {n.status ? ` · ${n.status}` : ""}
-                    </p>
-                  ))}
+                      Cancel
+                    </Btn>
+                  </div>
+                </>
+              ) : (
+                <div className="flex gap-2 flex-wrap">
+                  <Btn onClick={() => props.onShowCreateChange(true)}>
+                    <Plus className="size-3.5" /> Register workflow
+                  </Btn>
                 </div>
               )}
             </div>
-            );
-          })}
-        </div>
+          </SettingsCard>
+
+          {/* Workflow definitions list */}
+          <Block
+            title="Workflow definitions"
+            description="Registered definitions with their version history and graph inspection."
+            aside={
+              <Badge tone="gray">
+                {workflows.length} definition(s)
+              </Badge>
+            }
+          >
+            <StateBoundary
+              loading={loading}
+              error={error}
+              empty={workflows.length === 0}
+              onRetry={load}
+              skeleton={<SkeletonList rows={3} />}
+              emptyState={
+                <EmptyState
+                  title="No workflows registered"
+                  hint="The dynamic-workflow engine has no definitions yet. Register one above, or run a turn below — the meta-planner expresses prompts as workflows when it can."
+                  action={
+                    <Btn onClick={() => props.onShowCreateChange(true)}>
+                      <Plus className="size-3.5" /> Register workflow
+                    </Btn>
+                  }
+                />
+              }
+            >
+              <div className="space-y-2">
+                {workflows.map((w) => {
+                  const plan = plans[w.id];
+                  return (
+                    <div
+                      key={w.id}
+                      className="rounded-xl border border-border/60 bg-card p-4"
+                    >
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold flex-1 min-w-40">
+                          {w.name}
+                        </p>
+                        <Badge tone="blue">v{w.version}</Badge>
+                        <Badge tone="gray">{w.node_count} node(s)</Badge>
+                      </div>
+                      <p className="text-xs font-mono text-muted-foreground mt-0.5">
+                        {w.id}
+                      </p>
+                      {w.description && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {w.description}
+                        </p>
+                      )}
+                      <div className="flex gap-2 mt-2.5 flex-wrap">
+                        <Btn onClick={() => onStartRun(w.id)}>
+                          <Zap className="size-3.5" /> Start run
+                        </Btn>
+                        <Btn variant="ghost" onClick={() => onLoadPlans(w.id)}>
+                          Version history
+                        </Btn>
+                        <Btn variant="ghost" onClick={() => onRecordPlan(w.id)}>
+                          Record revision
+                        </Btn>
+                        <Btn variant="ghost" onClick={() => onInspect(w.id)}>
+                          <Search className="size-3.5" /> Inspect
+                        </Btn>
+                      </div>
+                      {plan && (
+                        <p className="text-xs text-muted-foreground mt-2">
+                          revisions:{" "}
+                          {plan.versions.length > 0
+                            ? plan.versions.join(", ")
+                            : "none"}{" "}
+                          · latest source: {plan.latest_source ?? "—"}
+                        </p>
+                      )}
+                      {definition && definition.id === w.id && (
+                        <div className="mt-2 rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1">
+                          <p className="text-xs font-semibold">
+                            Graph v{definition.graph.version} —{" "}
+                            {Object.keys(definition.graph.nodes).length} node(s),{" "}
+                            {definition.graph.edges.length} edge(s)
+                          </p>
+                          {Object.values(definition.graph.nodes).map((n) => (
+                            <p
+                              key={n.id}
+                              className="text-xs font-mono text-muted-foreground"
+                            >
+                              {n.id} · {n.type}
+                              {n.requires_approval ? " · requires approval" : ""}
+                              {n.status ? ` · ${n.status}` : ""}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </StateBoundary>
+          </Block>
+
+          {/* Turn runner — POST /workflows/turns (kernel TurnOutcome shown verbatim) */}
+          <Block title="Run a turn">
+            <Field
+              label="Prompt"
+              hint="One orchestrated turn — the meta-planner expresses it as a workflow when it can; otherwise the server answers 400 with its exact reason."
+            >
+              <textarea
+                value={turn.prompt}
+                onChange={(e) => setTurn({ ...turn, prompt: e.target.value })}
+                rows={2}
+                placeholder="Plan and execute a nightly data refresh…"
+                className={inputCls}
+              />
+            </Field>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <Field label="Mode">
+                <select
+                  value={turn.mode}
+                  onChange={(e) => setTurn({ ...turn, mode: e.target.value })}
+                  className={inputCls}
+                >
+                  <option value="normal">normal</option>
+                  <option value="bot">bot</option>
+                </select>
+              </Field>
+              <Field
+                label="Paradigm"
+                hint="Choose an execution strategy; the planner may refuse a strategy it cannot satisfy for this task."
+              >
+                <select
+                  value={turn.paradigm}
+                  onChange={(e) =>
+                    setTurn({ ...turn, paradigm: e.target.value })
+                  }
+                  className={inputCls}
+                  aria-label="Workflow execution paradigm"
+                >
+                  <option value="direct_agent">
+                    Direct agent · one lead handles the work
+                  </option>
+                  <option value="subagent">
+                    Subagent · delegate bounded specialist work
+                  </option>
+                  <option value="swarm">
+                    Swarm · coordinate a durable task DAG
+                  </option>
+                  <option value="deep_research">
+                    Deep research · structured research workflow
+                  </option>
+                  <option value="deep_think">
+                    Deep think · extended reasoning workflow
+                  </option>
+                  <option value="moa">
+                    Mixture of agents · compare and synthesize candidates
+                  </option>
+                  <option value="bot_profile">
+                    Bot profile · run with a specialized bot
+                  </option>
+                </select>
+              </Field>
+              <Field label="Max waves" hint="1–500.">
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={turn.maxWaves}
+                  onChange={(e) =>
+                    setTurn({ ...turn, maxWaves: Number(e.target.value) })
+                  }
+                  className={inputCls}
+                />
+              </Field>
+              <Field
+                label="Hand off to"
+                hint="Optional — leave empty to keep the run."
+              >
+                <input
+                  value={turn.handoffTo}
+                  onChange={(e) =>
+                    setTurn({ ...turn, handoffTo: e.target.value })
+                  }
+                  placeholder="bot name"
+                  className={inputCls}
+                />
+              </Field>
+            </div>
+            <Btn onClick={onTurn}>
+              <Zap className="size-3.5" /> Run turn
+            </Btn>
+            {turnOutcome && (
+              <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
+                <p className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold">Turn outcome</span>
+                  <Badge tone={statusTone(turnOutcome.status)}>
+                    {turnOutcome.status}
+                  </Badge>
+                  <span className="font-mono">{turnOutcome.run_id}</span>
+                  <span>
+                    · {turnOutcome.workflow_id} · {turnOutcome.mode}/
+                    {turnOutcome.paradigm} · {turnOutcome.waves} wave(s)
+                  </span>
+                </p>
+                {turnOutcome.failed_nodes.length > 0 && (
+                  <p className="text-destructive">
+                    failed nodes: {turnOutcome.failed_nodes.join(", ")}
+                  </p>
+                )}
+                {turnOutcome.reason && (
+                  <p className="text-agent-status-attention">
+                    reason: {turnOutcome.reason}
+                  </p>
+                )}
+                {turnOutcome.handoff && (
+                  <p className="font-mono break-all">
+                    handoff: {JSON.stringify(turnOutcome.handoff)}
+                  </p>
+                )}
+              </div>
+            )}
+          </Block>
+        </>
       )}
 
-      {/* Turn runner — POST /workflows/turns (kernel TurnOutcome shown verbatim) */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
-        <p className="text-sm font-semibold">Run a turn</p>
-        <Field
-          label="Prompt"
-          hint="One orchestrated turn — the meta-planner expresses it as a workflow when it can; otherwise the server answers 400 with its exact reason."
-        >
-          <textarea
-            value={turn.prompt}
-            onChange={(e) => setTurn({ ...turn, prompt: e.target.value })}
-            rows={2}
-            placeholder="Plan and execute a nightly data refresh…"
-            className={inputCls}
-          />
-        </Field>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <Field label="Mode">
-            <select
-              value={turn.mode}
-              onChange={(e) => setTurn({ ...turn, mode: e.target.value })}
-              className={inputCls}
-            >
-              <option value="normal">normal</option>
-              <option value="bot">bot</option>
-            </select>
-          </Field>
-          <Field
-            label="Paradigm"
-            hint="Choose an execution strategy; the planner may refuse a strategy it cannot satisfy for this task."
+      {props.view === "runs" && (
+        <>
+          {/* Durability status — honest journal health (GET /workflows/system/durability) */}
+          <Block
+            title="Event-journal durability"
+            description="Journal health for the durable run store."
+            aside={
+              durability ? (
+                <>
+                  <Badge tone={durability.store.writable ? "green" : "amber"}>
+                    store {durability.store.writable ? "writable" : "NOT writable"}
+                  </Badge>
+                  <Badge tone={durability.dispatcher.attached ? "green" : "amber"}>
+                    sink{" "}
+                    {durability.dispatcher.attached ? "attached" : "detached"}
+                  </Badge>
+                  <Badge
+                    tone={
+                      durability.dispatcher.write_failures > 0 ? "red" : "gray"
+                    }
+                  >
+                    {durability.dispatcher.write_failures} write failure(s)
+                  </Badge>
+                </>
+              ) : null
+            }
           >
-            <select
-              value={turn.paradigm}
-              onChange={(e) => setTurn({ ...turn, paradigm: e.target.value })}
-              className={inputCls}
-              aria-label="Workflow execution paradigm"
-            >
-              <option value="direct_agent">Direct agent · one lead handles the work</option>
-              <option value="subagent">Subagent · delegate bounded specialist work</option>
-              <option value="swarm">Swarm · coordinate a durable task DAG</option>
-              <option value="deep_research">Deep research · structured research workflow</option>
-              <option value="deep_think">Deep think · extended reasoning workflow</option>
-              <option value="moa">Mixture of agents · compare and synthesize candidates</option>
-              <option value="bot_profile">Bot profile · run with a specialized bot</option>
-            </select>
-          </Field>
-          <Field label="Max waves" hint="1–500.">
-            <input
-              type="number"
-              min={1}
-              max={500}
-              value={turn.maxWaves}
-              onChange={(e) =>
-                setTurn({ ...turn, maxWaves: Number(e.target.value) })
+            <StateBoundary
+              loading={!durability && !durabilityError}
+              error={
+                durabilityError
+                  ? `Durability status unavailable: ${durabilityError}`
+                  : null
               }
-              className={inputCls}
-            />
-          </Field>
-          <Field
-            label="Hand off to"
-            hint="Optional — leave empty to keep the run."
-          >
-            <input
-              value={turn.handoffTo}
-              onChange={(e) => setTurn({ ...turn, handoffTo: e.target.value })}
-              placeholder="bot name"
-              className={inputCls}
-            />
-          </Field>
-        </div>
-        <Btn onClick={onTurn}>
-          <Zap className="size-3.5" /> Run turn
-        </Btn>
-        {turnOutcome && (
-          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
-            <p className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold">Turn outcome</span>
-              <Badge tone={statusTone(turnOutcome.status)}>
-                {turnOutcome.status}
-              </Badge>
-              <span className="font-mono">{turnOutcome.run_id}</span>
-              <span>
-                · {turnOutcome.workflow_id} · {turnOutcome.mode}/
-                {turnOutcome.paradigm} · {turnOutcome.waves} wave(s)
-              </span>
-            </p>
-            {turnOutcome.failed_nodes.length > 0 && (
-              <p className="text-destructive">
-                failed nodes: {turnOutcome.failed_nodes.join(", ")}
-              </p>
-            )}
-            {turnOutcome.reason && (
-              <p className="text-agent-status-attention">
-                reason: {turnOutcome.reason}
-              </p>
-            )}
-            {turnOutcome.handoff && (
-              <p className="font-mono break-all">
-                handoff: {JSON.stringify(turnOutcome.handoff)}
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Runs — there is no list-runs endpoint, so only runs started this
-          session or loaded via durability/hydrate can be shown. */}
-      {runIds.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-sm font-semibold">
-            Runs (this session + hydrated)
-          </p>
-          <div className="flex gap-2 flex-wrap">
-            {runIds.map((id) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => loadRun(id)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono border ${activeRunId === id ? "border-primary/50 bg-primary/10" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
-                title="Load this run"
+              onRetry={load}
+              skeleton={<SkeletonList rows={2} />}
+            >
+              {durability && (
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <p className="font-mono break-all">
+                    store: {durability.store.store_dir || "—"}
+                  </p>
+                  {durability.store.writable_detail && (
+                    <p>detail: {durability.store.writable_detail}</p>
+                  )}
+                  {durability.dispatcher.last_error && (
+                    <p className="text-destructive">
+                      last sink error: {durability.dispatcher.last_error}
+                    </p>
+                  )}
+                  <p>
+                    persisted runs on disk:{" "}
+                    {durability.store.persisted_run_count}
+                    {durability.store.persisted_runs.length > 0 &&
+                      ` (${durability.store.persisted_runs.slice(0, 8).join(", ")}${durability.store.persisted_runs.length > 8 ? ", …" : ""})`}
+                  </p>
+                </div>
+              )}
+            </StateBoundary>
+            <SettingsRow
+              label="Hydrate persisted runs"
+              description="Install persisted runs into this process (POST /workflows/hydrate)."
+            >
+              <Btn
+                variant="ghost"
+                disabled={hydrating}
+                onClick={onHydrate}
+                title="Install persisted runs into this process (POST /workflows/hydrate)"
               >
-                {id}
-                {runs[id] && (
-                  <span className="ml-1.5 font-sans">· {runs[id].status}</span>
-                )}
-              </button>
-            ))}
-          </div>
-          {runIds.map(
-            (id) =>
-              runErrors[id] && (
-                <ErrorBox
-                  key={id}
-                  message={`Run ${id}: ${runErrors[id]}`}
-                  onRetry={() => loadRun(id)}
+                {hydrating ? "Hydrating…" : "Hydrate persisted runs"}
+              </Btn>
+            </SettingsRow>
+            {hydrateReport && (
+              <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1 text-xs">
+                <p className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold">Hydration report:</span>
+                  <Badge tone={statusTone(hydrateReport.status)}>
+                    {hydrateReport.status}
+                  </Badge>
+                  <span>
+                    {hydrateReport.hydrated_runs.length} installed ·{" "}
+                    {hydrateReport.skipped_existing.length} already present ·{" "}
+                    {hydrateReport.corrupt_runs.length} corrupt ·{" "}
+                    {hydrateReport.stale_projections.length} stale
+                  </span>
+                </p>
+                {[
+                  ...hydrateReport.corrupt_runs.map(
+                    (c) => `${c.run_id}: ${c.error}`,
+                  ),
+                  ...hydrateReport.stale_projections.map(
+                    (s) => `${s.run_id}: ${s.detail}`,
+                  ),
+                  ...hydrateReport.disclosures,
+                ].map((line, i) => (
+                  <p key={i} className="text-agent-status-attention break-all">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
+          </Block>
+
+          {/* Runs — there is no list-runs endpoint, so only runs started this
+              session or loaded via durability/hydrate can be shown. */}
+          <Block
+            title="Runs (this session + hydrated)"
+            description="There is no list-runs endpoint, so only runs started this session or loaded via durability/hydrate can be shown."
+            aside={<Badge tone="gray">{runIds.length} run(s)</Badge>}
+          >
+            {runIds.length === 0 ? (
+              <EmptyState
+                title="No runs yet"
+                hint="Start a run from a workflow definition, run a turn, or hydrate persisted runs above."
+              />
+            ) : (
+              <>
+                <SubTabs
+                  value={activeRunId ?? ""}
+                  onChange={(id) => void loadRun(id)}
+                  tabs={runIds.map((id) => ({
+                    id,
+                    label: runLabel(id),
+                    title: "Load this run",
+                  }))}
                 />
-              ),
-          )}
+                {runIds.map((id) =>
+                  runErrors[id] ? (
+                    <ErrorBox
+                      key={id}
+                      message={`Run ${id}: ${runErrors[id]}`}
+                      onRetry={() => loadRun(id)}
+                    />
+                  ) : null,
+                )}
+              </>
+            )}
+          </Block>
 
           {activeRun && (
-            <div className="rounded-xl border border-primary/30 bg-card p-4 space-y-3">
+            <Block
+              title="Active run"
+              aside={
+                <>
+                  <Badge tone={statusTone(activeRun.status)}>
+                    {activeRun.status}
+                  </Badge>
+                  <Badge tone="gray">graph v{activeRun.graph_version}</Badge>
+                </>
+              }
+            >
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-sm font-semibold font-mono flex-1 min-w-40">
                   {activeRun.run_id}
                 </p>
-                <Badge tone={statusTone(activeRun.status)}>
-                  {activeRun.status}
-                </Badge>
-                <Badge tone="gray">graph v{activeRun.graph_version}</Badge>
               </div>
               <p className="text-xs text-muted-foreground font-mono">
                 {activeRun.workflow_id} · updated {fmtIso(activeRun.updated_at)}
@@ -1355,39 +1570,45 @@ function WorkflowsPanel(props: {
                   {Object.keys(activeRun.node_states).length} nodes total
                 </span>
               </div>
-              <div className="flex gap-2 flex-wrap">
-                <Btn variant="ghost" onClick={onStep}>
-                  <Zap className="size-3.5" /> Step one wave
-                </Btn>
-                <Btn
-                  variant="ghost"
-                  onClick={() => onReplan(activeRun.run_id)}
-                  title="Synthesize failure-repair patch and advance (POST /workflows/runs/{id}/replan)"
-                >
-                  <Wrench className="size-3.5" /> Auto-Replan
-                </Btn>
-                <Btn
-                  variant="ghost"
-                  onClick={() => onCompensate(activeRun.run_id)}
-                  title="Request verified saga compensation (POST /workflows/runs/{id}/compensate)"
-                >
-                  <RotateCcw className="size-3.5" /> Request compensation
-                </Btn>
-                <Btn variant="ghost" onClick={() => loadRun(activeRun.run_id)}>
-                  <RefreshCw className="size-3.5" /> Reload
-                </Btn>
-                <Btn variant="ghost" onClick={onReplay}>
-                  Replay
-                </Btn>
-                <Btn variant="ghost" onClick={onEvents}>
-                  Events
-                </Btn>
-                <Btn variant="ghost" onClick={onDurableEvents}>
-                  <ScrollText className="size-3.5" /> Durable log
-                </Btn>
-                <Btn variant="ghost" onClick={onProject}>
-                  Write projection
-                </Btn>
+              <div className="space-y-2">
+                <p className="text-xs font-semibold">Run actions</p>
+                <div className="flex gap-2 flex-wrap">
+                  <Btn variant="ghost" onClick={onStep}>
+                    <Zap className="size-3.5" /> Step one wave
+                  </Btn>
+                  <Btn
+                    variant="ghost"
+                    onClick={() => onReplan(activeRun.run_id)}
+                    title="Synthesize failure-repair patch and advance (POST /workflows/runs/{id}/replan)"
+                  >
+                    <Wrench className="size-3.5" /> Auto-Replan
+                  </Btn>
+                  <Btn
+                    variant="ghost"
+                    onClick={() => onCompensate(activeRun.run_id)}
+                    title="Request verified saga compensation (POST /workflows/runs/{id}/compensate)"
+                  >
+                    <RotateCcw className="size-3.5" /> Request compensation
+                  </Btn>
+                  <Btn
+                    variant="ghost"
+                    onClick={() => loadRun(activeRun.run_id)}
+                  >
+                    <RefreshCw className="size-3.5" /> Reload
+                  </Btn>
+                  <Btn variant="ghost" onClick={onReplay}>
+                    Replay
+                  </Btn>
+                  <Btn variant="ghost" onClick={onEvents}>
+                    Events
+                  </Btn>
+                  <Btn variant="ghost" onClick={onDurableEvents}>
+                    <ScrollText className="size-3.5" /> Durable log
+                  </Btn>
+                  <Btn variant="ghost" onClick={onProject}>
+                    Write projection
+                  </Btn>
+                </div>
               </div>
 
               {/* Human approvals — POST /workflows/runs/{id}/approvals/{node} */}
@@ -1427,18 +1648,21 @@ function WorkflowsPanel(props: {
                 )}
 
               {/* Per-node states (server truth) */}
-              <div className="flex gap-1.5 flex-wrap">
-                {Object.entries(activeRun.node_states).map(
-                  ([nodeId, state]) => (
-                    <span
-                      key={nodeId}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border/50 px-2 py-0.5 text-xs font-mono"
-                    >
-                      {nodeId}
-                      <Badge tone={statusTone(state)}>{state}</Badge>
-                    </span>
-                  ),
-                )}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold">Node states</p>
+                <div className="flex gap-1.5 flex-wrap">
+                  {Object.entries(activeRun.node_states).map(
+                    ([nodeId, state]) => (
+                      <span
+                        key={nodeId}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border/50 px-2 py-0.5 text-xs font-mono"
+                      >
+                        {nodeId}
+                        <Badge tone={statusTone(state)}>{state}</Badge>
+                      </span>
+                    ),
+                  )}
+                </div>
               </div>
 
               {/* Run history — status transitions journaled by the engine */}
@@ -1595,9 +1819,9 @@ function WorkflowsPanel(props: {
                   {project.definition_recorded ? "yes" : "no"}
                 </p>
               )}
-            </div>
+            </Block>
           )}
-        </div>
+        </>
       )}
     </div>
   );
@@ -1606,6 +1830,7 @@ function WorkflowsPanel(props: {
 /* ══ Panel 2: Goals & Missions ══════════════════════════════════════ */
 
 function GoalsPanel(props: {
+  view: GoalsView;
   refreshKey: number;
   onNotice: (m: string) => void;
 }) {
@@ -1794,365 +2019,381 @@ function GoalsPanel(props: {
         <ErrorBox message={actionError} onRetry={() => setActionError(null)} />
       )}
 
-      {/* Goal contracts — /goals/contracts */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="text-sm font-semibold flex-1">Goal contracts</p>
-          <Btn onClick={() => setShowCreateContract((v) => !v)}>
-            <Plus className="size-3.5" /> New contract
-          </Btn>
-        </div>
-        {showCreateContract && (
-          <div className="flex gap-2 items-end flex-wrap">
-            <div className="flex-1 min-w-56">
-              <Field
-                label="Objective"
-                hint="The goal this contract commits to."
-              >
-                <input
-                  value={newObjective}
-                  onChange={(e) => setNewObjective(e.target.value)}
-                  placeholder="Ship the weekly digest feature"
-                  className={inputCls}
-                />
-              </Field>
-            </div>
-            <Btn onClick={onAddContract}>Create</Btn>
-          </div>
-        )}
-        {contractsLoading ? (
-          <SkeletonList rows={2} />
-        ) : contractsError ? (
-          <ErrorBox message={contractsError} onRetry={loadContracts} />
-        ) : contracts.length === 0 ? (
-          <EmptyState
-            title="No goal contracts yet"
-            hint="A contract pins an objective you can plan against and track attempts on."
-            action={
-              <Btn onClick={() => setShowCreateContract(true)}>
+      {props.view === "goals" && (
+        <>
+          {/* Goal contracts — /goals/contracts */}
+          <Block title="Goal contracts">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Btn onClick={() => setShowCreateContract((v) => !v)}>
                 <Plus className="size-3.5" /> New contract
               </Btn>
-            }
-          />
-        ) : (
-          <div className="space-y-2">
-            {contracts.map((c) => (
-              <div
-                key={c.id}
-                className="rounded-lg border border-border/50 p-3 space-y-2"
-              >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-semibold flex-1 min-w-40">
-                    {c.objective}
-                  </p>
-                  <Badge tone={statusTone(c.status)}>{c.status}</Badge>
-                </div>
-                <p className="text-xs font-mono text-muted-foreground">
-                  {c.id} · created {fmtEpoch(c.created_at)}
-                </p>
-
-                {/* Plans created this session (API has no list-plans route) */}
-                {(plansByContract[c.id] ?? []).map((p) => (
-                  <div
-                    key={p.id}
-                    className="rounded-md border border-border/40 bg-muted/20 p-2 space-y-1.5"
+            </div>
+            {showCreateContract && (
+              <div className="flex gap-2 items-end flex-wrap">
+                <div className="flex-1 min-w-56">
+                  <Field
+                    label="Objective"
+                    hint="The goal this contract commits to."
                   >
-                    <p className="text-xs flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-semibold">
-                        plan v{p.version}
-                      </span>
-                      <Badge tone={statusTone(p.status)}>{p.status}</Badge>
+                    <input
+                      value={newObjective}
+                      onChange={(e) => setNewObjective(e.target.value)}
+                      placeholder="Ship the weekly digest feature"
+                      className={inputCls}
+                    />
+                  </Field>
+                </div>
+                <Btn onClick={onAddContract}>Create</Btn>
+              </div>
+            )}
+            <StateBoundary
+              loading={contractsLoading}
+              error={contractsError}
+              empty={contracts.length === 0}
+              onRetry={loadContracts}
+              skeleton={<SkeletonList rows={2} />}
+              emptyState={
+                <EmptyState
+                  title="No goal contracts yet"
+                  hint="A contract pins an objective you can plan against and track attempts on."
+                  action={
+                    <Btn onClick={() => setShowCreateContract(true)}>
+                      <Plus className="size-3.5" /> New contract
+                    </Btn>
+                  }
+                />
+              }
+            >
+              <div className="space-y-2">
+                {contracts.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-lg border border-border/50 p-3 space-y-2"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-xs font-semibold flex-1 min-w-40">
+                        {c.objective}
+                      </p>
+                      <Badge tone={statusTone(c.status)}>{c.status}</Badge>
+                    </div>
+                    <p className="text-xs font-mono text-muted-foreground">
+                      {c.id} · created {fmtEpoch(c.created_at)}
                     </p>
-                    <p
-                      className="text-xs font-mono text-muted-foreground break-all"
-                      title={JSON.stringify(p.content)}
-                    >
-                      {JSON.stringify(p.content).slice(0, 140)}
-                    </p>
-                    <div className="flex gap-2 flex-wrap items-end">
-                      {p.status === "draft" && (
-                        <Btn
-                          variant="ghost"
-                          onClick={() => onApprovePlan(c.id, p.version)}
+
+                    {/* Plans created this session (API has no list-plans route) */}
+                    {(plansByContract[c.id] ?? []).map((p) => (
+                      <div
+                        key={p.id}
+                        className="rounded-md border border-border/40 bg-muted/20 p-2 space-y-1.5"
+                      >
+                        <p className="text-xs flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-semibold">
+                            plan v{p.version}
+                          </span>
+                          <Badge tone={statusTone(p.status)}>{p.status}</Badge>
+                        </p>
+                        <p
+                          className="text-xs font-mono text-muted-foreground break-all"
+                          title={JSON.stringify(p.content)}
                         >
-                          <Check className="size-3.5" /> Approve v{p.version}
-                        </Btn>
-                      )}
+                          {JSON.stringify(p.content).slice(0, 140)}
+                        </p>
+                        <div className="flex gap-2 flex-wrap items-end">
+                          {p.status === "draft" && (
+                            <Btn
+                              variant="ghost"
+                              onClick={() => onApprovePlan(c.id, p.version)}
+                            >
+                              <Check className="size-3.5" /> Approve v{p.version}
+                            </Btn>
+                          )}
+                          <div className="flex-1 min-w-44">
+                            <Field label="New attempt intent">
+                              <input
+                                value={intentDrafts[p.id] ?? ""}
+                                onChange={(e) =>
+                                  setIntentDrafts((prev) => ({
+                                    ...prev,
+                                    [p.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="What this attempt will do"
+                                className={inputCls}
+                              />
+                            </Field>
+                          </div>
+                          <Btn
+                            variant="ghost"
+                            onClick={() => onStartAttempt(c.id, p.id)}
+                          >
+                            Start attempt
+                          </Btn>
+                        </div>
+                        {(attemptsByPlan[p.id] ?? []).map((a) => (
+                          <div
+                            key={a.id}
+                            className="flex items-center gap-2 flex-wrap text-xs"
+                          >
+                            <span className="font-mono">{a.id}</span>
+                            <Badge tone={statusTone(a.status)}>{a.status}</Badge>
+                            <span
+                              className="text-muted-foreground flex-1 min-w-24 truncate"
+                              title={a.intent}
+                            >
+                              {a.intent}
+                            </span>
+                            <select
+                              value={attemptTarget[a.id] ?? a.status}
+                              onChange={(e) =>
+                                setAttemptTarget((prev) => ({
+                                  ...prev,
+                                  [a.id]: e.target.value as AttemptStatus,
+                                }))
+                              }
+                              className={`${inputCls} w-auto py-1`}
+                            >
+                              {ATTEMPT_STATUSES.map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
+                            <Btn
+                              variant="ghost"
+                              onClick={() => onAttemptTransition(c.id, a)}
+                            >
+                              Apply
+                            </Btn>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+
+                    {/* Create plan (content JSON) */}
+                    <div className="space-y-1.5">
+                      <Field
+                        label="Plan content (JSON)"
+                        hint='The server stores exactly this object, e.g. {"steps": […]}.'
+                      >
+                        <textarea
+                          value={planDrafts[c.id] ?? ""}
+                          onChange={(e) =>
+                            setPlanDrafts((prev) => ({
+                              ...prev,
+                              [c.id]: e.target.value,
+                            }))
+                          }
+                          rows={2}
+                          placeholder='{"steps": ["design", "build", "verify"]}'
+                          className={`${inputCls} font-mono`}
+                        />
+                      </Field>
+                      <Btn variant="ghost" onClick={() => onSavePlan(c.id)}>
+                        Save plan version
+                      </Btn>
+                    </div>
+                  </div>
+                ))}
+                <p className="text-xs text-muted-foreground">
+                  Note: the API exposes no “list plans/attempts” route
+                  (goal_contracts.py has no GET for them), so plans and attempts
+                  appear here only after you create them in this session — ids
+                  come from the create responses.
+                </p>
+              </div>
+            </StateBoundary>
+          </Block>
+
+          {/* Goal integrity audit — POST /goal-integrity/audit */}
+          <Block
+            title="Goal-integrity audit"
+            description="Check proposed subtasks against a mission for semantic drift, scope creep and overengineering — scored by the server (0.0 aligned → 1.0 diverged)."
+          >
+            <Field label="Mission goal">
+              <textarea
+                value={audit.goal}
+                onChange={(e) => setAudit({ ...audit, goal: e.target.value })}
+                rows={2}
+                placeholder="Ship a weekly customer digest email"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Subtasks" hint="One per line.">
+              <textarea
+                value={audit.subtasks}
+                onChange={(e) =>
+                  setAudit({ ...audit, subtasks: e.target.value })
+                }
+                rows={3}
+                placeholder={
+                  "Build the email template\nAdd a kafka event stream\nWrite tests"
+                }
+                className={inputCls}
+              />
+            </Field>
+            <Btn onClick={onAudit} disabled={auditing}>
+              {auditing ? "Auditing…" : "Audit subtasks"}
+            </Btn>
+            {report && (
+              <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1.5 text-xs">
+                <p className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold">Report</span>
+                  <Badge tone={report.is_aligned ? "green" : "red"}>
+                    {report.is_aligned ? "aligned" : "MISALIGNED"}
+                  </Badge>
+                  <Badge tone={report.scope_creep_detected ? "amber" : "gray"}>
+                    {report.scope_creep_detected
+                      ? "scope creep detected"
+                      : "no scope creep"}
+                  </Badge>
+                  <Badge
+                    tone={report.overengineering_detected ? "amber" : "gray"}
+                  >
+                    {report.overengineering_detected
+                      ? "overengineering detected"
+                      : "no overengineering"}
+                  </Badge>
+                  <span>
+                    drift score {report.drift_score} ·{" "}
+                    {report.audited_subtasks_count} subtask(s)
+                  </span>
+                </p>
+                {report.findings.map((f, i) => (
+                  <p key={`f${i}`} className="text-muted-foreground">
+                    • {f}
+                  </p>
+                ))}
+                {report.recommendations.map((r, i) => (
+                  <p key={`r${i}`} className="text-agent-status-attention">
+                    → {r}
+                  </p>
+                ))}
+                {report.flagged_tasks.map((t, i) => (
+                  <p key={`t${i}`} className="text-destructive break-all">
+                    {t.task_id}: {t.reason} — “{t.description}”
+                  </p>
+                ))}
+              </div>
+            )}
+          </Block>
+        </>
+      )}
+
+      {props.view === "missions" && (
+        <>
+          {/* Missions — /missions */}
+          <Block title="Missions">
+            <div className="flex gap-2 items-end flex-wrap">
+              <div className="flex-1 min-w-56">
+                <Field
+                  label="New mission objective"
+                  hint="3–5000 chars (server limit)."
+                >
+                  <input
+                    value={newObjective}
+                    onChange={(e) => setNewObjective(e.target.value)}
+                    placeholder="Migrate the billing service to the new API"
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              <Btn onClick={onAddMission}>
+                <Plus className="size-3.5" /> Create mission
+              </Btn>
+            </div>
+            <StateBoundary
+              loading={missionsLoading}
+              error={missionsError}
+              empty={missions.length === 0}
+              onRetry={loadMissions}
+              skeleton={<SkeletonList rows={2} />}
+              emptyState={
+                <EmptyState
+                  title="No missions yet"
+                  hint="A mission is a long-lived objective above threads — it survives restarts and links the threads working toward it."
+                />
+              }
+            >
+              <div className="space-y-2">
+                {missions.map((m) => (
+                  <div
+                    key={m.mission_id}
+                    className="rounded-lg border border-border/50 p-3 space-y-2"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-xs font-semibold flex-1 min-w-40">
+                        {m.objective}
+                      </p>
+                      <Badge tone={statusTone(m.status)}>{m.status}</Badge>
+                    </div>
+                    <p className="text-xs font-mono text-muted-foreground">
+                      {m.mission_id} · {m.thread_ids.length} thread(s) ·{" "}
+                      {m.artifacts.length} artifact(s) · created{" "}
+                      {fmtEpoch(m.created_at)}
+                    </p>
+                    {m.thread_ids.length > 0 && (
+                      <p className="text-xs font-mono text-muted-foreground break-all">
+                        threads: {m.thread_ids.join(", ")}
+                      </p>
+                    )}
+                    <div className="flex gap-2 flex-wrap items-end">
+                      <select
+                        value={missionTarget[m.mission_id] ?? "active"}
+                        onChange={(e) =>
+                          setMissionTarget((prev) => ({
+                            ...prev,
+                            [m.mission_id]: e.target.value,
+                          }))
+                        }
+                        className={`${inputCls} w-auto py-1`}
+                        title="Values accepted by the transition route; the store rejects illegal transitions"
+                      >
+                        {MISSION_TRANSITION_TARGETS.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                      <Btn
+                        variant="ghost"
+                        onClick={() => onMissionTransition(m)}
+                      >
+                        Transition
+                      </Btn>
                       <div className="flex-1 min-w-44">
-                        <Field label="New attempt intent">
+                        <Field label="Attach thread id">
                           <input
-                            value={intentDrafts[p.id] ?? ""}
+                            value={threadDrafts[m.mission_id] ?? ""}
                             onChange={(e) =>
-                              setIntentDrafts((prev) => ({
+                              setThreadDrafts((prev) => ({
                                 ...prev,
-                                [p.id]: e.target.value,
+                                [m.mission_id]: e.target.value,
                               }))
                             }
-                            placeholder="What this attempt will do"
+                            placeholder="thr-…"
                             className={inputCls}
                           />
                         </Field>
                       </div>
                       <Btn
                         variant="ghost"
-                        onClick={() => onStartAttempt(c.id, p.id)}
+                        onClick={() => onAttachThread(m.mission_id)}
                       >
-                        Start attempt
+                        Attach
                       </Btn>
                     </div>
-                    {(attemptsByPlan[p.id] ?? []).map((a) => (
-                      <div
-                        key={a.id}
-                        className="flex items-center gap-2 flex-wrap text-xs"
-                      >
-                        <span className="font-mono">{a.id}</span>
-                        <Badge tone={statusTone(a.status)}>{a.status}</Badge>
-                        <span
-                          className="text-muted-foreground flex-1 min-w-24 truncate"
-                          title={a.intent}
-                        >
-                          {a.intent}
-                        </span>
-                        <select
-                          value={attemptTarget[a.id] ?? a.status}
-                          onChange={(e) =>
-                            setAttemptTarget((prev) => ({
-                              ...prev,
-                              [a.id]: e.target.value as AttemptStatus,
-                            }))
-                          }
-                          className={`${inputCls} w-auto py-1`}
-                        >
-                          {ATTEMPT_STATUSES.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                        <Btn
-                          variant="ghost"
-                          onClick={() => onAttemptTransition(c.id, a)}
-                        >
-                          Apply
-                        </Btn>
-                      </div>
-                    ))}
                   </div>
                 ))}
-
-                {/* Create plan (content JSON) */}
-                <div className="space-y-1.5">
-                  <Field
-                    label="Plan content (JSON)"
-                    hint='The server stores exactly this object, e.g. {"steps": […]}.'
-                  >
-                    <textarea
-                      value={planDrafts[c.id] ?? ""}
-                      onChange={(e) =>
-                        setPlanDrafts((prev) => ({
-                          ...prev,
-                          [c.id]: e.target.value,
-                        }))
-                      }
-                      rows={2}
-                      placeholder='{"steps": ["design", "build", "verify"]}'
-                      className={`${inputCls} font-mono`}
-                    />
-                  </Field>
-                  <Btn variant="ghost" onClick={() => onSavePlan(c.id)}>
-                    Save plan version
-                  </Btn>
-                </div>
-              </div>
-            ))}
-            <p className="text-xs text-muted-foreground">
-              Note: the API exposes no “list plans/attempts” route
-              (goal_contracts.py has no GET for them), so plans and attempts
-              appear here only after you create them in this session — ids come
-              from the create responses.
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Goal integrity audit — POST /goal-integrity/audit */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
-        <p className="text-sm font-semibold">Goal-integrity audit</p>
-        <p className="text-xs text-muted-foreground">
-          Check proposed subtasks against a mission for semantic drift, scope
-          creep and overengineering — scored by the server (0.0 aligned → 1.0
-          diverged).
-        </p>
-        <Field label="Mission goal">
-          <textarea
-            value={audit.goal}
-            onChange={(e) => setAudit({ ...audit, goal: e.target.value })}
-            rows={2}
-            placeholder="Ship a weekly customer digest email"
-            className={inputCls}
-          />
-        </Field>
-        <Field label="Subtasks" hint="One per line.">
-          <textarea
-            value={audit.subtasks}
-            onChange={(e) => setAudit({ ...audit, subtasks: e.target.value })}
-            rows={3}
-            placeholder={
-              "Build the email template\nAdd a kafka event stream\nWrite tests"
-            }
-            className={inputCls}
-          />
-        </Field>
-        <Btn onClick={onAudit} disabled={auditing}>
-          {auditing ? "Auditing…" : "Audit subtasks"}
-        </Btn>
-        {report && (
-          <div className="rounded-lg border border-border/50 bg-muted/30 p-2.5 space-y-1.5 text-xs">
-            <p className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold">Report</span>
-              <Badge tone={report.is_aligned ? "green" : "red"}>
-                {report.is_aligned ? "aligned" : "MISALIGNED"}
-              </Badge>
-              <Badge tone={report.scope_creep_detected ? "amber" : "gray"}>
-                {report.scope_creep_detected
-                  ? "scope creep detected"
-                  : "no scope creep"}
-              </Badge>
-              <Badge tone={report.overengineering_detected ? "amber" : "gray"}>
-                {report.overengineering_detected
-                  ? "overengineering detected"
-                  : "no overengineering"}
-              </Badge>
-              <span>
-                drift score {report.drift_score} ·{" "}
-                {report.audited_subtasks_count} subtask(s)
-              </span>
-            </p>
-            {report.findings.map((f, i) => (
-              <p key={`f${i}`} className="text-muted-foreground">
-                • {f}
-              </p>
-            ))}
-            {report.recommendations.map((r, i) => (
-              <p key={`r${i}`} className="text-agent-status-attention">
-                → {r}
-              </p>
-            ))}
-            {report.flagged_tasks.map((t, i) => (
-              <p key={`t${i}`} className="text-destructive break-all">
-                {t.task_id}: {t.reason} — “{t.description}”
-              </p>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Missions — /missions */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
-        <p className="text-sm font-semibold">Missions</p>
-        <div className="flex gap-2 items-end flex-wrap">
-          <div className="flex-1 min-w-56">
-            <Field
-              label="New mission objective"
-              hint="3–5000 chars (server limit)."
-            >
-              <input
-                value={newObjective}
-                onChange={(e) => setNewObjective(e.target.value)}
-                placeholder="Migrate the billing service to the new API"
-                className={inputCls}
-              />
-            </Field>
-          </div>
-          <Btn onClick={onAddMission}>
-            <Plus className="size-3.5" /> Create mission
-          </Btn>
-        </div>
-        {missionsLoading ? (
-          <SkeletonList rows={2} />
-        ) : missionsError ? (
-          <ErrorBox message={missionsError} onRetry={loadMissions} />
-        ) : missions.length === 0 ? (
-          <EmptyState
-            title="No missions yet"
-            hint="A mission is a long-lived objective above threads — it survives restarts and links the threads working toward it."
-          />
-        ) : (
-          <div className="space-y-2">
-            {missions.map((m) => (
-              <div
-                key={m.mission_id}
-                className="rounded-lg border border-border/50 p-3 space-y-2"
-              >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-semibold flex-1 min-w-40">
-                    {m.objective}
-                  </p>
-                  <Badge tone={statusTone(m.status)}>{m.status}</Badge>
-                </div>
-                <p className="text-xs font-mono text-muted-foreground">
-                  {m.mission_id} · {m.thread_ids.length} thread(s) ·{" "}
-                  {m.artifacts.length} artifact(s) · created{" "}
-                  {fmtEpoch(m.created_at)}
+                <p className="text-xs text-muted-foreground">
+                  The server answers 404 when a transition is illegal for the
+                  mission’s current status (missions.py refuses outside its
+                  documented state machine) — nothing is applied client-side.
                 </p>
-                {m.thread_ids.length > 0 && (
-                  <p className="text-xs font-mono text-muted-foreground break-all">
-                    threads: {m.thread_ids.join(", ")}
-                  </p>
-                )}
-                <div className="flex gap-2 flex-wrap items-end">
-                  <select
-                    value={missionTarget[m.mission_id] ?? "active"}
-                    onChange={(e) =>
-                      setMissionTarget((prev) => ({
-                        ...prev,
-                        [m.mission_id]: e.target.value,
-                      }))
-                    }
-                    className={`${inputCls} w-auto py-1`}
-                    title="Values accepted by the transition route; the store rejects illegal transitions"
-                  >
-                    {MISSION_TRANSITION_TARGETS.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                  <Btn variant="ghost" onClick={() => onMissionTransition(m)}>
-                    Transition
-                  </Btn>
-                  <div className="flex-1 min-w-44">
-                    <Field label="Attach thread id">
-                      <input
-                        value={threadDrafts[m.mission_id] ?? ""}
-                        onChange={(e) =>
-                          setThreadDrafts((prev) => ({
-                            ...prev,
-                            [m.mission_id]: e.target.value,
-                          }))
-                        }
-                        placeholder="thr-…"
-                        className={inputCls}
-                      />
-                    </Field>
-                  </div>
-                  <Btn
-                    variant="ghost"
-                    onClick={() => onAttachThread(m.mission_id)}
-                  >
-                    Attach
-                  </Btn>
-                </div>
               </div>
-            ))}
-            <p className="text-xs text-muted-foreground">
-              The server answers 404 when a transition is illegal for the
-              mission’s current status (missions.py refuses outside its
-              documented state machine) — nothing is applied client-side.
-            </p>
-          </div>
-        )}
-      </div>
+            </StateBoundary>
+          </Block>
+        </>
+      )}
     </div>
   );
 }
@@ -2298,10 +2539,7 @@ function OpsPanel(props: {
       )}
 
       {/* Checkpoints — /checkpoints */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
-        <p className="text-sm font-semibold">
-          Checkpoints (git-shadow snapshots)
-        </p>
+      <Block title="Checkpoints (git-shadow snapshots)">
         <div className="flex gap-2 items-end flex-wrap">
           <div className="flex-1 min-w-44">
             <Field label="Label">
@@ -2330,69 +2568,70 @@ function OpsPanel(props: {
             <Plus className="size-3.5" /> Create checkpoint
           </Btn>
         </div>
-        {cpLoading ? (
-          <SkeletonList rows={2} />
-        ) : cpError ? (
-          <ErrorBox message={cpError} onRetry={loadCheckpoints} />
-        ) : checkpoints.length === 0 ? (
-          <EmptyState
-            title="No checkpoints yet"
-            hint="A checkpoint snapshots workspace files so you can diff or roll back in one click. Checkpoints live in this backend process only — they are not persisted across restarts."
-          />
-        ) : (
+        <StateBoundary
+          loading={cpLoading}
+          error={cpError}
+          empty={checkpoints.length === 0}
+          onRetry={loadCheckpoints}
+          skeleton={<SkeletonList rows={2} />}
+          emptyState={
+            <EmptyState
+              title="No checkpoints yet"
+              hint="A checkpoint snapshots workspace files so you can diff or roll back in one click. Checkpoints live in this backend process only — they are not persisted across restarts."
+            />
+          }
+        >
           <div className="space-y-2">
             {checkpoints.map((c) => {
               const diff = diffs[c.checkpoint_id];
               return (
-              <div
-                key={c.checkpoint_id}
-                className="rounded-lg border border-border/50 p-3 space-y-1.5"
-              >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-semibold flex-1 min-w-40">
-                    {c.label}
-                  </p>
-                  <Badge tone="gray">{c.files_count} file(s)</Badge>
-                  <Badge
-                    tone={
-                      c.test_passed === true
-                        ? "green"
-                        : c.test_passed === false
-                          ? "red"
-                          : "gray"
-                    }
-                  >
-                    {c.test_passed === true
-                      ? "tests passed"
-                      : c.test_passed === false
-                        ? `tests failed (${c.failure_count})`
-                        : "tests not run"}
-                  </Badge>
-                </div>
-                <p className="text-xs font-mono text-muted-foreground break-all">
-                  {c.checkpoint_id} · {fmtEpoch(c.created_at)}
-                  {c.git_ref ? ` · ${c.git_ref}` : " · no git ref"}
-                </p>
-                <div className="flex gap-2 flex-wrap">
-                  <Btn variant="ghost" onClick={() => onDiff(c.checkpoint_id)}>
-                    <GitCompare className="size-3.5" /> Diff
-                  </Btn>
-                  <Btn
-                    variant="danger"
-                    onClick={() => setRollbackTarget(c.checkpoint_id)}
-                    title="Overwrites current files covered by this checkpoint"
-                  >
-                    <RotateCcw className="size-3.5" /> Roll back
-                  </Btn>
-                </div>
-                {diff && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold">
-                      {diff.diff_count} file(s) differ from
-                      current workspace
+                <div
+                  key={c.checkpoint_id}
+                  className="rounded-lg border border-border/50 p-3 space-y-1.5"
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-semibold flex-1 min-w-40">
+                      {c.label}
                     </p>
-                    {Object.entries(diff.diffs).map(
-                      ([file, diff]) => (
+                    <Badge tone="gray">{c.files_count} file(s)</Badge>
+                    <Badge
+                      tone={
+                        c.test_passed === true
+                          ? "green"
+                          : c.test_passed === false
+                            ? "red"
+                            : "gray"
+                      }
+                    >
+                      {c.test_passed === true
+                        ? "tests passed"
+                        : c.test_passed === false
+                          ? `tests failed (${c.failure_count})`
+                          : "tests not run"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs font-mono text-muted-foreground break-all">
+                    {c.checkpoint_id} · {fmtEpoch(c.created_at)}
+                    {c.git_ref ? ` · ${c.git_ref}` : " · no git ref"}
+                  </p>
+                  <div className="flex gap-2 flex-wrap">
+                    <Btn variant="ghost" onClick={() => onDiff(c.checkpoint_id)}>
+                      <GitCompare className="size-3.5" /> Diff
+                    </Btn>
+                    <Btn
+                      variant="danger"
+                      onClick={() => setRollbackTarget(c.checkpoint_id)}
+                      title="Overwrites current files covered by this checkpoint"
+                    >
+                      <RotateCcw className="size-3.5" /> Roll back
+                    </Btn>
+                  </div>
+                  {diff && (
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold">
+                        {diff.diff_count} file(s) differ from current workspace
+                      </p>
+                      {Object.entries(diff.diffs).map(([file, diff]) => (
                         <details
                           key={file}
                           className="rounded border border-border/40 p-1.5"
@@ -2404,47 +2643,50 @@ function OpsPanel(props: {
                             {diff}
                           </pre>
                         </details>
-                      ),
-                    )}
-                  </div>
-                )}
-              </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
-        )}
-      </div>
+        </StateBoundary>
+      </Block>
 
       {/* Jobs — /jobs */}
-      <div className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="text-sm font-semibold flex-1">Background jobs</p>
-          <select
-            value={jobStatus}
-            onChange={(e) => {
-              setJobStatus(e.target.value);
-            }}
-            className={`${inputCls} w-auto py-1`}
-            title="Filter by status"
-          >
-            <option value="">all statuses</option>
-            {[
-              "queued",
-              "running",
-              "completed",
-              "failed",
-              "timed_out",
-              "cancelled",
-            ].map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <Btn variant="ghost" onClick={loadJobs}>
-            <RefreshCw className="size-3.5" /> Reload
-          </Btn>
-        </div>
+      <Block title="Background jobs">
+        <SettingsRow
+          label="Status filter"
+          description="Narrow the queue to one job status."
+        >
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={jobStatus}
+              onChange={(e) => {
+                setJobStatus(e.target.value);
+              }}
+              className={`${inputCls} w-auto py-1`}
+              title="Filter by status"
+            >
+              <option value="">all statuses</option>
+              {[
+                "queued",
+                "running",
+                "completed",
+                "failed",
+                "timed_out",
+                "cancelled",
+              ].map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <Btn variant="ghost" onClick={loadJobs}>
+              <RefreshCw className="size-3.5" /> Reload
+            </Btn>
+          </div>
+        </SettingsRow>
         <p className="text-xs text-muted-foreground">
           Submitting a host job requires an authenticated operator session — the
           server enforces this (jobs.py) and the API answers 403 otherwise.
@@ -2495,89 +2737,97 @@ function OpsPanel(props: {
           <Plus className="size-3.5" /> Submit job
         </Btn>
 
-        {jobsLoading ? (
-          <SkeletonList rows={2} />
-        ) : jobsError ? (
-          <ErrorBox message={jobsError} onRetry={loadJobs} />
-        ) : jobs.length === 0 ? (
-          <EmptyState
-            title={
-              jobStatus
-                ? `No jobs with status "${jobStatus}"`
-                : "No background jobs"
-            }
-            hint={
-              jobStatus
-                ? "Clear the filter to see everything in the queue."
-                : "Jobs submitted through the API show up here with live status, logs and cancellation."
-            }
-          />
-        ) : (
+        <StateBoundary
+          loading={jobsLoading}
+          error={jobsError}
+          empty={jobs.length === 0}
+          onRetry={loadJobs}
+          skeleton={<SkeletonList rows={2} />}
+          emptyState={
+            <EmptyState
+              title={
+                jobStatus
+                  ? `No jobs with status "${jobStatus}"`
+                  : "No background jobs"
+              }
+              hint={
+                jobStatus
+                  ? "Clear the filter to see everything in the queue."
+                  : "Jobs submitted through the API show up here with live status, logs and cancellation."
+              }
+            />
+          }
+        >
           <div className="space-y-2">
             {jobs.map((j) => {
               const log = logs[j.job_id];
               return (
-              <div
-                key={j.job_id}
-                className="rounded-lg border border-border/50 p-3 space-y-1.5"
-              >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-semibold flex-1 min-w-40">
-                    {j.title ?? j.job_id}
-                  </p>
-                  <Badge tone={statusTone(j.status)}>{j.status}</Badge>
-                  {j.exit_code !== null && (
-                    <Badge tone={j.exit_code === 0 ? "green" : "red"}>
-                      exit {j.exit_code}
-                    </Badge>
-                  )}
-                  {j.execution_seconds !== null && (
-                    <Badge tone="gray">{j.execution_seconds.toFixed(1)}s</Badge>
-                  )}
-                </div>
-                <p className="text-xs font-mono text-muted-foreground break-all">
-                  {j.job_id} · started {fmtEpoch(j.started_at)} · finished{" "}
-                  {fmtEpoch(j.completed_at)}
-                </p>
-                {j.error && (
-                  <p className="text-xs text-destructive break-all">
-                    {j.error}
-                  </p>
-                )}
-                <div className="flex gap-2 flex-wrap">
-                  <Btn variant="ghost" onClick={() => onLogs(j.job_id)}>
-                    <ScrollText className="size-3.5" /> Logs
-                  </Btn>
-                  {(j.status === "queued" || j.status === "running") && (
-                    <Btn variant="danger" onClick={() => onCancelJob(j.job_id)}>
-                      Cancel job
-                    </Btn>
-                  )}
-                </div>
-                {log && (
-                  <div className="rounded border border-border/40 bg-muted/20 p-2 space-y-1">
-                    <p className="text-xs font-semibold">
-                      logs · {log.status}
-                      {log.exit_code !== null
-                        ? ` · exit ${log.exit_code}`
-                        : ""}
+                <div
+                  key={j.job_id}
+                  className="rounded-lg border border-border/50 p-3 space-y-1.5"
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-semibold flex-1 min-w-40">
+                      {j.title ?? j.job_id}
                     </p>
-                    <pre className="text-xs font-mono whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
-                      {log.stdout || "(no stdout)"}
-                    </pre>
-                    {log.stderr && (
-                      <pre className="text-xs font-mono text-destructive whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
-                        {log.stderr}
-                      </pre>
+                    <Badge tone={statusTone(j.status)}>{j.status}</Badge>
+                    {j.exit_code !== null && (
+                      <Badge tone={j.exit_code === 0 ? "green" : "red"}>
+                        exit {j.exit_code}
+                      </Badge>
+                    )}
+                    {j.execution_seconds !== null && (
+                      <Badge tone="gray">
+                        {j.execution_seconds.toFixed(1)}s
+                      </Badge>
                     )}
                   </div>
-                )}
-              </div>
+                  <p className="text-xs font-mono text-muted-foreground break-all">
+                    {j.job_id} · started {fmtEpoch(j.started_at)} · finished{" "}
+                    {fmtEpoch(j.completed_at)}
+                  </p>
+                  {j.error && (
+                    <p className="text-xs text-destructive break-all">
+                      {j.error}
+                    </p>
+                  )}
+                  <div className="flex gap-2 flex-wrap">
+                    <Btn variant="ghost" onClick={() => onLogs(j.job_id)}>
+                      <ScrollText className="size-3.5" /> Logs
+                    </Btn>
+                    {(j.status === "queued" || j.status === "running") && (
+                      <Btn
+                        variant="danger"
+                        onClick={() => onCancelJob(j.job_id)}
+                      >
+                        Cancel job
+                      </Btn>
+                    )}
+                  </div>
+                  {log && (
+                    <div className="rounded border border-border/40 bg-muted/20 p-2 space-y-1">
+                      <p className="text-xs font-semibold">
+                        logs · {log.status}
+                        {log.exit_code !== null
+                          ? ` · exit ${log.exit_code}`
+                          : ""}
+                      </p>
+                      <pre className="text-xs font-mono whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
+                        {log.stdout || "(no stdout)"}
+                      </pre>
+                      {log.stderr && (
+                        <pre className="text-xs font-mono text-destructive whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+                          {log.stderr}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
-        )}
-      </div>
+        </StateBoundary>
+      </Block>
 
       <ConfirmDialog
         open={rollbackTarget !== null}

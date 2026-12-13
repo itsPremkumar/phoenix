@@ -959,7 +959,7 @@ test("'Run one cycle' resolves its subject at click time instead of reading it o
 
   const cycleBody = source.slice(
     source.indexOf("const runCycle = async"),
-    source.indexOf("if (error && !status)"),
+    source.indexOf("const blockingError"),
   );
   assert.ok(
     cycleBody.indexOf("setBusy(true)") <
@@ -1048,7 +1048,7 @@ test("a completed cycle re-reads the session card rather than leaving the pre-cy
 
   const cycleBody = source.slice(
     source.indexOf("const runCycle = async"),
-    source.indexOf("if (error && !status)"),
+    source.indexOf("const blockingError"),
   );
   assert.match(
     cycleBody,
@@ -1088,7 +1088,7 @@ test("an unresolvable session subject is disclosed, not left as a silent absence
   // warning after the read started working.
   const cycleBody = source.slice(
     source.indexOf("const runCycle = async"),
-    source.indexOf("if (error && !status)"),
+    source.indexOf("const blockingError"),
   );
   assert.match(
     cycleBody,

@@ -145,7 +145,12 @@ export function BotSettingsPanel({ name, registered, children }: BotSettingsPane
         <p className="mt-0.5 text-sm font-medium">{name}</p>
         {overview.read.state === "error" && (
           <p className="mt-1 text-xs text-muted-foreground" role="status">
-            The settings index could not be read: <span className="font-mono">{overview.read.reason}</span>.
+            {/* A route this runtime does not implement is a state, not a
+                failure: say so once, neutrally, instead of echoing it as an
+                error from every panel that reads the index. */}
+            {/not implemented|does not serve this route/i.test(overview.read.reason)
+              ? "This runtime does not implement the settings index yet."
+              : <>The settings index could not be read: <span className="font-mono">{overview.read.reason}</span>.</>}{" "}
             Each panel below still reads its own section.
           </p>
         )}

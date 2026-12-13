@@ -1,0 +1,176 @@
+// skills-view.test.mjs — the Skills page is reachable, navigable and keeps every surface.
+//
+// Three contracts, tested together because they fail together:
+//
+//  1. **Reachability.** The section is lazy-loaded from the one view registry,
+//     so a tab that is not wired is dead code.
+//  2. **Navigation.** One h1 from PageHeader, the domain strip from PageTabs,
+//     and one labelled tabpanel per domain that stays mounted when hidden.
+//  3. **Retention.** Every read, action and sentence the page had before the
+//     migration still exists. A restructure that drops the install form or the
+//     proposal review buttons is a regression, not a redesign.
+//
+// node --test tests/unit/skills-view.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+
+const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
+
+const section = read("../../src/components/sections/SkillsSection.tsx");
+const registry = read("../../src/lib/workspace-view.ts");
+
+/** Comments quote the anti-patterns these pins ban, so strip them first. */
+function codeOnly(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/[ \t]+\/\/.*$/gm, "");
+}
+
+const code = codeOnly(section);
+
+test("the section is valid TSX", () => {
+  const out = ts.transpileModule(section, {
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+    },
+    reportDiagnostics: true,
+    fileName: "SkillsSection.tsx",
+  });
+  const errors = (out.diagnostics ?? []).filter((d) => d.category === ts.DiagnosticCategory.Error);
+  assert.deepEqual(
+    errors.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
+    [],
+  );
+});
+
+/* ── Reachability ─────────────────────────────────────────────────────── */
+
+test("the view registry lazy-loads this section", () => {
+  assert.match(
+    registry,
+    /import\("@\/components\/sections\/SkillsSection"\)\.then\(\(m\) => \(\{ default: m\.SkillsSection \}\)\)/,
+  );
+});
+
+/* ── Navigation: the shared page patterns ─────────────────────────────── */
+
+test("the page opens with PageHeader and groups its domains in PageTabs", () => {
+  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /<PageHeader\b[\s\S]*?title="Skills"/);
+  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Skills domains"/);
+});
+
+test("each domain is a labelled tabpanel that stays mounted when hidden", () => {
+  // PageTabs emits no DOM ids, so the panel is named by the same label table
+  // the tab strip reads. `hidden` (not unmount) keeps typed input and search.
+  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /aria-label=\{skillsTabLabel\(props\.id\)\}/);
+  assert.match(section, /hidden=\{!props\.active\}/);
+});
+
+test("the two domains are the skill library and the proposals", () => {
+  for (const label of ["Skill library", "Proposals"]) {
+    assert.match(section, new RegExp(`label: "${label}"`), `${label} is a domain tab`);
+  }
+});
+
+test("a tab selection is narrowed back to the section's own union", () => {
+  assert.match(section, /const next = SKILLS_TABS\.find\(\(item\) => item\.id === id\);/);
+  assert.match(section, /if \(next\) setTab\(next\.id\);/);
+});
+
+/* ── Retention: every pre-existing surface still exists ───────────────── */
+
+test("the header sentence, controls and both forms are retained", () => {
+  for (const pin of [
+    "Skills are abilities the agent can use",
+    "Switch off anything you don't need.",
+    "Reload",
+    "Search skills…",
+    "Search skills",
+    "Install a skill by name",
+    "The name of a skill pack, e.g. a team-shared skill.",
+    "skill-name…",
+    "Skill name to install",
+    "Install",
+  ]) {
+    assert.ok(section.includes(pin), `missing retained text or control: ${pin}`);
+  }
+});
+
+test("the enabled count and the proposal review sentence are retained", () => {
+  assert.match(section, /\{enabledCount\} of \{skills\.length\} enabled/);
+  assert.match(section, /Review requested \(\{proposals\.length\}\) — the agent proposes new skills, you approve them\./);
+  assert.match(section, />Approve</);
+  assert.match(section, />Reject</);
+});
+
+test("the library still filters on name and description", () => {
+  assert.match(section, /`\$\{s\.name\} \$\{s\.description\}`\.toLowerCase\(\)\.includes\(search\.toLowerCase\(\)\)/);
+});
+
+/* ── Reads and actions ────────────────────────────────────────────────── */
+
+test("the one read still loads skills and proposals together", () => {
+  assert.match(section, /await Promise\.all\(\[listSkills\(\), listProposals\(\)\]\)/);
+  assert.match(section, /setSkills\(s\);/);
+  assert.match(section, /setProposals\(p\);/);
+});
+
+test("the toggle patches the row instead of replacing it with the partial response", () => {
+  // The backend returns only {name, updated}; replacing the row blanked the
+  // description and lost the enabled state until reload.
+  assert.match(section, /prev\.map\(\(x\) => \(x\.name === s\.name \? \{ \.\.\.x, enabled: next \} : x\)\)/);
+  assert.match(section, /role="switch"/);
+  assert.match(section, /aria-checked=\{s\.enabled\}/);
+  assert.ok(section.includes('aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}'));
+});
+
+/* ── Honest states ────────────────────────────────────────────────────── */
+
+test("each domain has its own loading, error and empty state", () => {
+  assert.match(section, /<StateBoundary/);
+  assert.match(section, /loading=\{loading && !opts\.hasData\}/);
+  assert.match(section, /error=\{!opts\.hasData \? error : null\}/);
+  assert.match(section, /empty=\{!loading && error === null && \(opts\.empty \?\? false\)\}/);
+  assert.match(section, /emptyState=\{opts\.emptyState\}/);
+  assert.match(section, /onRetry=\{retry\}/);
+});
+
+test("a failed read never renders as an empty list", () => {
+  // The empty branch is gated on `error === null`; the two empty hints keep
+  // "the server has none" and "your search matched none" distinguishable.
+  assert.match(
+    section,
+    /hint=\{skills\.length === 0 \? "The server reported no skills\." : "Try a different search\."\}/,
+  );
+  assert.ok(
+    section.includes('<EmptyState title="No proposals waiting" hint="The agent has not proposed any new skills." />'),
+    "the proposals empty state is its own honest sentence",
+  );
+});
+
+test("tab counts appear only when the read actually answered", () => {
+  assert.match(section, /const readAnswered = !loading && error === null;/);
+  assert.match(section, /count: readAnswered \? skills\.length : null/);
+  assert.match(section, /count: readAnswered \? proposals\.length : null/);
+});
+
+/* ── House rules ──────────────────────────────────────────────────────── */
+
+test("the page speaks the agent tokens, not the raw palette", () => {
+  for (const banned of ["bg-white", "bg-primary", "bg-muted", "text-muted-foreground", "bg-card", "border-border"]) {
+    assert.ok(!code.includes(banned), `${banned} is raw palette; use the agent token`);
+  }
+});
+
+test("no suppressed checks, any casts or non-null assertions", () => {
+  assert.doesNotMatch(code, /@ts-ignore|@ts-expect-error|eslint-disable|\bas any\b/);
+  assert.doesNotMatch(code, /\w!\./);
+});

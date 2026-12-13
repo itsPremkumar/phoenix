@@ -110,8 +110,8 @@ function SubagentRow({ task, timing, now }: { task: SubagentTask; timing?: ToolT
           <span className="min-w-0 flex-1 truncate font-medium text-foreground/90" title={task.description}>
             {label}
           </span>
-          <span className={`shrink-0 text-[10px] ${view.className}`}>{view.label}</span>
-          {duration && <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">{duration}</span>}
+          <span className={`shrink-0 text-[11px] ${view.className}`}>{view.label}</span>
+          {duration && <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{duration}</span>}
         </div>
 
         {task.message && (
@@ -121,7 +121,7 @@ function SubagentRow({ task, timing, now }: { task: SubagentTask; timing?: ToolT
         )}
 
         {(steps || tokens || task.error) && (
-          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
             {steps && <span className="shrink-0 tabular-nums">{steps}</span>}
             {tokens && <span className="shrink-0 tabular-nums">{tokens}</span>}
             {task.error && (

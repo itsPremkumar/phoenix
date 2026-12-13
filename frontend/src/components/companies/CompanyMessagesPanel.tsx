@@ -9,6 +9,7 @@ import * as api from "@/lib/company";
 
 import { reasonOf } from "./company-reasons";
 import { ActionButton, CompanyCard, CompanyReadState, Chip, StateDot } from "./company-state";
+import { CompanyTabPanel, CompanyTabs } from "./company-tabs";
 
 /** The company's group rooms, with create, open and announce kept together. */
 function GroupRooms({ data, onReload, onOpenRoom }: {
@@ -157,13 +158,26 @@ export function CompanyMessagesPanel({
   onOpenMessages?: (() => void) | undefined;
 }): ReactElement {
   const active = data.company.employments.filter((employment) => employment.status === "active");
+  const [view, setView] = useState<"rooms" | "direct">("rooms");
   return (
     <div className="space-y-3">
-      <GroupRooms
-        data={data}
-        onReload={onReload}
-        {...(onOpenRoom ? { onOpenRoom } : {})}
+      <CompanyTabs
+        label="Message views"
+        tabs={[
+          { id: "rooms", label: "Group rooms", count: data.company.groups.length },
+          { id: "direct", label: "Direct messages", count: active.length },
+        ]}
+        value={view}
+        onChange={(id) => setView(id === "direct" ? "direct" : "rooms")}
       />
+      <CompanyTabPanel label="Group rooms" active={view === "rooms"}>
+        <GroupRooms
+          data={data}
+          onReload={onReload}
+          {...(onOpenRoom ? { onOpenRoom } : {})}
+        />
+      </CompanyTabPanel>
+      <CompanyTabPanel label="Direct messages" active={view === "direct"}>
       <CompanyCard
         title="Direct messages"
         hint="Direct rooms live in the Messages view; these are the people you can reach from here."
@@ -207,6 +221,7 @@ export function CompanyMessagesPanel({
           </p>
         )}
       </CompanyCard>
+      </CompanyTabPanel>
     </div>
   );
 }

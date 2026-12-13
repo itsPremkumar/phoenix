@@ -94,13 +94,13 @@ export function WorkspaceSheet({
           Agent workspace
         </span>
         <span
-          className="rounded-full bg-primary/10 px-1.5 py-px font-mono text-[10px] tabular-nums text-primary"
+          className="rounded-full bg-primary/10 px-1.5 py-px font-mono text-[11px] tabular-nums text-primary"
           title="Files, commands, pages and artifacts reported in this conversation"
         >
           {content.total}
         </span>
         {live && (
-          <span className="inline-flex items-center gap-1 text-[10px] text-sky-500">
+          <span className="inline-flex items-center gap-1 text-[11px] text-sky-500">
             <span
               className="size-1.5 animate-pulse rounded-full bg-sky-500"
               aria-hidden="true"
@@ -145,7 +145,7 @@ export function WorkspaceSheet({
               <Icon className="size-3.5" aria-hidden="true" />
               <span className="hidden xl:inline">{label}</span>
               <span
-                className={`font-mono text-[10px] tabular-nums ${count > 0 ? "" : "opacity-50"}`}
+                className={`font-mono text-[11px] tabular-nums ${count > 0 ? "" : "opacity-50"}`}
               >
                 {count}
               </span>

@@ -145,12 +145,12 @@ export function ToolCallCard({
           </span>
         )}
         {duration && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
             {duration}
           </span>
         )}
         <span
-          className={`shrink-0 inline-flex items-center gap-1 text-[10px] font-medium ${status.className}`}
+          className={`shrink-0 inline-flex items-center gap-1 text-[11px] font-medium ${status.className}`}
         >
           <StatusIcon
             className={`size-3 ${status.state === "running" ? "animate-spin" : ""}`}
@@ -169,12 +169,12 @@ export function ToolCallCard({
           {argsJson !== "{}" && (
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Arguments
                 </span>
                 <CopyButton text={argsJson} label="Copy arguments" />
               </div>
-              <pre className="max-h-40 overflow-auto rounded-md border border-border/50 bg-background/60 p-2 font-mono text-[10px] text-foreground/80">
+              <pre className="max-h-40 overflow-auto rounded-md border border-border/50 bg-background/60 p-2 font-mono text-[11px] text-foreground/80">
                 {argsJson}
               </pre>
             </div>
@@ -182,12 +182,12 @@ export function ToolCallCard({
           {output && (
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   {status.outputHeading ?? "Output"}
                 </span>
                 <CopyButton text={output} label="Copy output" />
               </div>
-              <pre className="max-h-48 overflow-auto rounded-md border border-border/50 bg-background/60 p-2 font-mono text-[10px] text-foreground/80 whitespace-pre-wrap break-words">
+              <pre className="max-h-48 overflow-auto rounded-md border border-border/50 bg-background/60 p-2 font-mono text-[11px] text-foreground/80 whitespace-pre-wrap break-words">
                 {output}
               </pre>
             </div>

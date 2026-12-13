@@ -64,7 +64,7 @@ export function CountTile(props: {
   const measured = isMeasured(props.value);
   return (
     <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-      <p className="text-[10px] text-muted-foreground">{props.label}</p>
+      <p className="text-[11px] text-muted-foreground">{props.label}</p>
       <p
         className={`text-sm tabular-nums ${measured ? "font-semibold" : "text-muted-foreground italic font-normal text-xs"}`}
         title={countTitle(props.value, props.source)}
@@ -101,7 +101,7 @@ export function PresenceDot(props: {
 /** The dot plus the sentence that says which reading it is. */
 export function PresenceLine(props: { view: PresenceView; windowSeconds?: number; className?: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[10px] text-muted-foreground ${props.className ?? ""}`} title={presenceTitle(props.view, props.windowSeconds)}>
+    <span className={`inline-flex items-center gap-1.5 text-[11px] text-muted-foreground ${props.className ?? ""}`} title={presenceTitle(props.view, props.windowSeconds)}>
       <PresenceDot view={props.view} windowSeconds={props.windowSeconds} />
       <span className="truncate">{props.view.label}</span>
     </span>
@@ -119,7 +119,7 @@ export function PresenceLine(props: { view: PresenceView; windowSeconds?: number
 export function StatusWord(props: { status: string | null | undefined; className?: string }) {
   const text = botStatusText(props.status);
   return (
-    <span className={`text-[10px] text-muted-foreground ${props.className ?? ""}`} title="The Gateway's own status string, shown verbatim. A colour here would assert a liveness verdict the read did not support.">
+    <span className={`text-[11px] text-muted-foreground ${props.className ?? ""}`} title="The Gateway's own status string, shown verbatim. A colour here would assert a liveness verdict the read did not support.">
       {text}
     </span>
   );
@@ -162,7 +162,7 @@ export function SourceUnavailable(props: { what: string; reason: string; route?:
         {props.route ? (
           <>
             {" "}
-            No <code className="font-mono text-[10px]">{props.route}</code> route exists, so this is not an empty list and no count is shown.
+            No <code className="font-mono text-[11px]">{props.route}</code> route exists, so this is not an empty list and no count is shown.
           </>
         ) : null}
       </p>
@@ -196,7 +196,7 @@ export function Loading(props: { what: string }) {
  */
 export function BotGlyph(props: { initials: string; avatar: string; presence: PresenceView; windowSeconds?: number; className?: string }) {
   return (
-    <span className={`relative inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[10px] font-bold text-primary overflow-visible ${props.className ?? ""}`}>
+    <span className={`relative inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[11px] font-bold text-primary overflow-visible ${props.className ?? ""}`}>
       <span className="truncate">{props.avatar || props.initials}</span>
       <span className="absolute -bottom-0.5 -right-0.5">
         <PresenceDot view={props.presence} windowSeconds={props.windowSeconds} className="ring-2 ring-card rounded-full" />

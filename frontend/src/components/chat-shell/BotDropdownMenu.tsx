@@ -106,7 +106,7 @@ export function BotDropdownMenu({
           aria-haspopup="true"
           aria-expanded={open}
         >
-          <div className="size-5 rounded-md bg-primary/10 text-primary flex items-center justify-center font-bold text-[10px] shrink-0 border border-primary/20">
+          <div className="size-5 rounded-md bg-primary/10 text-primary flex items-center justify-center font-bold text-[11px] shrink-0 border border-primary/20">
             {activeBot?.avatar ? (
               <span>{activeBot.avatar}</span>
             ) : activeBot ? (
@@ -146,12 +146,12 @@ export function BotDropdownMenu({
                 <span className="font-semibold text-xs text-foreground truncate">{botTitle}</span>
                 <PresenceDot view={presence} />
               </div>
-              <p className="text-[10px] text-muted-foreground truncate">{botRole}</p>
+              <p className="text-[11px] text-muted-foreground truncate">{botRole}</p>
             </div>
           </div>
           {/* Quick Switch Agent Submenu */}
           <div className="pt-1.5">
-            <div className="px-2 pb-1 flex items-center justify-between text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
+            <div className="px-2 pb-1 flex items-center justify-between text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
               <span>Switch AI Agent</span>
               {onOpenView && (
                 <button
@@ -237,7 +237,7 @@ export function BotDropdownMenu({
               <Plus className="size-3.5 text-primary shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">New Conversation</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   Start direct chat with {botTitle}
                 </span>
               </div>
@@ -256,7 +256,7 @@ export function BotDropdownMenu({
               <FolderPlus className="size-3.5 text-primary shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">New Project</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   Create project assigned to {botTitle}
                 </span>
               </div>
@@ -275,7 +275,7 @@ export function BotDropdownMenu({
               <MessageSquare className="size-3.5 text-muted-foreground shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">Bot&apos;s conversations</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   View all chats with {botTitle}
                 </span>
               </div>
@@ -298,7 +298,7 @@ export function BotDropdownMenu({
               <Folder className="size-3.5 text-muted-foreground shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">Bot&apos;s projects</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   View projects led by {botTitle}
                 </span>
               </div>
@@ -321,7 +321,7 @@ export function BotDropdownMenu({
               <Settings className="size-3.5 text-muted-foreground shrink-0" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium block truncate">Bot settings</span>
-                <span className="text-[10px] text-muted-foreground block truncate">
+                <span className="text-[11px] text-muted-foreground block truncate">
                   Configure instructions & model
                 </span>
               </div>

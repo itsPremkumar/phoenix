@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { stampOr } from "@/lib/time";
 import {
   fetchProjectDetail,
@@ -12,8 +12,9 @@ import {
   type ProjectPendingWork,
   type ProjectStateDigest,
 } from "@/lib/project-detail";
-import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
-import { Activity, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
+import { Badge, Btn, SkeletonList } from "@/components/ui";
+import { PageTabs, StateBoundary } from "@/components/patterns";
+import { Activity, ClipboardCheck, FileText, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
 
 /**
  * Everything the Gateway already knows about one project, in one place.
@@ -36,10 +37,42 @@ import { Activity, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
  *  - An empty list is the server saying there is nothing, and reads as such.
  */
 
+/** One domain of the panel; each is a labelled `tabpanel` below. */
+type OverviewTab = "summary" | "decisions" | "activity";
+
+const OVERVIEW_TABS: Array<{ id: OverviewTab; label: string }> = [
+  { id: "summary", label: "Summary" },
+  { id: "decisions", label: "Decisions" },
+  { id: "activity", label: "Activity" },
+];
+
+function tabLabel(id: OverviewTab): string {
+  return OVERVIEW_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
+/**
+ * One titled block inside the panel.
+ *
+ * The panel aggregates five independent reads, so each one keeps a visible
+ * title: a block that vanished would be indistinguishable from a project with
+ * no decisions, no events, or no constitution.
+ */
+function OverviewBlock(props: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section
+      aria-label={props.title}
+      className="space-y-2 rounded-xl border border-border/60 bg-card/40 p-3"
+    >
+      <Subhead icon={props.icon} title={props.title} />
+      {props.children}
+    </section>
+  );
+}
+
 /** A measured number, or the honest "not reported" when the field was absent. */
 const Counter = (props: { label: string; value: number | null }) => (
   <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-    <p className="text-[10px] text-muted-foreground">{props.label}</p>
+    <p className="text-[11px] text-muted-foreground">{props.label}</p>
     <p
       className={`text-sm font-semibold tabular-nums ${props.value === null ? "text-muted-foreground" : ""}`}
       title={props.value === null ? "The server did not report this value." : undefined}
@@ -70,10 +103,10 @@ const When = (props: { value: string; prefix?: string }) => {
 
 const Subhead = (props: { icon: React.ReactNode; title: string; right?: React.ReactNode }) => (
   <div className="flex items-center gap-1.5 flex-wrap">
-    <p className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+    <h3 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
       {props.icon}
       {props.title}
-    </p>
+    </h3>
     {props.right ? <div className="ml-auto flex items-center gap-1.5">{props.right}</div> : null}
   </div>
 );
@@ -82,9 +115,9 @@ const Subhead = (props: { icon: React.ReactNode; title: string; right?: React.Re
 function Failed(props: { label: string; section: DetailSection<unknown> }) {
   if (props.section.status !== "error") return null;
   return (
-    <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 py-2">
-      <p className="text-[11px] font-semibold text-destructive">{props.label} could not be read</p>
-      <p className="text-[11px] text-destructive/90 mt-0.5 break-words">{props.section.error}</p>
+    <div className="rounded-lg border border-agent-status-error/40 bg-agent-status-error/5 px-2.5 py-2">
+      <p className="text-[11px] font-semibold text-agent-status-error">{props.label} could not be read</p>
+      <p className="text-[11px] text-agent-status-error/90 mt-0.5 break-words">{props.section.error}</p>
     </div>
   );
 }
@@ -103,13 +136,13 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
         <Counter label="active agents" value={s.active_agents} />
         <Counter label="open conflicts" value={s.open_conflicts} />
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <p className="text-[10px] text-muted-foreground">phase</p>
+          <p className="text-[11px] text-muted-foreground">phase</p>
           <p className="text-sm font-semibold truncate" title={s.phase || "The server reported no phase."}>
             {s.phase || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <p className="text-[10px] text-muted-foreground">arch version</p>
+          <p className="text-[11px] text-muted-foreground">arch version</p>
           <p className="text-sm font-semibold font-mono truncate">
             {s.arch_version || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
@@ -125,7 +158,7 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
           {s.last_verified ? (
             // The server sent a timestamp, so the project has been verified. It
             // is NOT "verified" merely because this panel rendered.
-            <span className="text-emerald-600 dark:text-emerald-400">
+            <span className="text-agent-status-online">
               <When value={s.last_verified} />
             </span>
           ) : (
@@ -143,13 +176,13 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
         ) : null}
       </div>
       {s.open_risks.length > 0 && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
-          <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+        <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
+          <p className="text-[11px] font-semibold text-agent-status-attention">
             Open risks ({s.open_risks.length})
           </p>
           <ul className="mt-1 space-y-0.5">
             {s.open_risks.map((risk, i) => (
-              <li key={i} className="text-[11px] text-amber-700/90 dark:text-amber-400/90">
+              <li key={i} className="text-[11px] text-agent-status-attention/90">
                 {risk || <span className="italic text-muted-foreground">the server sent a risk with no text</span>}
               </li>
             ))}
@@ -167,7 +200,7 @@ function ConstitutionBlock(props: { section: DetailSection<ProjectConstitution> 
   return (
     <div className="text-[11px] space-y-1">
       {c.present ? (
-        <p className="text-emerald-600 dark:text-emerald-400">A constitution is in place for this project.</p>
+        <p className="text-agent-status-online">A constitution is in place for this project.</p>
       ) : (
         <p className="text-muted-foreground">
           No constitution yet.{" "}
@@ -177,7 +210,7 @@ function ConstitutionBlock(props: { section: DetailSection<ProjectConstitution> 
       {c.template && (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Show the template</summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {c.template}
           </pre>
         </details>
@@ -211,7 +244,7 @@ function PendingBlock(props: {
         {rows.map(([label, value]) => (
           <span
             key={label}
-            className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+            className={`rounded-full px-2 py-0.5 text-[11px] font-medium border ${
               value > 0 ? "border-border/70 bg-card text-foreground" : "border-border/40 bg-muted/40 text-muted-foreground"
             }`}
             title={label === "Decisions" && props.decisions.status !== "ok" ? "The decisions read failed, so this count is unknown." : undefined}
@@ -253,7 +286,7 @@ function DecisionsBlock(props: { section: DetailSection<ProjectDecision[]> }) {
           </div>
           {d.body ? <p className="text-[11px] text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.body}</p> : null}
           {d.reason ? <p className="text-[11px] text-muted-foreground mt-0.5">Why: {d.reason}</p> : null}
-          <p className="text-[10px] text-muted-foreground mt-0.5">
+          <p className="text-[11px] text-muted-foreground mt-0.5">
             {d.made_by ? `by ${d.made_by} · ` : ""}
             <When value={d.created_at} />
           </p>
@@ -273,13 +306,13 @@ function EventsBlock(props: { section: DetailSection<ProjectEvent[]> }) {
     <ol className="space-y-1">
       {section.data.map((e) => (
         <li key={e.id} className="flex items-baseline gap-2 text-[11px]">
-          <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
+          <span className="text-muted-foreground shrink-0 font-mono text-[11px]">
             <When value={e.created_at} />
           </span>
           <span className="font-medium shrink-0">{e.type || <span className="text-muted-foreground italic">untyped</span>}</span>
           {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
           {e.payload ? (
-            <span className="text-muted-foreground truncate min-w-0 font-mono text-[10px]" title={JSON.stringify(e.payload, null, 2)}>
+            <span className="text-muted-foreground truncate min-w-0 font-mono text-[11px]" title={JSON.stringify(e.payload, null, 2)}>
               {JSON.stringify(e.payload)}
             </span>
           ) : null}
@@ -297,8 +330,10 @@ export function ProjectOverviewPanel(props: {
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<OverviewTab>("summary");
+  const titleId = React.useId();
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -312,13 +347,18 @@ export function ProjectOverviewPanel(props: {
     } finally {
       setLoading(false);
     }
-  };
+  }, [props.projectId]);
 
   useEffect(() => {
-    void load();
     // Re-read when the project changes; an explicit Refresh re-runs it too.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.projectId]);
+    void load();
+  }, [load]);
+
+  // A tab is a real domain, so a string from PageTabs is narrowed rather than
+  // cast: an unknown id leaves the current tab in place.
+  const selectTab = (id: string) => {
+    if (id === "summary" || id === "decisions" || id === "activity") setTab(id);
+  };
 
   // Named explicitly rather than by walking Object.keys: `partial` is a boolean,
   // and a filter that reaches for `.status` on it is one refactor away from
@@ -336,52 +376,87 @@ export function ProjectOverviewPanel(props: {
     : [];
 
   return (
-    <div className="space-y-2.5">
-      <Subhead
-        icon={<ShieldCheck className="size-3.5 text-primary" />}
-        title="Project detail"
-        right={
-          <>
-            {props.onOpenLive && (
-              <Btn variant="ghost" onClick={() => props.onOpenLive?.(props.projectId)} title="Open the live per-project control surface with this project selected">
-                <Activity className="size-3.5" /> Live controls
-              </Btn>
-            )}
-            <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
-              <RefreshCw className="size-3.5" /> {loading ? "Refreshing…" : "Refresh"}
+    <section aria-labelledby={titleId} className="space-y-2.5">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <h2 id={titleId} className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+          <ShieldCheck className="size-3.5 text-primary" />
+          Project detail
+        </h2>
+        <div className="ml-auto flex items-center gap-1.5">
+          {props.onOpenLive && (
+            <Btn variant="ghost" onClick={() => props.onOpenLive?.(props.projectId)} title="Open the live per-project control surface with this project selected">
+              <Activity className="size-3.5" /> Live controls
             </Btn>
-          </>
-        }
-      />
-
-      {error && <ErrorBox message={error} onRetry={() => void load()} />}
-
-      {loading && !detail ? (
-        <SkeletonList rows={3} />
-      ) : !detail ? null : (
-        <>
-          {detail.partial && (
-            <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-400">
-              Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
-              {failedSections.join(", ")}). Everything else below is the server’s own data.
-            </p>
           )}
+          <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className="size-3.5" /> {loading ? "Refreshing…" : "Refresh"}
+          </Btn>
+        </div>
+      </div>
 
-          <StateBlock section={detail.state} />
-          <PendingBlock section={detail.pending} decisions={detail.decisions} />
-          <ConstitutionBlock section={detail.constitution} />
+      <StateBoundary
+        loading={loading && !detail}
+        error={error}
+        onRetry={() => void load()}
+        skeleton={<SkeletonList rows={3} />}
+      >
+        {!detail ? null : (
+          <>
+            {detail.partial && (
+              <p className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-1.5 text-[11px] text-agent-status-attention">
+                Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
+                {failedSections.join(", ")}). Everything else below is the server’s own data.
+              </p>
+            )}
 
-          <div className="space-y-1.5 border-t border-border/50 pt-2.5">
-            <Subhead icon={<Gavel className="size-3.5 text-primary" />} title="Decisions" />
-            <DecisionsBlock section={detail.decisions} />
-          </div>
+            <PageTabs
+              aria-label="Project detail domains"
+              variant="segmented"
+              items={OVERVIEW_TABS.map((entry) => ({
+                id: entry.id,
+                label: entry.label,
+                ...(entry.id === "decisions"
+                  ? { count: detail.decisions.status === "ok" ? detail.decisions.data.length : null }
+                  : entry.id === "activity"
+                    ? { count: detail.events.status === "ok" ? detail.events.data.length : null }
+                    : {}),
+              }))}
+              value={tab}
+              onChange={selectTab}
+            />
 
-          <div className="space-y-1.5 border-t border-border/50 pt-2.5">
-            <Subhead icon={<Activity className="size-3.5 text-primary" />} title="Activity" />
-            <EventsBlock section={detail.events} />
-          </div>
-        </>
-      )}
-    </div>
+            {tab === "summary" && (
+              <div role="tabpanel" aria-label={tabLabel("summary")} className="space-y-2.5">
+                <OverviewBlock title="Lifecycle state" icon={<ShieldCheck className="size-3.5 text-primary" />}>
+                  <StateBlock section={detail.state} />
+                </OverviewBlock>
+                <OverviewBlock title="Pending work" icon={<ClipboardCheck className="size-3.5 text-primary" />}>
+                  <PendingBlock section={detail.pending} decisions={detail.decisions} />
+                </OverviewBlock>
+                <OverviewBlock title="Constitution" icon={<FileText className="size-3.5 text-primary" />}>
+                  <ConstitutionBlock section={detail.constitution} />
+                </OverviewBlock>
+              </div>
+            )}
+
+            {tab === "decisions" && (
+              <div role="tabpanel" aria-label={tabLabel("decisions")} className="space-y-2.5">
+                <OverviewBlock title="Decision log" icon={<Gavel className="size-3.5 text-primary" />}>
+                  <DecisionsBlock section={detail.decisions} />
+                </OverviewBlock>
+              </div>
+            )}
+
+            {tab === "activity" && (
+              <div role="tabpanel" aria-label={tabLabel("activity")} className="space-y-2.5">
+                <OverviewBlock title="Event feed" icon={<Activity className="size-3.5 text-primary" />}>
+                  <EventsBlock section={detail.events} />
+                </OverviewBlock>
+              </div>
+            )}
+          </>
+        )}
+      </StateBoundary>
+    </section>
   );
 }

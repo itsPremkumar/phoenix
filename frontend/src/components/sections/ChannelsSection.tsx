@@ -3,10 +3,40 @@ import { useNoticeTimer } from "@/lib/use-notice";
 
 import React, { useEffect, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { RefreshCw, Plug, PlugZap, Unplug } from "lucide-react";
+import { RefreshCw, PlugZap, Unplug } from "lucide-react";
+
+/** The page's real domains: the roster, the connectable apps, the live links, the Lark status. */
+type ChannelsTab = "roster" | "apps" | "links" | "lark";
+
+const CHANNELS_TABS: ReadonlyArray<{ id: ChannelsTab; label: string }> = [
+  { id: "roster", label: "Channel roster" },
+  { id: "apps", label: "Chat apps" },
+  { id: "links", label: "Active links" },
+  { id: "lark", label: "Feishu / Lark" },
+];
+
+/** The one label source: the tab strip and each panel's `aria-label` read it. */
+function channelsTabLabel(id: ChannelsTab): string {
+  return CHANNELS_TABS.find((item) => item.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Inactive panels are hidden, not unmounted: the provider being configured and
+ * its half-written credential values survive a look at another tab.
+ */
+function ChannelsTabPanel(props: { id: ChannelsTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={channelsTabLabel(props.id)} hidden={!props.active} className="space-y-4">
+      {props.children}
+    </div>
+  );
+}
 
 export function ChannelsSection() {
   const [channels, setChannels] = useState<Array<{ name: string; enabled: boolean; connected: boolean; status: string }>>([]);
@@ -16,14 +46,20 @@ export function ChannelsSection() {
   const [lark, setLark] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** A failed action, kept apart from a failed read so it never blanks a panel. */
+  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [connectInfo, setConnectInfo] = useState<string | null>(null);
   /** The connection staged for unlinking; the ConfirmDialog owns the decision. */
   const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
+  // The page's domains, navigated by PageTabs. The roster opens first because
+  // it is the one read that says what this install already has.
+  const [tab, setTab] = useState<ChannelsTab>("roster");
 
   const load = async () => {
     setLoading(true);
     setError(null);
+    setActionError(null);
     try {
       const [c, p, con, l] = await Promise.all([channelStatus(), listProviders(), listConnections(), larkStatus()]);
       setChannels(c);
@@ -60,7 +96,7 @@ export function ChannelsSection() {
       flash(res.health === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
       await load();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusyAction(null);
     }
@@ -76,7 +112,7 @@ export function ChannelsSection() {
       setConnectInfo(url ? `Open this link to finish connecting: ${url}` : code ? `Enter this code in the app: ${code}` : "Follow the provider's instructions, then refresh this page.");
       await load();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusyAction(null);
     }
@@ -90,7 +126,7 @@ export function ChannelsSection() {
       flash(message);
       await load();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusyAction(null);
     }
@@ -105,7 +141,7 @@ export function ChannelsSection() {
       await disconnectConnection(connectionId);
       await load();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusyAction(null);
     }
@@ -122,7 +158,7 @@ export function ChannelsSection() {
     const opening = configuringId !== p.id;
     setConfiguringId(opening ? p.id : null);
     if (opening) {
-      setError(null);
+      setActionError(null);
       setConfigValues({ ...p.credentialValues });
     }
   };
@@ -141,7 +177,7 @@ export function ChannelsSection() {
       setConfiguringId(null);
       await load();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     } finally {
       setBusyAction(null);
     }
@@ -149,185 +185,289 @@ export function ChannelsSection() {
 
   const runningChannels = channels.filter((c) => c.connected).length;
 
-  return (
-    <Section
-      title="Channels & integrations"
-      hint="Talk to the agent from Telegram, Slack, Discord, Feishu and more. Connect an app below — some need a code or a browser confirmation."
-      actions={
-        <Btn variant="ghost" onClick={load}>
-          <RefreshCw className="size-3.5" /> Refresh
-        </Btn>
-      }
+  /* A count appears only when its read actually answered: an absent list is not
+     a count of zero, and a stale count beside a failed read is not one either. */
+  const readAnswered = !loading && error === null;
+  const tabCounts: Record<ChannelsTab, number | null> = {
+    roster: readAnswered ? channels.length : null,
+    apps: readAnswered ? providers.length : null,
+    links: readAnswered ? connections.length : null,
+    lark: null,
+  };
+  const tabItems = CHANNELS_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = CHANNELS_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
+  const retry = () => {
+    void load();
+  };
+
+  /*
+   * One read feeds four domains, so each domain gets the same four honest
+   * states rather than one page-wide early return. A panel whose data already
+   * arrived keeps showing it when a later refresh fails; the page-level error
+   * box carries that failure, and the boundary shows it in place of an empty
+   * state only when this domain has nothing to show.
+   */
+  const readBoundary = (opts: {
+    hasData: boolean;
+    empty?: boolean;
+    emptyState?: React.ReactNode;
+    skeletonRows?: number;
+    children: React.ReactNode;
+  }) => (
+    <StateBoundary
+      loading={loading && !opts.hasData}
+      error={!opts.hasData ? error : null}
+      empty={!loading && error === null && (opts.empty ?? false)}
+      emptyState={opts.emptyState}
+      onRetry={retry}
+      skeleton={<SkeletonList rows={opts.skeletonRows ?? 3} />}
     >
-      {error && <ErrorBox message={error} onRetry={load} />}
-      {notice && <Notice message={notice} />}
-      {connectInfo && <Notice message={connectInfo} />}
+      {opts.children}
+    </StateBoundary>
+  );
 
-      {loading ? (
-        <SkeletonList rows={4} />
-      ) : (
-        <>
-          <div className="rounded-2xl border border-border/60 bg-card p-4">
-            {/* The heading counted EVERY channel the Gateway knows about, so a
-                default install — 10 channels, all `enabled:false, running:false`
-                — read "Running channels (10)". The count and the claim are now
-                separate, and a zero-running roster says so. */}
-            <p className="text-xs font-semibold mb-2">
-              Channels ({channels.length}) — {runningChannels} running
-            </p>
-            {channels.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                The Gateway reports no channels at all. Connect a provider below.
-              </p>
-            ) : runningChannels === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                None of these {channels.length} channels is running. Enable one in{" "}
-                <code>config.yaml</code> to receive messages there.
-              </p>
-            ) : null}
-            {channels.length > 0 && (
-              <div className="space-y-1.5">
-                {channels.map((c) => (
-                  <div key={c.name} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2">
-                    <Plug className="size-3.5 text-primary" />
-                    <span className="text-xs font-semibold flex-1">{c.name}</span>
-                    <Badge tone={c.connected ? "green" : c.enabled ? "amber" : "gray"}>
-                      {c.connected ? "connected" : c.enabled ? c.status || "enabled" : "off"}
-                    </Badge>
-                    <Btn
-                      variant="ghost"
-                      disabled={isBusy(busyKey("restart", c.name))}
-                      onClick={() => onRestart(c.name)}
-                    >
-                      {busyAction === busyKey("restart", c.name) ? "Restarting…" : "Restart"}
-                    </Btn>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+  return (
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Channels"
+          description="Talk to the agent from Telegram, Slack, Discord, Feishu and more."
+          actions={
+            <Btn variant="ghost" onClick={load}>
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={<PageTabs aria-label="Channel domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+        />
 
-          <div className="rounded-2xl border border-border/60 bg-card p-4">
-            <p className="text-xs font-semibold mb-2">Connect a chat app ({providers.length})</p>
-            {/* `enabled: false` from GET /channels/providers is the reason the
-                provider list is empty (the backend filters the catalog to the
-                enabled ones), so an empty list while the switch is off means
-                "switched off", not "nothing to connect". */}
-            {providers.length === 0 && providerCatalog.enabled === false ? (
-              <EmptyState
-                title="Channel connections are switched off"
-                hint="The Gateway reports channel_connections as disabled, which is why no chat apps are listed. Turn the subsystem on in config.yaml to connect one."
-              />
-            ) : providers.length === 0 ? (
-              <EmptyState
-                title="No providers listed"
-                hint={
-                  providerCatalog.enabled === null
-                    ? "The Gateway did not report whether channel connections are enabled, and listed no connectable chat apps."
-                    : "The server did not return connectable chat apps."
-                }
-              />
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {providers.map((p) => (
-                  <div key={p.id} className="rounded-xl border border-border/60 p-3">
-                    <div className="flex items-center gap-2">
-                      <p className="text-xs font-semibold flex-1">{p.name || p.id}</p>
-                      <Badge tone={p.configured ? "green" : "gray"}>{p.configured ? "linked" : "not linked"}</Badge>
-                    </div>
-                    {p.description && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{p.description}</p>}
-                    <div className="mt-2 flex items-center gap-2">
-                      <Btn variant="ghost" onClick={() => onConnect(p.id)} disabled={isBusy(busyKey("connect", p.id))}>
-                        <PlugZap className="size-3.5" />{" "}
-                        {busyAction === busyKey("connect", p.id) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
-                      </Btn>
-                      {p.configured ? (
-                        <Btn variant="ghost" onClick={() => void onActivate(p.id)} disabled={isBusy(busyKey("activate", p.id))}>
-                          {busyAction === busyKey("activate", p.id) ? "Activating…" : "Activate now"}
-                        </Btn>
-                      ) : null}
-                      {p.credentialFields.length > 0 && (
-                        <button
-                          type="button"
-                          className="text-xs underline decoration-border/60 underline-offset-2 hover:text-foreground text-muted-foreground"
-                          onClick={() => openConfigure(p)}
-                        >
-                          {configuringId === p.id ? "Hide credentials" : p.configured ? "Edit credentials" : "Add credentials"}
-                        </button>
-                      )}
-                    </div>
-                    {configuringId === p.id && (
-                      <form
-                        className="mt-2 space-y-2 border-t border-border/60 pt-2"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void onSaveRuntimeConfig(p);
-                        }}
-                      >
-                        {p.credentialFields.map((f) => (
-                          <label key={f.name} className="block text-xs">
-                            <span className="text-muted-foreground">
-                              {f.label}
-                              {f.required ? "" : " (optional)"}
-                            </span>
-                            <input
-                              type={f.type === "password" ? "password" : "text"}
-                              className="mt-0.5 w-full rounded-lg border border-border/60 bg-background px-2 py-1 text-xs"
-                              value={configValues[f.name] ?? ""}
-                              autoComplete="off"
-                              onChange={(e) => setConfigValues((cur) => ({ ...cur, [f.name]: e.target.value }))}
-                            />
-                          </label>
+        {error && <ErrorBox message={error} onRetry={load} />}
+        {actionError && <ErrorBox message={actionError} />}
+        {notice && <Notice message={notice} />}
+        {connectInfo && <Notice message={connectInfo} />}
+
+        {/* ── Channel roster ──────────────────────────────────────────── */}
+        <ChannelsTabPanel id="roster" active={tab === "roster"}>
+          <SettingsCard title="Channel roster" description="What the Gateway knows about each chat channel and whether it is running.">
+            <div className="py-3 space-y-2">
+              {readBoundary({
+                hasData: channels.length > 0,
+                skeletonRows: 4,
+                children: (
+                  <>
+                    {/* The heading counted EVERY channel the Gateway knows about, so a
+                        default install — 10 channels, all `enabled:false, running:false`
+                        — read "Running channels (10)". The count and the claim are now
+                        separate, and a zero-running roster says so. */}
+                    <p className="text-xs font-semibold">
+                      Channels ({channels.length}) — {runningChannels} running
+                    </p>
+                    {channels.length === 0 ? (
+                      <p className="text-xs text-agent-ink-secondary">
+                        The Gateway reports no channels at all. Connect a provider below.
+                      </p>
+                    ) : runningChannels === 0 ? (
+                      <p className="text-xs text-agent-ink-secondary">
+                        None of these {channels.length} channels is running. Enable one in <code>config.yaml</code> to receive messages there.
+                      </p>
+                    ) : null}
+                    {channels.length > 0 && (
+                      <div className="divide-y divide-agent-line-subtle">
+                        {channels.map((c) => (
+                          <SettingsRow key={c.name} label={c.name}>
+                            <div className="flex items-center gap-2">
+                              <Badge tone={c.connected ? "green" : c.enabled ? "amber" : "gray"}>
+                                {c.connected ? "connected" : c.enabled ? c.status || "enabled" : "off"}
+                              </Badge>
+                              <Btn
+                                variant="ghost"
+                                disabled={isBusy(busyKey("restart", c.name))}
+                                onClick={() => onRestart(c.name)}
+                              >
+                                {busyAction === busyKey("restart", c.name) ? "Restarting…" : "Restart"}
+                              </Btn>
+                            </div>
+                          </SettingsRow>
                         ))}
-                        <div className="flex items-center gap-2">
-                          <Btn type="submit" variant="primary" disabled={isBusy(busyKey("configure", p.id))}>
-                            {busyAction === busyKey("configure", p.id) ? "Saving…" : "Save credentials"}
-                          </Btn>
-                          <span className="text-xs text-muted-foreground">
-                            Stored on the Gateway. A field left as shown keeps its saved value.
-                          </span>
-                        </div>
-                      </form>
+                      </div>
                     )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {connections.length > 0 && (
-            <div className="rounded-2xl border border-border/60 bg-card p-4">
-              <p className="text-xs font-semibold mb-2">Active links ({connections.length})</p>
-              <div className="space-y-1.5">
-                {connections.map((c) => (
-                  <div key={c.id} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2">
-                    <span className="text-xs font-medium flex-1 truncate">{c.label || c.provider}</span>
-                    <Badge tone="blue">{c.status || c.provider}</Badge>
-                    <button
-                      type="button"
-                      // A second DELETE for a link the server already removed 404s,
-                      // so the unlink is guarded like the other mutations.
-                      disabled={isBusy(busyKey("unplug", c.id))}
-                      onClick={() => setPendingUnlink(c.id)}
-                      className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive disabled:opacity-40"
-                      aria-label="Remove link"
-                    >
-                      <Unplug className="size-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+                  </>
+                ),
+              })}
             </div>
-          )}
+          </SettingsCard>
+        </ChannelsTabPanel>
 
-          {lark && (
-            <div className="rounded-2xl border border-border/60 bg-card p-4">
-              <p className="text-xs font-semibold mb-1.5">Feishu / Lark</p>
-              <pre className="text-xs font-mono whitespace-pre-wrap rounded-xl bg-muted/40 p-3">{JSON.stringify(lark, null, 2).slice(0, 2000)}</pre>
+        {/* ── Chat apps ───────────────────────────────────────────────── */}
+        <ChannelsTabPanel id="apps" active={tab === "apps"}>
+          <SettingsCard title="Chat apps" description="Connect an app below — some need a code or a browser confirmation.">
+            <div className="py-3 space-y-3">
+              <p className="text-xs font-semibold">Connect a chat app ({providers.length})</p>
+              {readBoundary({
+                hasData: providers.length > 0,
+                empty: providers.length === 0,
+                // `enabled: false` from GET /channels/providers is the reason the
+                // provider list is empty (the backend filters the catalog to the
+                // enabled ones), so an empty list while the switch is off means
+                // "switched off", not "nothing to connect".
+                emptyState:
+                  providerCatalog.enabled === false ? (
+                    <EmptyState
+                      title="Channel connections are switched off"
+                      hint="The Gateway reports channel_connections as disabled, which is why no chat apps are listed. Turn the subsystem on in config.yaml to connect one."
+                    />
+                  ) : (
+                    <EmptyState
+                      title="No providers listed"
+                      hint={
+                        providerCatalog.enabled === null
+                          ? "The Gateway did not report whether channel connections are enabled, and listed no connectable chat apps."
+                          : "The server did not return connectable chat apps."
+                      }
+                    />
+                  ),
+                skeletonRows: 3,
+                children: (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {providers.map((p) => (
+                      <div key={p.id} className="rounded-xl border border-agent-line-subtle bg-agent-surface-raised/40 p-3">
+                        <div className="flex items-center gap-2">
+                          <p className="text-xs font-semibold flex-1">{p.name || p.id}</p>
+                          <Badge tone={p.configured ? "green" : "gray"}>{p.configured ? "linked" : "not linked"}</Badge>
+                        </div>
+                        {p.description && <p className="text-xs text-agent-ink-secondary mt-1 line-clamp-2">{p.description}</p>}
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Btn variant="ghost" onClick={() => onConnect(p.id)} disabled={isBusy(busyKey("connect", p.id))}>
+                            <PlugZap className="size-3.5" />{" "}
+                            {busyAction === busyKey("connect", p.id) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
+                          </Btn>
+                          {p.configured ? (
+                            <Btn variant="ghost" onClick={() => void onActivate(p.id)} disabled={isBusy(busyKey("activate", p.id))}>
+                              {busyAction === busyKey("activate", p.id) ? "Activating…" : "Activate now"}
+                            </Btn>
+                          ) : null}
+                          {p.credentialFields.length > 0 && (
+                            <button
+                              type="button"
+                              className="text-xs underline decoration-agent-line-default underline-offset-2 hover:text-agent-ink-primary text-agent-ink-secondary"
+                              onClick={() => openConfigure(p)}
+                            >
+                              {configuringId === p.id ? "Hide credentials" : p.configured ? "Edit credentials" : "Add credentials"}
+                            </button>
+                          )}
+                        </div>
+                        {configuringId === p.id && (
+                          <form
+                            className="mt-2 space-y-2 border-t border-agent-line-subtle pt-2"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void onSaveRuntimeConfig(p);
+                            }}
+                          >
+                            {p.credentialFields.map((f) => (
+                              <label key={f.name} className="block text-xs">
+                                <span className="text-agent-ink-secondary">
+                                  {f.label}
+                                  {f.required ? "" : " (optional)"}
+                                </span>
+                                <input
+                                  type={f.type === "password" ? "password" : "text"}
+                                  className="mt-0.5 w-full rounded-lg border border-agent-line-default bg-agent-surface-canvas px-2 py-1 text-xs text-agent-ink-primary"
+                                  value={configValues[f.name] ?? ""}
+                                  autoComplete="off"
+                                  onChange={(e) => setConfigValues((cur) => ({ ...cur, [f.name]: e.target.value }))}
+                                />
+                              </label>
+                            ))}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Btn type="submit" variant="primary" disabled={isBusy(busyKey("configure", p.id))}>
+                                {busyAction === busyKey("configure", p.id) ? "Saving…" : "Save credentials"}
+                              </Btn>
+                              <span className="text-xs text-agent-ink-secondary">
+                                Stored on the Gateway. A field left as shown keeps its saved value.
+                              </span>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ),
+              })}
             </div>
-          )}
-        </>
-      )}
+          </SettingsCard>
+        </ChannelsTabPanel>
+
+        {/* ── Active links ────────────────────────────────────────────── */}
+        <ChannelsTabPanel id="links" active={tab === "links"}>
+          <SettingsCard title="Active links" description="Connections the Gateway currently holds open for this install.">
+            <div className="py-3">
+              {readBoundary({
+                hasData: connections.length > 0,
+                empty: connections.length === 0,
+                emptyState: (
+                  <EmptyState
+                    title="No active links"
+                    hint="Connect a chat app from the Chat apps tab; a finished connection appears here."
+                  />
+                ),
+                skeletonRows: 2,
+                children: (
+                  <div className="divide-y divide-agent-line-subtle">
+                    {connections.map((c) => (
+                      <SettingsRow key={c.id} label={c.label || c.provider}>
+                        <div className="flex items-center gap-2">
+                          <Badge tone="blue">{c.status || c.provider}</Badge>
+                          <button
+                            type="button"
+                            // A second DELETE for a link the server already removed 404s,
+                            // so the unlink is guarded like the other mutations.
+                            disabled={isBusy(busyKey("unplug", c.id))}
+                            onClick={() => setPendingUnlink(c.id)}
+                            className="p-1.5 rounded-lg hover:bg-agent-surface-raised text-agent-ink-secondary hover:text-destructive disabled:opacity-40"
+                            aria-label="Remove link"
+                          >
+                            <Unplug className="size-3.5" />
+                          </button>
+                        </div>
+                      </SettingsRow>
+                    ))}
+                  </div>
+                ),
+              })}
+            </div>
+          </SettingsCard>
+        </ChannelsTabPanel>
+
+        {/* ── Feishu / Lark ───────────────────────────────────────────── */}
+        <ChannelsTabPanel id="lark" active={tab === "lark"}>
+          <SettingsCard title="Feishu / Lark" description="The status the Gateway reported for the Feishu / Lark channel.">
+            <div className="py-3">
+              {readBoundary({
+                hasData: lark !== null,
+                empty: lark === null,
+                emptyState: (
+                  <EmptyState
+                    title="Feishu / Lark status not reported"
+                    hint="The Gateway returned no status for this channel."
+                  />
+                ),
+                skeletonRows: 2,
+                children: lark ? (
+                  <pre className="text-xs font-mono whitespace-pre-wrap rounded-xl bg-agent-surface-raised p-3 text-agent-ink-primary">
+                    {JSON.stringify(lark, null, 2).slice(0, 2000)}
+                  </pre>
+                ) : null,
+              })}
+            </div>
+          </SettingsCard>
+        </ChannelsTabPanel>
+      </div>
 
       <ConfirmDialog
         open={pendingUnlink !== null}
@@ -342,6 +482,6 @@ export function ChannelsSection() {
         confirmLabel="Remove link"
         destructive
       />
-    </Section>
+    </div>
   );
 }

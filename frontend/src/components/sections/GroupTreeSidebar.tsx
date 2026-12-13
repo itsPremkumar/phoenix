@@ -61,7 +61,7 @@ export function GroupTreeSidebar(props: {
   return (
     <div className="space-y-0.5">
       {!props.embedded && (
-        <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground px-1 pb-1">
+        <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground px-1 pb-1">
           <Layers className="size-3" aria-hidden="true" /> Group structure
         </p>
       )}

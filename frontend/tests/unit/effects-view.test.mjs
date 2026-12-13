@@ -94,9 +94,31 @@ test("each read carries its own error and its own notice", () => {
 });
 
 test("a failed summary does not blank a list that answered", () => {
-  // The list stays rendered; only its own error line is added.
-  assert.match(section, /list === null && listError === null \?/);
+  // The list's own null/error pair drives its loading state; the summary's
+  // failure only adds its notice.
+  assert.match(section, /loading=\{list === null && listError === null\}/);
   assert.match(section, /list === null \?/);
+});
+
+/* ── Navigation: the shared page patterns ─────────────────────────────── */
+
+test("the page opens with PageHeader and groups its domains in PageTabs", () => {
+  // The shared skeleton every migrated page uses: one h1 from PageHeader, the
+  // domain strip from PageTabs, and one labelled tabpanel per domain.
+  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /<PageHeader\b[\s\S]*?title="Effects"/);
+  assert.match(section, /<PageTabs\b[\s\S]*?aria-label="Effects domains"/);
+  assert.match(section, /role="tabpanel"/);
+  // Panels stay mounted: an inactive domain is hidden, never unmounted, so a
+  // filter or a half-written verdict survives a look at another tab.
+  assert.match(section, /hidden=\{!props\.active\}/);
+});
+
+test("the three domains are the summary, the journal and the reconcile workflow", () => {
+  for (const label of ["Summary", "Journal", "Reconcile"]) {
+    assert.match(section, new RegExp(`label: "${label}"`), `${label} is a domain tab`);
+  }
 });
 
 /* ── The queue is the default view ─────────────────────────────────────── */

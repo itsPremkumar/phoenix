@@ -40,7 +40,14 @@ import {
   UnavailableNotice,
   inputCls,
 } from "@/components/ui";
-import { PageHeader, MasterDetail } from "@/components/patterns";
+import {
+  PageHeader,
+  PageTabs,
+  MasterDetail,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { absoluteStamp, relTime } from "@/lib/time";
 import {
@@ -116,6 +123,41 @@ const SHAPE_META: Record<ProjectShape, { label: string; tone: "purple" | "cyan" 
   empty: { label: "no agents", tone: "gray", title: "No agents are attached to this project." },
   unknown: { label: "crew unknown", tone: "amber", title: "The project roster could not be read, so this is unknown — not empty." },
 };
+
+/**
+ * The domains inside one project's detail pane.
+ *
+ * The pane used to be one uninterrupted column of seven cards; each domain is
+ * now one tab over the same cards, in the order they were already read.
+ */
+type DetailTab = "overview" | "crew" | "details" | "work" | "messages" | "operations";
+
+const DETAIL_TABS: ReadonlyArray<{ id: DetailTab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "crew", label: "Crew" },
+  { id: "details", label: "Details" },
+  { id: "work", label: "Work" },
+  { id: "messages", label: "Messages" },
+  { id: "operations", label: "Operations" },
+];
+
+const detailTabLabel = (id: DetailTab): string =>
+  DETAIL_TABS.find((entry) => entry.id === id)?.label ?? id;
+
+/**
+ * One rendered detail tab panel.
+ *
+ * `PageTabs` owns the tablist and emits no DOM ids, so each panel is named by
+ * the same label table the tabs read from instead of a duplicated string.
+ */
+function DetailPanel(props: { tab: DetailTab; active: DetailTab; children: React.ReactNode }) {
+  if (props.tab !== props.active) return null;
+  return (
+    <div role="tabpanel" aria-label={detailTabLabel(props.tab)} className="space-y-3">
+      {props.children}
+    </div>
+  );
+}
 
 /**
  * Whether one roster row matches the staffing search box.
@@ -210,6 +252,8 @@ export function ProjectsSection(props: {
    * list still beside it on wide screens.
    */
   const [open, setOpen] = useState<string | null>(null);
+  /** Which detail domain is on screen for the selected project. */
+  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
   const [threads, setThreads] = useState<Record<string, ProjectThread[]>>({});
   const [threadsLoading, setThreadsLoading] = useState<Record<string, boolean>>({});
   const [threadsErrors, setThreadsErrors] = useState<Record<string, string | null>>({});
@@ -846,306 +890,308 @@ export function ProjectsSection(props: {
         <ProjectSummaryStrip summary={summary} loading={loading && projects.length === 0} />
 
         {createOpen && (
-          <div
-            id="project-create"
-            className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4"
-          >
-            {/*
-              Create is one field. Everything else a project can carry — a template,
-              instructions, the staffing roster — sits behind the gear: this list
-              used to open with every agent checkbox on screen, so the roster was
-              the first thing on the tab when it is really the last decision. The
-              line beside the gear keeps what is hidden from being invisible.
-            */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-xs font-semibold flex-1 min-w-40">Create project session</p>
-              <span className="text-xs text-agent-ink-tertiary">
-                {createSettingsOpen
-                  ? "settings open"
-                  : draftBots.length > 0 || templateId !== "blank" || draftInstructions.trim()
-                    ? `${draftBots.length} agent${draftBots.length === 1 ? "" : "s"} staged${
-                        templateId !== "blank" ? ` · ${template.name}` : ""
-                      }${draftInstructions.trim() ? " · instructions written" : ""}`
-                    : "name only — nothing staged"}
-              </span>
-              <Btn
-                variant="ghost"
-                onClick={() => setCreateSettingsOpen((previous) => !previous)}
-                title="Template, instructions and staffing"
-              >
-                <Settings2 className="size-3.5" /> Settings
-                {draftBots.length > 0 && (
-                  <span className="rounded-full bg-primary text-primary-foreground text-xs px-1.5">
-                    {draftBots.length}
-                  </span>
-                )}
-              </Btn>
-            </div>
-
-            <Field label="New project" hint="Example: Website redesign, Q4 planning, Customer support.">
-              <div className="flex gap-2">
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void createGlobalProject();
-                  }}
-                  placeholder="Project name…"
-                  className={inputCls}
-                  aria-label="New project name"
-                />
-                <Btn onClick={() => void createGlobalProject()} disabled={!name.trim() || creatingProject}>
-                  <Plus className="size-3.5" /> {creatingProject ? "Creating…" : "Create"}
+          <div id="project-create">
+            <SettingsCard title="Create project session">
+              {/*
+                Create is one field. Everything else a project can carry — a template,
+                instructions, the staffing roster — sits behind the gear: this list
+                used to open with every agent checkbox on screen, so the roster was
+                the first thing on the tab when it is really the last decision. The
+                line beside the gear keeps what is hidden from being invisible.
+              */}
+              <div className="flex items-center gap-2 flex-wrap py-3">
+                <span className="min-w-40 flex-1 text-xs text-agent-ink-tertiary">
+                  {createSettingsOpen
+                    ? "settings open"
+                    : draftBots.length > 0 || templateId !== "blank" || draftInstructions.trim()
+                      ? `${draftBots.length} agent${draftBots.length === 1 ? "" : "s"} staged${
+                          templateId !== "blank" ? ` · ${template.name}` : ""
+                        }${draftInstructions.trim() ? " · instructions written" : ""}`
+                      : "name only — nothing staged"}
+                </span>
+                <Btn
+                  variant="ghost"
+                  onClick={() => setCreateSettingsOpen((previous) => !previous)}
+                  title="Template, instructions and staffing"
+                >
+                  <Settings2 className="size-3.5" /> Settings
+                  {draftBots.length > 0 && (
+                    <span className="rounded-full bg-primary text-primary-foreground text-xs px-1.5">
+                      {draftBots.length}
+                    </span>
+                  )}
                 </Btn>
               </div>
-            </Field>
 
-            {!createSettingsOpen && (
-              <p className="text-xs text-agent-ink-tertiary">
-                A project can be created from its name alone. Open <strong>Settings</strong> to pick a
-                template, write instructions or staff it now — agents can also be added from inside the
-                project afterwards.
-              </p>
-            )}
-
-            {createSettingsOpen && (
-              <div className="space-y-3 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-3">
-                <Field
-                  label="Start from a template"
-                  hint="A template fills the instructions and suggests which roles to staff. Nothing is created until you press Create."
-                >
+              <div className="py-3">
+                <Field label="New project" hint="Example: Website redesign, Q4 planning, Customer support.">
                   <div className="flex gap-2">
-                    <select
-                      value={templateId}
-                      onChange={(e) => applyTemplate(e.target.value)}
-                      className={`${inputCls} !w-auto font-medium`}
-                      aria-label="Project template"
-                    >
-                      {PROJECT_TEMPLATES.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.name} — {option.summary}
-                        </option>
-                      ))}
-                    </select>
-                    <Btn variant="ghost" onClick={() => applyTemplate(templateId)} title="Re-apply this template's suggestions">
-                      <Sparkles className="size-3.5" /> Apply
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void createGlobalProject();
+                      }}
+                      placeholder="Project name…"
+                      className={inputCls}
+                      aria-label="New project name"
+                    />
+                    <Btn onClick={() => void createGlobalProject()} disabled={!name.trim() || creatingProject}>
+                      <Plus className="size-3.5" /> {creatingProject ? "Creating…" : "Create"}
                     </Btn>
                   </div>
                 </Field>
+              </div>
 
-                {template.roles.length > 0 && (
-                  <p className="text-xs text-agent-ink-tertiary">
-                    Looks for: {template.roles.join(", ")}.
-                    {suggestBots(template.roles).length < template.roles.length && (
-                      <>
-                        {" "}
-                        No bot matched{" "}
-                        {template.roles
-                          .filter((role) => {
-                            const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
-                            return !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(roleHead));
-                          })
-                          .join(", ")}{" "}
-                        — create or rename a bot with that role, or pick one by hand below.
-                      </>
-                    )}
-                  </p>
-                )}
+              {!createSettingsOpen && (
+                <p className="py-3 text-xs text-agent-ink-tertiary">
+                  A project can be created from its name alone. Open <strong>Settings</strong> to pick a
+                  template, write instructions or staff it now — agents can also be added from inside the
+                  project afterwards.
+                </p>
+              )}
 
-                <Field
-                  label="Project instructions"
-                  hint="Every conversation inside this project follows these."
-                >
-                  <textarea
-                    value={draftInstructions}
-                    onChange={(e) => {
-                      setDraftInstructions(e.target.value);
-                      setTouchedDraft(true);
-                    }}
-                    rows={2}
-                    placeholder="Optional — what should the agent do in this project?"
-                    className={inputCls}
-                    aria-label="Project instructions"
-                  />
-                </Field>
-
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Field label="Project folder" hint="Optional local directory for project files. Browse picks one inside your allowed workspace roots.">
-                    <div className="flex gap-2">
-                      <input
-                        value={draftFolder}
-                        onChange={(e) => setDraftFolder(e.target.value)}
-                        placeholder="C:\work\my-project"
-                        className={inputCls}
-                        aria-label="Project folder"
-                      />
-                      <Btn variant="ghost" onClick={() => setFolderPickerFor("create")}>
-                        Browse…
-                      </Btn>
-                    </div>
-                    {folderPickerFor === "create" && (
-                      <FolderPicker
-                        open
-                        startPath={draftFolder || null}
-                        onClose={() => setFolderPickerFor(null)}
-                        onPick={(path) => {
-                          setDraftFolder(path);
-                          setFolderPickerFor(null);
-                        }}
-                      />
-                    )}
-                  </Field>
-                  <div className="space-y-1">
+              {createSettingsOpen && (
+                <div className="py-3">
+                  <div className="space-y-3 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-3">
                     <Field
-                      label="Company"
-                      hint={
-                        createCompaniesNote
-                          ? `Company list unavailable: ${createCompaniesNote}`
-                          : "Optional company scope. Leave empty for a standalone project."
-                      }
+                      label="Start from a template"
+                      hint="A template fills the instructions and suggests which roles to staff. Nothing is created until you press Create."
                     >
-                      <select
-                        value={draftCompanyId}
-                        onChange={(e) => setDraftCompanyId(e.target.value)}
-                        className={inputCls}
-                        aria-label="Company for new project"
-                      >
-                        <option value="">No company (standalone)</option>
-                        {createCompanies.map((company) => (
-                          <option key={company.company_id} value={company.company_id}>
-                            {company.name || company.company_id} · {company.company_id}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex gap-2">
+                        <select
+                          value={templateId}
+                          onChange={(e) => applyTemplate(e.target.value)}
+                          className={`${inputCls} !w-auto font-medium`}
+                          aria-label="Project template"
+                        >
+                          {PROJECT_TEMPLATES.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.name} — {option.summary}
+                            </option>
+                          ))}
+                        </select>
+                        <Btn variant="ghost" onClick={() => applyTemplate(templateId)} title="Re-apply this template's suggestions">
+                          <Sparkles className="size-3.5" /> Apply
+                        </Btn>
+                      </div>
                     </Field>
-                    {createCompaniesNote && (
-                      <Btn variant="ghost" onClick={() => void refreshCreateCompanies()}>
-                        <RefreshCw className="size-3.5" /> Retry company list
-                      </Btn>
-                    )}
-                  </div>
-                </div>
 
-                <Field
-                  label="Description"
-                  hint="Optional. When set this becomes the stored description; instructions are used when it is empty."
-                >
-                  <textarea
-                    value={draftDescription}
-                    onChange={(e) => setDraftDescription(e.target.value)}
-                    rows={2}
-                    placeholder="What this project is about…"
-                    className={inputCls}
-                    aria-label="Project description"
-                  />
-                </Field>
-
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Field
-                    label="Constitution (JSON)"
-                    hint="Optional JSON object of project-level rules, sent verbatim to the runtime."
-                  >
-                    <textarea
-                      value={draftConstitution}
-                      onChange={(e) => {
-                        setDraftConstitution(e.target.value);
-                        setDraftJsonError(null);
-                      }}
-                      rows={3}
-                      placeholder={'{"rules": []}'}
-                      className={`${inputCls} font-mono`}
-                      aria-label="Project constitution JSON"
-                    />
-                  </Field>
-                  <Field
-                    label="Presentation (JSON)"
-                    hint="Optional JSON object describing how the project presents itself."
-                  >
-                    <textarea
-                      value={draftPresentation}
-                      onChange={(e) => {
-                        setDraftPresentation(e.target.value);
-                        setDraftJsonError(null);
-                      }}
-                      rows={3}
-                      placeholder={'{"theme": "dark"}'}
-                      className={`${inputCls} font-mono`}
-                      aria-label="Project presentation JSON"
-                    />
-                  </Field>
-                </div>
-                {draftJsonError && <ErrorBox message={draftJsonError} />}
-
-                {props.bots.length > 0 && (
-                  <div className="space-y-1">
-                    <span className="text-xs font-semibold">
-                      Staff this project{draftBots.length > 0 ? ` (${draftBots.length} selected)` : ""}
-                    </span>
-                    <span className="block text-xs font-normal text-agent-ink-tertiary">
-                      Two or more agents get a shared group room. One agent works solo.
-                    </span>
-                    <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                      <input
-                        value={draftBotQuery}
-                        onChange={(e) => setDraftBotQuery(e.target.value)}
-                        placeholder="Search agents by name or handle…"
-                        className={`${inputCls} !w-auto min-w-40 flex-1`}
-                        aria-label="Search agents to staff"
-                      />
-                      <Btn
-                        variant="ghost"
-                        onClick={() =>
-                          setDraftBots((previous) =>
-                            Array.from(new Set([...previous, ...staffRows(props.bots, draftBotQuery, previous).map((bot) => bot.name)])),
-                          )
-                        }
-                        disabled={staffRows(props.bots, draftBotQuery, draftBots).length === 0}
-                        title="Stage every agent this search currently shows"
-                      >
-                        <CheckCheck className="size-3.5" /> Select shown
-                      </Btn>
-                      <Btn variant="ghost" onClick={() => setDraftBots([])} disabled={draftBots.length === 0}>
-                        <X className="size-3.5" /> Clear
-                      </Btn>
-                    </div>
-                    <div className="grid gap-1.5 sm:grid-cols-2">
-                      {staffRows(props.bots, draftBotQuery, draftBots).map((bot) => {
-                        const checked = draftBots.includes(bot.name);
-                        return (
-                          <label
-                            key={bot.name}
-                            className="flex cursor-pointer items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-2 hover:border-agent-line-strong"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(event) =>
-                                setDraftBots((previous) =>
-                                  event.target.checked
-                                    ? [...previous, bot.name]
-                                    : previous.filter((botName) => botName !== bot.name),
-                                )
-                              }
-                              className="accent-primary"
-                            />
-                            <span className="min-w-0">
-                              <span className="block truncate text-xs font-medium">{bot.display_name || bot.name}</span>
-                              <span className="block truncate font-mono text-xs text-agent-ink-tertiary">@{bot.name}</span>
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    {staffRows(props.bots, draftBotQuery, draftBots).length === 0 && (
+                    {template.roles.length > 0 && (
                       <p className="text-xs text-agent-ink-tertiary">
-                        No agent matches “{draftBotQuery.trim()}” — the roster reported{" "}
-                        {props.bots.length} agent{props.bots.length === 1 ? "" : "s"} in total.
+                        Looks for: {template.roles.join(", ")}.
+                        {suggestBots(template.roles).length < template.roles.length && (
+                          <>
+                            {" "}
+                            No bot matched{" "}
+                            {template.roles
+                              .filter((role) => {
+                                const roleHead = role.toLowerCase().split("-")[0] ?? role.toLowerCase();
+                                return !suggestBots(template.roles).some((bot) => bot.toLowerCase().includes(roleHead));
+                              })
+                              .join(", ")}{" "}
+                            — create or rename a bot with that role, or pick one by hand below.
+                          </>
+                        )}
                       </p>
                     )}
+
+                    <Field
+                      label="Project instructions"
+                      hint="Every conversation inside this project follows these."
+                    >
+                      <textarea
+                        value={draftInstructions}
+                        onChange={(e) => {
+                          setDraftInstructions(e.target.value);
+                          setTouchedDraft(true);
+                        }}
+                        rows={2}
+                        placeholder="Optional — what should the agent do in this project?"
+                        className={inputCls}
+                        aria-label="Project instructions"
+                      />
+                    </Field>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field label="Project folder" hint="Optional local directory for project files. Browse picks one inside your allowed workspace roots.">
+                        <div className="flex gap-2">
+                          <input
+                            value={draftFolder}
+                            onChange={(e) => setDraftFolder(e.target.value)}
+                            placeholder="C:\work\my-project"
+                            className={inputCls}
+                            aria-label="Project folder"
+                          />
+                          <Btn variant="ghost" onClick={() => setFolderPickerFor("create")}>
+                            Browse…
+                          </Btn>
+                        </div>
+                        {folderPickerFor === "create" && (
+                          <FolderPicker
+                            open
+                            startPath={draftFolder || null}
+                            onClose={() => setFolderPickerFor(null)}
+                            onPick={(path) => {
+                              setDraftFolder(path);
+                              setFolderPickerFor(null);
+                            }}
+                          />
+                        )}
+                      </Field>
+                      <div className="space-y-1">
+                        <Field
+                          label="Company"
+                          hint={
+                            createCompaniesNote
+                              ? `Company list unavailable: ${createCompaniesNote}`
+                              : "Optional company scope. Leave empty for a standalone project."
+                          }
+                        >
+                          <select
+                            value={draftCompanyId}
+                            onChange={(e) => setDraftCompanyId(e.target.value)}
+                            className={inputCls}
+                            aria-label="Company for new project"
+                          >
+                            <option value="">No company (standalone)</option>
+                            {createCompanies.map((company) => (
+                              <option key={company.company_id} value={company.company_id}>
+                                {company.name || company.company_id} · {company.company_id}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        {createCompaniesNote && (
+                          <Btn variant="ghost" onClick={() => void refreshCreateCompanies()}>
+                            <RefreshCw className="size-3.5" /> Retry company list
+                          </Btn>
+                        )}
+                      </div>
+                    </div>
+
+                    <Field
+                      label="Description"
+                      hint="Optional. When set this becomes the stored description; instructions are used when it is empty."
+                    >
+                      <textarea
+                        value={draftDescription}
+                        onChange={(e) => setDraftDescription(e.target.value)}
+                        rows={2}
+                        placeholder="What this project is about…"
+                        className={inputCls}
+                        aria-label="Project description"
+                      />
+                    </Field>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field
+                        label="Constitution (JSON)"
+                        hint="Optional JSON object of project-level rules, sent verbatim to the runtime."
+                      >
+                        <textarea
+                          value={draftConstitution}
+                          onChange={(e) => {
+                            setDraftConstitution(e.target.value);
+                            setDraftJsonError(null);
+                          }}
+                          rows={3}
+                          placeholder={'{"rules": []}'}
+                          className={`${inputCls} font-mono`}
+                          aria-label="Project constitution JSON"
+                        />
+                      </Field>
+                      <Field
+                        label="Presentation (JSON)"
+                        hint="Optional JSON object describing how the project presents itself."
+                      >
+                        <textarea
+                          value={draftPresentation}
+                          onChange={(e) => {
+                            setDraftPresentation(e.target.value);
+                            setDraftJsonError(null);
+                          }}
+                          rows={3}
+                          placeholder={'{"theme": "dark"}'}
+                          className={`${inputCls} font-mono`}
+                          aria-label="Project presentation JSON"
+                        />
+                      </Field>
+                    </div>
+                    {draftJsonError && <ErrorBox message={draftJsonError} />}
+
+                    {props.bots.length > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-xs font-semibold">
+                          Staff this project{draftBots.length > 0 ? ` (${draftBots.length} selected)` : ""}
+                        </span>
+                        <span className="block text-xs font-normal text-agent-ink-tertiary">
+                          Two or more agents get a shared group room. One agent works solo.
+                        </span>
+                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                          <input
+                            value={draftBotQuery}
+                            onChange={(e) => setDraftBotQuery(e.target.value)}
+                            placeholder="Search agents by name or handle…"
+                            className={`${inputCls} !w-auto min-w-40 flex-1`}
+                            aria-label="Search agents to staff"
+                          />
+                          <Btn
+                            variant="ghost"
+                            onClick={() =>
+                              setDraftBots((previous) =>
+                                Array.from(new Set([...previous, ...staffRows(props.bots, draftBotQuery, previous).map((bot) => bot.name)])),
+                              )
+                            }
+                            disabled={staffRows(props.bots, draftBotQuery, draftBots).length === 0}
+                            title="Stage every agent this search currently shows"
+                          >
+                            <CheckCheck className="size-3.5" /> Select shown
+                          </Btn>
+                          <Btn variant="ghost" onClick={() => setDraftBots([])} disabled={draftBots.length === 0}>
+                            <X className="size-3.5" /> Clear
+                          </Btn>
+                        </div>
+                        <div className="grid gap-1.5 sm:grid-cols-2">
+                          {staffRows(props.bots, draftBotQuery, draftBots).map((bot) => {
+                            const checked = draftBots.includes(bot.name);
+                            return (
+                              <label
+                                key={bot.name}
+                                className="flex cursor-pointer items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-2 hover:border-agent-line-strong"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(event) =>
+                                    setDraftBots((previous) =>
+                                      event.target.checked
+                                        ? [...previous, bot.name]
+                                        : previous.filter((botName) => botName !== bot.name),
+                                    )
+                                  }
+                                  className="accent-primary"
+                                />
+                                <span className="min-w-0">
+                                  <span className="block truncate text-xs font-medium">{bot.display_name || bot.name}</span>
+                                  <span className="block truncate font-mono text-xs text-agent-ink-tertiary">@{bot.name}</span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {staffRows(props.bots, draftBotQuery, draftBots).length === 0 && (
+                          <p className="text-xs text-agent-ink-tertiary">
+                            No agent matches “{draftBotQuery.trim()}” — the roster reported{" "}
+                            {props.bots.length} agent{props.bots.length === 1 ? "" : "s"} in total.
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </SettingsCard>
           </div>
         )}
 
@@ -1154,97 +1200,100 @@ export function ProjectsSection(props: {
           listWidth={360}
           list={
             <div className="flex flex-col gap-2">
-              <label className="block">
-                <span className="sr-only">Search projects</span>
-                <input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search projects by name or id…"
-                  className={inputCls}
-                  aria-label="Search projects"
-                />
-              </label>
+              <section aria-label="Find a project" className="space-y-2">
+                <h2 className="text-xs font-semibold text-agent-ink-primary">Find a project</h2>
+                <label className="block">
+                  <span className="sr-only">Search projects</span>
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Search projects by name or id…"
+                    className={inputCls}
+                    aria-label="Search projects"
+                  />
+                </label>
 
-              {/*
-                Two filters, both honest about what they hide. The shape counts are
-                counted from real roster reads; a project whose roster could not be
-                read is counted as unknown rather than folded into "single agent".
-              */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-semibold">Crew type:</span>
-                {(["all", "crew", "solo", "empty"] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    onClick={() => setShapeFilter(option)}
-                    aria-pressed={shapeFilter === option}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${
-                      shapeFilter === option
-                        ? "border-agent-line-strong bg-agent-surface-raised text-agent-ink-primary"
-                        : "border-agent-line-subtle bg-agent-surface-card text-agent-ink-secondary hover:text-agent-ink-primary"
-                    }`}
+                {/*
+                  Two filters, both honest about what they hide. The shape counts are
+                  counted from real roster reads; a project whose roster could not be
+                  read is counted as unknown rather than folded into "single agent".
+                */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-semibold">Crew type:</span>
+                  {(["all", "crew", "solo", "empty"] as const).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => setShapeFilter(option)}
+                      aria-pressed={shapeFilter === option}
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${
+                        shapeFilter === option
+                          ? "border-agent-line-strong bg-agent-surface-raised text-agent-ink-primary"
+                          : "border-agent-line-subtle bg-agent-surface-card text-agent-ink-secondary hover:text-agent-ink-primary"
+                      }`}
+                    >
+                      {option === "all"
+                        ? `All (${projects.length})`
+                        : option === "crew"
+                          ? `Team crews (${shapeCounts.crew})`
+                          : option === "solo"
+                            ? `Single agent (${shapeCounts.solo})`
+                            : `Unstaffed (${shapeCounts.empty})`}
+                    </button>
+                  ))}
+                  {shapeCounts.unknown > 0 && (
+                    <span className="text-xs text-agent-status-attention">
+                      {shapeCounts.unknown} project{shapeCounts.unknown === 1 ? "" : "s"}: crew not reported
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-semibold" htmlFor="project-company-filter">
+                    Scope:
+                  </label>
+                  <select
+                    id="project-company-filter"
+                    value={companyFilter}
+                    onChange={(e) => setCompanyFilter(e.target.value)}
+                    className={`${inputCls} !w-auto`}
+                    aria-label="Filter projects by scope"
                   >
-                    {option === "all"
-                      ? `All (${projects.length})`
-                      : option === "crew"
-                        ? `Team crews (${shapeCounts.crew})`
-                        : option === "solo"
-                          ? `Single agent (${shapeCounts.solo})`
-                          : `Unstaffed (${shapeCounts.empty})`}
-                  </button>
-                ))}
-                {shapeCounts.unknown > 0 && (
-                  <span className="text-xs text-agent-status-attention">
-                    {shapeCounts.unknown} project{shapeCounts.unknown === 1 ? "" : "s"}: crew not reported
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-xs font-semibold" htmlFor="project-company-filter">
-                  Scope:
-                </label>
-                <select
-                  id="project-company-filter"
-                  value={companyFilter}
-                  onChange={(e) => setCompanyFilter(e.target.value)}
-                  className={`${inputCls} !w-auto`}
-                  aria-label="Filter projects by scope"
-                >
-                  <option value="all">All scopes</option>
-                  <option value="personal">Personal (no company)</option>
-                  {Array.from(
-                    new Map([
-                      ...Array.from(companiesByProject?.values() ?? [])
-                        .flat()
-                        .map((c) => [c.company_id, c.name || c.company_id] as const),
-                      ...projects.flatMap((p) =>
-                        p.company_id ? ([[p.company_id, p.company_id]] as const) : [],
-                      ),
-                    ]).entries(),
-                  ).map(([cid, cname]) => (
-                    <option key={cid} value={cid}>
-                      Company: {cname}
-                    </option>
-                  ))}
-                </select>
-                <label className="text-xs font-semibold" htmlFor="project-bot-filter">
-                  Agent:
-                </label>
-                <select
-                  id="project-bot-filter"
-                  value={botFilter}
-                  onChange={(e) => setBotFilter(e.target.value)}
-                  className={`${inputCls} !w-auto font-medium`}
-                >
-                  <option value="all">All bots</option>
-                  {props.bots.map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.display_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                    <option value="all">All scopes</option>
+                    <option value="personal">Personal (no company)</option>
+                    {Array.from(
+                      new Map([
+                        ...Array.from(companiesByProject?.values() ?? [])
+                          .flat()
+                          .map((c) => [c.company_id, c.name || c.company_id] as const),
+                        ...projects.flatMap((p) =>
+                          p.company_id ? ([[p.company_id, p.company_id]] as const) : [],
+                        ),
+                      ]).entries(),
+                    ).map(([cid, cname]) => (
+                      <option key={cid} value={cid}>
+                        Company: {cname}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="text-xs font-semibold" htmlFor="project-bot-filter">
+                    Agent:
+                  </label>
+                  <select
+                    id="project-bot-filter"
+                    value={botFilter}
+                    onChange={(e) => setBotFilter(e.target.value)}
+                    className={`${inputCls} !w-auto font-medium`}
+                  >
+                    <option value="all">All bots</option>
+                    {props.bots.map((b) => (
+                      <option key={b.name} value={b.name}>
+                        {b.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </section>
 
               {botFilter !== "all" && (
                 <span className="text-xs text-agent-ink-tertiary">
@@ -1520,6 +1569,17 @@ export function ProjectsSection(props: {
                               note: "No agents are attached to this project.",
                             },
                     ];
+                    const detailTabItems = DETAIL_TABS.map((entry) => ({
+                      ...entry,
+                      count:
+                        entry.id === "crew" && membersKnown
+                          ? members.length
+                          : entry.id === "work" && threadRows
+                            ? threadRows.length
+                            : entry.id === "messages" && roomsView
+                              ? roomsView.rooms.length
+                              : null,
+                    }));
                     return (
                       <div key={p.id} className="space-y-3">
                         <ProjectDetailHeader
@@ -1632,6 +1692,17 @@ export function ProjectsSection(props: {
 
                         {open === p.id && (
                           <>
+                            <PageTabs
+                              aria-label="Project detail sections"
+                              variant="segmented"
+                              items={detailTabItems}
+                              value={detailTab}
+                              onChange={(id) => {
+                                const next = DETAIL_TABS.find((entry) => entry.id === id);
+                                if (next) setDetailTab(next.id);
+                              }}
+                            />
+                            <DetailPanel tab="overview" active={detailTab}>
                             <ProjectCard title="Overview" icon={<Folder className="size-4 text-agent-ink-secondary" />}>
                               <dl className="space-y-0">
                                 <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
@@ -1687,7 +1758,9 @@ export function ProjectsSection(props: {
                                 </details>
                               ) : null}
                             </ProjectCard>
+                            </DetailPanel>
 
+                            <DetailPanel tab="crew" active={detailTab}>
                             <ProjectCard title="Crew" icon={<Users className="size-4 text-agent-ink-secondary" />}>
                               <p className="text-xs text-agent-ink-secondary">
                                 Attach the agents this project works with. Two or more open a shared room.
@@ -1892,7 +1965,9 @@ export function ProjectsSection(props: {
                                 </div>
                               )}
                             </ProjectCard>
+                            </DetailPanel>
 
+                            <DetailPanel tab="details" active={detailTab}>
                             <ProjectCard title="Project details" icon={<Pencil className="size-4 text-agent-ink-secondary" />}>
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="text-xs text-agent-ink-secondary">
@@ -1993,7 +2068,9 @@ export function ProjectsSection(props: {
                                 </div>
                               )}
                             </ProjectCard>
+                            </DetailPanel>
 
+                            <DetailPanel tab="work" active={detailTab}>
                             <ProjectCard
                               title="Work"
                               icon={<LayoutGrid className="size-4 text-agent-ink-secondary" />}
@@ -2006,15 +2083,12 @@ export function ProjectsSection(props: {
                                 </Link>
                               }
                             >
-                              {threadLoading ? (
-                                <LoadingRows what="this project's conversations" rows={2} />
-                              ) : threadError ? (
-                                <UnavailableNotice
-                                  what="this project's conversations"
-                                  reason={threadError}
-                                  onRetry={() => void refreshThreads(p.id)}
-                                />
-                              ) : (
+                              <StateBoundary
+                                loading={threadLoading}
+                                error={threadError ? `This project's conversations could not be read: ${threadError}` : null}
+                                onRetry={() => void refreshThreads(p.id)}
+                                skeleton={<LoadingRows what="this project's conversations" rows={2} />}
+                              >
                                 <>
                                   {groups.length === 0 ? (
                                     <p className="text-xs text-agent-ink-secondary">
@@ -2102,9 +2176,11 @@ export function ProjectsSection(props: {
                                     </div>
                                   )}
                                 </>
-                              )}
+                              </StateBoundary>
                             </ProjectCard>
+                            </DetailPanel>
 
+                            <DetailPanel tab="messages" active={detailTab}>
                             <ProjectCard
                               title="Messages"
                               icon={<MessagesSquare className="size-4 text-agent-ink-secondary" />}
@@ -2123,21 +2199,20 @@ export function ProjectsSection(props: {
                                 )
                               }
                             >
-                              {roomLoading ? (
-                                <LoadingRows what="this project's rooms" rows={1} />
-                              ) : roomError ? (
-                                <UnavailableNotice
-                                  what="this project's rooms"
-                                  reason={roomError}
-                                  onRetry={() => void refreshRooms(p.id)}
-                                />
-                              ) : !roomsView || roomsView.rooms.length === 0 ? (
-                                <p className="text-xs text-agent-ink-secondary">
-                                  No room yet — a shared room opens once this project has two agents.
-                                </p>
-                              ) : (
+                              <StateBoundary
+                                loading={roomLoading}
+                                error={roomError ? `This project's rooms could not be read: ${roomError}` : null}
+                                onRetry={() => void refreshRooms(p.id)}
+                                skeleton={<LoadingRows what="this project's rooms" rows={1} />}
+                                empty={!roomsView || roomsView.rooms.length === 0}
+                                emptyState={
+                                  <p className="text-xs text-agent-ink-secondary">
+                                    No room yet — a shared room opens once this project has two agents.
+                                  </p>
+                                }
+                              >
                                 <ul className="space-y-1">
-                                  {roomsView.rooms.map((row) => (
+                                  {(roomsView?.rooms ?? []).map((row) => (
                                     <li
                                       key={row.name}
                                       className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-canvas px-2.5 py-1.5 text-xs"
@@ -2156,16 +2231,18 @@ export function ProjectsSection(props: {
                                     </li>
                                   ))}
                                 </ul>
-                              )}
+                              </StateBoundary>
                               <div className="space-y-1 border-t border-agent-line-subtle pt-2">
                                 <p className="text-xs font-semibold text-agent-ink-secondary">Recent activity</p>
-                                {recentThreads.length === 0 ? (
-                                  <p className="text-xs text-agent-ink-tertiary">
-                                    {threadError
-                                      ? "Recent activity could not be read."
-                                      : "No recent activity reported."}
-                                  </p>
-                                ) : (
+                                <StateBoundary
+                                  loading={threadLoading}
+                                  error={threadError ? `Recent activity could not be read: ${threadError}` : null}
+                                  empty={recentThreads.length === 0}
+                                  emptyState={
+                                    <p className="text-xs text-agent-ink-tertiary">No recent activity reported.</p>
+                                  }
+                                  skeleton={<LoadingRows what="recent activity" rows={1} />}
+                                >
                                   <ul className="space-y-0.5">
                                     {recentThreads.map((t) => (
                                       <li key={t.thread_id} className="flex items-center justify-between gap-2 text-xs">
@@ -2182,12 +2259,21 @@ export function ProjectsSection(props: {
                                       </li>
                                     ))}
                                   </ul>
-                                )}
+                                </StateBoundary>
                               </div>
                             </ProjectCard>
+                            </DetailPanel>
 
-                            <ProjectCard title="Project controls" icon={<Settings2 className="size-4 text-agent-ink-secondary" />}>
-                              <div className="flex flex-wrap gap-2">
+                            <DetailPanel tab="operations" active={detailTab}>
+                            <SettingsCard title="Project controls">
+                              <SettingsRow
+                                label="Project lifecycle"
+                                description={
+                                  p.status === "archived"
+                                    ? "This project is archived; restoring returns it to the active list."
+                                    : "Archiving keeps its conversations and takes it out of the active list."
+                                }
+                              >
                                 {p.status === "archived" ? (
                                   <Btn variant="ghost" onClick={() => void act(() => restoreProject(p.id), "Restored.")}>
                                     <ArchiveRestore className="size-3.5" /> Restore
@@ -2197,7 +2283,9 @@ export function ProjectsSection(props: {
                                     <Archive className="size-3.5" /> Archive
                                   </Btn>
                                 )}
-                                {p.folder && (
+                              </SettingsRow>
+                              {p.folder && (
+                                <SettingsRow label="Project files" description={p.folder}>
                                   <Btn
                                     variant="ghost"
                                     onClick={() => {
@@ -2213,10 +2301,10 @@ export function ProjectsSection(props: {
                                   >
                                     <Folder className="size-3.5" /> Files{filesFor === p.id ? " (open)" : ""}
                                   </Btn>
-                                )}
-                              </div>
+                                </SettingsRow>
+                              )}
                               {filesFor === p.id && (
-                                <div className="space-y-1 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2.5">
+                                <div className="space-y-1 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2.5 my-3">
                                   <p className="break-all text-xs text-agent-ink-tertiary">{p.folder}</p>
                                   {fileLoading ? (
                                     <LoadingRows what="the project folder" rows={1} />
@@ -2253,12 +2341,13 @@ export function ProjectsSection(props: {
                                   )}
                                 </div>
                               )}
-                            </ProjectCard>
+                            </SettingsCard>
 
                             <ProjectCard title="Live project state" icon={<Brain className="size-4 text-agent-ink-secondary" />}>
                               <ProjectOverviewPanel projectId={p.id} onOpenLive={props.onOpenLiveProject} />
                               <ProjectCrewPanel projectId={p.id} projectName={p.name} />
                             </ProjectCard>
+                            </DetailPanel>
                           </>
                         )}
                       </div>

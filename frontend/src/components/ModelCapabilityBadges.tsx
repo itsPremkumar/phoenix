@@ -76,7 +76,7 @@ export function ModelCapabilityBadges({ capabilities, compact = false }: ModelCa
           title={chip.title}
           data-testid={`capability-${chip.key}`}
           data-state={chip.state === null ? "unknown" : chip.state ? "yes" : "no"}
-          className={`inline-flex items-center gap-0.5 rounded-md border px-1 py-px text-[10px] leading-tight ${
+          className={`inline-flex items-center gap-0.5 rounded-md border px-1 py-px text-[11px] leading-tight ${
             chip.state === null ? "border-dashed border-border/60" : "border-transparent"
           } ${chip.className}`}
         >
@@ -86,7 +86,7 @@ export function ModelCapabilityBadges({ capabilities, compact = false }: ModelCa
       ))}
       {context !== null && (
         <span
-          className="text-[10px] text-muted-foreground"
+          className="text-[11px] text-muted-foreground"
           title="Effective input context window in tokens"
           data-testid="capability-context"
         >
@@ -94,7 +94,7 @@ export function ModelCapabilityBadges({ capabilities, compact = false }: ModelCa
         </span>
       )}
       {price !== null && (
-        <span className="text-[10px] text-muted-foreground" title="Price per 1M tokens (USD)" data-testid="capability-price">
+        <span className="text-[11px] text-muted-foreground" title="Price per 1M tokens (USD)" data-testid="capability-price">
           • {price}
         </span>
       )}

@@ -131,21 +131,21 @@ export function ThreadBatchRunBoard(props: {
           <button
             type="button"
             onClick={props.onOpenTeamOps}
-            className="text-[10px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
           >
             Team controls
           </button>
         )}
       </div>
       {error && (
-        <p role="status" className="mt-1 text-[10px] text-amber-600">
+        <p role="status" className="mt-1 text-[11px] text-amber-600">
           The batch list could not be refreshed ({error}); shown rows are the last read state.
         </p>
       )}
       {batches.map((batch) => {
         const batchItems = itemsByBatch[batch.id];
         return (
-        <div key={batch.id} className="mt-1 rounded border border-border/50 px-2 py-1 text-[10px]">
+        <div key={batch.id} className="mt-1 rounded border border-border/50 px-2 py-1 text-[11px]">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate" title={batch.title || batch.id}>
               {batch.title || batch.id}

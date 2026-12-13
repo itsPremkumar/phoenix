@@ -188,7 +188,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
           </div>
           {projects.length > 0 && (
             <div className="pt-2 text-left space-y-1.5">
-              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Select Project</span>
+              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Select Project</span>
               <div className="space-y-1 max-h-48 overflow-y-auto">
                 {projects.map((p) => (
                   <button
@@ -279,7 +279,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 <span>{label}</span>
                 {count !== null && (
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                    className={`text-[11px] px-1.5 py-0.2 rounded-full tabular-nums ${
                       isSelected ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"
                     }`}
                   >
@@ -299,7 +299,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
           <div className="space-y-4">
             {/* Project Details Card */}
             <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Project Details
               </p>
               <div className="rounded-xl border border-border/70 bg-card p-3 space-y-2 text-xs">
@@ -312,7 +312,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Agent</span>
                   <div className="flex items-center gap-1.5 font-medium text-foreground">
-                    <div className="size-5 rounded-md bg-primary/10 text-primary flex items-center justify-center text-[10px]">
+                    <div className="size-5 rounded-md bg-primary/10 text-primary flex items-center justify-center text-[11px]">
                       {activeBot?.avatar || <Code2 className="size-3" />}
                     </div>
                     <span>{activeBot ? botDisplayName(activeBot) : DEFAULT_AGENT_NAME}</span>
@@ -351,7 +351,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
             {/* Recent Conversations */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Recent Conversations
                 </p>
                 <button
@@ -384,7 +384,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                           {row.displayName || "Conversation"}
                         </span>
                       </div>
-                      <span className="text-[10px] text-muted-foreground shrink-0">
+                      <span className="text-[11px] text-muted-foreground shrink-0">
                         {row.relative || row.whenText}
                       </span>
                     </button>
@@ -395,7 +395,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
 
             {/* Quick Actions */}
             <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Quick Actions
               </p>
               <div className="space-y-1.5">
@@ -433,7 +433,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
             {/* Switch Project */}
             {projects.length > 0 && onPickProject && (
               <div className="space-y-2 pt-1 border-t border-border/50">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Switch Project
                 </p>
                 <div className="relative">
@@ -493,7 +493,7 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                       <span className="block text-xs font-medium text-foreground truncate">
                         {row.displayName || "Conversation"}
                       </span>
-                      <span className="block text-[10px] text-muted-foreground mt-0.5">
+                      <span className="block text-[11px] text-muted-foreground mt-0.5">
                         {row.relative || row.whenText} • <span className="font-mono">{row.threadId.slice(0, 6)}</span>
                       </span>
                     </button>

@@ -182,28 +182,28 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
               Submit vote
             </Btn>
           </div>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground">
             One vote per submission; a voter who repeats themselves is neutralized, not counted twice. Approval needs the
             policy quorum and weighted threshold (defaults 2 voters, 0.5, 0.75).
           </p>
         </div>
       ) : null}
       {consensus ? (
-        <p className="mt-1.5 text-[10px] text-muted-foreground">
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
           Consensus {consensus.status} — {consensus.reason}
           {consensus.gates_dispatch ? " · dispatch stays gated" : ""}
         </p>
       ) : null}
       {stepResult ? (
-        <p className="mt-1.5 text-[10px] text-muted-foreground">
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
           Last tick: {stepResult.status}
           {stepResult.lease_recovered ? ` · ${stepResult.lease_recovered} lease(s) recovered` : ""}
           {stepResult.blocked?.length ? ` · ${stepResult.blocked.length} blocked` : ""}
           {stepResult.live_tasks !== undefined ? ` · ${stepResult.live_tasks} live` : ""}
         </p>
       ) : null}
-      {notice ? <p className="mt-1 text-[10px] text-emerald-600">{notice}</p> : null}
-      {error ? <p className="mt-1 text-[10px] text-red-600">{error}</p> : null}
+      {notice ? <p className="mt-1 text-[11px] text-emerald-600">{notice}</p> : null}
+      {error ? <p className="mt-1 text-[11px] text-red-600">{error}</p> : null}
     </div>
   );
 }

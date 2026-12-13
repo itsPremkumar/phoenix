@@ -121,6 +121,35 @@ const a11yRef = emit(
   "a11y",
   `export function useFocusTrap() {} export function useScrollLock() {}`
 );
+// The inspector now opens with the shared page patterns from the
+// `@/components/patterns` barrel. The real patterns have their own behaviour
+// suite (`page-patterns.test.mjs`); this stub renders the slots the inspector
+// passes (header title/actions, the tablist and its items, the four boundary
+// states) so the markup assertions below can still see them.
+const patternsRef = emit(
+  "patterns",
+  `
+const el = (type, props) => ({ $$typeof: Symbol.for("react.transitional.element"), type, key: null, ref: null, props, _owner: null });
+export function PageHeader(props) {
+  return el("header", { "data-stub": "page-header", children: [props.title, props.description, props.badge, props.actions, props.tabs] });
+}
+export function PageTabs(props) {
+  return el("div", {
+    role: "tablist",
+    "aria-label": props["aria-label"],
+    "data-items": props.items.map((item) => item.label).join("|"),
+    "data-value": props.value,
+    children: props.items.map((item) => el("button", { key: item.id, type: "button", role: "tab", "aria-selected": item.id === props.value, children: item.label })),
+  });
+}
+export function StateBoundary(props) {
+  if (props.error !== null && props.error !== undefined) return el("div", { role: "alert", "data-state": "error", children: props.error });
+  if (props.loading) return el("div", { "data-state": "loading", "aria-busy": "true", children: props.skeleton ?? null });
+  if (props.empty) return el("div", { "data-state": "empty", children: props.emptyState ?? null });
+  return el("div", { "data-state": "ready", children: props.children });
+}
+`
+);
 const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef } }));
 const toolPillRef = emit(
   "ToolPill",
@@ -172,12 +201,13 @@ const componentRef = emit(
       "@/lib/runs-inspector-picker": pickerRef,
       "@/lib/context-window": contextWindowRef,
       "@/components/ui": uiRef,
+      "@/components/patterns": patternsRef,
       "@/components/ToolPill": toolPillRef,
       "./RunInspectorTimeline": timelineRef,
     },
   })
 );
-const { RunInspectorView, RunStatusPanel, ToolCallsPanel, WorkspacePanel, DeliveryPanel } =
+const { RunInspectorSection, RunInspectorView, RunStatusPanel, ToolCallsPanel, WorkspacePanel, DeliveryPanel } =
   await loadFile("RunInspectorSection");
 const { RunInspectorTimeline } = await loadFile("RunInspectorTimeline");
 const { createElement } = await import(jsxRuntime.react);
@@ -1316,4 +1346,40 @@ test("the picker marks an active run as active and shows a foreign status verbat
   assert.match(markup, /quiesced_by_operator/);
   assert.match(markup, /tokens not reported/);
   assert.match(markup, /the newest page only/);
+});
+
+/* ══ 12. The page structure: one header, one panel per tab ═════════════════ */
+
+test("the page opens with the shared PageHeader and keeps its reload control", () => {
+  // No conversation: the header is the page's own, and the empty state keeps
+  // both of its sentences.
+  const idle = renderToStaticMarkup(createElement(RunInspectorSection, { threadId: null }));
+  assert.match(idle, /data-stub="page-header"/);
+  assert.match(idle, /Run inspector/);
+  assert.match(idle, /One run, end to end/);
+  assert.match(idle, /No conversation selected/);
+  assert.match(idle, /Start or pick a chat first/);
+
+  // With a conversation: the same header, the reload action, and the honesty
+  // sentence that used to be the second half of the Section hint.
+  const ready = renderToStaticMarkup(createElement(RunInspectorSection, { threadId: "t-1" }));
+  assert.match(ready, /data-stub="page-header"/);
+  assert.match(ready, /One run, end to end/);
+  assert.match(ready, /Everything shown is what the Gateway reported/);
+  assert.match(ready, /Reload/);
+});
+
+test("the run inspector groups its panels into labelled tabs", () => {
+  const markup = renderView({ ...BASE_STATE, record: inspector.toRunRecord(SUCCESS_RUN) });
+  assert.match(markup, /role="tablist"/);
+  assert.match(markup, /aria-label="Run inspector views"/);
+  assert.match(markup, /data-items="Overview\|Conversation\|Timeline\|Workspace &amp; delivery\|Usage"/);
+  assert.match(markup, /data-value="overview"/);
+  for (const label of ["Overview", "Conversation", "Timeline", "Workspace &amp; delivery", "Usage"]) {
+    assert.match(markup, new RegExp(`role="tabpanel" aria-label="${label}"`), `missing the ${label} tabpanel`);
+  }
+  // Every panel stays mounted, so a tab switch loses no read or expanded row;
+  // only the selected one is exposed.
+  assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 5);
+  assert.equal((markup.match(/role="tabpanel" aria-label="[^"]*"[^>]*hidden=""/g) ?? []).length, 4);
 });

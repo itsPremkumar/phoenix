@@ -63,7 +63,7 @@ export function TerminalBlock({
           )}
         </code>
         {duration && (
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-500">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500">
             {duration}
           </span>
         )}
@@ -96,7 +96,7 @@ export function TerminalBlock({
       {/* Exit code badge */}
       {settled && exitCode !== null && (
         <div
-          className={`flex items-center gap-1.5 border-b px-3 py-1 font-mono text-[10px] ${
+          className={`flex items-center gap-1.5 border-b px-3 py-1 font-mono text-[11px] ${
             exitCode === 0
               ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400"
               : "border-red-500/20 bg-red-500/10 text-red-400"
@@ -126,7 +126,7 @@ export function TerminalBlock({
               aria-hidden="true"
             >
               <span className="inline-block size-1.5 animate-pulse rounded-full bg-sky-400" />
-              <span className="text-[10px]">running…</span>
+              <span className="text-[11px]">running…</span>
             </div>
           )}
         </pre>

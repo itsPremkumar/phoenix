@@ -101,6 +101,47 @@ test("the section has every sub-tab", () => {
   }
 });
 
+// ── the page structure: one header, explicit tabs, labelled panels ─────────
+
+test("the page opens with the shared PageHeader and PageTabs patterns", () => {
+  assert.match(
+    section,
+    /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/,
+  );
+  assert.match(
+    section,
+    /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/,
+  );
+  assert.match(section, /<PageHeader\b/);
+  assert.match(section, /title="External Phoenix"/);
+  assert.match(section, /<PageTabs\b/);
+  assert.match(section, /aria-label="External Phoenix domains"/);
+  // The existing refresh/export controls live in the header actions.
+  assert.match(section, /title="Re-read from the Gateway"/);
+  assert.match(section, /title="Download the full transcript as JSON"/);
+});
+
+test("every domain renders a tabpanel labelled by the same tab table", () => {
+  // PageTabs emits no DOM ids, so the panel is named by its tab's label and
+  // both sides read the one SUB_TABS table.
+  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /aria-label=\{tabLabel\(id\)\}/);
+  for (const tab of [
+    "overview",
+    "conversations",
+    "search",
+    "timeline",
+    "forensics",
+  ]) {
+    assert.match(section, new RegExp(`<TabPanel id="${tab}"`));
+  }
+});
+
+test("Phoenix Link stays mounted on the page, not buried in a tab", () => {
+  // It is the single home for external messaging, so it must remain prominent.
+  assert.match(section, /<PhoenixLinkPanel \/>/);
+});
+
 // ── the advanced surface ───────────────────────────────────────────────────
 
 test("search and analytics are wired to the Gateway, not faked locally", () => {

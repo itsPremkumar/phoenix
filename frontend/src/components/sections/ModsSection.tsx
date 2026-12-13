@@ -28,7 +28,8 @@ import {
   previewImpact,
   runModCommand,
 } from "@/lib/mods";
-import { Badge, Btn, EmptyState, ErrorBox, Notice, Section, SkeletonList, StatCard, inputCls } from "@/components/ui";
+import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, StatCard, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { absoluteStamp, relTime } from "@/lib/time";
 import { Play, RefreshCw, Search } from "lucide-react";
 
@@ -158,16 +159,14 @@ function riskTitle(): string {
   return "The risk string the holding mod recorded — vocabulary is the mod's own, so it is shown verbatim";
 }
 
-/** One sub-heading of the panel, so each block's failure can name itself. */
+/** One titled card of the panel, so each block's failure can name itself. */
 function Block(props: { title: string; hint?: string; testId: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-3" data-mods-block={props.testId}>
-      <div>
-        <h3 className="text-[13px] font-semibold">{props.title}</h3>
-        {props.hint && <p className="text-xs text-muted-foreground mt-0.5">{props.hint}</p>}
+    <SettingsCard title={props.title} {...(props.hint ? { description: props.hint } : {})}>
+      <div className="space-y-3 py-3" data-mods-block={props.testId}>
+        {props.children}
       </div>
-      {props.children}
-    </div>
+    </SettingsCard>
   );
 }
 
@@ -259,6 +258,35 @@ function ChainRowView(props: { order: number | null; name: string; version: stri
   );
 }
 
+/** The page's real domains; every tab is one `role="tabpanel"` below. */
+type ModsTab = "chain" | "commands" | "impact" | "audit" | "holds";
+
+const TAB_LABELS: Record<ModsTab, string> = {
+  chain: "Control chain",
+  commands: "Commands",
+  impact: "Impact preview",
+  audit: "Audit ledger",
+  holds: "Held actions",
+};
+
+const TAB_IDS: ModsTab[] = ["chain", "commands", "impact", "audit", "holds"];
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Every panel stays mounted and is only hidden when inactive: the four reads
+ * fire on page open exactly as they always did, and in-progress state (a typed
+ * preview argument, a pending hold decision, a command result) survives a tab
+ * switch.
+ */
+function ModsTabPanel({ id, active, children }: { id: ModsTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={TAB_LABELS[id]} hidden={!active} tabIndex={0} className="space-y-4 focus-visible:outline-none">
+      {children}
+    </div>
+  );
+}
+
 export function ModsSection() {
   // Four independent reads. Each one can fail on its own: the fleet read is
   // member-readable, while audit and holds are admin-only and will 403 for a
@@ -272,6 +300,7 @@ export function ModsSection() {
   const [holds, setHolds] = useState<HoldList | null>(null);
   const [holdsError, setHoldsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<ModsTab>("chain");
 
   const [auditLimit, setAuditLimit] = useState<number>(AUDIT_LIMIT_DEFAULT);
   const [auditEvent, setAuditEvent] = useState<string>("");
@@ -439,478 +468,545 @@ export function ModsSection() {
   const reasonTooLong = reason.length > HOLD_REASON_MAX_LENGTH;
   const decisionDisabled = submitting || !acknowledged || reasonTooLong;
 
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = TAB_IDS.find((candidate) => candidate === id);
+    if (next) setTab(next);
+  };
+
+  // Each read's failure keeps the server's own sentence and names what the
+  // other reads still do. When a read still holds data, the error is shown
+  // beside it instead of replacing it.
+  const fleetErrorText =
+    fleetError === null ? null : `The chain read failed: ${fleetError}. The commands, ledger and holds below are unaffected.`;
+  const commandsErrorText =
+    commandsError === null ? null : `The command list read failed: ${commandsError}. The chain above and the ledger below are unaffected.`;
+  const auditErrorText =
+    auditError === null
+      ? null
+      : `The audit ledger read failed: ${auditError}. This block is admin-only, and an absent ledger answers 503 rather than an empty list — neither is "no records". The chain, commands and holds above and below are unaffected.`;
+  const holdsErrorText =
+    holdsError === null
+      ? null
+      : `The hold store read failed: ${holdsError}. This block is admin-only, so a member's read answers 403 — that refusal is the answer, not an empty queue. The other blocks are unaffected.`;
+
+  const tabItems = [
+    { id: "chain", label: TAB_LABELS.chain, count: chain === null ? null : chain.length },
+    { id: "commands", label: TAB_LABELS.commands, count: commands?.commands?.length ?? null },
+    { id: "impact", label: TAB_LABELS.impact },
+    { id: "audit", label: TAB_LABELS.audit, count: entries?.length ?? null },
+    { id: "holds", label: TAB_LABELS.holds, count: entryRows?.length ?? null },
+  ];
+
   return (
-    <Section
-      title="Mod kernel"
-      hint="The ordered policy chain that runs on every lead-agent tool and model event: what is installed, in what order it dispatches, what each one decided, what it is holding for a human, and what a tool call would touch. Nothing here installs, reorders or removes a mod — registration and its guards own that."
-      actions={
-        <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the chain, commands, ledger and holds">
-          <RefreshCw className="size-3.5" />
-          {loading ? "Refreshing…" : "Refresh"}
-        </Btn>
-      }
-    >
-      <div className="space-y-6" data-mods-section="kernel">
-        {fleetError !== null && (
-          <Notice tone="warn" message={`The chain read failed: ${fleetError}. The commands, ledger and holds below are unaffected.`} />
-        )}
-        {commandsError !== null && (
-          <Notice tone="warn" message={`The command list read failed: ${commandsError}. The chain above and the ledger below are unaffected.`} />
-        )}
-        {auditError !== null && (
-          <Notice tone="warn" message={`The audit ledger read failed: ${auditError}. This block is admin-only, and an absent ledger answers 503 rather than an empty list — neither is "no records". The chain, commands and holds above and below are unaffected.`} />
-        )}
-        {holdsError !== null && (
-          <Notice tone="warn" message={`The hold store read failed: ${holdsError}. This block is admin-only, so a member's read answers 403 — that refusal is the answer, not an empty queue. The other blocks are unaffected.`} />
-        )}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          eyebrow="Mod kernel"
+          title="Mods"
+          description="The ordered policy chain that runs on every lead-agent tool and model event: what is installed, in what order it dispatches, what each one decided, what it is holding for a human, and what a tool call would touch."
+          actions={
+            <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the chain, commands, ledger and holds">
+              <RefreshCw className="size-3.5" />
+              {loading ? "Refreshing…" : "Refresh"}
+            </Btn>
+          }
+          tabs={<PageTabs aria-label="Mods domains" items={tabItems} value={tab} onChange={selectTab} />}
+        />
 
-        {/* ── 1. The chain ─────────────────────────────────────────── */}
-        <Block
-          testId="chain"
-          title="Control chain"
-          hint="Dispatch order, sorted by the same priority key the kernel dispatches on — never by registration time. Position #0 is outermost."
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <StatCard label="Mods registered" value={countText(fleet?.total ?? null)} sub="as the Gateway reported it in this response" />
-            <StatCard
-              label="Chain rows returned"
-              value={chain === null ? "not reported" : String(chain.length)}
-              sub={chain === null ? "the Gateway sent no chain list" : "each row is one mod, in dispatch order"}
-            />
-            <StatCard
-              label="Descriptions that failed"
-              value={described === null ? "not reported" : String(failedDescriptions)}
-              sub="a describe that raised reports an error, never a blank mod"
-            />
-          </div>
+        <p className="text-xs text-muted-foreground">Nothing here installs, reorders or removes a mod — registration and its guards own that.</p>
 
-          {loading && chain === null && <SkeletonList rows={3} />}
+        <div className="space-y-4" data-mods-section="kernel">
+          {/* ── 1. The chain ─────────────────────────────────────────── */}
+          <ModsTabPanel id="chain" active={tab === "chain"}>
+            <Block
+              testId="chain"
+              title="Control chain"
+              hint="Dispatch order, sorted by the same priority key the kernel dispatches on — never by registration time. Position #0 is outermost."
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <StatCard label="Mods registered" value={countText(fleet?.total ?? null)} sub="as the Gateway reported it in this response" />
+                <StatCard
+                  label="Chain rows returned"
+                  value={chain === null ? "not reported" : String(chain.length)}
+                  sub={chain === null ? "the Gateway sent no chain list" : "each row is one mod, in dispatch order"}
+                />
+                <StatCard
+                  label="Descriptions that failed"
+                  value={described === null ? "not reported" : String(failedDescriptions)}
+                  sub="a describe that raised reports an error, never a blank mod"
+                />
+              </div>
 
-          {!loading && chain === null && (
-            <EmptyState
-              title="The Gateway sent no chain list"
-              hint="This is not a claim that no mods are registered — the read either failed above or returned a response without a chain."
-            />
-          )}
+              {fleetErrorText !== null && chain !== null && <Notice tone="warn" message={fleetErrorText} />}
 
-          {chain !== null && chain.length === 0 && (
-            <EmptyState title="No mods are registered" hint="The Gateway returned an empty chain: nothing subscribes to the tool or model lifecycle on this installation." />
-          )}
-
-          {unchained.length > 0 && (
-            <Notice tone="warn" message={`${unchained.length} described mod(s) have no row in the dispatch chain: ${unchained.map((entry) => entry.name).join(", ")}. The two lists came from one response, so this is reported rather than dropped.`} />
-          )}
-
-          <div className="space-y-2">
-            {(chain ?? []).map((row) => (
-              <ChainRowView
-                key={`${row.order ?? "?"}-${row.mod}`}
-                order={row.order}
-                name={row.mod}
-                version={row.version}
-                priority={row.priority}
-                firstParty={row.first_party}
-                events={row.subscribed_events}
-                described={describeByName.get(row.mod) ?? null}
-              />
-            ))}
-          </div>
-        </Block>
-
-        {/* ── 2. Commands ──────────────────────────────────────────── */}
-        <Block
-          testId="commands"
-          title="Mod commands"
-          hint="Commands a mod contributed: they run immediately, with no model turn and no tokens. The payload is passed through verbatim, so a handler reads the surface it was called from."
-        >
-          {commandsError === null && loading && commands === null && <SkeletonList rows={2} />}
-
-          {commandsError === null && commands !== null && commands.commands === null && (
-            <EmptyState title="The Gateway sent no command list" hint="An absent list is not an empty one: no claim is made about whether commands exist." />
-          )}
-
-          {commandsError === null && commands?.commands?.length === 0 && (
-            <EmptyState title="No mod commands are registered" hint="No mod has contributed a command to this Gateway." />
-          )}
-
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold">Arguments string passed as `args`</span>
-            <input
-              className={inputCls}
-              value={commandArgs}
-              onChange={(e) => setCommandArgs(e.target.value)}
-              placeholder="optional — sent as { args: … }"
-            />
-          </label>
-
-          <div className="space-y-2">
-            {(commands?.commands ?? []).map((command) => (
-              <div key={command.name} className="rounded-xl border border-border/60 px-3 py-2.5 space-y-2" data-mods-command={command.name}>
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-xs font-medium font-mono">/{command.name}</span>
-                    <Badge tone="gray" title="The mod that registered this command">
-                      {command.mod_name === "" ? "mod not reported" : command.mod_name}
-                    </Badge>
-                    {command.requires_approval && (
-                      <Badge tone="amber" title="Over POST /api/mods/commands/{name} this route refuses the command with 409 — it has no approval flow. Use the hold store below.">
-                        requires approval
-                      </Badge>
-                    )}
-                  </span>
-                  <Btn onClick={() => void runCommand(command)} disabled={running !== null} ariaLabel="Run: run this command now - no model turn">
-                    <Play className="size-3.5" />
-                    {running === command.name ? "Running…" : "Run"}
-                  </Btn>
+              <StateBoundary
+                loading={loading && chain === null}
+                error={chain === null ? fleetErrorText : null}
+                empty={!loading && (chain === null || chain.length === 0)}
+                emptyState={
+                  chain === null ? (
+                    <EmptyState
+                      title="The Gateway sent no chain list"
+                      hint="This is not a claim that no mods are registered — the read either failed above or returned a response without a chain."
+                    />
+                  ) : (
+                    <EmptyState title="No mods are registered" hint="The Gateway returned an empty chain: nothing subscribes to the tool or model lifecycle on this installation." />
+                  )
+                }
+                skeleton={<SkeletonList rows={3} />}
+                onRetry={() => void load()}
+              >
+                <div className="space-y-2">
+                  {(chain ?? []).map((row) => (
+                    <ChainRowView
+                      key={`${row.order ?? "?"}-${row.mod}`}
+                      order={row.order}
+                      name={row.mod}
+                      version={row.version}
+                      priority={row.priority}
+                      firstParty={row.first_party}
+                      events={row.subscribed_events}
+                      described={describeByName.get(row.mod) ?? null}
+                    />
+                  ))}
                 </div>
-                <p className="text-xs text-muted-foreground">{command.description === "" ? "description not reported" : command.description}</p>
-                <p className="text-xs text-muted-foreground">{timeText(command.registered_at, "registered")}</p>
-              </div>
-            ))}
-          </div>
+              </StateBoundary>
 
-          {runError !== null && <ErrorBox message={runError} />}
-          {runResult !== null && (
-            <div className="rounded-xl border border-border/60 px-3 py-2.5 space-y-1.5" data-mods-command-result={runResult.name}>
-              <p className="text-xs font-semibold">
-                /{runResult.name} answered{" "}
-                <Badge tone={runStatus === "success" ? "green" : runStatus === null || runStatus === "" ? "gray" : "amber"} title="The handler's own status string">
-                  {runStatus === null || runStatus === "" ? "status not reported" : runStatus}
-                </Badge>
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {runResult.result.mod_name === null ? "owning mod not reported" : `owned by ${runResult.result.mod_name}`}
-                {runResult.result.requires_approval === null
-                  ? " · approval requirement not reported"
-                  : runResult.result.requires_approval
-                    ? " · declares requires_approval"
-                    : " · no approval required"}
-              </p>
-              <pre className="text-xs font-mono whitespace-pre-wrap break-all bg-muted/40 rounded-lg p-2">
-                {runResult.result.output === null ? "output not reported" : runResult.result.output}
-              </pre>
-            </div>
-          )}
-        </Block>
-
-        {/* ── 3. Impact preview ────────────────────────────────────── */}
-        <Block
-          testId="preview"
-          title="Impact preview"
-          hint="A bounded estimate of what a tool call would touch. It never runs the tool: bounded command parsing plus a read-only filesystem walk."
-        >
-          <Notice tone="neutral" message="This preview executes nothing. `measurable: false` means the preview could not be computed — it is never a claim that nothing is at stake." />
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Tool name</span>
-              <input className={inputCls} value={toolName} onChange={(e) => setToolName(e.target.value)} placeholder="run_command" />
-            </label>
-            <label className="block space-y-1 sm:col-span-2">
-              <span className="text-xs font-semibold">Arguments as JSON</span>
-              <input className={inputCls} value={toolArgs} onChange={(e) => setToolArgs(e.target.value)} placeholder='{ "cmd": "ls" }' />
-            </label>
-          </div>
-          <Btn onClick={() => void runPreview()} disabled={previewing || toolName.trim() === ""} ariaLabel="Preview impact: compute the estimate without running the tool">
-            <Search className="size-3.5" />
-            {previewing ? "Computing…" : "Preview impact"}
-          </Btn>
-
-          {previewInputError !== null && <ErrorBox message={previewInputError} />}
-          {previewError !== null && <ErrorBox message={previewError} />}
-
-          {preview !== null && (
-            <div className="rounded-xl border border-border/60 px-3 py-2.5 space-y-2" data-mods-preview="result">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <Badge tone="gray" title="What kind of action the preview classified this as">
-                  {preview.kind === "" ? "kind not reported" : preview.kind}
-                </Badge>
-                {preview.measurable === true && (
-                  <Badge tone="green" title="The preview bounded this action and reported its figures">
-                    measurable
-                  </Badge>
-                )}
-                {preview.measurable === false && (
-                  <Badge tone="amber" title="The preview could not be computed — this says nothing about the action's blast radius">
-                    could not compute
-                  </Badge>
-                )}
-                {preview.measurable === null && (
-                  <Badge title="The Gateway sent no measurable claim for this preview — a third state, neither measured nor unmeasurable">
-                    measurable not reported
-                  </Badge>
-                )}
-                {preview.truncated === true && (
-                  <Badge tone="amber" title="The preview hit its bound: the list below is not the complete set">
-                    listing truncated
-                  </Badge>
-                )}
-                <span className="text-xs text-muted-foreground">
-                  size {preview.estimated_bytes === null ? "not reported" : `${preview.estimated_bytes} bytes`}
-                </span>
-              </div>
-
-              <p className="text-xs">{preview.summary === "" ? "summary not reported" : preview.summary}</p>
-              {preview.reason !== null && preview.reason !== "" && <p className="text-xs text-muted-foreground">{preview.reason}</p>}
-
-              <p className="text-xs">
-                <span className="text-muted-foreground">affected paths:</span>{" "}
-                {preview.affected_paths === null ? (
-                  "paths not reported — the preview sent no list"
-                ) : preview.affected_paths.length === 0 ? (
-                  "no paths reported by this preview"
-                ) : (
-                  <span className="font-mono break-all">{preview.affected_paths.slice(0, 20).join(" · ")}</span>
-                )}
-              </p>
-              {preview.affected_paths !== null && preview.affected_paths.length > 20 && (
-                <p className="text-xs text-muted-foreground">
-                  showing the first 20 of {preview.affected_paths.length} paths — the rest are hidden by this panel's own bound, which is disclosed
-                  rather than counted as the whole list.
-                </p>
+              {unchained.length > 0 && (
+                <Notice tone="warn" message={`${unchained.length} described mod(s) have no row in the dispatch chain: ${unchained.map((entry) => entry.name).join(", ")}. The two lists came from one response, so this is reported rather than dropped.`} />
               )}
-              {preview.evidence !== null && (
-                <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">evidence the preview recorded</summary>
-                  <pre className="whitespace-pre-wrap break-all font-mono mt-1">{JSON.stringify(preview.evidence, null, 2)}</pre>
-                </details>
-              )}
-            </div>
-          )}
-        </Block>
+            </Block>
+          </ModsTabPanel>
 
-        {/* ── 4. Audit ledger (admin) ──────────────────────────────── */}
-        <Block
-          testId="audit"
-          title="Audit ledger"
-          hint="Admin-only: what the chain decided, event by event, with the reason and the mods that ran. Payloads are redacted server-side and only digests cross this API."
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Event</span>
-              <input className={inputCls} value={auditEvent} onChange={(e) => setAuditEvent(e.target.value)} placeholder="tool.requested" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Mod</span>
-              <input className={inputCls} value={auditMod} onChange={(e) => setAuditMod(e.target.value)} placeholder="sec-default" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Outcome</span>
-              <input className={inputCls} value={auditOutcome} onChange={(e) => setAuditOutcome(e.target.value)} placeholder="deny" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Rows</span>
-              <select className={inputCls} value={auditLimit} onChange={(e) => setAuditLimit(Number(e.target.value))}>
-                {[25, 50, 100, 250, 500, 1000].map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="text-xs text-muted-foreground">
-              Filters are exact matches. The window is 1–1000 rows, newest last.
-            </p>
-          </div>
+          {/* ── 2. Commands ──────────────────────────────────────────── */}
+          <ModsTabPanel id="commands" active={tab === "commands"}>
+            <Block
+              testId="commands"
+              title="Mod commands"
+              hint="Commands a mod contributed: they run immediately, with no model turn and no tokens. The payload is passed through verbatim, so a handler reads the surface it was called from."
+            >
+              <SettingsRow label="Arguments string passed as `args`" description="Optional — sent as { args: … } with every run.">
+                <div className="w-72 max-w-full">
+                  <input
+                    className={inputCls}
+                    value={commandArgs}
+                    onChange={(e) => setCommandArgs(e.target.value)}
+                    placeholder="optional — sent as { args: … }"
+                  />
+                </div>
+              </SettingsRow>
 
-          {auditError === null && loading && audit === null && <SkeletonList rows={3} />}
+              {commandsErrorText !== null && commands !== null && <Notice tone="warn" message={commandsErrorText} />}
 
-          {auditError === null && audit !== null && audit.stats !== null && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <StatCard label="Retained records" value={countText(audit.stats.retained)} sub={`of ${countText(audit.stats.capacity)} capacity`} />
-              <StatCard label="Distinct events" value={countText(audit.stats.events)} sub="within the retained window only" />
-              <StatCard label="By outcome" value={audit.stats.by_outcome === null ? "not reported" : String(Object.keys(audit.stats.by_outcome).length)} sub="outcome keys the ledger counted" />
-              <StatCard label="Mods counted" value={audit.stats.by_mod === null ? "not reported" : String(Object.keys(audit.stats.by_mod).length)} sub="mods with at least one record" />
-            </div>
-          )}
-
-          <p className="text-xs text-muted-foreground">
-            The ledger is process-local and bounded to its retention window: it counts what this process has seen since it started, and it is not a
-            durable audit trail across restarts or workers.
-          </p>
-
-          {auditError === null && loading && audit === null ? null : auditError === null && entries === null ? (
-            <EmptyState title="The Gateway sent no entry list" hint="An absent list is not an empty one — this reads as 'no records were sent', not 'nothing was recorded'." />
-          ) : auditError === null && entries?.length === 0 ? (
-            <EmptyState title="No records match this filter" hint="The ledger answered with an empty list for these filters. Clear a filter to widen the window." />
-          ) : null}
-
-          <div className="space-y-2">
-            {(entries ?? []).map((entry, index) => (
-              <AuditRow key={`${entry.event_id ?? index}-${entry.timestamp ?? index}`} entry={entry} />
-            ))}
-          </div>
-        </Block>
-
-        {/* ── 5. Holds (admin) ─────────────────────────────────────── */}
-        <Block
-          testId="holds"
-          title="Held actions"
-          hint="Admin-only: actions a mod parked with DEFER, waiting for an operator. Deciding records you as the authenticated caller — the body never supplies the operator's name."
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Decision</span>
-              <select className={inputCls} value={holdDecision} onChange={(e) => setHoldDecision(e.target.value)}>
-                <option value="">all decisions</option>
-                {HOLD_DECISIONS.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold">Rows</span>
-              <select className={inputCls} value={holdLimit} onChange={(e) => setHoldLimit(Number(e.target.value))}>
-                {[25, 50, 100, 250, 500].map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="text-xs text-muted-foreground sm:col-span-2">
-              Store:{" "}
-              <code className="break-all">{holds?.store_file ?? "path not reported"}</code>
-              {holds?.store_file === null || holds === null ? "" : " — a durable file for one Gateway process, not a shared multi-worker approval store."}
-            </p>
-          </div>
-
-          {holdsError === null && loading && holds === null && <SkeletonList rows={2} />}
-
-          {holdsError === null && holds !== null && entryRows === null && (
-            <EmptyState title="The Gateway sent no hold list" hint="An absent list is not an empty one — no claim is made about what is held." />
-          )}
-
-          {holdsError === null && entryRows?.length === 0 && (
-            <EmptyState
-              title={holdDecision === "" ? "No holds match this filter" : `No holds are recorded as "${holdDecision}"`}
-              hint="The store answered with an empty list for this filter. Widen the decision to see the rest of the queue."
-            />
-          )}
-
-          <Notice tone="neutral" message="Expiry is time-based: an expired hold voids even an approved decision, and the prior verdict is kept for audit. The badge below reads the timestamp against this browser's clock and is disclosure only — the store decides whether a hold stands, never this panel." />
-
-          {submitError !== null && <Notice tone="warn" message={submitError} />}
-          {recorded !== null && (
-            <Notice
-              tone="success"
-              message={`Recorded ${recorded.decision === "" ? "a decision" : recorded.decision} on ${recorded.hold_id || "the hold"}${
-                recorded.decided_by === null || recorded.decided_by === "" ? "" : ` — operator ${recorded.decided_by}`
-              }. ${timeText(recorded.decided_at, "decided")} — the list below has been re-read.`}
-            />
-          )}
-
-          <div className="space-y-2">
-            {(entryRows ?? []).map((hold) => {
-              const expiry = holdExpiryView(hold);
-              const open = deciding === hold.hold_id;
-              return (
-                <div key={hold.hold_id} className="rounded-xl border border-border/60 px-3 py-2.5 space-y-2" data-mods-hold={hold.hold_id}>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-medium font-mono">{hold.hold_id === "" ? "id not reported" : hold.hold_id}</span>
-                      <Badge tone="gray" title="The tool that was parked">{hold.tool_name === "" ? "tool not reported" : hold.tool_name}</Badge>
-                      <Badge tone={decisionTone(hold.decision)} title="The store's own decision string — an expired hold keeps the verdict it had">
-                        {hold.decision === "" ? "decision not reported" : hold.decision}
-                      </Badge>
-                      <Badge title={riskTitle()}>{hold.risk_level === "" ? "risk not reported" : hold.risk_level}</Badge>
-                      <Badge tone={expiry.tone} title="Read from expires_at against this browser's clock; the store is the authority">
-                        {expiry.label}
-                      </Badge>
-                    </span>
-                    <Btn
-                      variant={open ? "primary" : "ghost"}
-                      onClick={() => {
-                        setDeciding(open ? null : hold.hold_id);
-                        setSubmitError(null);
-                        setRecorded(null);
-                        setReason("");
-                        setAcknowledged(false);
-                      }}
-                      disabled={submitting}
-                    >
-                      {open ? "Close" : "Decide"}
-                    </Btn>
-                  </div>
-
-                  <p className="text-xs text-muted-foreground">
-                    {hold.reason === "" ? "no reason recorded on this hold" : hold.reason}
-                  </p>
-
-                  <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
-                    <span>{holdAge(hold) === null ? "created not reported" : `created ${holdAge(hold)}`}</span>
-                    <span>
-                      {hold.decided_at === null
-                        ? "no decision timestamp recorded"
-                        : `decided ${absoluteStamp(hold.decided_at * 1000) ?? "at an unreadable time"}`}
-                    </span>
-                    <span>
-                      {hold.decided_by === null || hold.decided_by === "" ? "no operator recorded" : `operator ${hold.decided_by}`}
-                    </span>
-                    <span>run {hold.run_id === "" ? "not reported" : hold.run_id}</span>
-                    <span className="font-mono break-all">key {hold.idempotency_key === "" ? "not reported" : hold.idempotency_key}</span>
-                  </div>
-
-                  {hold.decision_reason !== null && hold.decision_reason !== "" && (
-                    <p className="text-xs">Decision reason: {hold.decision_reason}</p>
-                  )}
-
-                  {expiry.past && (
-                    <p className="text-xs text-agent-status-attention">
-                      The expiry stamp on this hold has passed by this browser's clock{hold.decision === "approved" ? ", and the hold reads approved" : ""}.
-                      Expiry voids the decision rather than rewriting it, so a decision here is a record — not a release. The store refuses or
-                      accepts on its own rule.
-                    </p>
-                  )}
-
-                  {open && (
-                    <div className="space-y-2 border-t border-border/50 pt-3">
-                      <p className="text-xs text-muted-foreground">
-                        Record why this action should run or not. This writes a decision to the durable hold store for one Gateway process; it never
-                        starts, cancels or resumes a run. The server decides whether you may — a refusal is shown as it was written.
-                      </p>
-                      <label className="block space-y-1">
-                        <span className="text-xs font-semibold">Decision reason — what was checked to make it</span>
-                        <textarea
-                          className={`${inputCls} min-h-20`}
-                          value={reason}
-                          onChange={(e) => setReason(e.target.value)}
-                          rows={3}
-                        />
-                        <span className={`block text-xs font-normal ${reasonTooLong ? "text-agent-status-attention" : "text-muted-foreground"}`}>
-                          {reason.length}/{HOLD_REASON_MAX_LENGTH} characters — the server accepts 0–{HOLD_REASON_MAX_LENGTH} and stores this as the
-                          decision's reason.
+              <StateBoundary
+                loading={loading && commands === null}
+                error={commands === null ? commandsErrorText : null}
+                empty={commands !== null && (commands.commands === null || commands.commands.length === 0)}
+                emptyState={
+                  commands?.commands === null ? (
+                    <EmptyState title="The Gateway sent no command list" hint="An absent list is not an empty one: no claim is made about whether commands exist." />
+                  ) : (
+                    <EmptyState title="No mod commands are registered" hint="No mod has contributed a command to this Gateway." />
+                  )
+                }
+                skeleton={<SkeletonList rows={2} />}
+                onRetry={() => void load()}
+              >
+                <div className="space-y-2">
+                  {(commands?.commands ?? []).map((command) => (
+                    <div key={command.name} className="rounded-xl border border-border/60 px-3 py-2.5 space-y-2" data-mods-command={command.name}>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-medium font-mono">/{command.name}</span>
+                          <Badge tone="gray" title="The mod that registered this command">
+                            {command.mod_name === "" ? "mod not reported" : command.mod_name}
+                          </Badge>
+                          {command.requires_approval && (
+                            <Badge tone="amber" title="Over POST /api/mods/commands/{name} this route refuses the command with 409 — it has no approval flow. Use the hold store below.">
+                              requires approval
+                            </Badge>
+                          )}
                         </span>
-                      </label>
-                      <label className="flex items-start gap-2 text-xs">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          checked={acknowledged}
-                          onChange={(e) => setAcknowledged(e.target.checked)}
-                        />
-                        <span>
-                          I have read what this hold was parked for. Approving releases the action the holding mod refused to run on its own; rejecting
-                          keeps it refused. Either way the decision is recorded with my account as the operator.
-                        </span>
-                      </label>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Btn onClick={() => void submitDecision(hold.hold_id, "approve")} disabled={decisionDisabled} ariaLabel="Approve: record an approval">
-                          {submitting ? "Recording…" : "Approve"}
-                        </Btn>
-                        <Btn variant="danger" onClick={() => void submitDecision(hold.hold_id, "reject")} disabled={decisionDisabled} ariaLabel="Reject: record a rejection">
-                          {submitting ? "Recording…" : "Reject"}
+                        <Btn onClick={() => void runCommand(command)} disabled={running !== null} ariaLabel="Run: run this command now - no model turn">
+                          <Play className="size-3.5" />
+                          {running === command.name ? "Running…" : "Run"}
                         </Btn>
                       </div>
+                      <p className="text-xs text-muted-foreground">{command.description === "" ? "description not reported" : command.description}</p>
+                      <p className="text-xs text-muted-foreground">{timeText(command.registered_at, "registered")}</p>
                     </div>
-                  )}
+                  ))}
                 </div>
-              );
-            })}
-          </div>
-        </Block>
+              </StateBoundary>
+
+              {runError !== null && <ErrorBox message={runError} />}
+              {runResult !== null && (
+                <div className="rounded-xl border border-border/60 px-3 py-2.5 space-y-1.5" data-mods-command-result={runResult.name}>
+                  <p className="text-xs font-semibold">
+                    /{runResult.name} answered{" "}
+                    <Badge tone={runStatus === "success" ? "green" : runStatus === null || runStatus === "" ? "gray" : "amber"} title="The handler's own status string">
+                      {runStatus === null || runStatus === "" ? "status not reported" : runStatus}
+                    </Badge>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {runResult.result.mod_name === null ? "owning mod not reported" : `owned by ${runResult.result.mod_name}`}
+                    {runResult.result.requires_approval === null
+                      ? " · approval requirement not reported"
+                      : runResult.result.requires_approval
+                        ? " · declares requires_approval"
+                        : " · no approval required"}
+                  </p>
+                  <pre className="text-xs font-mono whitespace-pre-wrap break-all bg-muted/40 rounded-lg p-2">
+                    {runResult.result.output === null ? "output not reported" : runResult.result.output}
+                  </pre>
+                </div>
+              )}
+            </Block>
+          </ModsTabPanel>
+
+          {/* ── 3. Impact preview ────────────────────────────────────── */}
+          <ModsTabPanel id="impact" active={tab === "impact"}>
+            <Block
+              testId="preview"
+              title="Impact preview"
+              hint="A bounded estimate of what a tool call would touch. It never runs the tool: bounded command parsing plus a read-only filesystem walk."
+            >
+              <Notice tone="neutral" message="This preview executes nothing. `measurable: false` means the preview could not be computed — it is never a claim that nothing is at stake." />
+
+              <SettingsRow label="Tool name" description="The tool a call would invoke. Nothing is run.">
+                <div className="w-56 max-w-full">
+                  <input className={inputCls} value={toolName} onChange={(e) => setToolName(e.target.value)} placeholder="run_command" />
+                </div>
+              </SettingsRow>
+              <SettingsRow label="Arguments as JSON" description="The arguments the call would carry, as a JSON object.">
+                <div className="w-96 max-w-full">
+                  <input className={inputCls} value={toolArgs} onChange={(e) => setToolArgs(e.target.value)} placeholder='{ "cmd": "ls" }' />
+                </div>
+              </SettingsRow>
+              <Btn onClick={() => void runPreview()} disabled={previewing || toolName.trim() === ""} ariaLabel="Preview impact: compute the estimate without running the tool">
+                <Search className="size-3.5" />
+                {previewing ? "Computing…" : "Preview impact"}
+              </Btn>
+
+              {previewInputError !== null && <ErrorBox message={previewInputError} />}
+
+              <StateBoundary loading={previewing && preview === null} error={previewError} skeleton={<SkeletonList rows={2} />}>
+                {preview !== null && (
+                  <div className="rounded-xl border border-border/60 px-3 py-2.5 space-y-2" data-mods-preview="result">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge tone="gray" title="What kind of action the preview classified this as">
+                        {preview.kind === "" ? "kind not reported" : preview.kind}
+                      </Badge>
+                      {preview.measurable === true && (
+                        <Badge tone="green" title="The preview bounded this action and reported its figures">
+                          measurable
+                        </Badge>
+                      )}
+                      {preview.measurable === false && (
+                        <Badge tone="amber" title="The preview could not be computed — this says nothing about the action's blast radius">
+                          could not compute
+                        </Badge>
+                      )}
+                      {preview.measurable === null && (
+                        <Badge title="The Gateway sent no measurable claim for this preview — a third state, neither measured nor unmeasurable">
+                          measurable not reported
+                        </Badge>
+                      )}
+                      {preview.truncated === true && (
+                        <Badge tone="amber" title="The preview hit its bound: the list below is not the complete set">
+                          listing truncated
+                        </Badge>
+                      )}
+                      <span className="text-xs text-muted-foreground">
+                        size {preview.estimated_bytes === null ? "not reported" : `${preview.estimated_bytes} bytes`}
+                      </span>
+                    </div>
+
+                    <p className="text-xs">{preview.summary === "" ? "summary not reported" : preview.summary}</p>
+                    {preview.reason !== null && preview.reason !== "" && <p className="text-xs text-muted-foreground">{preview.reason}</p>}
+
+                    <p className="text-xs">
+                      <span className="text-muted-foreground">affected paths:</span>{" "}
+                      {preview.affected_paths === null ? (
+                        "paths not reported — the preview sent no list"
+                      ) : preview.affected_paths.length === 0 ? (
+                        "no paths reported by this preview"
+                      ) : (
+                        <span className="font-mono break-all">{preview.affected_paths.slice(0, 20).join(" · ")}</span>
+                      )}
+                    </p>
+                    {preview.affected_paths !== null && preview.affected_paths.length > 20 && (
+                      <p className="text-xs text-muted-foreground">
+                        showing the first 20 of {preview.affected_paths.length} paths — the rest are hidden by this panel's own bound, which is disclosed
+                        rather than counted as the whole list.
+                      </p>
+                    )}
+                    {preview.evidence !== null && (
+                      <details className="text-xs text-muted-foreground">
+                        <summary className="cursor-pointer">evidence the preview recorded</summary>
+                        <pre className="whitespace-pre-wrap break-all font-mono mt-1">{JSON.stringify(preview.evidence, null, 2)}</pre>
+                      </details>
+                    )}
+                  </div>
+                )}
+              </StateBoundary>
+            </Block>
+          </ModsTabPanel>
+
+          {/* ── 4. Audit ledger (admin) ──────────────────────────────── */}
+          <ModsTabPanel id="audit" active={tab === "audit"}>
+            <Block
+              testId="audit"
+              title="Audit ledger"
+              hint="Admin-only: what the chain decided, event by event, with the reason and the mods that ran. Payloads are redacted server-side and only digests cross this API."
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Event</span>
+                  <input className={inputCls} value={auditEvent} onChange={(e) => setAuditEvent(e.target.value)} placeholder="tool.requested" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Mod</span>
+                  <input className={inputCls} value={auditMod} onChange={(e) => setAuditMod(e.target.value)} placeholder="sec-default" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Outcome</span>
+                  <input className={inputCls} value={auditOutcome} onChange={(e) => setAuditOutcome(e.target.value)} placeholder="deny" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Rows</span>
+                  <select className={inputCls} value={auditLimit} onChange={(e) => setAuditLimit(Number(e.target.value))}>
+                    {[25, 50, 100, 250, 500, 1000].map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Filters are exact matches. The window is 1–1000 rows, newest last.
+                </p>
+              </div>
+
+              {auditError === null && audit !== null && audit.stats !== null && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <StatCard label="Retained records" value={countText(audit.stats.retained)} sub={`of ${countText(audit.stats.capacity)} capacity`} />
+                  <StatCard label="Distinct events" value={countText(audit.stats.events)} sub="within the retained window only" />
+                  <StatCard label="By outcome" value={audit.stats.by_outcome === null ? "not reported" : String(Object.keys(audit.stats.by_outcome).length)} sub="outcome keys the ledger counted" />
+                  <StatCard label="Mods counted" value={audit.stats.by_mod === null ? "not reported" : String(Object.keys(audit.stats.by_mod).length)} sub="mods with at least one record" />
+                </div>
+              )}
+
+              <p className="text-xs text-muted-foreground">
+                The ledger is process-local and bounded to its retention window: it counts what this process has seen since it started, and it is not a
+                durable audit trail across restarts or workers.
+              </p>
+
+              {auditErrorText !== null && audit !== null && <Notice tone="warn" message={auditErrorText} />}
+
+              <StateBoundary
+                loading={loading && audit === null}
+                error={audit === null ? auditErrorText : null}
+                empty={!loading && (entries === null || entries.length === 0)}
+                emptyState={
+                  entries === null ? (
+                    <EmptyState title="The Gateway sent no entry list" hint="An absent list is not an empty one — this reads as 'no records were sent', not 'nothing was recorded'." />
+                  ) : (
+                    <EmptyState title="No records match this filter" hint="The ledger answered with an empty list for these filters. Clear a filter to widen the window." />
+                  )
+                }
+                skeleton={<SkeletonList rows={3} />}
+                onRetry={() => void load()}
+              >
+                <div className="space-y-2">
+                  {(entries ?? []).map((entry, index) => (
+                    <AuditRow key={`${entry.event_id ?? index}-${entry.timestamp ?? index}`} entry={entry} />
+                  ))}
+                </div>
+              </StateBoundary>
+            </Block>
+          </ModsTabPanel>
+
+          {/* ── 5. Holds (admin) ─────────────────────────────────────── */}
+          <ModsTabPanel id="holds" active={tab === "holds"}>
+            <Block
+              testId="holds"
+              title="Held actions"
+              hint="Admin-only: actions a mod parked with DEFER, waiting for an operator. Deciding records you as the authenticated caller — the body never supplies the operator's name."
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Decision</span>
+                  <select className={inputCls} value={holdDecision} onChange={(e) => setHoldDecision(e.target.value)}>
+                    <option value="">all decisions</option>
+                    {HOLD_DECISIONS.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Rows</span>
+                  <select className={inputCls} value={holdLimit} onChange={(e) => setHoldLimit(Number(e.target.value))}>
+                    {[25, 50, 100, 250, 500].map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground sm:col-span-2">
+                  Store:{" "}
+                  <code className="break-all">{holds?.store_file ?? "path not reported"}</code>
+                  {holds?.store_file === null || holds === null ? "" : " — a durable file for one Gateway process, not a shared multi-worker approval store."}
+                </p>
+              </div>
+
+              <Notice tone="neutral" message="Expiry is time-based: an expired hold voids even an approved decision, and the prior verdict is kept for audit. The badge below reads the timestamp against this browser's clock and is disclosure only — the store decides whether a hold stands, never this panel." />
+
+              {submitError !== null && <Notice tone="warn" message={submitError} />}
+              {recorded !== null && (
+                <Notice
+                  tone="success"
+                  message={`Recorded ${recorded.decision === "" ? "a decision" : recorded.decision} on ${recorded.hold_id || "the hold"}${
+                    recorded.decided_by === null || recorded.decided_by === "" ? "" : ` — operator ${recorded.decided_by}`
+                  }. ${timeText(recorded.decided_at, "decided")} — the list below has been re-read.`}
+                />
+              )}
+
+              {holdsErrorText !== null && holds !== null && <Notice tone="warn" message={holdsErrorText} />}
+
+              <StateBoundary
+                loading={loading && holds === null}
+                error={holds === null ? holdsErrorText : null}
+                empty={!loading && holds !== null && (entryRows === null || entryRows.length === 0)}
+                emptyState={
+                  entryRows === null ? (
+                    <EmptyState title="The Gateway sent no hold list" hint="An absent list is not an empty one — no claim is made about what is held." />
+                  ) : (
+                    <EmptyState
+                      title={holdDecision === "" ? "No holds match this filter" : `No holds are recorded as "${holdDecision}"`}
+                      hint="The store answered with an empty list for this filter. Widen the decision to see the rest of the queue."
+                    />
+                  )
+                }
+                skeleton={<SkeletonList rows={2} />}
+                onRetry={() => void load()}
+              >
+                <div className="space-y-2">
+                  {(entryRows ?? []).map((hold) => {
+                    const expiry = holdExpiryView(hold);
+                    const open = deciding === hold.hold_id;
+                    return (
+                      <div key={hold.hold_id} className="rounded-xl border border-border/60 px-3 py-2.5 space-y-2" data-mods-hold={hold.hold_id}>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-medium font-mono">{hold.hold_id === "" ? "id not reported" : hold.hold_id}</span>
+                            <Badge tone="gray" title="The tool that was parked">{hold.tool_name === "" ? "tool not reported" : hold.tool_name}</Badge>
+                            <Badge tone={decisionTone(hold.decision)} title="The store's own decision string — an expired hold keeps the verdict it had">
+                              {hold.decision === "" ? "decision not reported" : hold.decision}
+                            </Badge>
+                            <Badge title={riskTitle()}>{hold.risk_level === "" ? "risk not reported" : hold.risk_level}</Badge>
+                            <Badge tone={expiry.tone} title="Read from expires_at against this browser's clock; the store is the authority">
+                              {expiry.label}
+                            </Badge>
+                          </span>
+                          <Btn
+                            variant={open ? "primary" : "ghost"}
+                            onClick={() => {
+                              setDeciding(open ? null : hold.hold_id);
+                              setSubmitError(null);
+                              setRecorded(null);
+                              setReason("");
+                              setAcknowledged(false);
+                            }}
+                            disabled={submitting}
+                          >
+                            {open ? "Close" : "Decide"}
+                          </Btn>
+                        </div>
+
+                        <p className="text-xs text-muted-foreground">
+                          {hold.reason === "" ? "no reason recorded on this hold" : hold.reason}
+                        </p>
+
+                        <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
+                          <span>{holdAge(hold) === null ? "created not reported" : `created ${holdAge(hold)}`}</span>
+                          <span>
+                            {hold.decided_at === null
+                              ? "no decision timestamp recorded"
+                              : `decided ${absoluteStamp(hold.decided_at * 1000) ?? "at an unreadable time"}`}
+                          </span>
+                          <span>
+                            {hold.decided_by === null || hold.decided_by === "" ? "no operator recorded" : `operator ${hold.decided_by}`}
+                          </span>
+                          <span>run {hold.run_id === "" ? "not reported" : hold.run_id}</span>
+                          <span className="font-mono break-all">key {hold.idempotency_key === "" ? "not reported" : hold.idempotency_key}</span>
+                        </div>
+
+                        {hold.decision_reason !== null && hold.decision_reason !== "" && (
+                          <p className="text-xs">Decision reason: {hold.decision_reason}</p>
+                        )}
+
+                        {expiry.past && (
+                          <p className="text-xs text-agent-status-attention">
+                            The expiry stamp on this hold has passed by this browser's clock{hold.decision === "approved" ? ", and the hold reads approved" : ""}.
+                            Expiry voids the decision rather than rewriting it, so a decision here is a record — not a release. The store refuses or
+                            accepts on its own rule.
+                          </p>
+                        )}
+
+                        {open && (
+                          <div className="space-y-2 border-t border-border/50 pt-3">
+                            <p className="text-xs text-muted-foreground">
+                              Record why this action should run or not. This writes a decision to the durable hold store for one Gateway process; it never
+                              starts, cancels or resumes a run. The server decides whether you may — a refusal is shown as it was written.
+                            </p>
+                            <label className="block space-y-1">
+                              <span className="text-xs font-semibold">Decision reason — what was checked to make it</span>
+                              <textarea
+                                className={`${inputCls} min-h-20`}
+                                value={reason}
+                                onChange={(e) => setReason(e.target.value)}
+                                rows={3}
+                              />
+                              <span className={`block text-xs font-normal ${reasonTooLong ? "text-agent-status-attention" : "text-muted-foreground"}`}>
+                                {reason.length}/{HOLD_REASON_MAX_LENGTH} characters — the server accepts 0–{HOLD_REASON_MAX_LENGTH} and stores this as the
+                                decision's reason.
+                              </span>
+                            </label>
+                            <label className="flex items-start gap-2 text-xs">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5"
+                                checked={acknowledged}
+                                onChange={(e) => setAcknowledged(e.target.checked)}
+                              />
+                              <span>
+                                I have read what this hold was parked for. Approving releases the action the holding mod refused to run on its own; rejecting
+                                keeps it refused. Either way the decision is recorded with my account as the operator.
+                              </span>
+                            </label>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Btn onClick={() => void submitDecision(hold.hold_id, "approve")} disabled={decisionDisabled} ariaLabel="Approve: record an approval">
+                                {submitting ? "Recording…" : "Approve"}
+                              </Btn>
+                              <Btn variant="danger" onClick={() => void submitDecision(hold.hold_id, "reject")} disabled={decisionDisabled} ariaLabel="Reject: record a rejection">
+                                {submitting ? "Recording…" : "Reject"}
+                              </Btn>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </StateBoundary>
+            </Block>
+          </ModsTabPanel>
+        </div>
 
         <p className="text-xs text-muted-foreground border-t border-border/50 pt-3">
           What is durable here: the hold store (an atomic file for one Gateway process). What is not: the event journal behind the audit ledger, the
@@ -918,7 +1014,7 @@ export function ModsSection() {
           exactly-once. This panel reports those bounds rather than implying they are absent.
         </p>
       </div>
-    </Section>
+    </div>
   );
 }
 

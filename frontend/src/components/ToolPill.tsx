@@ -154,9 +154,9 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
               <span className="font-semibold text-foreground/90">{toolCall.name}</span>
             </>
           )}
-          <span className={`text-[10px] font-sans ${status.className}`}>{status.label}</span>
+          <span className={`text-[11px] font-sans ${status.className}`}>{status.label}</span>
           {duration && (
-            <span className="font-mono text-[10px] tabular-nums text-muted-foreground" title="Observed by this client">
+            <span className="font-mono text-[11px] tabular-nums text-muted-foreground" title="Observed by this client">
               {duration}
             </span>
           )}
@@ -178,7 +178,7 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
       {isOpen && (
         <div className="border-t border-border/60 bg-background/50 p-2.5 space-y-2">
           <div>
-            <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Status</div>
+            <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Status</div>
             <div className={`flex items-center gap-1.5 text-[11px] ${status.className}`}>
               <StatusIcon className="size-3 shrink-0" aria-hidden="true" />
               <span className="font-semibold">{status.label}</span>
@@ -187,7 +187,7 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
           </div>
           {isA2A && msgContent ? (
             <div>
-              <div className="text-[10px] font-semibold text-blue-400 uppercase tracking-wider mb-1">
+              <div className="text-[11px] font-semibold text-blue-400 uppercase tracking-wider mb-1">
                 Dispatched Message Body to @{targetBot}
               </div>
               <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs font-sans whitespace-pre-wrap text-foreground">
@@ -196,7 +196,7 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
             </div>
           ) : (
             <div>
-              <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Arguments</div>
+              <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Arguments</div>
               <pre className="p-2 rounded bg-muted/80 text-[11px] overflow-x-auto text-foreground font-mono">
                 {JSON.stringify(toolCall.args, null, 2)}
               </pre>
@@ -204,7 +204,7 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
           )}
           {status.outputHeading && toolCall.output ? (
             <div>
-              <div className={`text-[10px] font-semibold uppercase tracking-wider mb-1 ${status.className}`}>
+              <div className={`text-[11px] font-semibold uppercase tracking-wider mb-1 ${status.className}`}>
                 {status.outputHeading}
               </div>
               <pre className={`p-2 rounded bg-muted/80 text-[11px] overflow-x-auto font-mono max-h-48 whitespace-pre-wrap ${

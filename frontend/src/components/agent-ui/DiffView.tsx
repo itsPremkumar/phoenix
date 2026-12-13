@@ -53,7 +53,7 @@ export function DiffView({ diff, maxHeightClass = "max-h-64" }: DiffViewProps) {
         return (
           <div key={i} className={`whitespace-pre-wrap break-words ${rowTone}`}>
             <span
-              className="mr-2 inline-block w-14 shrink-0 select-none text-right align-top text-[10px] text-muted-foreground/50"
+              className="mr-2 inline-block w-14 shrink-0 select-none text-right align-top text-[11px] text-muted-foreground/50"
               aria-hidden="true"
               data-diff-gutter="numbers"
             >

@@ -62,14 +62,14 @@ export function ThinkingBlock({
           Thinking
         </span>
         {streaming && (
-          <span className="inline-flex items-center gap-1 text-[10px] text-amber-500/80">
+          <span className="inline-flex items-center gap-1 text-[11px] text-amber-500/80">
             <Loader2 className="size-3 animate-spin" />
             <span className="shimmer">reasoning…</span>
           </span>
         )}
         {tokens !== null && (
           <span
-            className="text-[10px] font-mono tabular-nums text-muted-foreground"
+            className="text-[11px] font-mono tabular-nums text-muted-foreground"
             title="Approximate, from text length — not a measured count"
           >
             ≈{tokens} tokens

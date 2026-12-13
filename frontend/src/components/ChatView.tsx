@@ -4230,7 +4230,7 @@ export default function ChatView({
                           >
                             <PanelRight className="size-3.5" /> Workspace
                             {workspaceContent.total > 0 && (
-                              <span className="rounded-full bg-primary/10 px-1 py-px font-mono text-[10px] tabular-nums text-primary">
+                              <span className="rounded-full bg-primary/10 px-1 py-px font-mono text-[11px] tabular-nums text-primary">
                                 {workspaceContent.total}
                               </span>
                             )}

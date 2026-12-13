@@ -33,7 +33,8 @@ import {
   Search,
   Wrench,
 } from "lucide-react";
-import { Badge, Btn, EmptyState, ErrorBox, Notice, Section, SkeletonList, inputCls } from "@/components/ui";
+import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import {
   exportTranscript,
   getTranscript,
@@ -46,7 +47,6 @@ import {
   subscribePeerEvents,
   transcriptRoleLabel,
   type PeerStreamEvent,
-  type TraceEnvelope,
   type Transcript,
   type TranscriptAnalytics,
   type TranscriptEntry,
@@ -59,8 +59,13 @@ import { PhoenixLinkPanel } from "./PhoenixLinkPanel";
 import { errMsg } from "@/lib/http";
 import { clockTime, hasTime } from "@/lib/time";
 
-type SubTab = "conversations" | "search" | "timeline" | "forensics" | "overview";
+type SubTab = "overview" | "conversations" | "search" | "timeline" | "forensics";
 
+/**
+ * Every domain this page owns, in the order the tab strip shows them. The
+ * labels here are the tab labels *and* the panel labels (`tabLabel`), so the
+ * tablist and its panels cannot drift apart.
+ */
 const SUB_TABS: Array<{ id: SubTab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "conversations", label: "Conversations" },
@@ -68,6 +73,19 @@ const SUB_TABS: Array<{ id: SubTab; label: string }> = [
   { id: "timeline", label: "Live timeline" },
   { id: "forensics", label: "Forensics" },
 ];
+
+function tabLabel(id: SubTab): string {
+  return SUB_TABS.find((entry) => entry.id === id)?.label ?? id;
+}
+
+/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
+function TabPanel({ id, children }: { id: SubTab; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={tabLabel(id)} className="space-y-4">
+      {children}
+    </div>
+  );
+}
 
 function tone(value: string | null): "green" | "amber" | "red" | "gray" | "blue" {
   if (value === "delivered" || value === "read" || value === "success" || value === "paired") return "green";
@@ -97,36 +115,14 @@ function conversationTitle(transcript: Transcript, conversationId: string): stri
   return typeof title === "string" && title.trim() ? title : conversationId;
 }
 
-function DownloadTranscriptButton({ conversationId }: { conversationId: string }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const payload = await exportTranscript(conversationId);
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `alpha-peer-transcript-${conversationId}.json`;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch (cause) {
-      setError(errMsg(cause));
-    } finally {
-      setBusy(false);
-    }
-  }, [conversationId]);
-
+/** One labelled metric tile. The optional child is the honesty note. */
+function Metric({ label, value, children }: { label: string; value: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <>
-      <Btn variant="ghost" onClick={() => void run()} disabled={busy} title="Download the full transcript as JSON">
-        <ArrowDownToLine className="size-3.5" /> Export
-      </Btn>
-      {error && <ErrorBox message={`Export failed: ${error}`} onRetry={() => void run()} />}
-    </>
+    <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
+      <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-[15px] font-semibold">{value}</div>
+      {children}
+    </div>
   );
 }
 
@@ -226,67 +222,86 @@ function TurnForensics({ conversationId, runId }: { conversationId: string; runI
     void load();
   }, [load]);
 
-  if (loading) return <SkeletonList rows={3} />;
-  if (error) return <ErrorBox message={`Turn detail: ${error}`} onRetry={() => void load()} />;
-  if (!turn) return null;
-
   return (
-    <div className="space-y-2">
-      <div className="grid gap-2 md:grid-cols-4">
-        <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-xs uppercase tracking-wide text-muted-foreground">Status</div>
-          <Badge tone={tone(turn.status)}>{turn.status ?? "not reported"}</Badge>
-        </div>
-        <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-xs uppercase tracking-wide text-muted-foreground">Model</div>
-          <div className="text-xs font-mono">{turn.model_name ?? "not reported"}</div>
-        </div>
-        <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1">
-            <Coins className="size-2.5" /> Tokens
-          </div>
-          <div className="text-xs">
-            {turn.total_tokens} total · {turn.total_input_tokens} in / {turn.total_output_tokens} out
-          </div>
-          <div className="text-xs text-muted-foreground">{turn.llm_call_count} model calls</div>
-        </div>
-        <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-xs uppercase tracking-wide text-muted-foreground">Messages</div>
-          <div className="text-xs">{turn.message_count}</div>
-        </div>
-      </div>
-
-      {Object.keys(turn.token_usage_by_model).length > 0 && (
-        <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-          <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">Tokens by model</div>
-          {Object.entries(turn.token_usage_by_model).map(([model, counts]) => (
-            <div key={model} className="text-xs font-mono flex justify-between gap-2">
-              <span>{model}</span>
-              <span>
-                {counts.total_tokens} ({counts.input_tokens} in / {counts.output_tokens} out)
-              </span>
+    <StateBoundary
+      loading={loading}
+      error={error ? `Turn detail: ${error}` : null}
+      onRetry={() => void load()}
+      skeleton={<SkeletonList rows={3} />}
+    >
+      {turn && (
+        <div className="space-y-3">
+          <div>
+            <h4 className="text-xs font-semibold mb-1">Turn summary</h4>
+            <div className="grid gap-2 md:grid-cols-4">
+              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">Status</div>
+                <Badge tone={tone(turn.status)}>{turn.status ?? "not reported"}</Badge>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">Model</div>
+                <div className="text-xs font-mono">{turn.model_name ?? "not reported"}</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+                  <Coins className="size-2.5" /> Tokens
+                </div>
+                <div className="text-xs">
+                  {turn.total_tokens} total · {turn.total_input_tokens} in / {turn.total_output_tokens} out
+                </div>
+                <div className="text-xs text-muted-foreground">{turn.llm_call_count} model calls</div>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">Messages</div>
+                <div className="text-xs">{turn.message_count}</div>
+              </div>
             </div>
-          ))}
+          </div>
+
+          {Object.keys(turn.token_usage_by_model).length > 0 && (
+            <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
+              <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">Tokens by model</div>
+              {Object.entries(turn.token_usage_by_model).map(([model, counts]) => (
+                <div key={model} className="text-xs font-mono flex justify-between gap-2">
+                  <span>{model}</span>
+                  <span>
+                    {counts.total_tokens} ({counts.input_tokens} in / {counts.output_tokens} out)
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {turn.error && <ErrorBox message={`Run reported an error: ${turn.error}`} />}
+
+          {/* Truncation is stated, never implied. */}
+          {turn.events_truncated && (
+            <Notice
+              message={`Showing ${turn.events_shown} of ${turn.events_total} stored events. This turn is only partially rendered; the full stream is on the run inspector.`}
+            />
+          )}
+
+          <div className="space-y-1.5">
+            <h4 className="text-xs font-semibold">Stored events</h4>
+            <StateBoundary
+              empty={turn.events.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No local events stored"
+                  hint="The run may predate event persistence, or its history may have been pruned. This is not proof the turn produced no output."
+                />
+              }
+            >
+              <div className="space-y-1.5">
+                {turn.events.map((event) => (
+                  <TranscriptRow key={event.entry_id} entry={event} />
+                ))}
+              </div>
+            </StateBoundary>
+          </div>
         </div>
       )}
-
-      {turn.error && <ErrorBox message={`Run reported an error: ${turn.error}`} />}
-
-      {/* Truncation is stated, never implied. */}
-      {turn.events_truncated && (
-        <Notice
-          message={`Showing ${turn.events_shown} of ${turn.events_total} stored events. This turn is only partially rendered; the full stream is on the run inspector.`}
-        />
-      )}
-
-      <div className="space-y-1.5">
-        {turn.events.length === 0 ? (
-          <EmptyState title="No local events stored" hint="The run may predate event persistence, or its history may have been pruned. This is not proof the turn produced no output." />
-        ) : (
-          turn.events.map((event) => <TranscriptRow key={event.entry_id} entry={event} />)
-        )}
-      </div>
-    </div>
+    </StateBoundary>
   );
 }
 
@@ -337,41 +352,46 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
     void load();
   }, [load]);
 
-  if (loading) return <SkeletonList rows={2} />;
-  if (error) return <ErrorBox message={`Behaviour trace: ${error}`} onRetry={() => void load()} />;
-  if (!data) return null;
-
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-semibold">Behaviour trace</span>
-        <Badge tone="gray">{data.count} envelopes</Badge>
-        {data.has_more && <Badge tone="amber">more available</Badge>}
-      </div>
-      {/* The Gateway's own note is shown rather than an invented empty state: an
-          empty trace list is not proof the turn did nothing. */}
-      {data.count === 0 ? (
-        <EmptyState title="No behaviour traces recorded" hint={data.note} />
-      ) : (
-        <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
-          {data.traces.map((trace, index) => (
-            <div key={`${trace.event_id ?? trace.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
-              <div className="flex items-center gap-2 flex-wrap text-xs">
-                <Badge tone={(trace.severity === "error" || trace.severity === "fatal") ? "red" : "gray"}>{trace.severity ?? "not reported"}</Badge>
-                <span className="font-mono">{trace.event_type ?? "unknown"}</span>
-                {trace.agent_name && <span className="text-muted-foreground">{trace.agent_name}</span>}
-                {trace.node && <span className="text-muted-foreground font-mono">{trace.node}</span>}
-                {trace.seq != null && <span className="text-muted-foreground ml-auto">#{trace.seq}</span>}
-              </div>
-              <div className="text-xs font-mono text-muted-foreground mt-0.5 break-words">
-                {trace.payload_bytes != null ? `${trace.payload_bytes} B` : ""}
-                {trace.payload_sha256 ? ` sha256:${trace.payload_sha256.slice(0, 12)}` : ""}
-              </div>
+    <StateBoundary
+      loading={loading}
+      error={error ? `Behaviour trace: ${error}` : null}
+      onRetry={() => void load()}
+      skeleton={<SkeletonList rows={2} />}
+    >
+      {data && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-semibold">Behaviour trace</span>
+            <Badge tone="gray">{data.count} envelopes</Badge>
+            {data.has_more && <Badge tone="amber">more available</Badge>}
+          </div>
+          {/* The Gateway's own note is shown rather than an invented empty state: an
+              empty trace list is not proof the turn did nothing. */}
+          {data.count === 0 ? (
+            <EmptyState title="No behaviour traces recorded" hint={data.note} />
+          ) : (
+            <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
+              {data.traces.map((trace, index) => (
+                <div key={`${trace.event_id ?? trace.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
+                  <div className="flex items-center gap-2 flex-wrap text-xs">
+                    <Badge tone={(trace.severity === "error" || trace.severity === "fatal") ? "red" : "gray"}>{trace.severity ?? "not reported"}</Badge>
+                    <span className="font-mono">{trace.event_type ?? "unknown"}</span>
+                    {trace.agent_name && <span className="text-muted-foreground">{trace.agent_name}</span>}
+                    {trace.node && <span className="text-muted-foreground font-mono">{trace.node}</span>}
+                    {trace.seq != null && <span className="text-muted-foreground ml-auto">#{trace.seq}</span>}
+                  </div>
+                  <div className="text-xs font-mono text-muted-foreground mt-0.5 break-words">
+                    {trace.payload_bytes != null ? `${trace.payload_bytes} B` : ""}
+                    {trace.payload_sha256 ? ` sha256:${trace.payload_sha256.slice(0, 12)}` : ""}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
-    </div>
+    </StateBoundary>
   );
 }
 
@@ -383,7 +403,8 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [indexError, setIndexError] = useState<string | null>(null);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [live, setLive] = useState(false);
@@ -397,6 +418,8 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const [searchResults, setSearchResults] = useState<TranscriptSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const refresh = useCallback(async (quiet = false) => {
     if (!quiet) setRefreshing(true);
@@ -404,10 +427,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
       const next = await listTranscripts();
       setIndex(next.transcripts);
       setEnabled(next.enabled);
-      setError(null);
+      setIndexError(null);
     } catch (cause) {
       // A failed request must surface, never degrade into an empty list.
-      setError(errMsg(cause));
+      setIndexError(errMsg(cause));
     } finally {
       setLoading(false);
       if (!quiet) setRefreshing(false);
@@ -417,11 +440,15 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const loadTranscript = useCallback(async (conversationId: string) => {
     try {
       setTranscript(await getTranscript(conversationId));
-      setError(null);
+      setTranscriptError(null);
     } catch (cause) {
-      setError(errMsg(cause));
+      setTranscriptError(errMsg(cause));
     }
   }, []);
+
+  const retryTranscript = useCallback(() => {
+    if (selectedId) void loadTranscript(selectedId);
+  }, [selectedId, loadTranscript]);
 
   useEffect(() => {
     void refresh();
@@ -434,9 +461,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   }, [refresh]);
 
   // Analytics is loaded lazily on first use of the Overview tab, so opening the
-  // tab does not pay for counts nobody is looking at.
+  // tab does not pay for counts nobody is looking at. A retry clears the error,
+  // which re-arms this effect; the error itself stops a failed read from looping.
   useEffect(() => {
-    if (tab !== "overview" || analytics) return;
+    if (tab !== "overview" || analytics !== null || analyticsError !== null) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -452,7 +480,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     return () => {
       cancelled = true;
     };
-  }, [tab, analytics]);
+  }, [tab, analytics, analyticsError]);
 
   const runSearch = useCallback(async () => {
     setSearching(true);
@@ -473,8 +501,15 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   }, [searchQuery, searchDirection, selectedId]);
 
   useEffect(() => {
-    if (selectedId) void loadTranscript(selectedId);
-    else setTranscript(null);
+    if (!selectedId) {
+      setTranscript(null);
+      setTranscriptError(null);
+      return;
+    }
+    // Clear the previous conversation first: showing its transcript under a new
+    // selection would attribute one conversation's messages to another.
+    setTranscript(null);
+    void loadTranscript(selectedId);
   }, [loadTranscript, selectedId]);
 
   // The live stream is opt-in and always cleaned up: a leaked reader holds a
@@ -515,325 +550,437 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   }, [index, search]);
 
   const replyRuns = useMemo(
-    () => (transcript ? transcript.entries.filter((entry) => entry.role === "local_reply" && entry.run_id).map((entry) => entry.run_id as string) : []),
+    () =>
+      transcript
+        ? transcript.entries.flatMap((entry) => (entry.role === "local_reply" && entry.run_id ? [entry.run_id] : []))
+        : [],
     [transcript],
   );
 
-  if (loading) {
-    return (
-      <Section title="External Phoenix" hint="Reading cross-installation conversations between this Phoenix and other Phoenix installations.">
-        <SkeletonList rows={5} />
-      </Section>
-    );
-  }
+  const exportSelected = useCallback(async () => {
+    if (!selectedId) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const payload = await exportTranscript(selectedId);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `alpha-peer-transcript-${selectedId}.json`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (cause) {
+      setExportError(errMsg(cause));
+    } finally {
+      setExporting(false);
+    }
+  }, [selectedId]);
+
+  const selectTab = (id: string) => {
+    const next = SUB_TABS.find((entry) => entry.id === id);
+    if (next) setTab(next.id);
+  };
+
+  /* A count appears only when its list actually arrived: an absent list is not a
+     count of zero. */
+  const tabCounts: Record<SubTab, number | null> = {
+    overview: null,
+    conversations: loading || indexError ? null : index.length,
+    search: searchResults ? searchResults.count : null,
+    timeline: live || events.length > 0 ? events.length : null,
+    forensics: selectedId && transcript ? replyRuns.length : null,
+  };
+  const tabItems = SUB_TABS.map((entry) => ({ ...entry, count: tabCounts[entry.id] }));
 
   return (
-    <Section
-      title="External Phoenix"
-      hint="Every conversation this Phoenix exchanged with another Phoenix installation, with the local reply to each remote message."
-      actions={
-        <>
-          <Btn variant="ghost" onClick={() => void refresh()} disabled={refreshing} title="Re-read from the Gateway">
-            <RefreshCw className="size-3.5" /> Refresh
-          </Btn>
-          {/* Guarded: exporting with no conversation selected would request an
-              empty id and surface a meaningless 404. */}
-          {selectedId && <DownloadTranscriptButton conversationId={selectedId} />}
-        </>
-      }
-    >
-      {notice && <Notice message={notice} />}
-      {error && <ErrorBox message={`External Phoenix: ${error}`} onRetry={() => void refresh()} />}
-
-      {/* Phoenix Link is the single home for external agent messaging. Other
-          surfaces only link here; this panel owns identity, contacts and send. */}
-      <PhoenixLinkPanel />
-
-      {/* "Off" is not "empty". The plane defaults disabled. */}
-      {enabled === false && (
-        <Notice message="The Phoenix peer network is disabled on this installation (ALPHA_PEER_NETWORK_ENABLED is not set). An empty transcript below means the plane is off, not that no peers exist." />
-      )}
-
-      {!chatOnly && (
-        <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit">
-          {SUB_TABS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              onClick={() => setTab(entry.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                tab === entry.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {!chatOnly && tab === "overview" && (
-        <div className="space-y-3">
-          {analyticsError && <ErrorBox message={`Overview: ${analyticsError}`} />}
-          {!analytics && !analyticsError && <SkeletonList rows={4} />}
-          {analytics && (
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="External Phoenix"
+          description="Every conversation this Phoenix exchanged with another Phoenix installation, with the local reply to each remote message."
+          actions={
             <>
-              <div className="grid gap-2 md:grid-cols-4">
-                <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Messages stored</div>
-                  <div className="text-[15px] font-semibold">
-                    {analytics.totals.messages ?? "—"}
-                  </div>
-                  {analytics.totals.messages === undefined && (
-                    <div className="text-xs text-muted-foreground">not reported by server</div>
-                  )}
-                </div>
-                <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Conversations</div>
-                  <div className="text-[15px] font-semibold">{analytics.conversations}</div>
-                </div>
-                <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Peers known</div>
-                  <div className="text-[15px] font-semibold">{analytics.totals.peers ?? "—"}</div>
-                  {analytics.totals.peers == null && (
-                    <div className="text-xs text-muted-foreground">not reported by server</div>
-                  )}
-                </div>
-                <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
-                  <div className="text-xs uppercase tracking-wide text-muted-foreground">History retained</div>
-                  <div className="text-[15px] font-semibold">
-                    {analytics.retention_days === null ? "—" : `${analytics.retention_days}d`}
-                  </div>
-                  {analytics.retention_days === null && (
-                    <div className="text-xs text-muted-foreground">retention not reported</div>
-                  )}
-                </div>
-              </div>
-              {!analytics.fts_available && (
-                <Notice message="This Python build has no FTS5, so search falls back to a bounded substring scan. Search still works but is not ranked and matches whole words only." />
-              )}
-              <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
-                <Histogram title="By direction" data={analytics.directions} />
-                <Histogram title="By status" data={analytics.statuses} />
-                <Histogram title="By topology" data={analytics.modes} />
-                <Histogram title="By kind" data={analytics.kinds} />
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {!chatOnly && tab === "search" && (
-        <div className="space-y-2">
-          <div className="flex items-end gap-2 flex-wrap">
-            <div className="flex-1 min-w-[16rem]">
-              <label className="block text-xs font-semibold mb-1" htmlFor="peer-transcript-search">
-                Search all peer conversations
-              </label>
-              <div className="relative">
-                <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-                <input
-                  id="peer-transcript-search"
-                  className={`${inputCls} pl-8`}
-                  placeholder="word, phrase, or any message body"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void runSearch();
-                  }}
-                />
-              </div>
-            </div>
-            <select
-              className={inputCls}
-              value={searchDirection}
-              onChange={(event) => setSearchDirection(event.target.value as "inbound" | "outbound" | "")}
-              aria-label="Filter search by direction"
-            >
-              <option value="">Both directions</option>
-              <option value="inbound">From peers</option>
-              <option value="outbound">Sent by this Phoenix</option>
-            </select>
-            <Btn onClick={() => void runSearch()} disabled={searching}>
-              Search
-            </Btn>
-          </div>
-          {selectedId && <div className="text-xs text-muted-foreground">Scoped to the selected conversation.</div>}
-          {searchError && <ErrorBox message={`Search: ${searchError}`} onRetry={() => void runSearch()} />}
-          {searchResults && (
-            <>
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge tone="gray">{searchResults.count} results</Badge>
-                {/* Ranked FTS and a substring scan are different quality, so the
-                    UI names which one ran rather than calling both "search". */}
-                <Badge tone={searchResults.fts_available ? "green" : "amber"}>
-                  {searchResults.fts_available ? "ranked full-text" : "substring scan"}
-                </Badge>
-              </div>
-              {searchResults.count === 0 ? (
-                <EmptyState
-                  title={searchResults.empty_query ? "Type something to search" : "No messages matched"}
-                  hint="A miss is not proof the message was never sent. Retention prunes delivered history after the reported window."
-                />
-              ) : (
-                <div className="space-y-1.5 max-h-[30rem] overflow-y-auto pr-1">
-                  {searchResults.entries.map((entry) => (
-                    <TranscriptRow key={entry.entry_id} entry={entry} />
-                  ))}
-                </div>
+              <Btn variant="ghost" onClick={() => void refresh()} disabled={refreshing} title="Re-read from the Gateway">
+                <RefreshCw className="size-3.5" /> Refresh
+              </Btn>
+              {/* Guarded: exporting with no conversation selected would request an
+                  empty id and surface a meaningless 404. */}
+              {selectedId && (
+                <Btn variant="ghost" onClick={() => void exportSelected()} disabled={exporting} title="Download the full transcript as JSON">
+                  <ArrowDownToLine className="size-3.5" /> Export
+                </Btn>
               )}
             </>
-          )}
-        </div>
-      )}
-
-      {tab === "conversations" && (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold">Conversations ({filtered.length})</span>
-              <div className="relative">
-                <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-                <input
-                  className={`${inputCls} pl-8`}
-                  placeholder="Search conversations"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  aria-label="Search cross-installation conversations"
-                />
-              </div>
-            </div>
-            {filtered.length === 0 ? (
-              <EmptyState
-                title={index.length === 0 ? "No cross-installation conversations" : "No conversations match that search"}
-                hint="This is not proof that no peer is reachable. Pair an installation in the Phoenix Network tab, then send a message."
+          }
+          tabs={
+            !chatOnly ? (
+              <PageTabs
+                aria-label="External Phoenix domains"
+                variant="segmented"
+                items={tabItems}
+                value={tab}
+                onChange={selectTab}
               />
-            ) : (
-              filtered.map((entry) => (
-                <button
-                  key={entry.conversation_id}
-                  type="button"
-                  onClick={() => setSelectedId(entry.conversation_id)}
-                  className={`w-full text-left rounded-xl border px-3 py-2 ${
-                    selectedId === entry.conversation_id ? "border-primary/50 bg-card/60" : "border-border/60 bg-card/30"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[12px] font-semibold">{entry.title}</span>
-                    <Badge tone="gray">{entry.mode}</Badge>
-                    <Badge tone={tone(entry.status)}>{entry.status}</Badge>
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
-                    <span className="font-mono">{peerName(entry)}</span>
-                    <span>· {entry.counts.messages} messages</span>
-                    {entry.peer.trust && <Badge tone={tone(entry.peer.trust)}>{entry.peer.trust}</Badge>}
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
+            ) : null
+          }
+        />
 
-          <div className="space-y-2">
-            {!selectedId ? (
-              <EmptyState title="Select a conversation" hint="Its full cross-installation transcript appears here, newest last." />
-            ) : !transcript ? (
-              <SkeletonList rows={4} />
-            ) : (
-              <>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[12px] font-semibold">{conversationTitle(transcript, selectedId)}</span>
-                  <Badge tone="blue">{peerName(transcript)}</Badge>
-                  <Badge tone="gray">
-                    {transcript.counts.messages} messages · {transcript.counts.turns} local turns
-                  </Badge>
+        {notice && <Notice message={notice} />}
+        {indexError && <ErrorBox message={`External Phoenix: ${indexError}`} onRetry={() => void refresh()} />}
+        {exportError && <ErrorBox message={`Export failed: ${exportError}`} onRetry={() => void exportSelected()} />}
+
+        {/* Phoenix Link is the single home for external agent messaging. Other
+            surfaces only link here; this panel owns identity, contacts and send. */}
+        <PhoenixLinkPanel />
+
+        {/* "Off" is not "empty". The plane defaults disabled. */}
+        {enabled === false && (
+          <Notice message="The Phoenix peer network is disabled on this installation (ALPHA_PEER_NETWORK_ENABLED is not set). An empty transcript below means the plane is off, not that no peers exist." />
+        )}
+
+        {!chatOnly && tab === "overview" && (
+          <TabPanel id="overview">
+            <SettingsCard
+              title="Peer traffic"
+              description="Server-counted totals across every cross-installation conversation. Nothing here is summed in the browser."
+            >
+              <div className="py-3">
+                <StateBoundary
+                  loading={analytics === null && analyticsError === null}
+                  error={analyticsError ? `Overview: ${analyticsError}` : null}
+                  onRetry={() => setAnalyticsError(null)}
+                  skeleton={<SkeletonList rows={4} />}
+                >
+                  {analytics && (
+                    <div className="space-y-3">
+                      <div className="grid gap-2 md:grid-cols-4">
+                        <Metric label="Messages stored" value={analytics.totals.messages ?? "—"}>
+                          {analytics.totals.messages === undefined && (
+                            <div className="text-xs text-muted-foreground">not reported by server</div>
+                          )}
+                        </Metric>
+                        <Metric label="Conversations" value={analytics.conversations} />
+                        <Metric label="Peers known" value={analytics.totals.peers ?? "—"}>
+                          {analytics.totals.peers == null && (
+                            <div className="text-xs text-muted-foreground">not reported by server</div>
+                          )}
+                        </Metric>
+                        <Metric label="History retained" value={analytics.retention_days === null ? "—" : `${analytics.retention_days}d`}>
+                          {analytics.retention_days === null && (
+                            <div className="text-xs text-muted-foreground">retention not reported</div>
+                          )}
+                        </Metric>
+                      </div>
+                      {!analytics.fts_available && (
+                        <Notice message="This Python build has no FTS5, so search falls back to a bounded substring scan. Search still works but is not ranked and matches whole words only." />
+                      )}
+                    </div>
+                  )}
+                </StateBoundary>
+              </div>
+            </SettingsCard>
+
+            {analytics && (
+              <SettingsCard
+                title="Breakdown"
+                description="Histograms exactly as the Gateway counted them; a bucket that says nothing was recorded is not a failed read."
+              >
+                <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4 py-3">
+                  <Histogram title="By direction" data={analytics.directions} />
+                  <Histogram title="By status" data={analytics.statuses} />
+                  <Histogram title="By topology" data={analytics.modes} />
+                  <Histogram title="By kind" data={analytics.kinds} />
                 </div>
-                {/* A bounded response must say it is bounded. */}
-                {transcript.truncated && (
-                  <Notice message="This transcript is longer than the read limit, so it is only partially shown. Export it for the complete record." />
-                )}
-                <div className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1">
-                  {transcript.entries.length === 0 ? (
-                    <EmptyState
-                      title="No transcript entries"
-                      hint="An empty transcript means nothing was recorded for this conversation. It is not proof that no message was exchanged."
+              </SettingsCard>
+            )}
+          </TabPanel>
+        )}
+
+        {!chatOnly && tab === "search" && (
+          <TabPanel id="search">
+            <SettingsCard
+              title="Search peer transcripts"
+              description="Every stored message the Gateway can find, across peer conversations. The quality of the match is named in the results."
+            >
+              <div className="space-y-2 py-3">
+                <label className="block text-xs font-semibold" htmlFor="peer-transcript-search">
+                  Search all peer conversations
+                </label>
+                <div className="flex items-end gap-2 flex-wrap">
+                  <div className="flex-1 min-w-[16rem] relative">
+                    <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+                    <input
+                      id="peer-transcript-search"
+                      className={`${inputCls} pl-8`}
+                      placeholder="word, phrase, or any message body"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void runSearch();
+                      }}
                     />
+                  </div>
+                  <select
+                    className={inputCls}
+                    value={searchDirection}
+                    onChange={(event) => setSearchDirection(event.target.value as "inbound" | "outbound" | "")}
+                    aria-label="Filter search by direction"
+                  >
+                    <option value="">Both directions</option>
+                    <option value="inbound">From peers</option>
+                    <option value="outbound">Sent by this Phoenix</option>
+                  </select>
+                  <Btn onClick={() => void runSearch()} disabled={searching}>
+                    Search
+                  </Btn>
+                </div>
+                {selectedId && <div className="text-xs text-muted-foreground">Scoped to the selected conversation.</div>}
+              </div>
+            </SettingsCard>
+
+            {(searching || searchError || searchResults) && (
+              <SettingsCard title="Results" description="Newest match first, rendered exactly like the conversation transcript.">
+                <div className="py-3">
+                  <StateBoundary
+                    loading={searching && searchResults === null}
+                    error={searchError ? `Search: ${searchError}` : null}
+                    onRetry={() => void runSearch()}
+                    empty={searchResults !== null && searchResults.count === 0}
+                    emptyState={
+                      searchResults && searchResults.count === 0 ? (
+                        <EmptyState
+                          title={searchResults.empty_query ? "Type something to search" : "No messages matched"}
+                          hint="A miss is not proof the message was never sent. Retention prunes delivered history after the reported window."
+                        />
+                      ) : null
+                    }
+                    skeleton={<SkeletonList rows={3} />}
+                  >
+                    {searchResults && searchResults.count > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge tone="gray">{searchResults.count} results</Badge>
+                          {/* Ranked FTS and a substring scan are different quality, so the
+                              UI names which one ran rather than calling both "search". */}
+                          <Badge tone={searchResults.fts_available ? "green" : "amber"}>
+                            {searchResults.fts_available ? "ranked full-text" : "substring scan"}
+                          </Badge>
+                        </div>
+                        <div className="space-y-1.5 max-h-[30rem] overflow-y-auto pr-1">
+                          {searchResults.entries.map((entry) => (
+                            <TranscriptRow key={entry.entry_id} entry={entry} />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </StateBoundary>
+                </div>
+              </SettingsCard>
+            )}
+          </TabPanel>
+        )}
+
+        {tab === "conversations" && (
+          <TabPanel id="conversations">
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+              <SettingsCard
+                title={`Conversations (${filtered.length})`}
+                description="Every peer conversation the Gateway has stored for this installation."
+              >
+                <div className="space-y-2 py-3">
+                  <div className="relative">
+                    <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+                    <input
+                      className={`${inputCls} pl-8`}
+                      placeholder="Search conversations"
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      aria-label="Search cross-installation conversations"
+                    />
+                  </div>
+                  <StateBoundary
+                    loading={loading}
+                    // Never claim "no conversations" over a failed read: the
+                    // page-level error above owns that state.
+                    empty={indexError === null && filtered.length === 0}
+                    emptyState={
+                      <EmptyState
+                        title={index.length === 0 ? "No cross-installation conversations" : "No conversations match that search"}
+                        hint="This is not proof that no peer is reachable. Pair an installation in the Phoenix Network tab, then send a message."
+                      />
+                    }
+                    skeleton={
+                      <div className="space-y-2">
+                        <p className="text-xs text-muted-foreground">
+                          Reading cross-installation conversations between this Phoenix and other Phoenix installations.
+                        </p>
+                        <SkeletonList rows={5} />
+                      </div>
+                    }
+                  >
+                    <div className="space-y-1.5">
+                      {filtered.map((entry) => (
+                        <button
+                          key={entry.conversation_id}
+                          type="button"
+                          onClick={() => setSelectedId(entry.conversation_id)}
+                          className={`w-full text-left rounded-xl border px-3 py-2 ${
+                            selectedId === entry.conversation_id ? "border-primary/50 bg-card/60" : "border-border/60 bg-card/30"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[12px] font-semibold">{entry.title}</span>
+                            <Badge tone="gray">{entry.mode}</Badge>
+                            <Badge tone={tone(entry.status)}>{entry.status}</Badge>
+                          </div>
+                          <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
+                            <span className="font-mono">{peerName(entry)}</span>
+                            <span>· {entry.counts.messages} messages</span>
+                            {entry.peer.trust && <Badge tone={tone(entry.peer.trust)}>{entry.peer.trust}</Badge>}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </StateBoundary>
+                </div>
+              </SettingsCard>
+
+              <SettingsCard
+                title="Transcript"
+                description="One conversation at a time. Remote messages and this installation's replies stay separately labelled."
+              >
+                <div className="space-y-2 py-3">
+                  {!selectedId ? (
+                    <EmptyState title="Select a conversation" hint="Its full cross-installation transcript appears here, newest last." />
                   ) : (
-                    transcript.entries.map((entry) => <TranscriptRow key={entry.entry_id} entry={entry} />)
+                    <>
+                      {transcript && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[12px] font-semibold">{conversationTitle(transcript, selectedId)}</span>
+                          <Badge tone="blue">{peerName(transcript)}</Badge>
+                          <Badge tone="gray">
+                            {transcript.counts.messages} messages · {transcript.counts.turns} local turns
+                          </Badge>
+                        </div>
+                      )}
+                      {/* A bounded response must say it is bounded. */}
+                      {transcript && transcript.truncated && (
+                        <Notice message="This transcript is longer than the read limit, so it is only partially shown. Export it for the complete record." />
+                      )}
+                      <StateBoundary
+                        loading={transcript === null && transcriptError === null}
+                        error={transcriptError ? `Transcript: ${transcriptError}` : null}
+                        onRetry={retryTranscript}
+                        empty={transcript !== null && transcript.entries.length === 0}
+                        emptyState={
+                          <EmptyState
+                            title="No transcript entries"
+                            hint="An empty transcript means nothing was recorded for this conversation. It is not proof that no message was exchanged."
+                          />
+                        }
+                        skeleton={<SkeletonList rows={4} />}
+                      >
+                        <div className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1">
+                          {(transcript?.entries ?? []).map((entry) => (
+                            <TranscriptRow key={entry.entry_id} entry={entry} />
+                          ))}
+                        </div>
+                      </StateBoundary>
+                    </>
                   )}
                 </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {!chatOnly && tab === "timeline" && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Btn variant={live ? "primary" : "ghost"} onClick={() => setLive((previous) => !previous)}>
-              <CircleDot className="size-3.5" /> {live ? "Live — stop" : "Go live"}
-            </Btn>
-            <Badge tone={live ? "green" : "gray"}>{live ? "Streaming" : "Polling every 10s"}</Badge>
-            <Badge tone="gray">{events.length} events</Badge>
-          </div>
-          {gaps.map((gap, position) => (
-            <Notice key={`${gap}-${position}`} message={gap} />
-          ))}
-          {events.length === 0 ? (
-            <EmptyState
-              title="No live events yet"
-              hint="Go live to stream peer-network events from this Gateway. Events are buffered per process, so a reconnect may need a re-fetch."
-            />
-          ) : (
-            <div className="space-y-1 max-h-[28rem] overflow-y-auto pr-1">
-              {events
-                .slice()
-                .reverse()
-                .map((event, position) => (
-                  <div key={`${event.seq ?? position}-${position}`} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
-                    <div className="flex items-center gap-2 flex-wrap text-xs">
-                      <Badge tone="blue">{event.type}</Badge>
-                      {event.seq != null && <span className="font-mono text-muted-foreground">#{event.seq}</span>}
-                      {hasTime(event.at) && <span className="text-muted-foreground ml-auto">{clockTime(event.at)}</span>}
-                    </div>
-                    <div className="text-xs font-mono mt-0.5 break-words text-muted-foreground">
-                      {Object.keys(event.data).length === 0 ? "no payload" : JSON.stringify(event.data)}
-                    </div>
-                  </div>
-                ))}
+              </SettingsCard>
             </div>
-          )}
-        </div>
-      )}
+          </TabPanel>
+        )}
 
-      {!chatOnly && tab === "forensics" && (
-        <div className="space-y-2">
-          {!selectedId ? (
-            <EmptyState title="Select a conversation first" hint="Forensics shows one local Agent turn in full: events, tool calls, tokens and errors." />
-          ) : replyRuns.length === 0 ? (
-            <EmptyState
-              title="No local Agent turns in this conversation"
-              hint="Nothing here is proof the remote message was ignored. A peer only starts a local turn when the operator granted that peer auto-reply."
-            />
-          ) : (
-            <>
-              <div className="flex items-center gap-2 flex-wrap">
-                <Network className="size-3.5 text-muted-foreground" />
-                <span className="text-xs font-semibold">Local turns ({replyRuns.length})</span>
-              </div>
-              {replyRuns.map((runId) => (
-                <div key={runId} className="space-y-1">
-                  <div className="text-xs font-mono text-muted-foreground">{runId}</div>
-                  <TurnForensics conversationId={selectedId} runId={runId} />
-                  {/* The deeper layer: per-span behaviour, tool outcomes and
-                      error codes, which the conversation feed does not carry. */}
-                  <TracePanel conversationId={selectedId} runId={runId} />
+        {!chatOnly && tab === "timeline" && (
+          <TabPanel id="timeline">
+            <SettingsCard
+              title="Live peer events"
+              description="The Gateway's peer-network stream as it arrives. Polling every 10 seconds is the fallback while the stream is off."
+            >
+              <div className="space-y-2 py-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Btn variant={live ? "primary" : "ghost"} onClick={() => setLive((previous) => !previous)}>
+                    <CircleDot className="size-3.5" /> {live ? "Live — stop" : "Go live"}
+                  </Btn>
+                  <Badge tone={live ? "green" : "gray"}>{live ? "Streaming" : "Polling every 10s"}</Badge>
+                  <Badge tone="gray">{events.length} events</Badge>
                 </div>
-              ))}
-            </>
-          )}
-        </div>
-      )}
-    </Section>
+                {gaps.map((gap, position) => (
+                  <Notice key={`${gap}-${position}`} message={gap} />
+                ))}
+                <StateBoundary
+                  empty={events.length === 0}
+                  emptyState={
+                    <EmptyState
+                      title="No live events yet"
+                      hint="Go live to stream peer-network events from this Gateway. Events are buffered per process, so a reconnect may need a re-fetch."
+                    />
+                  }
+                >
+                  <div className="space-y-1 max-h-[28rem] overflow-y-auto pr-1">
+                    {events
+                      .slice()
+                      .reverse()
+                      .map((event, position) => (
+                        <div key={`${event.seq ?? position}-${position}`} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
+                          <div className="flex items-center gap-2 flex-wrap text-xs">
+                            <Badge tone="blue">{event.type}</Badge>
+                            {event.seq != null && <span className="font-mono text-muted-foreground">#{event.seq}</span>}
+                            {hasTime(event.at) && <span className="text-muted-foreground ml-auto">{clockTime(event.at)}</span>}
+                          </div>
+                          <div className="text-xs font-mono mt-0.5 break-words text-muted-foreground">
+                            {Object.keys(event.data).length === 0 ? "no payload" : JSON.stringify(event.data)}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </StateBoundary>
+              </div>
+            </SettingsCard>
+          </TabPanel>
+        )}
+
+        {!chatOnly && tab === "forensics" && (
+          <TabPanel id="forensics">
+            <SettingsCard
+              title="Local Agent turns"
+              description="One local turn in full: events, tool calls, tokens, behaviour traces and errors. Nothing here is proof a remote message was ignored."
+            >
+              <div className="space-y-3 py-3">
+                {!selectedId ? (
+                  <EmptyState title="Select a conversation first" hint="Forensics shows one local Agent turn in full: events, tool calls, tokens and errors." />
+                ) : replyRuns.length === 0 ? (
+                  <EmptyState
+                    title="No local Agent turns in this conversation"
+                    hint="Nothing here is proof the remote message was ignored. A peer only starts a local turn when the operator granted that peer auto-reply."
+                  />
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Network className="size-3.5 text-muted-foreground" />
+                      <span className="text-xs font-semibold">Local turns ({replyRuns.length})</span>
+                    </div>
+                    {replyRuns.map((runId) => (
+                      <div key={runId} className="space-y-2 rounded-xl border border-border/60 p-3">
+                        <div className="text-xs font-mono text-muted-foreground">{runId}</div>
+                        <TurnForensics conversationId={selectedId} runId={runId} />
+                        {/* The deeper layer: per-span behaviour, tool outcomes and
+                            error codes, which the conversation feed does not carry. */}
+                        <TracePanel conversationId={selectedId} runId={runId} />
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            </SettingsCard>
+          </TabPanel>
+        )}
+      </div>
+    </div>
   );
 }
 

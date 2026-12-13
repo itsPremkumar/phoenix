@@ -1,7 +1,7 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   listSubagentCatalog,
   fetchLiveSubagentsStrict,
@@ -21,7 +21,6 @@ import {
   countsSentence,
   enabledView,
   groupBySource,
-  isKnownSource,
   limitView,
   listView,
   overridesView,
@@ -41,22 +40,78 @@ import {
   BatchItem,
 } from "@/lib/batches";
 import {
-  Section,
   EmptyState,
   ErrorBox,
   Notice,
   Btn,
   Badge,
-  Field,
   SkeletonList,
   inputCls,
 } from "@/components/ui";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  StateBoundary,
+} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Play, Ban, RefreshCw, Eye, Pause, RotateCcw } from "lucide-react";
 import { DelegatedWorkPanel } from "@/components/sections/DelegatedWorkPanel";
 
+/* ══ Page shell ═════════════════════════════════════════════════════════ */
+
+/** The page's real domains; every tab is one `role="tabpanel"` below. */
+type SubagentsTab = "running" | "start" | "delegated" | "batches" | "catalog";
+
+const TAB_LABELS: Record<SubagentsTab, string> = {
+  running: "Running now",
+  start: "Start a helper",
+  delegated: "Delegated work",
+  batches: "Work batches",
+  catalog: "Catalog",
+};
+
+const TAB_IDS: SubagentsTab[] = [
+  "running",
+  "start",
+  "delegated",
+  "batches",
+  "catalog",
+];
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Every panel stays mounted and is only hidden when inactive: each panel owns
+ * an independent read that must fire on page open exactly as it always has,
+ * and in-progress state (a spawn draft, an expanded batch, a selected catalog
+ * definition, a shown result) must survive a tab switch.
+ */
+function SubagentsTabPanel({
+  id,
+  active,
+  children,
+}: {
+  id: SubagentsTab;
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      hidden={!active}
+      aria-label={TAB_LABELS[id]}
+      tabIndex={0}
+      className="space-y-4 focus-visible:outline-none"
+    >
+      {children}
+    </div>
+  );
+}
+
 export function SubagentsSection(props: { threadId: string | null }) {
+  const [tab, setTab] = useState<SubagentsTab>("running");
   const [catalog, setCatalog] = useState<SubagentDef[]>([]);
   const [live, setLive] = useState<LiveSubagent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,7 +143,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
   /** True while a result read is in flight, so its own error is attributable. */
   const [readingId, setReadingId] = useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     // Settle independently: one failed fetch must not blank the other list.
@@ -111,12 +166,11 @@ export function SubagentsSection(props: { threadId: string | null }) {
       setLiveError(errMsg(l.reason));
     }
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void load();
+  }, [load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -191,169 +245,206 @@ export function SubagentsSection(props: { threadId: string | null }) {
     }
   };
 
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = TAB_IDS.find((candidate) => candidate === id);
+    if (next) setTab(next);
+  };
+
+  // The count is a measurement. While the read is in flight, or after it
+  // failed, it is not zero — nothing was measured.
+  const runningCount = loading
+    ? "…"
+    : liveError
+      ? "count unavailable"
+      : String(live.length);
+
   return (
-    <Section
-      title="Subagents"
-      hint="Big jobs get split into helpers that work in the background. See what's running, stop a stuck one, or start one yourself."
-      actions={
-        <Btn variant="ghost" onClick={load}>
-          <RefreshCw className="size-3.5" /> Refresh
-        </Btn>
-      }
-    >
-      {error && <ErrorBox message={error} onRetry={load} />}
-      {notice && <Notice message={notice} />}
-
-      <DelegatedWorkPanel threadId={props.threadId} />
-
-      <div className="rounded-2xl border border-border/60 bg-card p-4">
-        <Field
-          label="Start a helper"
-          hint="Describe a self-contained job, e.g. “Research three competitors and summarize pricing”. Needs admin rights on the server."
-        >
-          <div className="flex gap-2">
-            <input
-              value={objective}
-              onChange={(e) => setObjective(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onSpawn()}
-              placeholder="What should the helper do?…"
-              className={inputCls}
-              aria-label="Helper objective"
-            />
-            <Btn
-              onClick={onSpawn}
-              disabled={!objective.trim() || spawning}
-              title={
-                spawning ? "A spawn request is still in flight" : undefined
-              }
-            >
-              <Play className="size-3.5" aria-hidden="true" />{" "}
-              {spawning ? "Starting…" : "Start"}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
+      <div className="mx-auto max-w-6xl space-y-4">
+        <PageHeader
+          title="Subagents"
+          description="Big jobs get split into helpers that work in the background: see what's running, stop a stuck one, or start one yourself."
+          actions={
+            <Btn variant="ghost" onClick={load}>
+              <RefreshCw className="size-3.5" /> Refresh
             </Btn>
-          </div>
-        </Field>
-      </div>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Subagents domains"
+              items={TAB_IDS.map((id) => ({ id, label: TAB_LABELS[id] }))}
+              value={tab}
+              onChange={selectTab}
+            />
+          }
+        />
 
-      <div>
-        {/* The count is a measurement. While the read is in flight, or after it
-            failed, it is not zero — nothing was measured. */}
-        <h3 className="text-xs font-semibold mb-2">
-          Running now (
-          {loading ? "…" : liveError ? "count unavailable" : live.length})
-        </h3>
-        {loading ? (
-          <SkeletonList rows={2} />
-        ) : liveError ? (
-          <ErrorBox
-            message={`The helper fleet could not be read — this is a fetch failure, not an empty fleet. (${liveError})`}
+        {error && <ErrorBox message={error} onRetry={load} />}
+        {notice && <Notice message={notice} />}
+
+        <SubagentsTabPanel id="running" active={tab === "running"}>
+          <SettingsCard title={`Running now (${runningCount})`}>
+            <div className="py-3">
+              <StateBoundary
+                loading={loading}
+                skeleton={<SkeletonList rows={2} />}
+                error={
+                  liveError
+                    ? `The helper fleet could not be read — this is a fetch failure, not an empty fleet. (${liveError})`
+                    : null
+                }
+                onRetry={load}
+                empty={!loading && !liveError && live.length === 0}
+                emptyState={
+                  <EmptyState
+                    title="Nothing running"
+                    hint="Helpers appear here while the agent works on multi-step tasks."
+                  />
+                }
+              >
+                <div className="space-y-2">
+                  {live.map((s) => {
+                    const busy = busyId === s.id;
+                    return (
+                      <div
+                        key={s.id}
+                        className="rounded-xl border border-border/60 bg-card px-4 py-2.5"
+                      >
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p
+                            className="text-xs font-semibold font-mono flex-1 min-w-32 break-all"
+                            title={s.id || undefined}
+                          >
+                            {s.id || "id not reported by the server"}
+                          </p>
+                          {/* The server's status, verbatim, with a tone that never
+                              asserts success for a state this build does not know. */}
+                          <Badge tone={subagentStatusTone(s.status)}>
+                            {s.status || "status not reported"}
+                          </Badge>
+                          {s.status && !isKnownSubagentStatus(s.status) && (
+                            <span className="text-xs text-muted-foreground">
+                              not a status this build knows — shown exactly as the
+                              server reported it
+                            </span>
+                          )}
+                        </div>
+                        {s.objective ? (
+                          <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
+                            {s.objective}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Objective not reported by the server.
+                          </p>
+                        )}
+                        <div className="flex gap-2 mt-2">
+                          <Btn
+                            variant="ghost"
+                            onClick={() => onViewResult(s)}
+                            disabled={readingId === s.id}
+                          >
+                            <Eye className="size-3.5" aria-hidden="true" />{" "}
+                            {readingId === s.id ? "Reading…" : "Result"}
+                          </Btn>
+                          <Btn
+                            variant="danger"
+                            onClick={() => setStopTarget(s)}
+                            disabled={busy}
+                          >
+                            <Ban className="size-3.5" aria-hidden="true" />{" "}
+                            {busy ? "Stopping…" : "Stop"}
+                          </Btn>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </StateBoundary>
+            </div>
+          </SettingsCard>
+
+          {result && (
+            <section
+              aria-label={`Result for ${result.id || "unknown helper"}`}
+              className="rounded-2xl border border-border/60 bg-card p-4"
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <p className="text-xs font-semibold flex-1 font-mono break-all">
+                  Result: {result.id || "unknown helper"}
+                </p>
+                <Btn variant="ghost" onClick={() => setResult(null)}>
+                  Close
+                </Btn>
+              </div>
+              <pre className="text-xs font-mono whitespace-pre-wrap max-h-80 overflow-y-auto rounded-xl bg-muted/40 p-3">
+                {result.text}
+              </pre>
+            </section>
+          )}
+        </SubagentsTabPanel>
+
+        <SubagentsTabPanel id="start" active={tab === "start"}>
+          <SettingsCard
+            title="Start a helper"
+            description="Describe a self-contained job, e.g. “Research three competitors and summarize pricing”. Needs admin rights on the server."
+          >
+            <div className="flex flex-wrap items-center gap-2 py-3">
+              <input
+                value={objective}
+                onChange={(e) => setObjective(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && onSpawn()}
+                placeholder="What should the helper do?…"
+                className={`${inputCls} min-w-0 flex-1`}
+                aria-label="Helper objective"
+              />
+              <Btn
+                onClick={onSpawn}
+                disabled={!objective.trim() || spawning}
+                title={
+                  spawning ? "A spawn request is still in flight" : undefined
+                }
+              >
+                <Play className="size-3.5" aria-hidden="true" />{" "}
+                {spawning ? "Starting…" : "Start"}
+              </Btn>
+            </div>
+          </SettingsCard>
+        </SubagentsTabPanel>
+
+        <SubagentsTabPanel id="delegated" active={tab === "delegated"}>
+          <DelegatedWorkPanel threadId={props.threadId} />
+        </SubagentsTabPanel>
+
+        <SubagentsTabPanel id="batches" active={tab === "batches"}>
+          <BatchesBlock threadId={props.threadId} onError={setError} />
+        </SubagentsTabPanel>
+
+        <SubagentsTabPanel id="catalog" active={tab === "catalog"}>
+          <CatalogPanel
+            catalog={catalog}
+            loading={loading}
+            error={catalogError}
             onRetry={load}
           />
-        ) : live.length === 0 ? (
-          <EmptyState
-            title="Nothing running"
-            hint="Helpers appear here while the agent works on multi-step tasks."
-          />
-        ) : (
-          <div className="space-y-2">
-            {live.map((s) => {
-              const busy = busyId === s.id;
-              return (
-                <div
-                  key={s.id}
-                  className="rounded-xl border border-border/60 bg-card px-4 py-2.5"
-                >
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p
-                      className="text-xs font-semibold font-mono flex-1 min-w-32 break-all"
-                      title={s.id || undefined}
-                    >
-                      {s.id || "id not reported by the server"}
-                    </p>
-                    {/* The server's status, verbatim, with a tone that never
-                      asserts success for a state this build does not know. */}
-                    <Badge tone={subagentStatusTone(s.status)}>
-                      {s.status || "status not reported"}
-                    </Badge>
-                    {s.status && !isKnownSubagentStatus(s.status) && (
-                      <span className="text-xs text-muted-foreground">
-                        not a status this build knows — shown exactly as the
-                        server reported it
-                      </span>
-                    )}
-                  </div>
-                  {s.objective ? (
-                    <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
-                      {s.objective}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Objective not reported by the server.
-                    </p>
-                  )}
-                  <div className="flex gap-2 mt-2">
-                    <Btn
-                      variant="ghost"
-                      onClick={() => onViewResult(s)}
-                      disabled={readingId === s.id}
-                    >
-                      <Eye className="size-3.5" aria-hidden="true" />{" "}
-                      {readingId === s.id ? "Reading…" : "Result"}
-                    </Btn>
-                    <Btn
-                      variant="danger"
-                      onClick={() => setStopTarget(s)}
-                      disabled={busy}
-                    >
-                      <Ban className="size-3.5" aria-hidden="true" />{" "}
-                      {busy ? "Stopping…" : "Stop"}
-                    </Btn>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        </SubagentsTabPanel>
+
+        <ConfirmDialog
+          open={stopTarget !== null}
+          onCancel={() => setStopTarget(null)}
+          onConfirm={async () => {
+            const target = stopTarget;
+            if (!target) return;
+            await onCancel(target);
+            setStopTarget(null);
+          }}
+          title="Stop this helper?"
+          confirmLabel="Stop"
+          destructive
+        />
       </div>
-
-      {result && (
-        <div className="rounded-2xl border border-border/60 bg-card p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <p className="text-xs font-semibold flex-1 font-mono break-all">
-              Result: {result.id || "unknown helper"}
-            </p>
-            <Btn variant="ghost" onClick={() => setResult(null)}>
-              Close
-            </Btn>
-          </div>
-          <pre className="text-xs font-mono whitespace-pre-wrap max-h-80 overflow-y-auto rounded-xl bg-muted/40 p-3">
-            {result.text}
-          </pre>
-        </div>
-      )}
-
-      <BatchesBlock threadId={props.threadId} onError={setError} />
-
-      <CatalogPanel
-        catalog={catalog}
-        loading={loading}
-        error={catalogError}
-        onRetry={load}
-      />
-
-      <ConfirmDialog
-        open={stopTarget !== null}
-        onCancel={() => setStopTarget(null)}
-        onConfirm={async () => {
-          const target = stopTarget;
-          if (!target) return;
-          await onCancel(target);
-          setStopTarget(null);
-        }}
-        title="Stop this helper?"
-        confirmLabel="Stop"
-        destructive
-      />
-    </Section>
+    </div>
   );
 }
 
@@ -436,9 +527,11 @@ function CatalogPanel(props: {
     counts.total - visibleGroups.reduce((n, g) => n + g.items.length, 0);
 
   return (
-    <div>
-      <div className="flex items-center gap-2 flex-wrap mb-2">
-        <h3 className="text-xs font-semibold">Available subagents</h3>
+    <section aria-labelledby="subagent-catalog-heading" className="space-y-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        <h2 id="subagent-catalog-heading" className="text-sm font-semibold">
+          Available subagents
+        </h2>
         {/* The count is a measurement. While the read is in flight, or after it
             failed, it is not zero — nothing was measured. */}
         <span className="text-xs text-muted-foreground">
@@ -569,7 +662,7 @@ function CatalogPanel(props: {
           </div>
         </>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -799,11 +892,13 @@ function BatchesBlock(props: {
   /** The batch staged for cancellation; the ConfirmDialog owns the decision. */
   const [cancelTarget, setCancelTarget] = useState<Batch | null>(null);
 
-  const load = async () => {
-    if (!props.threadId) return;
+  const threadId = props.threadId;
+
+  const load = useCallback(async () => {
+    if (!threadId) return;
     setLoading(true);
     try {
-      setBatches(await listBatches(props.threadId));
+      setBatches(await listBatches(threadId));
       setListError(null);
     } catch (e) {
       setBatches([]);
@@ -812,23 +907,22 @@ function BatchesBlock(props: {
     } finally {
       setLoading(false);
     }
-  };
+  }, [threadId, props.onError]);
 
   useEffect(() => {
     setOpen(null);
     setItems({});
     setItemErrors({});
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId]);
+    void load();
+  }, [load]);
 
   const openBatch = async (b: Batch) => {
-    if (!props.threadId) return;
+    if (!threadId) return;
     const isOpen = open === b.id;
     setOpen(isOpen ? null : b.id);
     if (!isOpen && !items[b.id] && !itemErrors[b.id]) {
       try {
-        const list = await batchItems(props.threadId, b.id);
+        const list = await batchItems(threadId, b.id);
         setItems((prev) => ({ ...prev, [b.id]: list }));
         setItemErrors((prev) => ({ ...prev, [b.id]: null }));
       } catch (e) {
@@ -854,42 +948,54 @@ function BatchesBlock(props: {
     }
   };
 
-  if (!props.threadId) {
+  if (!threadId) {
     return (
-      <div>
-        <h3 className="text-xs font-semibold mb-2">Work batches</h3>
+      <section
+        aria-labelledby="work-batches-heading"
+        className="space-y-2"
+      >
+        <h2
+          id="work-batches-heading"
+          className="text-sm font-semibold"
+        >
+          Work batches
+        </h2>
         <EmptyState
           title="Pick a chat first"
           hint="Batches belong to a conversation — select one to see its parallel work packages."
         />
-      </div>
+      </section>
     );
   }
 
   return (
-    <div>
-      <div className="flex items-center gap-2 mb-2">
-        <h3 className="text-xs font-semibold flex-1">
+    <section aria-labelledby="work-batches-heading" className="space-y-2">
+      <div className="flex items-center gap-2">
+        <h2 id="work-batches-heading" className="text-sm font-semibold flex-1">
           Work batches (
           {loading ? "…" : listError ? "count unavailable" : batches.length})
-        </h3>
+        </h2>
         <Btn variant="ghost" onClick={load}>
           <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
         </Btn>
       </div>
-      {loading ? (
-        <SkeletonList rows={2} />
-      ) : listError ? (
-        <ErrorBox
-          message={`Work batches could not be read — this is a fetch failure, not an empty list. (${listError})`}
-          onRetry={load}
-        />
-      ) : batches.length === 0 ? (
-        <EmptyState
-          title="No batches in this chat"
-          hint="When the agent splits big work into parallel packages, they appear here with per-item controls."
-        />
-      ) : (
+      <StateBoundary
+        loading={loading}
+        skeleton={<SkeletonList rows={2} />}
+        error={
+          listError
+            ? `Work batches could not be read — this is a fetch failure, not an empty list. (${listError})`
+            : null
+        }
+        onRetry={load}
+        empty={!loading && !listError && batches.length === 0}
+        emptyState={
+          <EmptyState
+            title="No batches in this chat"
+            hint="When the agent splits big work into parallel packages, they appear here with per-item controls."
+          />
+        }
+      >
         <div className="space-y-2">
           {batches.map((b) => {
             const busy = busyBatch === b.id;
@@ -951,17 +1057,12 @@ function BatchesBlock(props: {
                             <Badge tone={batchItemStatusTone(it.status)}>
                               {it.status || "status not reported"}
                             </Badge>
-                            {(it.status === "failed" || it.status === "error") &&
-                              props.threadId && (
+                            {(it.status === "failed" || it.status === "error") && (
                               <button
                                 type="button"
                                 onClick={() =>
                                   act(b, () =>
-                                    retryBatchItem(
-                                      props.threadId as string,
-                                      b.id,
-                                      it.id,
-                                    ),
+                                    retryBatchItem(threadId, b.id, it.id),
                                   )
                                 }
                                 disabled={busy}
@@ -982,7 +1083,7 @@ function BatchesBlock(props: {
                                   aria-hidden="true"
                                 />
                               </button>
-                              )}
+                            )}
                           </div>
                           {it.resultPreview && (
                             <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
@@ -997,48 +1098,40 @@ function BatchesBlock(props: {
                         </div>
                       ))
                     )}
-                    {props.threadId && (
-                      <div className="flex gap-2 pt-1 flex-wrap">
-                        <Btn
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() =>
-                            act(b, () =>
-                              pauseBatch(props.threadId as string, b.id),
-                            )
-                          }
-                        >
-                          <Pause className="size-3.5" aria-hidden="true" />{" "}
-                          Pause
-                        </Btn>
-                        <Btn
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() =>
-                            act(b, () =>
-                              resumeBatch(props.threadId as string, b.id),
-                            )
-                          }
-                        >
-                          <Play className="size-3.5" aria-hidden="true" />{" "}
-                          Resume
-                        </Btn>
-                        <Btn
-                          variant="danger"
-                          disabled={busy}
-                          onClick={() => setCancelTarget(b)}
-                        >
-                          <Ban className="size-3.5" aria-hidden="true" /> Cancel
-                        </Btn>
-                      </div>
-                    )}
+                    <div className="flex gap-2 pt-1 flex-wrap">
+                      <Btn
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() =>
+                          act(b, () => pauseBatch(threadId, b.id))
+                        }
+                      >
+                        <Pause className="size-3.5" aria-hidden="true" /> Pause
+                      </Btn>
+                      <Btn
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() =>
+                          act(b, () => resumeBatch(threadId, b.id))
+                        }
+                      >
+                        <Play className="size-3.5" aria-hidden="true" /> Resume
+                      </Btn>
+                      <Btn
+                        variant="danger"
+                        disabled={busy}
+                        onClick={() => setCancelTarget(b)}
+                      >
+                        <Ban className="size-3.5" aria-hidden="true" /> Cancel
+                      </Btn>
+                    </div>
                   </div>
                 )}
               </div>
             );
           })}
         </div>
-      )}
+      </StateBoundary>
 
       <ConfirmDialog
         open={cancelTarget !== null}
@@ -1046,13 +1139,13 @@ function BatchesBlock(props: {
         onConfirm={async () => {
           const b = cancelTarget;
           if (!b) return;
-          await act(b, () => cancelBatch(props.threadId as string, b.id));
+          await act(b, () => cancelBatch(threadId, b.id));
           setCancelTarget(null);
         }}
         title="Cancel this whole batch?"
         confirmLabel="Cancel batch"
         destructive
       />
-    </div>
+    </section>
   );
 }

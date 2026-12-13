@@ -91,7 +91,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
     <section className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2" aria-labelledby="bot-preset-title">
       <div>
         <h3 id="bot-preset-title" className="text-xs font-semibold">Subagent preset plugin</h3>
-        <p className="text-[10px] text-muted-foreground mt-0.5">
+        <p className="text-[11px] text-muted-foreground mt-0.5">
           Selects a plugin-contributed role, prompt, and child-run budget. Host permissions remain authoritative.
         </p>
       </div>
@@ -113,7 +113,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
       {view.selection.state === "ok" && (
         <>
           <label className="block space-y-1">
-            <span className="text-[10px] font-medium">Preset</span>
+            <span className="text-[11px] font-medium">Preset</span>
             <select
               className="w-full rounded-lg border border-border/70 bg-card px-2.5 py-2 text-xs"
               value={selectedPreset ?? ""}
@@ -140,7 +140,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
             </select>
           </label>
           {selectedPreset && view.catalog.state === "ok" && (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               {view.catalog.value.find((preset) => preset.id === selectedPreset)?.description}
             </p>
           )}
@@ -153,7 +153,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
             >
               {busy ? "Saving…" : "Save preset"}
             </button>
-            {notice && <p role="status" className="text-[10px] text-muted-foreground">{notice}</p>}
+            {notice && <p role="status" className="text-[11px] text-muted-foreground">{notice}</p>}
           </div>
         </>
       )}

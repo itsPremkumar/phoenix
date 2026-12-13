@@ -735,7 +735,7 @@ function AssignWorkForm(props: {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className={row}>
-          <label htmlFor="assign-holder" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label htmlFor="assign-holder" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Holder <span className="text-destructive">*</span>
           </label>
           <input
@@ -753,11 +753,11 @@ function AssignWorkForm(props: {
               <option key={name} value={name} />
             ))}
           </datalist>
-          {problemFor("holder") && <p className="text-[10px] text-destructive">{problemFor("holder")}</p>}
+          {problemFor("holder") && <p className="text-[11px] text-destructive">{problemFor("holder")}</p>}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-kind" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label htmlFor="assign-kind" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Kind
           </label>
           <select
@@ -773,11 +773,11 @@ function AssignWorkForm(props: {
               </option>
             ))}
           </select>
-          {problemFor("kind") && <p className="text-[10px] text-destructive">{problemFor("kind")}</p>}
+          {problemFor("kind") && <p className="text-[11px] text-destructive">{problemFor("kind")}</p>}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-intent" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label htmlFor="assign-intent" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Intent
           </label>
           <select
@@ -793,11 +793,11 @@ function AssignWorkForm(props: {
               </option>
             ))}
           </select>
-          {problemFor("intent") && <p className="text-[10px] text-destructive">{problemFor("intent")}</p>}
+          {problemFor("intent") && <p className="text-[11px] text-destructive">{problemFor("intent")}</p>}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-ttl" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label htmlFor="assign-ttl" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Lease
           </label>
           <input
@@ -816,7 +816,7 @@ function AssignWorkForm(props: {
                 key={p.seconds}
                 type="button"
                 onClick={() => set({ ttl_seconds: p.seconds })}
-                className={`text-[10px] px-1.5 py-0.5 rounded border transition-colors ${
+                className={`text-[11px] px-1.5 py-0.5 rounded border transition-colors ${
                   draft.ttl_seconds === p.seconds
                     ? "border-primary bg-primary/15 text-primary"
                     : "border-border/60 text-muted-foreground hover:text-foreground"
@@ -827,13 +827,13 @@ function AssignWorkForm(props: {
               </button>
             ))}
           </div>
-          {problemFor("ttl_seconds") && <p className="text-[10px] text-destructive">{problemFor("ttl_seconds")}</p>}
+          {problemFor("ttl_seconds") && <p className="text-[11px] text-destructive">{problemFor("ttl_seconds")}</p>}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3">
         <div className={row}>
-          <label htmlFor="assign-subject" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label htmlFor="assign-subject" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Subject <span className="text-destructive">*</span>
             <span className="ml-1.5 font-normal normal-case text-muted-foreground/70">
               {draft.subject.length}/{2000}
@@ -848,11 +848,11 @@ function AssignWorkForm(props: {
             onChange={(e) => set({ subject: e.target.value })}
             aria-invalid={problemFor("subject") !== null}
           />
-          {problemFor("subject") && <p className="text-[10px] text-destructive">{problemFor("subject")}</p>}
+          {problemFor("subject") && <p className="text-[11px] text-destructive">{problemFor("subject")}</p>}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-detail" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label htmlFor="assign-detail" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Detail
             <span className="ml-1.5 font-normal normal-case text-muted-foreground/70">
               {draft.detail.length}/{DETAIL_MAX_LENGTH}
@@ -868,7 +868,7 @@ function AssignWorkForm(props: {
             onChange={(e) => set({ detail: e.target.value })}
             aria-invalid={problemFor("detail") !== null}
           />
-          {problemFor("detail") && <p className="text-[10px] text-destructive">{problemFor("detail")}</p>}
+          {problemFor("detail") && <p className="text-[11px] text-destructive">{problemFor("detail")}</p>}
         </div>
       </div>
 
@@ -957,14 +957,14 @@ function AgentRow(props: { agent: AgentActivity }) {
           {health.label}
         </Badge>
         {props.agent.claim_ids.length > 0 && (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-[11px] text-muted-foreground">
             {props.agent.claim_ids.length} claim{props.agent.claim_ids.length === 1 ? "" : "s"}
           </span>
         )}
       </div>
       <p className="text-[11px] text-muted-foreground mt-1 break-words">{props.agent.detail}</p>
       {props.agent.held_paths.length > 0 && (
-        <p className="text-[10px] text-muted-foreground mt-1 font-mono break-all">
+        <p className="text-[11px] text-muted-foreground mt-1 font-mono break-all">
           {props.agent.held_paths.slice(0, 3).join(" · ")}
           {props.agent.held_paths.length > 3 ? ` +${props.agent.held_paths.length - 3} more` : ""}
         </p>

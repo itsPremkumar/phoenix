@@ -338,3 +338,26 @@ test("the client exposes the helpers the section renders", () => {
     );
   }
 });
+
+/* ── The page is navigable: header, tabs, panels ───────────────────────── */
+
+test("the page opens with a PageHeader and groups its domains in PageTabs", () => {
+  assert.match(section, /<PageHeader\b/);
+  assert.match(section, /title="Completion"/);
+  assert.match(section, /<PageTabs\b/);
+  assert.match(section, /aria-label="Completion domains"/);
+  // Four real domains, each a tab; a label lives in exactly one table.
+  for (const label of ["Posture", "Scopes", "Scope detail", "Routes"]) {
+    assert.ok(section.includes(`label: "${label}"`), `the ${label} tab is declared`);
+  }
+});
+
+test("each tab renders a labelled tabpanel from the same label source", () => {
+  assert.match(section, /role="tabpanel"/);
+  assert.match(section, /aria-label=\{tabLabel\(props\.id\)\}/);
+  // The strip and the panel read one label table, so they cannot drift.
+  assert.match(section, /function tabLabel\(id: CompletionTab\): string \{/);
+  // Inactive panels are hidden, not unmounted: a look at another tab must not
+  // throw away the detail pane's reason/reviewer/verdict inputs.
+  assert.match(section, /hidden=\{!props\.active\}/);
+});

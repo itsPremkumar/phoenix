@@ -16,7 +16,8 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import { Section, EmptyState, ErrorBox, Badge, Btn, SkeletonList, Panel, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, Badge, Btn, SkeletonList, Panel, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { applyRunFilter, parseRunInspectorHash, runInspectorHash, runPermalink } from "@/lib/runs-inspector-picker";
 import { absoluteStamp, clockTime } from "@/lib/time";
@@ -71,11 +72,11 @@ import type { ToolCall } from "@/types/chat";
 function pressureToneClass(band: string): string {
   switch (bandTone(band)) {
     case "green":
-      return "text-emerald-600 dark:text-emerald-400";
+      return "text-agent-status-online";
     case "amber":
-      return "text-amber-600 dark:text-amber-400";
+      return "text-agent-status-attention";
     case "red":
-      return "text-red-600 dark:text-red-400";
+      return "text-agent-status-error";
     default:
       return "text-muted-foreground";
   }
@@ -167,7 +168,7 @@ function Measured(props: {
           props.value
         )}
       </div>
-      <div className="text-[10px] text-muted-foreground mt-0.5">{props.label}</div>
+      <div className="text-[11px] text-muted-foreground mt-0.5">{props.label}</div>
     </div>
   );
 }
@@ -186,8 +187,8 @@ function Json(props: { value: unknown; label: string; maxChars?: number }) {
   const truncated = body.length > limit;
   return (
     <div className="space-y-1">
-      <p className="text-[10px] font-semibold text-muted-foreground">{props.label}</p>
-      <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[10px] font-mono whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
+      <p className="text-[11px] font-semibold text-muted-foreground">{props.label}</p>
+      <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] font-mono whitespace-pre-wrap break-all max-h-72 overflow-y-auto">
         {truncated ? `${body.slice(0, limit)}\n… [+${body.length - limit} chars truncated]` : body}
       </pre>
     </div>
@@ -326,7 +327,7 @@ export function RunStatusPanel(props: {
             </p>
           ) : null}
           {props.failure.code && props.failure.errorType && props.failure.code !== props.failure.errorType ? (
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+            <p className="text-[11px] text-agent-status-attention">
               One code covers several causes, so its wording is not a statement about this run. The exception that
               actually stopped it was <span className="font-mono">{props.failure.errorType}</span> — read the type,
               not the code&apos;s message, to know what happened. For example{" "}
@@ -361,7 +362,7 @@ function TranscriptBlock(props: { entries: Transcript["entries"]; empty: string 
             key={`${entry.seq ?? "?"}-${i}`}
             className={`rounded-xl border px-3 py-2 ${isPrompt ? "border-primary/40 bg-primary/5" : "border-border/60 bg-muted/20"}`}
           >
-            <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
+            <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
               <Badge tone={isPrompt ? "blue" : "gray"}>{entry.kind}</Badge>
               <span className="font-mono">{entry.eventType}</span>
               {entry.seq !== null && <span className="font-mono">seq {entry.seq}</span>}
@@ -408,7 +409,7 @@ export function ConversationPanel(props: { record: RunRecord; transcript: Transc
             <div className="space-y-1.5">
               {props.record.input.map((message, i) => (
                 <div key={i} className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
-                  <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <Badge tone="gray">{message.role ?? "role not reported"}</Badge>
                     <span>as submitted with the run</span>
                   </div>
@@ -450,7 +451,7 @@ export function ConversationPanel(props: { record: RunRecord; transcript: Transc
             </p>
           ) : (
             <div className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
-              <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                 <span className="font-mono">{answer.eventType}</span>
                 {answer.seq !== null && <span className="font-mono">seq {answer.seq}</span>}
                 {answer.model && <span className="font-mono">{answer.model}</span>}
@@ -470,7 +471,7 @@ export function ConversationPanel(props: { record: RunRecord; transcript: Transc
         </div>
 
         {props.transcript && !props.transcript.complete && (
-          <p className="text-[11px] text-amber-600 dark:text-amber-400">
+          <p className="text-[11px] text-agent-status-attention">
             Partial: the bounded read of this run&rsquo;s messages stopped before the end of its history.
           </p>
         )}
@@ -506,14 +507,14 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
             {view.state === "not-reported" ? "no result reported" : view.label}
           </Badge>
         )}
-        {call.caller && <span className="text-[10px] font-mono text-muted-foreground">{call.caller}</span>}
-        <span className="ml-auto text-[10px] font-mono text-muted-foreground">
+        {call.caller && <span className="text-[11px] font-mono text-muted-foreground">{call.caller}</span>}
+        <span className="ml-auto text-[11px] font-mono text-muted-foreground">
           {call.callSeq !== null ? `called at seq ${call.callSeq}` : "call sequence not reported"}
           {call.callAt ? ` · ${shortTime(call.callAt)}` : ""}
         </span>
       </div>
 
-      <div className="text-[10px] text-muted-foreground font-mono break-all">
+      <div className="text-[11px] text-muted-foreground font-mono break-all">
         call id: {call.id ?? "not reported"}
         {call.unattributed && " · result row could not be attributed to a call in this run"}
       </div>
@@ -527,14 +528,14 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
       )}
 
       <div className="space-y-1">
-        <p className="text-[10px] font-semibold text-muted-foreground">
+        <p className="text-[11px] font-semibold text-muted-foreground">
           Result
           {call.resultSeq !== null ? ` · seq ${call.resultSeq}` : ""}
           {call.resultAt ? ` · ${shortTime(call.resultAt)}` : ""}
           {call.statusVerbatim !== null ? ` · run recorded status "${call.statusVerbatim}"` : ""}
         </p>
         {call.resultText !== null && call.resultText !== "" ? (
-          <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[10px] font-mono whitespace-pre-wrap break-words max-h-72 overflow-y-auto">
+          <pre className="rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] font-mono whitespace-pre-wrap break-words max-h-72 overflow-y-auto">
             {call.resultText.length > 4000
               ? `${call.resultText.slice(0, 4000)}\n… [+${call.resultText.length - 4000} chars truncated]`
               : call.resultText}
@@ -549,7 +550,7 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
       </div>
 
       {conflicted && (
-        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+        <p className="text-[11px] text-agent-status-attention">
           The run journalled this result as status &ldquo;{call.statusVerbatim ?? "not reported"}&rdquo;, but the output
           it recorded reads as an error
           {call.shellExitCode !== null ? (
@@ -661,7 +662,7 @@ export function DelegationPanel(props: {
             server&rsquo;s answer, not a failed read.
           </p>
           {props.streamEventCount !== null && props.streamEventCount > 0 ? (
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+            <p className="text-[11px] text-agent-status-attention">
               This run&rsquo;s own event stream does carry {props.streamEventCount} subagent event
               {props.streamEventCount === 1 ? "" : "s"}, none of which the ledger attributes to this run. Both
               records are shown; neither is treated as the other.
@@ -677,7 +678,7 @@ export function DelegationPanel(props: {
           <ul className="space-y-1.5">
             {props.delegations.map((entry, i) => (
               <li key={`${entry.id ?? "?"}-${i}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap text-[10px]">
+                <div className="flex items-center gap-2 flex-wrap text-[11px]">
                   <Badge
                     tone={
                       entry.status === "completed"
@@ -697,7 +698,7 @@ export function DelegationPanel(props: {
                     <span className="italic text-muted-foreground">subagent type not reported</span>
                   )}
                   {entry.stopReason && (
-                    <span className="font-mono text-amber-600 dark:text-amber-400">stopped: {entry.stopReason}</span>
+                    <span className="font-mono text-agent-status-attention">stopped: {entry.stopReason}</span>
                   )}
                   {entry.id && <span className="font-mono text-muted-foreground ml-auto">{entry.id}</span>}
                 </div>
@@ -715,7 +716,7 @@ export function DelegationPanel(props: {
             ))}
           </ul>
           {props.streamEventCount === 0 ? (
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+            <p className="text-[11px] text-agent-status-attention">
               This run&rsquo;s own event stream recorded <span className="font-mono">0</span> subagent events even
               though the ledger records {count} delegation{count === 1 ? "" : "s"} for it. That is expected when the
               run was not streamed with the{" "}
@@ -763,7 +764,7 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
       ) : !changes ? (
         <p className="text-[11px] text-muted-foreground">Reading the run&rsquo;s workspace comparison…</p>
       ) : changes.available === false ? (
-        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+        <p className="text-[11px] text-agent-status-attention">
           The Gateway reports that it could not compare this run&rsquo;s workspace snapshots. The counts it sends with
           that answer are not a measurement, so nothing is claimed about the files this run touched.
         </p>
@@ -806,7 +807,7 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
             />
           </div>
           {changes.summary.truncated === true && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">The Gateway truncated this summary.</p>
+            <p className="text-[11px] text-agent-status-attention">The Gateway truncated this summary.</p>
           )}
           {changes.files.length === 0 ? (
             <p className="text-[11px] text-muted-foreground">
@@ -816,7 +817,7 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
             <ul className="space-y-1.5">
               {changes.files.map((file, i) => (
                 <li key={`${file.path ?? "?"}-${i}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap text-[10px]">
+                  <div className="flex items-center gap-2 flex-wrap text-[11px]">
                     <Badge tone="gray">{file.status ?? "status not reported"}</Badge>
                     <span className="font-mono break-all">{file.path ?? "path not reported"}</span>
                     {file.root && <span className="font-mono text-muted-foreground">{file.root}</span>}
@@ -825,11 +826,11 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
                     )}
                   </div>
                   {file.diff !== null ? (
-                    <pre className="rounded bg-muted/40 px-2 py-1 text-[10px] font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
+                    <pre className="rounded bg-muted/40 px-2 py-1 text-[11px] font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
                       {file.diff.length > 3000 ? `${file.diff.slice(0, 3000)}\n… [+${file.diff.length - 3000} chars truncated]` : file.diff}
                     </pre>
                   ) : (
-                    <p className="text-[10px] italic text-muted-foreground">
+                    <p className="text-[11px] italic text-muted-foreground">
                       {file.diffUnavailableReason
                         ? `No diff: the Gateway recorded "${file.diffUnavailableReason}".`
                         : "The Gateway recorded no diff for this file."}
@@ -894,7 +895,7 @@ export function DeliveryPanel(props: {
                       <Package className="size-3 text-primary shrink-0" />
                       {path}
                       {receipt.byTool && Object.entries(receipt.byTool).some(([, paths]) => paths.includes(path)) && (
-                        <span className="ml-auto text-[10px] text-muted-foreground">
+                        <span className="ml-auto text-[11px] text-muted-foreground">
                           via {Object.entries(receipt.byTool).find(([, paths]) => paths.includes(path))?.[0]}
                         </span>
                       )}
@@ -1019,7 +1020,7 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
 
       <div className="space-y-1">
         <p className="text-[11px] font-semibold">Per-model split</p>
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           These keys are the names the <span className="font-mono">provider</span> reported for each model call
           ({record.model ? `a run configured with ${record.model} may still have been served by these` : "not the configured alias"}),
           so this is where a run's spend is actually attributable.
@@ -1103,7 +1104,7 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
           </div>
         )}
         {usage?.contextUsage && usage.contextUsage.maxContextTokens !== null && (
-          <p className="text-[10px] text-muted-foreground font-mono">
+          <p className="text-[11px] text-muted-foreground font-mono">
             context window {formatTokenCount(usage.contextUsage.maxContextTokens)} tokens
           </p>
         )}
@@ -1126,10 +1127,10 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
           models panel cannot disagree about what the same band means.
         */}
         {usage?.contextUsage && usage.contextUsage.pressure === null && (
-          <p className="text-[10px] text-muted-foreground">context pressure not reported by this Gateway (no `context_window` policy)</p>
+          <p className="text-[11px] text-muted-foreground">context pressure not reported by this Gateway (no `context_window` policy)</p>
         )}
         {usage?.contextUsage?.pressure && (
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground">
             pressure{" "}
             <span className={pressureToneClass(usage.contextUsage.pressure.band)}>{bandLabel(usage.contextUsage.pressure.band)}</span>
             {usage.contextUsage.pressure.headroomTokens !== null && ` · ${formatTokenCount(usage.contextUsage.pressure.headroomTokens)} headroom`}
@@ -1166,12 +1167,6 @@ function RunPicker(props: {
   const filter = applyRunFilter(props.runs, props.query);
   return (
     <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold flex items-center gap-1.5">
-        <History className="size-3.5 text-primary" /> Runs in this conversation
-        <span className="font-normal text-muted-foreground">
-          ({props.complete ? "the Gateway reported no further pages" : "the newest page only"})
-        </span>
-      </p>
       <div className="relative">
         <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         <input
@@ -1185,7 +1180,7 @@ function RunPicker(props: {
         />
       </div>
       {filter.filtered ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           {filter.runs.length} of {props.runs.length} loaded run{props.runs.length === 1 ? "" : "s"} match the filter.
         </p>
       ) : null}
@@ -1214,19 +1209,19 @@ function RunPicker(props: {
                 >
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={statusTone(run.status)}>{run.status ?? "status not reported"}</Badge>
-                    <span className="text-[10px] font-mono text-muted-foreground break-all">
+                    <span className="text-[11px] font-mono text-muted-foreground break-all">
                       {run.run_id ?? "run id not reported"}
                     </span>
                     {isActive(run.status) && <Badge tone="blue">still active</Badge>}
-                    <span className="ml-auto text-[10px] text-muted-foreground" title={stamp(run.created_at)}>
+                    <span className="ml-auto text-[11px] text-muted-foreground" title={stamp(run.created_at)}>
                       {shortTime(run.created_at)}
                     </span>
                   </div>
-                  <div className="text-[10px] text-muted-foreground mt-1 font-mono truncate">
+                  <div className="text-[11px] text-muted-foreground mt-1 font-mono truncate">
                     {run.model ?? "model not reported"} ·{" "}
                     {run.total_tokens === null ? "tokens not reported" : `${formatTokenCount(run.total_tokens)} tokens`}
                   </div>
-                  {run.error && <div className="text-[10px] text-destructive mt-0.5 line-clamp-2">{run.error}</div>}
+                  {run.error && <div className="text-[11px] text-destructive mt-0.5 line-clamp-2">{run.error}</div>}
                 </button>
               </li>
             );
@@ -1239,7 +1234,7 @@ function RunPicker(props: {
             <RefreshCw className={`size-3.5 ${props.loadingOlder ? "animate-spin" : ""}`} />
             {props.loadingOlder ? "Loading older runs…" : "Load older runs"}
           </Btn>
-          <p className="text-[10px] text-muted-foreground mt-1">
+          <p className="text-[11px] text-muted-foreground mt-1">
             {props.complete
               ? "The Gateway reported no earlier run for this conversation."
               : props.canLoadOlder
@@ -1247,7 +1242,7 @@ function RunPicker(props: {
                 : "The oldest loaded run has no cursor to page from, so an earlier page cannot be requested."}
           </p>
           {props.loadOlderError ? (
-            <p className="text-[10px] text-destructive mt-1">Could not load older runs: {props.loadOlderError}</p>
+            <p className="text-[11px] text-destructive mt-1">Could not load older runs: {props.loadOlderError}</p>
           ) : null}
         </div>
       ) : null}
@@ -1284,7 +1279,7 @@ function RunLinkControl(props: {
       </Btn>
       {props.notice ? (
         <p
-          className={`text-[11px] flex items-center gap-1.5 ${props.notice.copied ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}
+          className={`text-[11px] flex items-center gap-1.5 ${props.notice.copied ? "text-agent-status-online" : "text-destructive"}`}
         >
           {props.notice.copied ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}
           {props.notice.message}
@@ -1326,7 +1321,7 @@ function RunVerificationPanel(props: { verification: RunVerification | null; err
         </div>
       </div>
       {props.error ? (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">Verification could not be read: {props.error}</p>
+        <p className="mt-2 text-xs text-agent-status-error">Verification could not be read: {props.error}</p>
       ) : !verification ? (
         <p className="mt-2 text-xs text-muted-foreground">Reading measured acceptance evidence…</p>
       ) : (
@@ -1346,7 +1341,7 @@ function RunVerificationPanel(props: { verification: RunVerification | null; err
               ))}
             </ul>
           ) : null}
-          {recheckError ? <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">Recheck failed: {recheckError}</p> : null}
+          {recheckError ? <p role="alert" className="mt-2 text-xs text-agent-status-error">Recheck failed: {recheckError}</p> : null}
           {verification.history.length > 0 ? (
             <div className="mt-3 border-t border-border/50 pt-3">
               <p className="text-[11px] font-medium text-muted-foreground">
@@ -1409,6 +1404,35 @@ export interface RunInspectorState {
   olderRunsError: string | null;
 }
 
+/* ── the view's tabs ──────────────────────────────────────────────────────── */
+
+/**
+ * The inspector's domains, in reading order.
+ *
+ * Every panel stays mounted in its own tabpanel and the inactive ones are
+ * `hidden`: switching tabs must not throw away a read, an expanded payload or
+ * a filter the operator set. `PageTabs` emits no DOM ids, so each panel names
+ * itself with the same label its tab carries.
+ */
+const INSPECTOR_TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "conversation", label: "Conversation" },
+  { id: "timeline", label: "Timeline" },
+  { id: "workspace", label: "Workspace & delivery" },
+  { id: "usage", label: "Usage" },
+] as const;
+
+type InspectorTab = (typeof INSPECTOR_TABS)[number]["id"];
+
+function InspectorTabPanel(props: { id: InspectorTab; active: InspectorTab; children: React.ReactNode }) {
+  const label = INSPECTOR_TABS.find((item) => item.id === props.id)?.label ?? props.id;
+  return (
+    <div role="tabpanel" aria-label={label} hidden={props.active !== props.id} className="space-y-4 min-w-0">
+      {props.children}
+    </div>
+  );
+}
+
 /**
  * The whole inspector, as a pure function of one read.
  *
@@ -1427,6 +1451,7 @@ export function RunInspectorView(props: {
   canLoadOlder: boolean;
 }) {
   const { state } = props;
+  const [tab, setTab] = useState<InspectorTab>("overview");
   const calls = useMemo(
     () => (state.transcript ? toolCallsFrom(state.transcript) : { calls: [], unattributedCount: 0 }),
     [state.transcript]
@@ -1461,20 +1486,40 @@ export function RunInspectorView(props: {
     state.runs.length > 0 &&
     !state.runs.some((run) => run.run_id === state.selectedRunId);
 
+  /** Narrow a PageTabs selection back to this view's own tab union. */
+  const selectTab = (id: string) => {
+    const next = INSPECTOR_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] gap-4">
-      {props.state.showPicker && (
-        <div className="rounded-2xl border border-border/60 bg-card p-3">
-          {state.runsError ? (
-            <ErrorBox
-              message={`This conversation's run list could not be read, so no run can be selected. (${state.runsError})`}
-              onRetry={props.onReload}
-            />
-          ) : state.runs.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">
-              The Gateway reported no runs for this conversation. That is its answer, not a failed read.
-            </p>
-          ) : (
+    <div className={state.showPicker ? "grid grid-cols-1 xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] gap-4" : "space-y-4"}>
+      {state.showPicker ? (
+        <Panel
+          title="Runs in this conversation"
+          icon={<History className="size-4 text-primary" />}
+          aside={
+            state.runsError || state.runs.length === 0 ? null : (
+              <span className="text-[11px] font-normal text-muted-foreground">
+                ({state.runsComplete ? "the Gateway reported no further pages" : "the newest page only"})
+              </span>
+            )
+          }
+        >
+          <StateBoundary
+            error={
+              state.runsError
+                ? `This conversation's run list could not be read, so no run can be selected. (${state.runsError})`
+                : null
+            }
+            empty={state.runs.length === 0}
+            emptyState={
+              <p className="text-[11px] text-muted-foreground">
+                The Gateway reported no runs for this conversation. That is its answer, not a failed read.
+              </p>
+            }
+            onRetry={props.onReload}
+          >
             <RunPicker
               runs={state.runs}
               complete={state.runsComplete}
@@ -1487,81 +1532,129 @@ export function RunInspectorView(props: {
               loadOlderError={state.olderRunsError}
               canLoadOlder={props.canLoadOlder}
             />
-          )}
-        </div>
-      )}
+          </StateBoundary>
+        </Panel>
+      ) : null}
 
       <div className="space-y-4 min-w-0">
         {!state.selectedRunId ? (
           <EmptyState title="Select a run" hint="Pick a run to read its prompt, tool calls, events, files and tokens." />
-        ) : state.loadingRun && state.record === null ? (
-          <SkeletonList rows={4} />
-        ) : state.record === null && state.errors.record ? (
-          <ErrorBox message={`This run's record could not be read, so its status, error and model are unknown. (${state.errors.record})`} onRetry={props.onReload} />
-        ) : state.record === null ? (
-          <SkeletonList rows={4} />
         ) : (
-          <>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-semibold font-mono break-all">{state.selectedRunId}</h3>
-              {state.loadingRun && (
-                <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                  <RefreshCw className="size-3 animate-spin" /> reloading
-                </span>
-              )}
-            </div>
-            <RunLinkControl
-              runId={state.selectedRunId}
-              copying={state.copyingLink}
-              notice={state.linkNotice}
-              onCopy={props.onCopyLink}
-            />
-            {outsideLoadedPage && (
-              <p className="text-[11px] text-muted-foreground">
-                This run is not in the page of runs loaded above, so the panels read it from the Gateway directly. Each
-                one reports its own answer, including if that answer is a refusal.
-              </p>
+          <StateBoundary
+            error={
+              state.record === null && state.errors.record
+                ? `This run's record could not be read, so its status, error and model are unknown. (${state.errors.record})`
+                : null
+            }
+            loading={state.record === null}
+            skeleton={<SkeletonList rows={4} />}
+            onRetry={props.onReload}
+          >
+            {state.record === null ? (
+              <SkeletonList rows={4} />
+            ) : (
+              <>
+                <Panel
+                  title="Selected run"
+                  icon={<Link2 className="size-4 text-primary" />}
+                  aside={
+                    state.loadingRun ? (
+                      <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                        <RefreshCw className="size-3 animate-spin" /> reloading
+                      </span>
+                    ) : null
+                  }
+                >
+                  <p className="text-sm font-semibold font-mono break-all">{state.selectedRunId}</p>
+                  <RunLinkControl
+                    runId={state.selectedRunId}
+                    copying={state.copyingLink}
+                    notice={state.linkNotice}
+                    onCopy={props.onCopyLink}
+                  />
+                  {outsideLoadedPage && (
+                    <p className="text-[11px] text-muted-foreground">
+                      This run is not in the page of runs loaded above, so the panels read it from the Gateway directly.
+                      Each one reports its own answer, including if that answer is a refusal.
+                    </p>
+                  )}
+                  {state.selectionNote ? (
+                    <p className="text-[11px] text-agent-status-attention">{state.selectionNote}</p>
+                  ) : null}
+                </Panel>
+
+                <PageTabs
+                  items={[...INSPECTOR_TABS]}
+                  value={tab}
+                  onChange={selectTab}
+                  variant="underline"
+                  aria-label="Run inspector views"
+                />
+
+                <InspectorTabPanel id="overview" active={tab}>
+                  <p className="text-[11px] text-muted-foreground">
+                    Everything shown is what the Gateway reported; a measurement it did not make reads as unknown.
+                  </p>
+                  <RunStatusPanel
+                    record={state.record}
+                    error={state.errors.record ?? null}
+                    serving={serving}
+                    failure={failure}
+                  />
+                  <RunVerificationPanel
+                    verification={state.verification}
+                    error={state.errors.verification ?? null}
+                    canRecheck={
+                      isTerminalSuccess(state.record.status) &&
+                      state.verification != null &&
+                      state.verification.status !== "not_requested"
+                    }
+                    onRecheck={props.onRecheckVerification}
+                  />
+                </InspectorTabPanel>
+
+                <InspectorTabPanel id="conversation" active={tab}>
+                  <ConversationPanel
+                    record={state.record}
+                    transcript={state.transcript}
+                    error={state.errors.transcript ?? null}
+                  />
+                  <ToolCallsPanel
+                    calls={calls.calls}
+                    unattributedCount={calls.unattributedCount}
+                    error={state.errors.transcript ?? null}
+                  />
+                  <DelegationPanel
+                    delegations={delegations}
+                    unattributed={unattributed}
+                    ledger={state.delegations}
+                    streamEventCount={subagentStreamCount}
+                    error={state.errors.delegations ?? null}
+                    loading={state.loadingDelegations}
+                  />
+                </InspectorTabPanel>
+
+                <InspectorTabPanel id="timeline" active={tab}>
+                  <RunInspectorTimeline timeline={state.timeline} error={state.errors.timeline ?? null} />
+                </InspectorTabPanel>
+
+                <InspectorTabPanel id="workspace" active={tab}>
+                  <WorkspacePanel changes={state.workspace} error={state.errors.workspace ?? null} />
+                  <DeliveryPanel
+                    receipt={delivery}
+                    manifest={state.manifest}
+                    artifacts={artifacts}
+                    timelineError={state.errors.timeline ?? null}
+                    error={state.errors.manifest ?? null}
+                  />
+                </InspectorTabPanel>
+
+                <InspectorTabPanel id="usage" active={tab}>
+                  <TokenPanel record={state.record} usage={state.usage} error={state.errors.usage ?? null} />
+                </InspectorTabPanel>
+              </>
             )}
-            {state.selectionNote ? (
-              <p className="text-[11px] text-amber-700 dark:text-amber-400">{state.selectionNote}</p>
-            ) : null}
-            <RunStatusPanel
-              record={state.record}
-              error={state.errors.record ?? null}
-              serving={serving}
-              failure={failure}
-            />
-            <RunVerificationPanel
-              verification={state.verification}
-              error={state.errors.verification ?? null}
-              canRecheck={
-                isTerminalSuccess(state.record.status) &&
-                state.verification != null &&
-                state.verification.status !== "not_requested"
-              }
-              onRecheck={props.onRecheckVerification}
-            />
-            <ConversationPanel record={state.record} transcript={state.transcript} error={state.errors.transcript ?? null} />
-            <ToolCallsPanel calls={calls.calls} unattributedCount={calls.unattributedCount} error={state.errors.transcript ?? null} />
-            <DelegationPanel
-              delegations={delegations}
-              unattributed={unattributed}
-              ledger={state.delegations}
-              streamEventCount={subagentStreamCount}
-              error={state.errors.delegations ?? null}
-              loading={state.loadingDelegations}
-            />
-            <RunInspectorTimeline timeline={state.timeline} error={state.errors.timeline ?? null} />
-            <WorkspacePanel changes={state.workspace} error={state.errors.workspace ?? null} />
-            <DeliveryPanel
-              receipt={delivery}
-              manifest={state.manifest}
-              artifacts={artifacts}
-              timelineError={state.errors.timeline ?? null}
-              error={state.errors.manifest ?? null}
-            />
-            <TokenPanel record={state.record} usage={state.usage} error={state.errors.usage ?? null} />
-          </>
+          </StateBoundary>
         )}
       </div>
     </div>
@@ -1643,6 +1736,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   useEffect(() => {
     setState((prev) => ({ ...EMPTY_STATE, showPicker, threadId: props.threadId ?? "" }));
     if (!props.threadId) return;
+    const threadId = props.threadId;
     const token = ++listGeneration.current;
     // The previous thread's selected run is still in state for this commit.
     // Invalidate any detail read issued for it before the list selects a run
@@ -1651,18 +1745,18 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     let cancelled = false;
     void (async () => {
       try {
-        const list = await fetchRecentRuns(props.threadId!);
+        const list = await fetchRecentRuns(threadId);
         if (cancelled || listGeneration.current !== token) return;
         // A permalink survives a reload, so the run it names is opened here
         // instead of the newest one. A link for a *different* conversation
         // names no run in this one, so it is not opened and not hidden either.
         const link = linkedRun();
         const note =
-          link && link.threadId !== props.threadId
+          link && link.threadId !== threadId
             ? `The link in the address bar names conversation ${link.threadId}, not the one open here, so its run was not opened.`
             : null;
         const host = props.runId ?? null;
-        const fromLink = link && link.threadId === props.threadId ? link.runId : null;
+        const fromLink = link && link.threadId === threadId ? link.runId : null;
         const hostRun = host !== null && list.runs.some((run) => run.run_id === host) ? host : null;
         // Honoured as written: a linked run outside the loaded page is still
         // selected, and the panels below read it from the Gateway directly.
@@ -1692,6 +1786,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     // effect can still see the previous thread's selected run in the same
     // commit. Wait for the render that pairs the run with its own thread.
     if (state.threadId !== props.threadId) return;
+    const threadId = props.threadId;
     const token = ++detailGeneration.current;
     let cancelled = false;
     setState((prev) => ({ ...prev, loadingRun: true, loadingDelegations: true, errors: {} }));
@@ -1707,18 +1802,18 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     };
     void (async () => {
       const results = await Promise.all([
-        read("record", () => fetchRunRecord(props.threadId!, runId)),
-        read("verification", () => fetchRunVerification(props.threadId!, runId)),
-        read("transcript", () => fetchRunTranscript(props.threadId!, runId)),
-        read("timeline", () => fetchRunTimeline(props.threadId!, runId)),
-        read("workspace", () => fetchWorkspaceChangesForRun(props.threadId!, runId)),
-        read("usage", () => fetchThreadTokenUsage(props.threadId!)),
-        read("manifest", () => fetchArtifactArchiveManifest(props.threadId!, runId)),
+        read("record", () => fetchRunRecord(threadId, runId)),
+        read("verification", () => fetchRunVerification(threadId, runId)),
+        read("transcript", () => fetchRunTranscript(threadId, runId)),
+        read("timeline", () => fetchRunTimeline(threadId, runId)),
+        read("workspace", () => fetchWorkspaceChangesForRun(threadId, runId)),
+        read("usage", () => fetchThreadTokenUsage(threadId)),
+        read("manifest", () => fetchArtifactArchiveManifest(threadId, runId)),
         // The ledger is thread-wide, so it is re-read with the rest of the run
         // rather than cached across selections: a later run in the same
         // conversation delegates into the same channel, and a stale ledger would
         // report "no delegations" for a run that made one.
-        read("delegations", () => fetchThreadDelegations(props.threadId!)),
+        read("delegations", () => fetchThreadDelegations(threadId)),
       ]);
       if (cancelled || detailGeneration.current !== token) return;
       const errors: RunInspectorState["errors"] = {};
@@ -1842,9 +1937,10 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     let oldest: RunRecord | null = null;
     for (const run of state.runs) {
       if (run.run_id === null || run.created_at === null) continue;
-      if (oldest === null || (run.created_at < oldest.created_at!)) oldest = run;
+      if (oldest === null || oldest.created_at === null || run.created_at < oldest.created_at) oldest = run;
     }
-    return oldest ? { createdAt: oldest.created_at as string, runId: oldest.run_id as string } : null;
+    if (oldest === null || oldest.created_at === null || oldest.run_id === null) return null;
+    return { createdAt: oldest.created_at, runId: oldest.run_id };
   }, [state.runs]);
 
   /**
@@ -1879,42 +1975,51 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
 
   if (!props.threadId) {
     return (
-      <Section
-        title="Run inspector"
-        hint="One run, end to end: the prompt, every tool call, the event timeline, the files it changed, and the tokens it spent."
-      >
-        <EmptyState title="No conversation selected" hint="Start or pick a chat first — then its runs can be inspected here." />
-      </Section>
+      <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
+        <div className="max-w-6xl mx-auto space-y-4">
+          <PageHeader
+            title="Run inspector"
+            description="One run, end to end: the prompt, every tool call, the event timeline, the files it changed, and the tokens it spent."
+          />
+          <EmptyState title="No conversation selected" hint="Start or pick a chat first — then its runs can be inspected here." />
+        </div>
+      </div>
     );
   }
 
   return (
-    <Section
-      title="Run inspector"
-      hint="One run, end to end: the prompt, every tool call, the event timeline, the files it changed, and the tokens it spent. Everything shown is what the Gateway reported; a measurement it did not make reads as unknown."
-      actions={
-        <>
-          {isActive(state.record?.status ?? null) && (
-            <Badge tone="blue">
-              <RefreshCw className="size-3 animate-spin" /> this run is still active
-            </Badge>
-          )}
-          <Btn variant="ghost" onClick={onReload} disabled={state.loadingRun}>
-            <RefreshCw className="size-3.5" /> {state.loadingRun ? "Reading…" : "Reload"}
-          </Btn>
-        </>
-      }
-    >
-      <RunInspectorView
-        state={{ ...state, showPicker, threadId: props.threadId }}
-        onSelect={onSelect}
-        onReload={onReload}
-        onQueryChange={onQueryChange}
-        onCopyLink={onCopyLink}
-        onRecheckVerification={onRecheckVerification}
-      onLoadOlder={onLoadOlder}
-      canLoadOlder={olderCursor !== null}
-    />
-    </Section>
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
+      <div className="max-w-6xl mx-auto space-y-4">
+        <PageHeader
+          title="Run inspector"
+          description="One run, end to end: the prompt, every tool call, the event timeline, the files it changed, and the tokens it spent."
+          badge={
+            isActive(state.record?.status ?? null) ? (
+              <Badge tone="blue">
+                <RefreshCw className="size-3 animate-spin" /> this run is still active
+              </Badge>
+            ) : undefined
+          }
+          actions={
+            <Btn variant="ghost" onClick={onReload} disabled={state.loadingRun}>
+              <RefreshCw className="size-3.5" /> {state.loadingRun ? "Reading…" : "Reload"}
+            </Btn>
+          }
+        />
+        <p className="text-xs text-muted-foreground">
+          Everything shown is what the Gateway reported; a measurement it did not make reads as unknown.
+        </p>
+        <RunInspectorView
+          state={{ ...state, showPicker, threadId: props.threadId }}
+          onSelect={onSelect}
+          onReload={onReload}
+          onQueryChange={onQueryChange}
+          onCopyLink={onCopyLink}
+          onRecheckVerification={onRecheckVerification}
+          onLoadOlder={onLoadOlder}
+          canLoadOlder={olderCursor !== null}
+        />
+      </div>
+    </div>
   );
 }

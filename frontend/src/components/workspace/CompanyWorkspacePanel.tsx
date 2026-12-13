@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { CompanyDirectoryCard } from "../../components/common/CompanyDirectoryCard";
+import { Button } from "../../components/primitives/Button";
+import { EmptyState, ErrorBox, Field, inputCls } from "../../components/ui";
+import { PageTabs, SettingsCard, SettingsRow, StateBoundary } from "../../components/patterns";
 import { workspaceCompanyEntry } from "../../lib/company-directory";
 import {
   createWorkspaceApi,
@@ -26,38 +29,89 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "rooms", label: "Messages" },
 ];
 
-const styles = {
-  row: (active: boolean) =>
-    ({
-      display: "flex",
-      justifyContent: "space-between",
-      gap: 8,
-      padding: "10px 12px",
-      borderRadius: 10,
-      border: active ? "1px solid #2f6feb" : "1px solid rgba(127,127,127,0.25)",
-      background: active ? "rgba(47,111,235,0.10)" : "transparent",
-      cursor: "pointer",
-      textAlign: "left" as const,
-      width: "100%",
-    }) as const,
-  panel: { flex: 1, minWidth: 0, display: "grid", gap: 16 } as const,
-  tabs: { display: "flex", gap: 6, flexWrap: "wrap" } as const,
-  tab: (active: boolean) =>
-    ({
-      padding: "6px 12px",
-      borderRadius: 999,
-      border: "1px solid rgba(127,127,127,0.3)",
-      background: active ? "rgba(47,111,235,0.16)" : "transparent",
-      cursor: "pointer",
-      fontSize: 13,
-    }) as const,
-  grid: { display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" } as const,
-  card: { border: "1px solid rgba(127,127,127,0.25)", borderRadius: 12, padding: 12 } as const,
-  muted: { opacity: 0.7, fontSize: 12 } as const,
-  bar: { height: 6, borderRadius: 999, background: "rgba(127,127,127,0.25)", overflow: "hidden" } as const,
-  directory: { display: "grid", gap: 16 } as const,
-  directoryGrid: { display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))" } as const,
-};
+/** No tab id is trusted from the DOM; an unknown id is a no-op. */
+const tabLabel = (id: Tab): string => TABS.find((entry) => entry.id === id)?.label ?? id;
+
+/**
+ * One tab panel.
+ *
+ * `PageTabs` emits no DOM ids, so the panel names itself with the same label
+ * its tab carries. Inactive panels stay mounted and `hidden`, so a draft, an
+ * open room or a filtered board survives a tab switch.
+ */
+function WorkspaceTabPanel({
+  id,
+  active,
+  children,
+}: {
+  id: Tab;
+  active: Tab;
+  children: ReactNode;
+}) {
+  return (
+    <div role="tabpanel" aria-label={tabLabel(id)} hidden={active !== id} className="min-w-0 space-y-3">
+      {children}
+    </div>
+  );
+}
+
+/** A titled block inside a tab: the workspace's third level of hierarchy. */
+function WorkspaceCard({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={title}
+      className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4"
+    >
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold text-agent-ink-primary">{title}</h3>
+        {description ? <p className="mt-0.5 text-xs text-agent-ink-secondary">{description}</p> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** A labelled figure; `value` is whatever the server measured, never invented. */
+function Metric({
+  label,
+  value,
+}: {
+  label: string;
+  value: ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-agent-line-subtle bg-agent-surface-card px-3 py-2.5">
+      <div className="text-xs text-agent-ink-tertiary">{label}</div>
+      <div className="mt-0.5 text-sm font-semibold text-agent-ink-primary">{value}</div>
+    </div>
+  );
+}
+
+/** A thin measured bar; the caller decides the tone from the reading. */
+function Meter({ percent, attention = false }: { percent: number; attention?: boolean }) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  return (
+    <div className="h-1.5 overflow-hidden rounded-full bg-agent-surface-raised">
+      <div
+        className="h-full"
+        style={{
+          width: `${clamped}%`,
+          background: attention
+            ? "hsl(var(--agent-status-error))"
+            : "hsl(var(--agent-accent-1))",
+        }}
+      />
+    </div>
+  );
+}
 
 export function CompanyWorkspacePanel({
   api,
@@ -90,13 +144,23 @@ export function CompanyWorkspacePanel({
   const [projectName, setProjectName] = useState("");
   const [cardTitle, setCardTitle] = useState("");
   const [tab, setTab] = useState<Tab>("overview");
-  const [error, setError] = useState<string | null>(null);
+  // Each independent read keeps its own reason: a failed board filter must not
+  // render as an empty board, and a failed registry read must not render as
+  // "No companies yet".
+  const [listError, setListError] = useState<string | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Company edit/delete. Renaming writes through PUT, deleting takes a second
   // click to confirm because a deleted company cannot come back.
   const [editingCompany, setEditingCompany] = useState(false);
   const [editCompanyName, setEditCompanyName] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // A request is an event: its nonce is acknowledged once, so a re-render (or a
+  // new handler identity) cannot re-open the same company.
+  const handledRequest = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -104,10 +168,10 @@ export function CompanyWorkspacePanel({
       const rows = await client.listCompanies();
       setCompanies(rows);
       onCompaniesLoaded?.(rows.length);
-      setError(null);
+      setListError(null);
       return rows;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not load companies.");
+      setListError(failure instanceof Error ? failure.message : "Could not load companies.");
       return [];
     } finally {
       setBusy(false);
@@ -119,57 +183,6 @@ export function CompanyWorkspacePanel({
     void refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    const syncSelected = async () => {
-      void refresh();
-      if (!selected) return;
-      try {
-        const [nextView, nextAnalytics] = await Promise.all([
-          client.workspace(selected),
-          client.analytics(selected),
-        ]);
-        setView(nextView);
-        setAnalytics(nextAnalytics);
-        if (tab === "board") {
-          const nextBoard = await client.board(selected, boardProject || undefined);
-          setBoard(nextBoard.board);
-        }
-      } catch {
-        // Keep current view on background refresh error
-      }
-    };
-    const onRefresh = () => {
-      void syncSelected();
-    };
-    window.addEventListener("phoenix:workspace-refresh", onRefresh);
-    const timer = window.setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void syncSelected();
-      }
-    }, 15_000);
-    return () => {
-      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
-      window.clearInterval(timer);
-    };
-  }, [refresh, client, selected, tab, boardProject]);
-
-  useEffect(() => {
-    const request = openCompanyRequest;
-    if (!request || !companiesLoaded) return;
-    const match = companies.find((company) => company.id === request.companyId);
-    if (match) {
-      setError(null);
-      void open(match.slug, request);
-      onOpenCompanyRequestHandled?.();
-    } else {
-      // A core Company OS id won't match a plugin id. Do NOT acknowledge the
-      // request here — the parent CompanySection owns that case and will
-      // open it from the core list. Acking here silently dropped the request.
-    }
-    // A nonce is an event; acknowledge it after resolving it against the current list.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openCompanyRequest, companies, companiesLoaded]);
-
   const open = useCallback(
     async (company: string, request?: CompanyWorkspaceOpenRequest) => {
       setSelected(company);
@@ -179,7 +192,10 @@ export function CompanyWorkspacePanel({
       setBoardProject(request?.projectId ?? "");
       setAnalytics(null);
       setRoom(null);
-      setError(null);
+      setViewError(null);
+      setBoardError(null);
+      setRoomError(null);
+      setActionError(null);
       setBusy(true);
       setEditingCompany(false);
       setConfirmingDelete(false);
@@ -197,9 +213,11 @@ export function CompanyWorkspacePanel({
         setBoard(nextBoard?.board ?? nextView.board);
         setAnalytics(nextAnalytics);
         setRoom(nextRoom);
-        setError(null);
+        setViewError(null);
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Could not load the workspace.");
+        setViewError(
+          failure instanceof Error ? failure.message : "Could not load the company workspace.",
+        );
       } finally {
         setBusy(false);
       }
@@ -207,9 +225,62 @@ export function CompanyWorkspacePanel({
     [client],
   );
 
+  // A request from another surface opens exactly one company, once.
+  useEffect(() => {
+    const request = openCompanyRequest;
+    if (!request || !companiesLoaded) return;
+    if (handledRequest.current === request.nonce) return;
+    const match = companies.find((company) => company.id === request.companyId);
+    if (!match) {
+      // A core Company OS id won't match a plugin id. Do NOT acknowledge the
+      // request here - the parent CompanySection owns that case and opens it
+      // from the core list.
+      return;
+    }
+    handledRequest.current = request.nonce;
+    setListError(null);
+    void open(match.slug, request);
+    onOpenCompanyRequestHandled?.();
+  }, [openCompanyRequest, companies, companiesLoaded, open, onOpenCompanyRequestHandled]);
+
+  useEffect(() => {
+    const syncSelected = async () => {
+      void refresh();
+      if (!selected) return;
+      try {
+        const [nextView, nextAnalytics] = await Promise.all([
+          client.workspace(selected),
+          client.analytics(selected),
+        ]);
+        setView(nextView);
+        setAnalytics(nextAnalytics);
+        if (tab === "board") {
+          const nextBoard = await client.board(selected, boardProject || undefined);
+          setBoard(nextBoard.board);
+        }
+      } catch {
+        // A background refresh keeps the current view; the explicit reads above
+        // report their own failures.
+      }
+    };
+    const onRefresh = () => {
+      void syncSelected();
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    const timer = window.setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void syncSelected();
+      }
+    }, 15_000);
+    return () => {
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
+      window.clearInterval(timer);
+    };
+  }, [refresh, client, selected, tab, boardProject]);
+
   const createCompany = useCallback(async () => {
     if (!companyName.trim()) {
-      setError("Enter a company name.");
+      setActionError("Enter a company name.");
       return;
     }
     setBusy(true);
@@ -223,19 +294,19 @@ export function CompanyWorkspacePanel({
       setTagline("");
       const rows = await refresh();
       const created = rows.find((company) => company.slug === result.company.slug);
-      if (!created) setError("Company was created, but it was not returned by the refreshed list.");
+      if (!created) setActionError("Company was created, but it was not returned by the refreshed list.");
       else setCreating(false);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not create the company.");
+      setActionError(failure instanceof Error ? failure.message : "Could not create the company.");
     } finally {
       setBusy(false);
     }
-  }, [blueprint, client, companyName, open, refresh, tagline]);
+  }, [blueprint, client, companyName, refresh, tagline]);
 
   const renameCompany = useCallback(async () => {
     if (!selected) return;
     if (!editCompanyName.trim()) {
-      setError("Enter a company name.");
+      setActionError("Enter a company name.");
       return;
     }
     setBusy(true);
@@ -251,7 +322,7 @@ export function CompanyWorkspacePanel({
       }
       window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not rename the company.");
+      setActionError(failure instanceof Error ? failure.message : "Could not rename the company.");
     } finally {
       setBusy(false);
     }
@@ -269,7 +340,7 @@ export function CompanyWorkspacePanel({
       await refresh();
       window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not delete the company.");
+      setActionError(failure instanceof Error ? failure.message : "Could not delete the company.");
       setConfirmingDelete(false);
     } finally {
       setBusy(false);
@@ -279,10 +350,11 @@ export function CompanyWorkspacePanel({
   const openRoom = useCallback(
     async (name: string) => {
       if (!selected) return;
+      setRoomError(null);
       try {
         setRoom(await client.readRoom(selected, name));
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Could not read the room.");
+        setRoomError(failure instanceof Error ? failure.message : "Could not read the room.");
       }
     },
     [client, selected],
@@ -292,6 +364,7 @@ export function CompanyWorkspacePanel({
     async (bot: Bot) => {
       if (!selected) return;
       setBusy(true);
+      setRoomError(null);
       try {
         setRoom(await client.directRoom(selected, bot.id));
         const nextView = await client.workspace(selected);
@@ -299,9 +372,9 @@ export function CompanyWorkspacePanel({
         setBoard(nextView.board);
         setBoardProject("");
         setTab("rooms");
-        setError(null);
+        setActionError(null);
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Could not open the direct chat.");
+        setRoomError(failure instanceof Error ? failure.message : "Could not open the direct chat.");
       } finally {
         setBusy(false);
       }
@@ -318,9 +391,9 @@ export function CompanyWorkspacePanel({
       const nextView = await client.workspace(selected);
       setView(nextView);
       setBoard(nextView.board);
-      setError(null);
+      setActionError(null);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not create the project.");
+      setActionError(failure instanceof Error ? failure.message : "Could not create the project.");
     } finally {
       setBusy(false);
     }
@@ -330,7 +403,10 @@ export function CompanyWorkspacePanel({
     if (!selected || !cardTitle.trim()) return;
     setBusy(true);
     try {
-      await client.createCard(selected, { title: cardTitle.trim(), ...(boardProject ? { project_id: boardProject } : {}) });
+      await client.createCard(selected, {
+        title: cardTitle.trim(),
+        ...(boardProject ? { project_id: boardProject } : {}),
+      });
       setCardTitle("");
       const [nextView, nextAnalytics] = await Promise.all([
         client.workspace(selected),
@@ -340,46 +416,62 @@ export function CompanyWorkspacePanel({
       setView(nextView);
       setBoard(nextBoard.board);
       setAnalytics(nextAnalytics);
-      setError(null);
+      setActionError(null);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not create the kanban card.");
+      setActionError(
+        failure instanceof Error ? failure.message : "Could not create the kanban card.",
+      );
     } finally {
       setBusy(false);
     }
   }, [boardProject, cardTitle, client, selected]);
 
-  const openProjectBoard = useCallback(async (projectId: string) => {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      const result = await client.board(selected, projectId);
-      setBoard(result.board);
-      setBoardProject(projectId);
-      setTab("board");
-      setError(null);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not open the project board.");
-    } finally {
-      setBusy(false);
-    }
-  }, [client, selected]);
+  const openProjectBoard = useCallback(
+    async (projectId: string) => {
+      if (!selected) return;
+      setBusy(true);
+      setBoardError(null);
+      try {
+        const result = await client.board(selected, projectId);
+        setBoard(result.board);
+        setBoardProject(projectId);
+        setTab("board");
+      } catch (failure) {
+        setBoardError(
+          failure instanceof Error ? failure.message : "Could not open the project board.",
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, selected],
+  );
 
-  const filterBoard = useCallback(async (projectId: string) => {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      const result = await client.board(selected, projectId || undefined);
-      setBoard(result.board);
-      setBoardProject(projectId);
-      setError(null);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not filter the company board.");
-    } finally {
-      setBusy(false);
-    }
-  }, [client, selected]);
+  const filterBoard = useCallback(
+    async (projectId: string) => {
+      if (!selected) return;
+      setBusy(true);
+      setBoardError(null);
+      try {
+        const result = await client.board(selected, projectId || undefined);
+        setBoard(result.board);
+        setBoardProject(projectId);
+      } catch (failure) {
+        setBoardError(
+          failure instanceof Error ? failure.message : "Could not filter the company board.",
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, selected],
+  );
 
-  const navigateToWorkspace = (destination: "projects" | "kanban" | "messages", targetTab: Tab, options?: { projectId?: string; roomName?: string }) => {
+  const navigateToWorkspace = (
+    destination: "projects" | "kanban" | "messages",
+    targetTab: Tab,
+    options?: { projectId?: string; roomName?: string },
+  ) => {
     if (!view) return;
     if (onNavigate) {
       onNavigate({ companyId: view.company.company_id, destination, tab: targetTab, ...options });
@@ -397,7 +489,9 @@ export function CompanyWorkspacePanel({
       setDraft("");
       await openRoom(room.room.name);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not post the message.");
+      setActionError(
+        failure instanceof Error ? failure.message : "Could not post the message.",
+      );
     }
   }, [client, draft, openRoom, room, selected]);
 
@@ -411,7 +505,7 @@ export function CompanyWorkspacePanel({
         setBoard((await client.board(selected, boardProject || undefined)).board);
         setAnalytics(await client.analytics(selected));
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Could not move the card.");
+        setActionError(failure instanceof Error ? failure.message : "Could not move the card.");
       }
     },
     [boardProject, client, selected],
@@ -424,475 +518,740 @@ export function CompanyWorkspacePanel({
     return columns[index + 1]?.id ?? null;
   };
 
+  const closeCompany = () => {
+    setSelected(null);
+    setView(null);
+    setRoom(null);
+    setViewError(null);
+    setBoardError(null);
+    setRoomError(null);
+    setActionError(null);
+    setEditingCompany(false);
+    setConfirmingDelete(false);
+  };
+
   if (!selected) {
     return (
-      <section style={styles.directory}>
-        {error && (
-          <p role="alert" style={{ color: "#b42318", fontSize: 13 }}>
-            {error}
-          </p>
-        )}
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <h3 style={{ margin: 0 }}>Your companies</h3>
-            <p style={styles.muted}>Choose a company to open its complete workspace and details.</p>
+      <section aria-label="Company workspaces" className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-agent-ink-primary">Your companies</h2>
+            <p className="mt-0.5 text-xs text-agent-ink-secondary">
+              Choose a company to open its complete workspace and details.
+            </p>
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" onClick={() => void refresh()} disabled={busy} style={styles.tab(false)}>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => void refresh()} disabled={busy}>
               Refresh
-            </button>
-            <button type="button" onClick={() => setCreating((value) => !value)} disabled={busy} style={styles.tab(true)}>
-              {creating ? "Cancel" : "+ Create new company"}
-            </button>
-          </div>
-        </header>
-
-        {creating && (
-          <form
-            onSubmit={(event) => { event.preventDefault(); void createCompany(); }}
-            style={{ display: "grid", gap: 8, maxWidth: 560, padding: 14, border: "1px solid rgba(127,127,127,0.25)", borderRadius: 12 }}
-          >
-            <strong>Create a company</strong>
-            <input
-              aria-label="Company name"
-              value={companyName}
-              onChange={(event) => setCompanyName(event.target.value)}
-              placeholder="Company name"
-              autoFocus
-              style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
-            />
-            <select
-              aria-label="Company blueprint"
-              value={blueprint}
-              onChange={(event) => setBlueprint(event.target.value)}
-              style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
+            </Button>
+            <Button
+              variant={creating ? "ghost" : "primary"}
+              size="sm"
+              onClick={() => setCreating((value) => !value)}
+              disabled={busy}
             >
-              <option value="software_agency">Software agency</option>
-              <option value="design_studio">Design studio</option>
-              <option value="research_lab">Research lab</option>
-            </select>
-            <input
-              aria-label="Company tagline"
-              value={tagline}
-              onChange={(event) => setTagline(event.target.value)}
-              placeholder="Tagline (optional)"
-              style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
-            />
-            <button type="submit" disabled={busy || !companyName.trim()} style={styles.tab(true)}>
-              {busy ? "Creating…" : "Create company"}
-            </button>
-          </form>
-        )}
-
-        {busy && companies.length === 0 && <p style={styles.muted}>Loading companies…</p>}
-        {!busy && companies.length === 0 && (
-          <p style={styles.muted}>No companies yet. Create one to provision its workspace.</p>
-        )}
-        <div style={styles.directoryGrid}>
-          {companies.map((company) => (
-            <CompanyDirectoryCard
-              key={company.id}
-              entry={workspaceCompanyEntry(company)}
-              variant="card"
-              onSelect={() => void open(company.slug)}
-              meta={
-                <span style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
-                  <span>{company.bots} bots</span>
-                  <span>{company.projects} projects</span>
-                  <span>{company.cards} cards</span>
-                  <span>{company.rooms} rooms</span>
-                </span>
-              }
-              action={<span style={{ ...styles.muted, color: "#2f6feb" }}>View full company →</span>}
-            />
-          ))}
+              {creating ? "Cancel" : "+ Create new company"}
+            </Button>
+          </div>
         </div>
+
+        {creating ? (
+          <SettingsCard
+            title="Create a company"
+            description="A name and a blueprint provision the workspace, its bots, projects, board and rooms."
+          >
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void createCompany();
+              }}
+              className="space-y-3 py-3"
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Company name">
+                  <input
+                    aria-label="Company name"
+                    value={companyName}
+                    onChange={(event) => setCompanyName(event.target.value)}
+                    placeholder="Company name"
+                    autoFocus
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Blueprint">
+                  <select
+                    aria-label="Company blueprint"
+                    value={blueprint}
+                    onChange={(event) => setBlueprint(event.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="software_agency">Software agency</option>
+                    <option value="design_studio">Design studio</option>
+                    <option value="research_lab">Research lab</option>
+                  </select>
+                </Field>
+                <Field label="Tagline" hint="Optional.">
+                  <input
+                    aria-label="Company tagline"
+                    value={tagline}
+                    onChange={(event) => setTagline(event.target.value)}
+                    placeholder="Tagline (optional)"
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              <Button type="submit" size="sm" disabled={busy || !companyName.trim()}>
+                {busy ? "Creating…" : "Create company"}
+              </Button>
+            </form>
+          </SettingsCard>
+        ) : null}
+
+        <StateBoundary
+          loading={!companiesLoaded}
+          error={
+            listError
+              ? `The company workspace registry could not be read, so this is not an empty list. (${listError})`
+              : null
+          }
+          empty={companiesLoaded && companies.length === 0}
+          emptyState={
+            <EmptyState
+              title="No companies yet"
+              hint="Create one to provision its workspace."
+            />
+          }
+          skeleton={<span className="text-xs text-agent-ink-secondary">Loading companies…</span>}
+          onRetry={() => void refresh()}
+        >
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {companies.map((company) => (
+              <CompanyDirectoryCard
+                key={company.id}
+                entry={workspaceCompanyEntry(company)}
+                variant="card"
+                onSelect={() => void open(company.slug)}
+                meta={
+                  <span className="flex flex-wrap gap-2 text-xs text-agent-ink-tertiary">
+                    <span>{company.bots} bots</span>
+                    <span>{company.projects} projects</span>
+                    <span>{company.cards} cards</span>
+                    <span>{company.rooms} rooms</span>
+                  </span>
+                }
+                action={<span className="text-xs font-semibold text-agent-accent-1">View full company →</span>}
+              />
+            ))}
+          </div>
+        </StateBoundary>
       </section>
     );
   }
 
+  const summary = companies.find((company) => company.slug === selected);
+  const activeBoard = board ?? view?.board ?? null;
+
   return (
-    <section style={{ display: "grid", gap: 16 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <button type="button" style={styles.tab(false)} onClick={() => { setSelected(null); setView(null); setRoom(null); setError(null); setEditingCompany(false); setConfirmingDelete(false); }}>
+    <section aria-label="Company workspace" className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button variant="ghost" size="sm" onClick={closeCompany}>
           ← All companies
-        </button>
-        {selected && (
-          <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-            {editingCompany ? (
-              <>
-                <input
-                  value={editCompanyName}
-                  onChange={(event) => setEditCompanyName(event.target.value)}
-                  placeholder="Company name"
-                  aria-label="Company name"
-                  style={{ ...styles.tab(false), minWidth: 180, background: "inherit" }}
-                />
-                <button type="button" style={styles.tab(false)} onClick={() => void renameCompany()} disabled={busy || !editCompanyName.trim()}>
-                  Save name
-                </button>
-                <button type="button" style={styles.tab(false)} onClick={() => setEditingCompany(false)} disabled={busy}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  style={styles.tab(false)}
-                  onClick={() => { setEditCompanyName(companies.find((company) => company.slug === selected)?.name ?? view?.company.name ?? ""); setEditingCompany(true); }}
-                >
-                  Rename
-                </button>
-                {confirmingDelete ? (
-                  <>
-                    <button type="button" style={{ ...styles.tab(false), color: "#b42318" }} onClick={() => void removeCompany()} disabled={busy}>
-                      Confirm delete
-                    </button>
-                    <button type="button" style={styles.tab(false)} onClick={() => setConfirmingDelete(false)} disabled={busy}>
-                      Keep
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" style={{ ...styles.tab(false), color: "#b42318" }} onClick={() => setConfirmingDelete(true)}>
-                    Delete
-                  </button>
-                )}
-              </>
-            )}
-          </span>
-        )}
-        {view && (
-          <nav aria-label="Open company workspace in top navigation" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("projects", "projects")}>Open Projects</button>
-            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("kanban", "board", boardProject ? { projectId: boardProject } : {})}>Open Board</button>
-            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", room?.room.name ? { roomName: room.room.name } : {})}>Open Messages</button>
+        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {editingCompany ? (
+            <>
+              <input
+                value={editCompanyName}
+                onChange={(event) => setEditCompanyName(event.target.value)}
+                placeholder="Company name"
+                aria-label="Company name"
+                className={`${inputCls} max-w-52`}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void renameCompany()}
+                disabled={busy || !editCompanyName.trim()}
+              >
+                Save name
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setEditingCompany(false)} disabled={busy}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setEditCompanyName(summary?.name ?? view?.company.name ?? "");
+                  setEditingCompany(true);
+                }}
+              >
+                Rename
+              </Button>
+              {confirmingDelete ? (
+                <>
+                  <Button variant="danger" size="sm" onClick={() => void removeCompany()} disabled={busy}>
+                    Confirm delete
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmingDelete(false)} disabled={busy}>
+                    Keep
+                  </Button>
+                </>
+              ) : (
+                <Button variant="danger" size="sm" onClick={() => setConfirmingDelete(true)}>
+                  Delete
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+        {view ? (
+          <nav aria-label="Open company workspace in top navigation" className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => navigateToWorkspace("projects", "projects")}>
+              Open Projects
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                navigateToWorkspace(
+                  "kanban",
+                  "board",
+                  boardProject ? { projectId: boardProject } : {},
+                )
+              }
+            >
+              Open Board
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                navigateToWorkspace(
+                  "messages",
+                  "rooms",
+                  room?.room.name ? { roomName: room.room.name } : {},
+                )
+              }
+            >
+              Open Messages
+            </Button>
           </nav>
-        )}
+        ) : null}
       </div>
-      <div style={styles.panel}>
-        {error && (
-          <p role="alert" style={{ color: "#b42318", fontSize: 13 }}>
-            {error}
-          </p>
-        )}
-        {!view && <p style={styles.muted}>{busy ? "Loading company details…" : "Company details are unavailable."}</p>}
-        {view && (
-          <>
-            <header style={{ display: "grid", gap: 4 }}>
-              <h3 style={{ margin: 0 }}>{view.company.name}</h3>
-              <span style={styles.muted}>{view.company.description}</span>
-              <span style={styles.muted}>
-                {companies.find((company) => company.slug === selected)?.archetype.replaceAll("_", " ") ?? "Company"}
-                {" · "}{companies.find((company) => company.slug === selected)?.status ?? "status unavailable"}
-              </span>
-              <div style={{ display: "flex", gap: 16, fontSize: 13, flexWrap: "wrap" }}>
-                <span>{view.metrics.total_cards} cards</span>
-                <span>{view.metrics.done_cards} done</span>
-                <span>{(view.metrics.completion_ratio * 100).toFixed(0)}% complete</span>
-                {analytics && <span>{analytics.automation_runs} automation runs</span>}
-                {analytics && <span>load balance {(analytics.balance * 100).toFixed(0)}%</span>}
-              </div>
-            </header>
 
-            <nav style={styles.tabs}>
-              {TABS.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  style={styles.tab(tab === entry.id)}
-                  onClick={() => setTab(entry.id)}
-                >
-                  {entry.label}
-                </button>
-              ))}
-            </nav>
+      {actionError ? <ErrorBox message={actionError} /> : null}
 
-            {tab === "bots" && (
-              <div style={styles.grid}>
-                {view.bots.map((bot) => (
-                  <BotCard key={bot.id} bot={bot} onMessage={() => void openDirect(bot)} />
+      <StateBoundary
+        loading={!view && busy && !viewError}
+        error={
+          viewError
+            ? `The company workspace could not be read, so nothing here is measured. (${viewError})`
+            : null
+        }
+        empty={!view && !busy}
+        emptyState={
+          <EmptyState
+            title="Company details are unavailable"
+            hint="The workspace returned no company for this selection."
+          />
+        }
+        skeleton={<span className="text-xs text-agent-ink-secondary">Loading company details…</span>}
+        onRetry={() => {
+          if (selected) void open(selected);
+        }}
+      >
+        {view ? (
+          <div className="space-y-4">
+            <SettingsCard
+              title={view.company.name}
+              description={view.company.description || "No company description has been added."}
+            >
+              <SettingsRow label="Archetype" description="How this company is organised.">
+                <span className="text-sm text-agent-ink-primary">
+                  {summary?.archetype.replaceAll("_", " ") ?? "unavailable"}
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Status" description="The registry's own status for this company.">
+                <span className="text-sm text-agent-ink-primary">{summary?.status ?? "unavailable"}</span>
+              </SettingsRow>
+              <SettingsRow label="Company id" description={`Slug: ${view.company.slug}`}>
+                <span className="text-sm text-agent-ink-primary">{view.company.company_id}</span>
+              </SettingsRow>
+              <SettingsRow label="Delivery" description="Measured from the company board.">
+                <span className="text-sm text-agent-ink-primary">
+                  {view.metrics.total_cards} cards · {view.metrics.done_cards} done ·{" "}
+                  {(view.metrics.completion_ratio * 100).toFixed(0)}% complete
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Automation" description="Only when analytics answered.">
+                {analytics ? (
+                  <span className="text-sm text-agent-ink-primary">
+                    {analytics.automation_runs} runs · load balance {Math.round(analytics.balance * 100)}%
+                  </span>
+                ) : (
+                  <span className="text-xs text-agent-ink-tertiary">analytics not reported</span>
+                )}
+              </SettingsRow>
+            </SettingsCard>
+
+            <PageTabs
+              aria-label="Company workspace sections"
+              variant="segmented"
+              value={tab}
+              onChange={(id) => {
+                const next = TABS.find((entry) => entry.id === id);
+                if (next) setTab(next.id);
+              }}
+              items={TABS.map((entry) => {
+                const count =
+                  entry.id === "bots"
+                    ? view.bots.length
+                    : entry.id === "projects"
+                      ? view.projects.length
+                      : entry.id === "board"
+                        ? activeBoard?.cards.length ?? null
+                        : entry.id === "rooms"
+                          ? view.rooms.length
+                          : null;
+                return { id: entry.id, label: entry.label, count };
+              })}
+            />
+
+            <WorkspaceTabPanel id="overview" active={tab}>
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {[
+                  ["Bots", view.bots.length],
+                  ["Projects", view.projects.length],
+                  ["Cards", view.metrics.total_cards],
+                  ["Rooms", view.rooms.length],
+                  ["Completed", view.metrics.done_cards],
+                  ["In progress", view.metrics.in_progress_cards],
+                ].map(([label, value]) => (
+                  <Metric key={String(label)} label={String(label)} value={String(value)} />
                 ))}
               </div>
-            )}
 
-            {tab === "overview" && (
-              <div style={{ display: "grid", gap: 14 }}>
-                <div style={styles.grid}>
-                  {[
-                    ["Bots", view.bots.length],
-                    ["Projects", view.projects.length],
-                    ["Cards", view.metrics.total_cards],
-                    ["Rooms", view.rooms.length],
-                    ["Completed", view.metrics.done_cards],
-                    ["In progress", view.metrics.in_progress_cards],
-                  ].map(([label, value]) => (
-                    <article key={label} style={styles.card}>
-                      <span style={styles.muted}>{label}</span>
-                      <strong style={{ display: "block", fontSize: 22, marginTop: 4 }}>{value}</strong>
-                    </article>
+              <WorkspaceCard
+                title="Company profile"
+                description="What the workspace answered about this company."
+              >
+                <dl className="space-y-1 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-agent-ink-tertiary">Company id</dt>
+                    <dd className="text-agent-ink-primary">{view.company.company_id}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-agent-ink-tertiary">Slug</dt>
+                    <dd className="text-agent-ink-primary">{view.company.slug}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-agent-ink-tertiary">Blueprint</dt>
+                    <dd className="text-agent-ink-primary">
+                      {summary?.archetype.replaceAll("_", " ") ?? "unavailable"}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-agent-ink-tertiary">Status</dt>
+                    <dd className="text-agent-ink-primary">{summary?.status ?? "unavailable"}</dd>
+                  </div>
+                </dl>
+              </WorkspaceCard>
+
+              <WorkspaceCard
+                title="Delivery health"
+                description="Completion, blocked and review counts from the board read."
+              >
+                <p className="text-xs text-agent-ink-secondary">
+                  {(view.metrics.completion_ratio * 100).toFixed(0)}% complete ·{" "}
+                  {view.metrics.blocked_cards} blocked · {view.metrics.review_cards} in review
+                </p>
+                <Meter percent={view.metrics.completion_ratio * 100} />
+                {analytics ? (
+                  <p className="text-xs text-agent-ink-secondary">
+                    {analytics.automation_runs} automation runs · workload balance{" "}
+                    {(analytics.balance * 100).toFixed(0)}%
+                  </p>
+                ) : null}
+                {analytics ? (
+                  <p className="text-xs text-agent-ink-secondary">
+                    {analytics.cards_done} completed cards · average cycle{" "}
+                    {analytics.average_cycle_hours.toFixed(1)} hours ·{" "}
+                    {analytics.wip_breaches.length} WIP breaches
+                  </p>
+                ) : null}
+              </WorkspaceCard>
+
+              <WorkspaceCard title="Projects" description="Each project and its milestone progress.">
+                {view.projects.length === 0 ? (
+                  <p className="text-xs text-agent-ink-tertiary">No projects yet.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {view.projects.map((project) => (
+                      <li key={project.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-agent-ink-primary">{project.name}</span>
+                        <span className="text-agent-ink-tertiary">
+                          {project.milestones.filter((milestone) => milestone.done).length}/
+                          {project.milestones.length} milestones · {project.status.replaceAll("_", " ")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </WorkspaceCard>
+            </WorkspaceTabPanel>
+
+            <WorkspaceTabPanel id="bots" active={tab}>
+              {view.bots.length === 0 ? (
+                <EmptyState
+                  title="No bots in this company"
+                  hint="Provision one through the company blueprint or the Bots workspace."
+                />
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {view.bots.map((bot) => (
+                    <BotCard key={bot.id} bot={bot} onMessage={() => void openDirect(bot)} />
                   ))}
                 </div>
-                <article style={styles.card}>
-                  <strong>Company profile</strong>
-                  <p style={styles.muted}>{view.company.description || "No company description has been added."}</p>
-                  <div style={styles.muted}>Company ID: {view.company.company_id} · Slug: {view.company.slug}</div>
-                  <div style={styles.muted}>
-                    Blueprint: {companies.find((company) => company.slug === selected)?.archetype.replaceAll("_", " ") ?? "unavailable"}
-                    {" · "}Status: {companies.find((company) => company.slug === selected)?.status ?? "unavailable"}
-                  </div>
-                </article>
-                <article style={styles.card}>
-                  <strong>Delivery health</strong>
-                  <p style={styles.muted}>
-                    {(view.metrics.completion_ratio * 100).toFixed(0)}% complete · {view.metrics.blocked_cards} blocked · {view.metrics.review_cards} in review
-                  </p>
-                  <div style={styles.bar}>
-                    <div style={{ width: `${Math.max(0, Math.min(100, view.metrics.completion_ratio * 100))}%`, height: "100%", background: "#2f6feb" }} />
-                  </div>
-                  {analytics && <p style={styles.muted}>{analytics.automation_runs} automation runs · workload balance {(analytics.balance * 100).toFixed(0)}%</p>}
-                  {analytics && (
-                    <p style={styles.muted}>
-                      {analytics.cards_done} completed cards · average cycle {analytics.average_cycle_hours.toFixed(1)} hours · {analytics.wip_breaches.length} WIP breaches
-                    </p>
-                  )}
-                </article>
-                <article style={styles.card}>
-                  <strong>Projects</strong>
-                  <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
-                    {view.projects.map((project) => (
-                      <div key={project.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 13 }}>
-                        <span>{project.name}</span>
-                        <span style={styles.muted}>{project.milestones.filter((milestone) => milestone.done).length}/{project.milestones.length} milestones · {project.status.replaceAll("_", " ")}</span>
-                      </div>
-                    ))}
-                    {view.projects.length === 0 && <span style={styles.muted}>No projects yet.</span>}
-                  </div>
-                </article>
-              </div>
-            )}
+              )}
+            </WorkspaceTabPanel>
 
-            {tab === "projects" && (
-              <div style={{ display: "grid", gap: 12 }}>
-                <div style={{ display: "flex", gap: 8 }}>
+            <WorkspaceTabPanel id="projects" active={tab}>
+              <WorkspaceCard title="New project" description="Projects belong to this company workspace.">
+                <div className="flex flex-wrap gap-2">
                   <input
                     aria-label="New project name"
                     value={projectName}
                     onChange={(event) => setProjectName(event.target.value)}
-                    onKeyDown={(event) => { if (event.key === "Enter") void createProject(); }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void createProject();
+                    }}
                     placeholder="New project name"
-                    style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
+                    className={`${inputCls} min-w-48 flex-1`}
                   />
-                  <button type="button" style={styles.tab(true)} disabled={busy || !projectName.trim()} onClick={() => void createProject()}>
+                  <Button
+                    size="sm"
+                    disabled={busy || !projectName.trim()}
+                    onClick={() => void createProject()}
+                  >
                     Add project
-                  </button>
+                  </Button>
                 </div>
-                <div style={styles.grid}>
+              </WorkspaceCard>
+              {view.projects.length === 0 ? (
+                <EmptyState title="No projects yet" hint="Add one above to start planning work." />
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {view.projects.map((project) => (
-                    <article key={project.id} style={styles.card}>
-                      <strong>{project.name}</strong>
-                      <p style={styles.muted}>{project.summary}</p>
-                      <span style={styles.muted}>{project.status.replaceAll("_", " ")}{project.lead_bot ? ` · Lead ${view.bots.find((bot) => bot.id === project.lead_bot)?.name ?? project.lead_bot}` : ""}</span>
-                      <div style={{ display: "grid", gap: 4, marginTop: 8 }}>
-                        {project.milestones.map((milestone) => (
-                          <span key={milestone.id} style={styles.muted}>{milestone.done ? "✓" : "○"} {milestone.title}</span>
-                        ))}
-                      </div>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-                        <button
-                          type="button"
+                    <WorkspaceCard key={project.id} title={project.name} description={project.summary}>
+                      <p className="text-xs text-agent-ink-tertiary">
+                        {project.status.replaceAll("_", " ")}
+                        {project.lead_bot
+                          ? ` · Lead ${view.bots.find((bot) => bot.id === project.lead_bot)?.name ?? project.lead_bot}`
+                          : ""}
+                      </p>
+                      {project.milestones.length > 0 ? (
+                        <ul className="space-y-0.5 text-xs text-agent-ink-secondary">
+                          {project.milestones.map((milestone) => (
+                            <li key={milestone.id}>
+                              {milestone.done ? "✓" : "○"} {milestone.title}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
                           disabled={busy}
-                          style={styles.tab(false)}
-                          onClick={() => onNavigate
-                            ? navigateToWorkspace("kanban", "board", { projectId: project.id })
-                            : void openProjectBoard(project.id)}
+                          onClick={() =>
+                            onNavigate
+                              ? navigateToWorkspace("kanban", "board", { projectId: project.id })
+                              : void openProjectBoard(project.id)
+                          }
                         >
                           Open project in Board
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
                           disabled={busy}
-                          style={styles.tab(false)}
-                          onClick={() => navigateToWorkspace("projects", "projects", { projectId: project.id })}
+                          onClick={() =>
+                            navigateToWorkspace("projects", "projects", { projectId: project.id })
+                          }
                         >
                           Open in Projects
-                        </button>
+                        </Button>
                       </div>
-                    </article>
+                    </WorkspaceCard>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </WorkspaceTabPanel>
 
-            {tab === "board" && (
-              <div style={{ display: "grid", gap: 12 }}>
-                <select
-                  aria-label="Filter board by project"
-                  value={boardProject}
-                  disabled={busy}
-                  onChange={(event) => void filterBoard(event.target.value)}
-                  style={{ justifySelf: "start", minWidth: 220, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
-                >
-                  <option value="">All projects</option>
-                  {view.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-                </select>
-                <div style={{ display: "flex", gap: 8 }}>
+            <WorkspaceTabPanel id="board" active={tab}>
+              {boardError ? (
+                <ErrorBox
+                  message={`The board could not be read, so it is not an empty board. (${boardError})`}
+                  onRetry={() => void filterBoard(boardProject)}
+                />
+              ) : null}
+              <WorkspaceCard title="Board filters" description="The board is scoped to this company.">
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Filter board by project"
+                    value={boardProject}
+                    disabled={busy}
+                    onChange={(event) => void filterBoard(event.target.value)}
+                    className={`${inputCls} min-w-52`}
+                  >
+                    <option value="">All projects</option>
+                    {view.projects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <input
                     aria-label="New kanban card title"
                     value={cardTitle}
                     onChange={(event) => setCardTitle(event.target.value)}
-                    onKeyDown={(event) => { if (event.key === "Enter") void createCard(); }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void createCard();
+                    }}
                     placeholder="New kanban card"
-                    style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
+                    className={`${inputCls} min-w-48 flex-1`}
                   />
-                  <button type="button" style={styles.tab(true)} disabled={busy || !cardTitle.trim()} onClick={() => void createCard()}>
+                  <Button
+                    size="sm"
+                    disabled={busy || !cardTitle.trim()}
+                    onClick={() => void createCard()}
+                  >
                     Add card
-                  </button>
+                  </Button>
                 </div>
-                <div style={styles.grid}>
-                {(board ?? view.board).columns.map((column) => {
-                  const cards = (board ?? view.board).cards.filter((card) => card.column_id === column.id);
-                  return (
-                    <article key={column.id} style={styles.card}>
-                      <strong>
-                        {column.label} <span style={styles.muted}>{cards.length}</span>
-                      </strong>
-                      <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                        {cards.map((card) => {
-                          const next = nextColumn(card.status);
-                          return (
-                            <div
-                              key={card.id}
-                              style={{ border: "1px solid rgba(127,127,127,0.2)", borderRadius: 8, padding: 8 }}
-                            >
-                              <div style={{ fontSize: 13 }}>{card.title}</div>
-                              {card.description && <div style={{ ...styles.muted, marginTop: 4 }}>{card.description}</div>}
-                              <div style={styles.muted}>
-                                {card.priority}
-                                {card.assignee ? ` · ${card.assignee}` : ""}
-                              </div>
-                              {next && (
-                                <button
-                                  type="button"
-                                  style={{ ...styles.tab(false), marginTop: 6, fontSize: 11 }}
-                                  onClick={() => void move(card.id, next)}
-                                >
-                                  Move to {next.replace("_", " ")}
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </article>
-                  );
-                })}
-                </div>
-              </div>
-            )}
-
-            {tab === "rooms" && (
-              <div style={{ display: "grid", gap: 12 }}>
-                <div style={styles.grid}>
-                  {view.rooms.map((entry) => {
-                    const directTarget = entry.name.replace(/^direct-/, "");
-                    const matchedBot = entry.category === "direct"
-                      ? view.bots.find(
-                          (b) =>
-                            b.id === directTarget ||
-                            b.profile_id === directTarget ||
-                            directTarget.endsWith(`-${b.id}`) ||
-                            b.name.toLowerCase() === directTarget.toLowerCase(),
-                        )
-                      : undefined;
-                    const roomLabel = entry.category === "direct"
-                      ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
-                      : `#${entry.name}`;
+              </WorkspaceCard>
+              {activeBoard === null ? (
+                <EmptyState title="No board" hint="The workspace returned no board for this company." />
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {activeBoard.columns.map((column) => {
+                    const cards = activeBoard.cards.filter((card) => card.column_id === column.id);
                     return (
-                    <article key={entry.name} style={{ ...styles.card, display: "grid", gap: 8 }}>
-                      <strong>{roomLabel}</strong>
-                      <span style={styles.muted}>{entry.category ?? "room"} · {entry.members} members · {entry.messages} messages{entry.category === "direct" ? " · 1:1" : ""}</span>
-                      <span style={styles.muted}>{entry.purpose} · {entry.mode}</span>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <button type="button" style={styles.tab(room?.room.name === entry.name)} onClick={() => void openRoom(entry.name)}>Open chat</button>
-                        <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: entry.name })}>Open in Messages</button>
-                      </div>
-                    </article>
+                      <WorkspaceCard
+                        key={column.id}
+                        title={`${column.label} · ${cards.length}`}
+                        description={column.hint}
+                      >
+                        {cards.length === 0 ? (
+                          <p className="text-xs text-agent-ink-tertiary">No cards in this column.</p>
+                        ) : (
+                          <ul className="space-y-2">
+                            {cards.map((card) => {
+                              const next = nextColumn(card.status);
+                              return (
+                                <li
+                                  key={card.id}
+                                  className="rounded-xl border border-agent-line-subtle p-2.5"
+                                >
+                                  <div className="text-xs font-semibold text-agent-ink-primary">
+                                    {card.title}
+                                  </div>
+                                  {card.description ? (
+                                    <p className="mt-1 text-xs text-agent-ink-secondary">
+                                      {card.description}
+                                    </p>
+                                  ) : null}
+                                  <p className="text-xs text-agent-ink-tertiary">
+                                    {card.priority}
+                                    {card.assignee ? ` · ${card.assignee}` : ""}
+                                  </p>
+                                  {next ? (
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      className="mt-1.5"
+                                      onClick={() => void move(card.id, next)}
+                                    >
+                                      Move to {next.replace("_", " ")}
+                                    </Button>
+                                  ) : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </WorkspaceCard>
                     );
                   })}
                 </div>
-                {room && (() => {
-                  const directTarget = (room.room.description ?? room.room.name).replace(/^direct-/, "");
-                  const matchedBot = room.room.category === "direct"
-                    ? view.bots.find(
-                        (b) =>
-                          b.id === directTarget ||
-                          b.profile_id === directTarget ||
-                          directTarget.endsWith(`-${b.id}`) ||
-                          b.name.toLowerCase() === directTarget.toLowerCase(),
-                      )
-                    : undefined;
-                  const activeRoomTitle = room.room.category === "direct"
-                    ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
-                    : `#${room.room.name}`;
-                  return (
-                  <article style={styles.card}>
-                    <strong>{activeRoomTitle}</strong>
-                    <div style={{ display: "grid", gap: 6, margin: "10px 0", maxHeight: 260, overflowY: "auto" }}>
-                      {room.messages.map((message) => (
-                        <p key={message.id} style={{ margin: 0, fontSize: 13 }}>
-                          <strong>{message.sender}</strong>: {message.content}
-                          <span style={{ ...styles.muted, marginLeft: 6 }}>{message.kind} · {new Date(message.at).toLocaleString()}</span>
-                        </p>
-                      ))}
-                    </div>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input
-                        value={draft}
-                        onChange={(event) => setDraft(event.target.value)}
-                        placeholder={room.room.category === "direct" ? "Message this bot" : "Message the room"}
-                        style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
-                      />
-                      <button type="button" style={styles.tab(true)} onClick={() => void send()}>
-                        Send
-                      </button>
-                    </div>
-                  </article>
-                  );
-                })()}
-              </div>
-            )}
-          </>
-        )}
-      </div>
+              )}
+            </WorkspaceTabPanel>
+
+            <WorkspaceTabPanel id="rooms" active={tab}>
+              {roomError ? (
+                <ErrorBox
+                  message={`The room could not be read. (${roomError})`}
+                  {...(room ? { onRetry: () => void openRoom(room.room.name) } : {})}
+                />
+              ) : null}
+              <WorkspaceCard
+                title="Rooms"
+                description="Group rooms and direct conversations in this company."
+              >
+                {view.rooms.length === 0 ? (
+                  <p className="text-xs text-agent-ink-tertiary">No rooms have been provisioned yet.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {view.rooms.map((entry) => {
+                      const directTarget = entry.name.replace(/^direct-/, "");
+                      const matchedBot =
+                        entry.category === "direct"
+                          ? view.bots.find(
+                              (bot) =>
+                                bot.id === directTarget ||
+                                bot.profile_id === directTarget ||
+                                directTarget.endsWith(`-${bot.id}`) ||
+                                bot.name.toLowerCase() === directTarget.toLowerCase(),
+                            )
+                          : undefined;
+                      const roomLabel =
+                        entry.category === "direct"
+                          ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
+                          : `#${entry.name}`;
+                      return (
+                        <li
+                          key={entry.name}
+                          className="space-y-1.5 rounded-xl border border-agent-line-subtle p-3"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-agent-ink-primary">
+                              {roomLabel}
+                            </span>
+                            <span className="text-xs text-agent-ink-tertiary">
+                              {entry.category ?? "room"} · {entry.members} members ·{" "}
+                              {entry.messages} messages
+                              {entry.category === "direct" ? " · 1:1" : ""}
+                            </span>
+                          </div>
+                          <p className="text-xs text-agent-ink-secondary">
+                            {entry.purpose} · {entry.mode}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              variant={room?.room.name === entry.name ? "primary" : "secondary"}
+                              size="sm"
+                              onClick={() => void openRoom(entry.name)}
+                            >
+                              Open chat
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() =>
+                                navigateToWorkspace("messages", "rooms", { roomName: entry.name })
+                              }
+                            >
+                              Open in Messages
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </WorkspaceCard>
+
+              {room
+                ? (() => {
+                    const directTarget = (room.room.description ?? room.room.name).replace(
+                      /^direct-/,
+                      "",
+                    );
+                    const matchedBot =
+                      room.room.category === "direct"
+                        ? view.bots.find(
+                            (bot) =>
+                              bot.id === directTarget ||
+                              bot.profile_id === directTarget ||
+                              directTarget.endsWith(`-${bot.id}`) ||
+                              bot.name.toLowerCase() === directTarget.toLowerCase(),
+                          )
+                        : undefined;
+                    const activeRoomTitle =
+                      room.room.category === "direct"
+                        ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
+                        : `#${room.room.name}`;
+                    return (
+                      <WorkspaceCard title={activeRoomTitle} description="The conversation as the server returned it.">
+                        <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                          {room.messages.length === 0 ? (
+                            <p className="text-xs text-agent-ink-tertiary">
+                              No messages have been posted here yet.
+                            </p>
+                          ) : (
+                            room.messages.map((message) => (
+                              <p key={message.id} className="text-xs text-agent-ink-primary">
+                                <strong>{message.sender}</strong>: {message.content}
+                                <span className="ml-1.5 text-agent-ink-tertiary">
+                                  {message.kind} · {new Date(message.at).toLocaleString()}
+                                </span>
+                              </p>
+                            ))
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            value={draft}
+                            onChange={(event) => setDraft(event.target.value)}
+                            placeholder={
+                              room.room.category === "direct" ? "Message this bot" : "Message the room"
+                            }
+                            aria-label={
+                              room.room.category === "direct" ? "Message this bot" : "Message the room"
+                            }
+                            className={`${inputCls} min-w-48 flex-1`}
+                          />
+                          <Button size="sm" onClick={() => void send()}>
+                            Send
+                          </Button>
+                        </div>
+                      </WorkspaceCard>
+                    );
+                  })()
+                : null}
+            </WorkspaceTabPanel>
+          </div>
+        ) : null}
+      </StateBoundary>
     </section>
   );
 }
 
 function BotCard({ bot, onMessage }: { bot: Bot; onMessage: () => void }) {
   return (
-    <article style={styles.card}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <strong>{bot.name}</strong>
-        <span style={styles.muted}>{bot.status.replace("_", " ")}</span>
+    <section
+      aria-label={bot.name}
+      className="space-y-2 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="text-sm font-semibold text-agent-ink-primary">{bot.name}</h3>
+        <span className="text-xs text-agent-ink-tertiary">{bot.status.replace("_", " ")}</span>
       </div>
-      <p style={styles.muted}>{bot.title}</p>
-      <div style={styles.bar}>
-        <div
-          style={{
-            width: `${Math.min(100, bot.workload_percent)}%`,
-            height: "100%",
-            background: bot.workload_percent >= 100 ? "#b42318" : "#2f6feb",
-          }}
-        />
-      </div>
-      <div style={styles.muted}>
+      <p className="text-xs text-agent-ink-secondary">{bot.title}</p>
+      <Meter percent={bot.workload_percent} attention={bot.workload_percent >= 100} />
+      <div className="text-xs text-agent-ink-tertiary">
         {bot.active_cards} active · {bot.department_name}
       </div>
-      <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-        <button type="button" style={styles.tab(false)} onClick={onMessage}>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" size="sm" onClick={onMessage}>
           Open direct chat
-        </button>
+        </Button>
         {/*
           The employee is a bot profile, so its profile is one click away. The
           profile id is the exact handle; the name is the fallback for a roster
@@ -900,12 +1259,12 @@ function BotCard({ bot, onMessage }: { bot: Bot; onMessage: () => void }) {
         */}
         <Link
           to={`/bots/${encodeURIComponent(bot.profile_id ?? bot.name.toLowerCase())}`}
-          style={{ ...styles.tab(false), textDecoration: "none" }}
+          className="inline-flex h-8 items-center rounded-lg border border-agent-line-default px-3 text-xs font-semibold text-agent-ink-primary transition-colors dur-fast hover:bg-agent-surface-raised"
         >
           Open bot profile
         </Link>
       </div>
-    </article>
+    </section>
   );
 }
 

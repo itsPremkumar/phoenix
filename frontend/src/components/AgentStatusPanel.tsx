@@ -151,12 +151,12 @@ function WorkersBlock() {
                 </Badge>
               )}
               {w.last_heartbeat_elapsed_seconds !== null && (
-                <span className="font-mono text-[10px] text-muted-foreground" title="Seconds since the last heartbeat">
+                <span className="font-mono text-[11px] text-muted-foreground" title="Seconds since the last heartbeat">
                   hb {w.last_heartbeat_elapsed_seconds.toFixed(1)}s ago
                 </span>
               )}
               {w.progress_percent !== null && (
-                <span className="font-mono text-[10px] text-muted-foreground">{w.progress_percent.toFixed(0)}%</span>
+                <span className="font-mono text-[11px] text-muted-foreground">{w.progress_percent.toFixed(0)}%</span>
               )}
             </div>
           ))}
@@ -202,7 +202,7 @@ function SubagentsBlock() {
                   {s.objective}
                 </span>
               )}
-              {s.parent && <span className="font-mono text-[10px] text-muted-foreground">parent: {s.parent}</span>}
+              {s.parent && <span className="font-mono text-[11px] text-muted-foreground">parent: {s.parent}</span>}
             </div>
           ))}
         </div>

@@ -155,7 +155,7 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
                 {bubble.waited === null && bubble.kind === "waiting" ? (
                   <span className="text-[11px] text-muted-foreground">{DURATION_UNMEASURED}</span>
                 ) : bubble.waited ? (
-                  <span className="rounded-full bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                  <span className="rounded-full bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
                     {bubble.waited}
                   </span>
                 ) : null}
@@ -163,11 +163,11 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
                 {/* Only an explicit `false` is a declared deadline. `null` is
                     "not reported", so it must never be painted as bounded. */}
                 {bubble.kind === "waiting" && bubble.unbounded === false ? (
-                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                     bounded by this deployment
                   </span>
                 ) : bubble.kind === "waiting" && bubble.unbounded === null ? (
-                  <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
                     give-up policy not reported
                   </span>
                 ) : null}
@@ -200,7 +200,7 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
               }
             }}
             disabled={rechecking}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] disabled:opacity-50"
             aria-label="Re-check the internet connection"
           >
             <RefreshCw className={`size-3 ${rechecking ? "animate-spin" : ""}`} aria-hidden="true" />

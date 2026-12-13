@@ -159,7 +159,7 @@ export function SwarmModeControl({
             value={mode}
             disabled={disabled}
             onChange={(e) => onModeChange(e.target.value)}
-            className="max-w-32 bg-transparent text-[10px] focus:outline-none"
+            className="max-w-32 bg-transparent text-[11px] focus:outline-none"
             title="Swarm topology: how the coordinator decomposes the goal"
           >
             {swarmModes.map((m) => (
@@ -181,7 +181,7 @@ export function SwarmModeControl({
               const v = Number(e.target.value);
               if (Number.isFinite(v) && v >= 0 && v <= 1000) onConcurrencyChange(Math.floor(v));
             }}
-            className="w-16 bg-transparent text-[10px] focus:outline-none"
+            className="w-16 bg-transparent text-[11px] focus:outline-none"
             aria-label="Maximum concurrent swarm workers; 0 selects automatic sizing"
             title="Worker ceiling: 0 = auto, 1-1000 = requested maximum. Task graph width and runtime/provider capacity can lower actual concurrency."
           />

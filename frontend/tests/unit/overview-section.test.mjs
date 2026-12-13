@@ -185,11 +185,27 @@ test("each card is a keyboard-operable control with a visible focus ring and a g
 test("the page opens with the shared PageHeader, not a duplicate Section title", () => {
   assert.match(
     OVERVIEW_SRC,
-    /import\s*\{\s*PageHeader\s*\}\s*from\s*"@\/components\/patterns"/,
+    /import\s*\{[^}]*\bPageHeader\b[^}]*\}\s*from\s*"@\/components\/patterns"/,
     "PageHeader comes from the shared patterns",
   );
   assert.match(OVERVIEW_SRC, /<PageHeader[\s\S]*?title="Overview"/);
   assert.doesNotMatch(stripComments(OVERVIEW_SRC), /<Section\b/, "the old Section wrapper is gone");
+});
+
+test("the body is grouped into labelled tab panels that stay mounted", () => {
+  const body = stripComments(OVERVIEW_SRC);
+  // The shared skeleton: the domain strip comes from PageTabs, and each
+  // domain renders one panel named by the same label table as its tab.
+  assert.match(body, /<PageTabs\b[\s\S]*?aria-label="Overview domains"/, "the domains are navigated by PageTabs");
+  assert.match(body, /role="tabpanel"/);
+  assert.match(body, /aria-label=\{overviewTabLabel\(/, "a panel is named by the tab that owns it");
+  assert.match(body, /hidden=\{!props\.active\}/, "inactive panels are hidden, not unmounted");
+  assert.equal((body.match(/<OverviewTabPanel\b/g) ?? []).length, 3, "three domains, three panels");
+  for (const label of ["Atlas", "Snapshot", "Attention"]) {
+    assert.ok(body.includes(label), `missing domain label ${label}`);
+  }
+  // The snapshot read keeps its four honest states in the panels that show it.
+  assert.match(body, /<StateBoundary/, "the read is rendered through StateBoundary");
 });
 
 test("groups render as a responsive card grid and empty groups render nothing", () => {

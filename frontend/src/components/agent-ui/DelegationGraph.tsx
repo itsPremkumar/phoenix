@@ -64,11 +64,11 @@ function TreeNode({ node }: { node: DelegationNode }) {
         <view.Icon className={`size-3.5 shrink-0 ${view.className}`} aria-hidden="true" />
         <span className="truncate text-[11px] text-foreground/90">{nodeLabel(node.task)}</span>
         {node.task.subagentType ? (
-          <span className="shrink-0 rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
+          <span className="shrink-0 rounded bg-muted px-1 py-px text-[11px] text-muted-foreground">
             {node.task.subagentType}
           </span>
         ) : null}
-        <span className={`shrink-0 text-[10px] ${view.className}`}>{view.label}</span>
+        <span className={`shrink-0 text-[11px] ${view.className}`}>{view.label}</span>
       </div>
       {node.children.map((child) => (
         <TreeNode key={child.task.id} node={child} />
@@ -93,13 +93,13 @@ export function DelegationGraph({ tasks }: DelegationGraphProps) {
       {/* Disclosures: a render that silently flattened a broken edge would
           claim a tree the run did not report. */}
       {graph.unseenParents > 0 ? (
-        <p className="mt-1.5 px-1 text-[10px] text-amber-500">
+        <p className="mt-1.5 px-1 text-[11px] text-amber-500">
           {graph.unseenParents} task{graph.unseenParents === 1 ? "" : "s"} reference a parent not
           seen in this stream — shown at the top level.
         </p>
       ) : null}
       {graph.cycleDetached > 0 ? (
-        <p className="mt-1.5 px-1 text-[10px] text-amber-500">
+        <p className="mt-1.5 px-1 text-[11px] text-amber-500">
           {graph.cycleDetached} task{graph.cycleDetached === 1 ? "" : "s"} detached: the reported
           parent chain formed a cycle — shown at the top level.
         </p>

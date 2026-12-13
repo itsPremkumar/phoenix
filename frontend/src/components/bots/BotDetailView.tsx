@@ -68,6 +68,8 @@ import { Modal } from "@/components/ui";
 import { BotDetailPanel } from "@/components/chat-shell/BotDetailPanel";
 import {
   CountRow,
+  GroupHeading,
+  InfoDisclosure,
   ListState,
   Notice,
   Row,
@@ -496,6 +498,7 @@ export function BotDetailView({ name }: { name: string }) {
       {/* ---- Overview ---- */}
       <TabPanel tab="overview" active={activeTab}>
         <div className="grid gap-6 lg:grid-cols-2">
+          <GroupHeading>At a glance</GroupHeading>
           {/* Working now */}
           <Section title={SECTION_TITLES.workingNow} state={bundle?.working ?? { state: "loading" }}>
             {(report) => {
@@ -637,6 +640,7 @@ export function BotDetailView({ name }: { name: string }) {
             )}
           </Section>
 
+          <GroupHeading>Who this bot is</GroupHeading>
           {/* Identity */}
           <div className="lg:col-span-2">
             <Section
@@ -731,6 +735,7 @@ export function BotDetailView({ name }: { name: string }) {
             </Section>
           </div>
 
+          <GroupHeading>Configuration</GroupHeading>
           {/* Skills & toolsets */}
           <Section title={SECTION_TITLES.skillsToolsets} state={profile ?? { state: "loading" }}>
             {(b) => (
@@ -788,6 +793,7 @@ export function BotDetailView({ name }: { name: string }) {
             </p>
           </AgentHubCard>
 
+          <GroupHeading>Audit trail</GroupHeading>
           {/* Organization events */}
           <div className="lg:col-span-2">
             <Section title={SECTION_TITLES.organizationEvents} state={bundle?.events ?? { state: "loading" }}>
@@ -1063,7 +1069,7 @@ export function BotDetailView({ name }: { name: string }) {
           >
             {(c) => (
               <div className="space-y-3">
-                {c.note && <p className="text-xs text-muted-foreground">{c.note}</p>}
+                {c.note && <InfoDisclosure summary="How employment is read">{c.note}</InfoDisclosure>}
 
                 <ListState
                   list={c.companies}
@@ -1172,13 +1178,13 @@ export function BotDetailView({ name }: { name: string }) {
             >
               {(g) => (
                 <div className="space-y-3">
-                  {g.note && (
+                  {g.rooms_checked !== null && (
                     <p className="text-xs text-muted-foreground">
-                      {g.rooms_checked !== null
-                        ? `${g.rooms_checked} room${g.rooms_checked === 1 ? "" : "s"} checked. `
-                        : ""}
-                      {g.note}
+                      {g.rooms_checked} room{g.rooms_checked === 1 ? "" : "s"} checked.
                     </p>
+                  )}
+                  {g.note && (
+                    <InfoDisclosure summary="How group membership is read">{g.note}</InfoDisclosure>
                   )}
 
                   <ListState

@@ -193,7 +193,7 @@ export function NewProjectDialog(props: {
             <input type="checkbox" checked={attachBot} onChange={(event) => setAttachBot(event.target.checked)} className="mt-0.5" />
             <span>
               Attach <strong>{props.botDisplayName || props.botName}</strong> as the project lead.
-              <span className="block text-[10px] text-muted-foreground">
+              <span className="block text-[11px] text-muted-foreground">
                 Sent as part of the create request, so the bot is a member from the moment the project exists.
               </span>
             </span>

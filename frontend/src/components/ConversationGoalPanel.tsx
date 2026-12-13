@@ -139,13 +139,13 @@ export function ConversationGoalPanel({
                 </span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {details?.status ? (
-                  <span className="shrink-0 rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="shrink-0 rounded-full border border-border/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
                     {details.status}
                   </span>
                 ) : null}
-                {age ? <span className="hidden shrink-0 text-[10px] text-muted-foreground md:inline" title={details?.created_at || undefined}>{age}</span> : null}
+                {age ? <span className="hidden shrink-0 text-[11px] text-muted-foreground md:inline" title={details?.created_at || undefined}>{age}</span> : null}
                 {timestamp ? (
-                  <span className="hidden shrink-0 items-center gap-1 text-[10px] text-muted-foreground sm:inline-flex">
+                  <span className="hidden shrink-0 items-center gap-1 text-[11px] text-muted-foreground sm:inline-flex">
                     <Clock3 className="size-3" aria-hidden="true" />{timestamp}
                   </span>
                 ) : null}
@@ -287,5 +287,5 @@ export function ConversationGoalPanel({
 }
 
 function Detail({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-xl border border-border/60 px-3 py-2"><p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p><p className="mt-1 text-xs font-medium">{value}</p></div>;
+  return <div className="rounded-xl border border-border/60 px-3 py-2"><p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p><p className="mt-1 text-xs font-medium">{value}</p></div>;
 }

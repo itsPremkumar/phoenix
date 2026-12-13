@@ -426,12 +426,12 @@ export function GroupProfilePanel(props: {
               <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden" aria-hidden="true">
                 <div className="h-full bg-primary transition-all" style={{ width: `${completion.percent}%` }} />
               </div>
-              <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
+              <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
                 {completion.filled}/{completion.total}
               </span>
             </div>
             {completion.filled < completion.total && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 Missing: {completion.missing.map(fieldLabel).join(", ")}
               </p>
             )}
@@ -689,7 +689,7 @@ export function GroupProfilePanel(props: {
                   )}
                   <span className="flex-1 min-w-0">
                     <span className={`block truncate font-semibold ${done ? "line-through opacity-70" : ""}`}>{goal.title}</span>
-                    {goal.description && <span className="block text-[10px] text-muted-foreground line-clamp-2">{goal.description}</span>}
+                    {goal.description && <span className="block text-[11px] text-muted-foreground line-clamp-2">{goal.description}</span>}
                   </span>
                   <span className="text-[9px] text-muted-foreground tabular-nums shrink-0">{goal.progress ?? 0}%</span>
                 </div>
@@ -772,7 +772,7 @@ export function GroupProfilePanel(props: {
             <Link2 className="size-3.5" aria-hidden="true" /> Link a project
           </Btn>
         )}
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           Unread binding and no binding are different states — this line says which one was read.
         </p>
       </section>
@@ -782,7 +782,7 @@ export function GroupProfilePanel(props: {
         <p className="text-[11px] font-bold flex items-center gap-1.5">
           <Copy className="size-3.5 text-primary" aria-hidden="true" /> Clone this group
         </p>
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           Copies the profile, links, membership and rules. The message history is never copied.
         </p>
         {cloneFormOpen ? (
@@ -808,7 +808,7 @@ export function GroupProfilePanel(props: {
         )}
       </section>
 
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-[11px] text-muted-foreground">
         <RefreshCw className="size-3 inline align-[-2px]" aria-hidden="true" /> Reopens with the group to re-read every
         block above.
       </p>
@@ -830,7 +830,7 @@ function ProfileField(props: { label: string; value?: string | null | undefined;
   const value = (props.value ?? "").trim();
   return (
     <div>
-      <p className="text-[10px] font-semibold text-muted-foreground">{props.label}</p>
+      <p className="text-[11px] font-semibold text-muted-foreground">{props.label}</p>
       {value ? (
         <p className="text-[11px] leading-relaxed whitespace-pre-wrap">{value}</p>
       ) : (

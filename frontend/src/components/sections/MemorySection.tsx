@@ -67,7 +67,6 @@ import {
   StrategyBenchmarkReport,
 } from "@/lib/memory";
 import {
-  Section,
   StatCard,
   EmptyState,
   ErrorBox,
@@ -78,6 +77,7 @@ import {
   inputCls,
   Badge,
 } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { relTime } from "@/lib/time";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
@@ -87,13 +87,10 @@ import {
   RefreshCw,
   Search,
   Brain,
-  Layers,
   Sparkles,
-  GitBranch,
   Zap,
   Moon,
   CheckCircle2,
-  Database,
 } from "lucide-react";
 
 type ActiveTab =
@@ -105,6 +102,57 @@ type ActiveTab =
   | "facts"
   | "prospective"
   | "substrate";
+
+type SubstrateTab = "records" | "write" | "coordination" | "maintenance";
+
+const TAB_LABELS: Record<ActiveTab, string> = {
+  overview: "Overview",
+  recall: "Recall",
+  beliefs: "Semantic Beliefs",
+  skills: "Procedural Skills",
+  working: "Working Memory",
+  facts: "Facts",
+  substrate: "Substrate",
+  prospective: "Reminders",
+};
+
+const TAB_IDS: ActiveTab[] = [
+  "overview",
+  "recall",
+  "beliefs",
+  "skills",
+  "working",
+  "facts",
+  "substrate",
+  "prospective",
+];
+
+const SUBSTRATE_TAB_LABELS: Record<SubstrateTab, string> = {
+  records: "Records",
+  write: "Write & Recall",
+  coordination: "Coordination",
+  maintenance: "Maintenance",
+};
+
+const SUBSTRATE_TAB_IDS: SubstrateTab[] = ["records", "write", "coordination", "maintenance"];
+
+/** One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel. */
+function MemoryTabPanel({ id, children }: { id: ActiveTab; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={TAB_LABELS[id]} className="space-y-4">
+      {children}
+    </div>
+  );
+}
+
+/** One rendered substrate sub-panel. */
+function SubstrateTabPanel({ id, children }: { id: SubstrateTab; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={SUBSTRATE_TAB_LABELS[id]} className="space-y-4">
+      {children}
+    </div>
+  );
+}
 
 function countText(value: number | null | undefined): string {
   return typeof value === "number" ? String(value) : "not reported";
@@ -141,130 +189,137 @@ function prospectiveTone(state: string): "blue" | "green" | "gray" | "amber" {
 function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; error: string | null }) {
   if (error) {
     return (
-      <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 space-y-2">
-        <div className="flex items-center gap-2">
-          <Brain className="size-4 text-destructive" />
-          <span className="text-xs font-semibold">Runtime memory settings</span>
-          <Badge tone="red">unavailable</Badge>
+      <SettingsCard title="Runtime memory settings">
+        <div className="space-y-2 py-3">
+          <div className="flex items-center gap-2">
+            <Brain className="size-4 text-destructive" />
+            <Badge tone="red">unavailable</Badge>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Memory status is unavailable: {error}. Retrieval settings, scope and tier counts are
+            unknown — not zero and not healthy.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            To enable it, set <code className="text-foreground">[memory] retrieval_enabled = true</code>{" "}
+            in <code className="text-foreground">phoenix.toml</code>, keep the <code className="text-foreground">memory</code>{" "}
+            feature reported available by <code className="text-foreground">/api/features</code>, and restart the Gateway.
+          </p>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Memory status is unavailable: {error}. Retrieval settings, scope and tier counts are
-          unknown — not zero and not healthy.
-        </p>
-        <p className="text-xs text-muted-foreground">
-          To enable it, set <code className="text-foreground">[memory] retrieval_enabled = true</code>{" "}
-          in <code className="text-foreground">phoenix.toml</code>, keep the <code className="text-foreground">memory</code>{" "}
-          feature reported available by <code className="text-foreground">/api/features</code>, and restart the Gateway.
-        </p>
-      </div>
+      </SettingsCard>
     );
   }
   if (!status) {
     return (
-      <div className="rounded-2xl border border-border/70 bg-card p-4">
-        <p className="text-xs text-muted-foreground">Reading runtime memory settings…</p>
-      </div>
+      <SettingsCard title="Runtime memory settings">
+        <p className="py-3 text-xs text-muted-foreground">Reading runtime memory settings…</p>
+      </SettingsCard>
     );
   }
   const retrievalTone = status.retrieval_enabled === true ? "green" : "gray";
   return (
-    <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3" aria-label="Runtime memory settings">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Brain className="size-4 text-agent-accent-8" />
-          <span className="text-xs font-semibold">Runtime memory settings</span>
-        </div>
+    <SettingsCard
+      title="Runtime memory settings"
+      description="What GET /api/memory/status reports about retrieval, scope and retention."
+    >
+      <SettingsRow label="Retrieval" description="Whether this runtime can retrieve from memory.">
         <Badge
           tone={retrievalTone}
           title="GET /api/memory/status → retrieval_enabled; a missing value stays unknown."
         >
           retrieval {boolText(status.retrieval_enabled)}
         </Badge>
-      </div>
-      <div className="grid gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2">
-        <span>Scope: <span className="text-foreground">{status.scope ?? "not reported"}</span></span>
-        <span>Retrieval limit: <span className="text-foreground">{countText(status.retrieval_limit)}</span></span>
-        <span>Active memory records: <span className="text-foreground">{countText(status.local_items)}</span></span>
-        <span>
-          Retention:{" "}
-          <span className="text-foreground">
-            {status.retention_days === null ? "not reported" : `${status.retention_days} days`}
-          </span>
+      </SettingsRow>
+      <SettingsRow label="Scope">
+        <span className="text-xs text-foreground">{status.scope ?? "not reported"}</span>
+      </SettingsRow>
+      <SettingsRow label="Retrieval limit">
+        <span className="text-xs text-foreground">{countText(status.retrieval_limit)}</span>
+      </SettingsRow>
+      <SettingsRow label="Active memory records">
+        <span className="text-xs text-foreground">{countText(status.local_items)}</span>
+      </SettingsRow>
+      <SettingsRow label="Retention">
+        <span className="text-xs text-foreground">
+          {status.retention_days === null ? "not reported" : `${status.retention_days} days`}
         </span>
-      </div>
-      <p className="border-t border-border/50 pt-2 text-xs text-muted-foreground">
+      </SettingsRow>
+      <p className="py-3 text-xs text-muted-foreground">
         This runtime does not report extraction health or L1 capture status. They are not shown as
         green, disabled, or zero.
       </p>
-    </div>
+    </SettingsCard>
   );
 }
 
 function ConsolidationCard({ result }: { result: ConsolidationResult | null }) {
   return (
-    <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-2">
-      <div className="flex items-center gap-2">
-        <Moon className="size-4 text-agent-accent-2" />
-        <span className="text-xs font-semibold">Consolidation</span>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Moves episodic memories at or above the runtime&apos;s strength threshold into semantic facts.
-      </p>
-      {result ? (
-        <div className="flex flex-wrap gap-2 pt-1 text-xs">
-          <Badge tone="blue">moved {countText(result.moved)}</Badge>
-          <Badge tone="gray">scope {result.scope ?? "not reported"}</Badge>
-          <Badge tone="gray">{result.facts.length} fact ids returned</Badge>
+    <SettingsCard
+      title="Consolidation"
+      description="Moves episodic memories at or above the runtime's strength threshold into semantic facts."
+    >
+      <div className="space-y-2 py-3">
+        <div className="flex items-center gap-2">
+          <Moon className="size-4 text-agent-accent-2" />
+          <span className="text-xs font-semibold">Last run</span>
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          No consolidation has run from this view since the page loaded.
-        </p>
-      )}
-    </div>
+        {result ? (
+          <div className="flex flex-wrap gap-2 text-xs">
+            <Badge tone="blue">moved {countText(result.moved)}</Badge>
+            <Badge tone="gray">scope {result.scope ?? "not reported"}</Badge>
+            <Badge tone="gray">{result.facts.length} fact ids returned</Badge>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No consolidation has run from this view since the page loaded.
+          </p>
+        )}
+      </div>
+    </SettingsCard>
   );
 }
 
 function ReconciliationCard({ result, evidence, evidenceError }: { result: ReconciliationResult | null; evidence: SemanticConflictEvidence[]; evidenceError: string | null }) {
   return (
-    <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-2">
-      <div className="flex items-center gap-2">
-        <Sparkles className="size-4 text-agent-status-attention" />
-        <span className="text-xs font-semibold">Reconciliation</span>
+    <SettingsCard
+      title="Reconciliation"
+      description="Reconciles conflicting semantic beliefs, expires working memory, and cancels due reminders."
+    >
+      <div className="space-y-2 py-3">
+        <div className="flex items-center gap-2">
+          <Sparkles className="size-4 text-agent-status-attention" />
+          <span className="text-xs font-semibold">Last run</span>
+        </div>
+        {result ? (
+          <>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <Badge tone="amber">conflicts found {countText(result.conflicts_detected_count)}</Badge>
+              <Badge tone="blue">conflicts reconciled {countText(result.reconciled_count)}</Badge>
+              <Badge tone="gray">expired working {countText(result.expired_working)}</Badge>
+              <Badge tone="gray">cleared working {countText(result.cleared_working)}</Badge>
+              <Badge tone="amber">cancelled intentions {countText(result.cancelled_intentions)}</Badge>
+            </div>
+            {result.details.length > 0 ? (
+              <ul className="space-y-1 border-t border-border/50 pt-2 text-xs" aria-label="Semantic conflicts found">
+                {result.details.slice(0, 5).map((conflict, index) => (
+                  <li key={`${conflict.first_id ?? index}:${conflict.second_id ?? index}`} className="rounded-lg bg-muted/30 p-2">
+                    <p className="text-foreground">{conflict.n1} ↔ {conflict.n2}</p>
+                    <p className="text-muted-foreground">{conflict.reason}</p>
+                  </li>
+                ))}
+                {result.conflicts_truncated === true ? (
+                  <li className="text-agent-status-attention">The scan reached its safety limit; run reconciliation again to continue.</li>
+                ) : null}
+              </ul>
+            ) : null}
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No reconciliation has run from this view since the page loaded.
+          </p>
+        )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Reconciles conflicting semantic beliefs, expires working memory, and cancels due reminders.
-      </p>
-      {result ? (
-        <>
-          <div className="flex flex-wrap gap-2 pt-1 text-xs">
-            <Badge tone="amber">conflicts found {countText(result.conflicts_detected_count)}</Badge>
-            <Badge tone="blue">conflicts reconciled {countText(result.reconciled_count)}</Badge>
-            <Badge tone="gray">expired working {countText(result.expired_working)}</Badge>
-            <Badge tone="gray">cleared working {countText(result.cleared_working)}</Badge>
-            <Badge tone="amber">cancelled intentions {countText(result.cancelled_intentions)}</Badge>
-          </div>
-          {result.details.length > 0 ? (
-            <ul className="space-y-1 border-t border-border/50 pt-2 text-xs" aria-label="Semantic conflicts found">
-              {result.details.slice(0, 5).map((conflict, index) => (
-                <li key={`${conflict.first_id ?? index}:${conflict.second_id ?? index}`} className="rounded-lg bg-muted/30 p-2">
-                  <p className="text-foreground">{conflict.n1} ↔ {conflict.n2}</p>
-                  <p className="text-muted-foreground">{conflict.reason}</p>
-                </li>
-              ))}
-              {result.conflicts_truncated === true ? (
-                <li className="text-agent-status-attention">The scan reached its safety limit; run reconciliation again to continue.</li>
-              ) : null}
-            </ul>
-          ) : null}
-        </>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          No reconciliation has run from this view since the page loaded.
-        </p>
-      )}
-      <div className="border-t border-border/50 pt-2">
-        <p className="mb-1 text-xs font-medium">Saved reconciliation evidence</p>
+      <div className="space-y-1 py-3">
+        <p className="text-xs font-medium">Saved reconciliation evidence</p>
         {evidenceError ? (
           <p className="text-xs text-agent-status-attention">Saved evidence is unavailable: {evidenceError}</p>
         ) : evidence.length ? (
@@ -281,12 +336,13 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
           <p className="text-xs text-muted-foreground">No saved semantic conflict evidence.</p>
         )}
       </div>
-    </div>
+    </SettingsCard>
   );
 }
 
 export function MemorySection() {
   const [tab, setTab] = useState<ActiveTab>("overview");
+  const [substrateTab, setSubstrateTab] = useState<SubstrateTab>("records");
 
   const [facts, setFacts] = useState<MemoryFact[]>([]);
   const [status, setStatus] = useState<MemoryStatus | null>(null);
@@ -304,6 +360,7 @@ export function MemorySection() {
   const [recallQuery, setRecallQuery] = useState("");
   const [recallLimit, setRecallLimit] = useState(6);
   const [recallResult, setRecallResult] = useState<RecallResult | null>(null);
+  const [recallError, setRecallError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
 
   const [consolidationResult, setConsolidationResult] = useState<ConsolidationResult | null>(null);
@@ -843,7 +900,7 @@ export function MemorySection() {
   const onRunRecall = async () => {
     if (!recallQuery.trim()) return;
     setSearching(true);
-    setError(null);
+    setRecallError(null);
     try {
       setRecallResult(
         await recallCognitiveMemory({
@@ -853,7 +910,7 @@ export function MemorySection() {
       );
     } catch (e) {
       setRecallResult(null);
-      setError(errMsg(e));
+      setRecallError(errMsg(e));
     } finally {
       setSearching(false);
     }
@@ -1042,1309 +1099,1410 @@ export function MemorySection() {
     0,
   );
 
+  // The tab's own handler: selecting a memory domain also refreshes the reads
+  // that domain owns, exactly as the old tab buttons did.
+  const onSelectTab = (id: string) => {
+    const next = TAB_IDS.find((candidate) => candidate === id);
+    if (!next) return;
+    setTab(next);
+    if (next === "beliefs") void loadBeliefs();
+    else if (next === "skills") void loadSkills();
+    else if (next === "working") void loadWorking();
+    else if (next === "prospective") void loadProspective();
+  };
+
+  const onSelectSubstrateTab = (id: string) => {
+    const next = SUBSTRATE_TAB_IDS.find((candidate) => candidate === id);
+    if (next) setSubstrateTab(next);
+  };
+
+  // A count is only shown when its read succeeded: "?" is not a number and an
+  // unreachable route must not render as a measured zero.
+  const tabItems = [
+    { id: "overview", label: TAB_LABELS.overview },
+    { id: "recall", label: TAB_LABELS.recall },
+    { id: "beliefs", label: TAB_LABELS.beliefs, count: beliefsError ? null : semanticNodes.length },
+    { id: "skills", label: TAB_LABELS.skills, count: skillsError ? null : proceduralSkills.length },
+    { id: "working", label: TAB_LABELS.working, count: workingError ? null : workingItems.length },
+    { id: "facts", label: TAB_LABELS.facts, count: factsError ? null : facts.length },
+    { id: "substrate", label: TAB_LABELS.substrate, count: substrateError ? null : substrateRecords.length },
+    { id: "prospective", label: TAB_LABELS.prospective, count: prospectiveError ? null : prospectiveItems.length },
+  ];
+
+  const substrateTabItems = [
+    { id: "records", label: SUBSTRATE_TAB_LABELS.records, count: substrateError ? null : substrateRecords.length },
+    { id: "write", label: SUBSTRATE_TAB_LABELS.write },
+    { id: "coordination", label: SUBSTRATE_TAB_LABELS.coordination },
+    { id: "maintenance", label: SUBSTRATE_TAB_LABELS.maintenance },
+  ];
+
+  // The inspected record is nullable on the wire; keep it nullable here too so
+  // the action row can only render with a real id instead of asserting one.
+  const detailRecord = substrateDetail?.record ?? null;
+
   return (
-    <Section
-      title="Memory"
-      hint="Measured memory from the Phoenix runtime: flat facts, working scratchpad, semantic beliefs, procedural skills, and reminders."
-      actions={
-        <>
-          <Btn variant="ghost" onClick={() => reloadMemory().then(loadAll).catch((e) => setError(errMsg(e)))}>
-            <RefreshCw className="size-3.5" /> Reload
-          </Btn>
-          <Btn variant="ghost" onClick={onTriggerConsolidation} disabled={actionBusy} ariaLabel="Run consolidation: move eligible episodic memories into semantic facts">
-            <Moon className="size-3.5 text-agent-accent-2" /> Run consolidation
-          </Btn>
-          <Btn variant="ghost" onClick={onTriggerReconciliation} disabled={actionBusy} ariaLabel="Reconcile: clear expired working memory and due reminders">
-            <Sparkles className="size-3.5 text-agent-status-attention" /> Reconcile
-          </Btn>
-        </>
-      }
-    >
-      {error && <ErrorBox message={error} onRetry={loadAll} />}
-      {notice && <Notice message={notice} />}
-      {statusError && (
-        <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
-          Memory status is unavailable: {statusError}. Retrieval settings and tier counts stay unknown until the status read succeeds.
-        </p>
-      )}
-
-      <div className="flex gap-2 flex-wrap text-xs items-center">
-        {overviewError && <Badge tone="red">overview unavailable</Badge>}
-        {status && (
-          <Badge
-            tone={status.retrieval_enabled === true ? "green" : "gray"}
-            title="GET /api/memory/status → retrieval_enabled. A missing value is shown as not reported."
-          >
-            retrieval {boolText(status.retrieval_enabled)}
-          </Badge>
-        )}
-        {cognitive && (
-          <Badge tone="blue">
-            {countText(totalTierCount)} tier {totalTierCount === 1 ? "row" : "rows"}
-          </Badge>
-        )}
-        {!status && !statusError && <Badge tone="gray">memory status: checking…</Badge>}
-      </div>
-
-      <div className="flex border-b border-border/70 gap-1 overflow-x-auto pb-1 text-xs">
-        <button
-          onClick={() => setTab("overview")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "overview" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <Brain className="size-3.5" /> Overview
-        </button>
-        <button
-          onClick={() => setTab("recall")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "recall" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <Search className="size-3.5" /> Recall
-        </button>
-        <button
-          onClick={() => {
-            setTab("beliefs");
-            void loadBeliefs();
-          }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "beliefs" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <GitBranch className="size-3.5" /> Semantic Beliefs ({beliefsError ? "?" : semanticNodes.length})
-        </button>
-        <button
-          onClick={() => {
-            setTab("skills");
-            void loadSkills();
-          }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "skills" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <Zap className="size-3.5" /> Procedural Skills ({skillsError ? "?" : proceduralSkills.length})
-        </button>
-        <button
-          onClick={() => {
-            setTab("working");
-            void loadWorking();
-          }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "working" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <Layers className="size-3.5" /> Working Memory ({workingError ? "?" : workingItems.length})
-        </button>
-        <button
-          onClick={() => setTab("facts")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "facts" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          Facts ({factsError ? "?" : facts.length})
-        </button>
-        <button
-          onClick={() => setTab("substrate")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "substrate" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <Database className="size-3.5" /> Substrate ({substrateError ? "?" : substrateRecords.length})
-        </button>
-        <button
-          onClick={() => {
-            setTab("prospective");
-            void loadProspective();
-          }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-            tab === "prospective" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
-          }`}
-          aria-label={`Reminders and commitments (${prospectiveError ? "unavailable" : prospectiveItems.length})`}
-        >
-          <CheckCircle2 className="size-3.5" /> Reminders ({prospectiveError ? "?" : prospectiveItems.length})
-        </button>
-      </div>
-
-      {loading ? (
-        <SkeletonList rows={4} />
-      ) : (
-        <>
-          {tab === "overview" && (
-            <div className="space-y-4">
-              <MemoryRuntimeCard status={status} error={statusError} />
-
-              {overviewError ? (
-                <ErrorBox
-                  message={`Cognitive overview unavailable — tier counts could not be loaded, so none are shown. (${overviewError})`}
-                  onRetry={loadAll}
-                />
-              ) : cognitive ? (
-                cognitive.tiers.length === 0 ? (
-                  <EmptyState
-                    title="No tier counts reported"
-                    hint="The runtime answered the overview route with an empty tier list. That is a measured empty response, not a failed read."
-                  />
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                    {cognitive.tiers.map((tier) => (
-                      <StatCard
-                        key={tier.tier}
-                        label={tierLabel(tier.tier)}
-                        value={countText(tier.count)}
-                        sub={tier.count === null ? "count not reported" : `tier: ${tier.tier}`}
-                      />
-                    ))}
-                  </div>
-                )
-              ) : null}
-
-              <div className="grid gap-3 xl:grid-cols-2">
-                <ConsolidationCard result={consolidationResult} />
-                <ReconciliationCard result={reconciliationResult} evidence={semanticConflictEvidence} evidenceError={semanticConflictError} />
-              </div>
-            </div>
-          )}
-
-          {tab === "prospective" && (
-            <div className="space-y-3" aria-label="Manage reminders and commitments">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-semibold">Reminders &amp; Commitments</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Rows returned by GET /api/memory/prospective. The server&apos;s state word is shown verbatim.
-                  </p>
-                </div>
-                <Btn variant="ghost" onClick={() => void loadProspective()} disabled={actionBusy}>
-                  <RefreshCw className="size-3.5" /> Refresh
-                </Btn>
-              </div>
-              {prospectiveError ? (
-                <ErrorBox
-                  message={`Reminder data unavailable — this is not an empty list. (${prospectiveError})`}
-                  onRetry={loadProspective}
-                />
-              ) : prospectiveItems.length === 0 ? (
-                <EmptyState
-                  title="No reminders stored"
-                  hint="The runtime returned an empty prospective-memory list. This is a measured empty response."
-                />
-              ) : (
-                <div className="space-y-2">
-                  {prospectiveItems.map((item) => {
-                    const due = item.due_at ? timeText(item.due_at) : null;
-                    const active = item.state === "pending";
-                    return (
-                      <article key={item.id || item.intent} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0 space-y-1">
-                            <p className="text-sm whitespace-pre-wrap break-words">{item.intent || "Intent not reported"}</p>
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                              <Badge tone={prospectiveTone(item.state)}>{item.state}</Badge>
-                              {due && <span>Due {due}</span>}
-                              <span>Created {timeText(item.created_at)}</span>
-                              {item.completed_at && <span>Completed {timeText(item.completed_at)}</span>}
-                            </div>
-                          </div>
-                          {active && (
-                            <div className="flex shrink-0 gap-2">
-                              <Btn onClick={() => void onTransitionProspective(item, "complete")} disabled={actionBusy}>
-                                <CheckCircle2 className="size-3.5" /> Complete
-                              </Btn>
-                              <Btn variant="ghost" onClick={() => void onTransitionProspective(item, "cancel")} disabled={actionBusy}>
-                                <Trash2 className="size-3.5" /> Cancel
-                              </Btn>
-                            </div>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === "recall" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3">
-                <Field
-                  label="Recall query"
-                  hint="The runtime searches episodic, semantic, procedural, working, and prospective rows by text."
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Memory"
+          description="Measured memory from the Phoenix runtime: flat facts, working scratchpad, semantic beliefs, procedural skills, and reminders."
+          badge={
+            <span className="flex flex-wrap items-center gap-1.5">
+              {overviewError && <Badge tone="red">overview unavailable</Badge>}
+              {status && (
+                <Badge
+                  tone={status.retrieval_enabled === true ? "green" : "gray"}
+                  title="GET /api/memory/status → retrieval_enabled. A missing value is shown as not reported."
                 >
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      value={recallQuery}
-                      onChange={(e) => setRecallQuery(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void onRunRecall()}
-                      placeholder="Enter query to search memory…"
-                      className={inputCls}
-                    />
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      Limit
-                      <input
-                        type="number"
-                        min={1}
-                        max={200}
-                        value={recallLimit}
-                        onChange={(e) => setRecallLimit(Number(e.target.value))}
-                        className="w-20 bg-card border border-border/70 rounded-xl px-2 py-2 text-xs"
-                      />
-                    </label>
-                    <Btn onClick={onRunRecall} disabled={searching || !recallQuery.trim()}>
-                      <Search className="size-3.5" /> Recall
-                    </Btn>
+                  retrieval {boolText(status.retrieval_enabled)}
+                </Badge>
+              )}
+              {cognitive && (
+                <Badge tone="blue">
+                  {countText(totalTierCount)} tier {totalTierCount === 1 ? "row" : "rows"}
+                </Badge>
+              )}
+              {!status && !statusError && <Badge tone="gray">memory status: checking…</Badge>}
+            </span>
+          }
+          actions={
+            <>
+              <Btn variant="ghost" onClick={() => reloadMemory().then(loadAll).catch((e) => setError(errMsg(e)))}>
+                <RefreshCw className="size-3.5" /> Reload
+              </Btn>
+              <Btn variant="ghost" onClick={onTriggerConsolidation} disabled={actionBusy} ariaLabel="Run consolidation: move eligible episodic memories into semantic facts">
+                <Moon className="size-3.5 text-agent-accent-2" /> Run consolidation
+              </Btn>
+              <Btn variant="ghost" onClick={onTriggerReconciliation} disabled={actionBusy} ariaLabel="Reconcile: clear expired working memory and due reminders">
+                <Sparkles className="size-3.5 text-agent-status-attention" /> Reconcile
+              </Btn>
+            </>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Memory domains"
+              items={tabItems}
+              value={tab}
+              onChange={onSelectTab}
+            />
+          }
+        />
+
+        {error && <ErrorBox message={error} onRetry={loadAll} />}
+        {notice && <Notice message={notice} />}
+        {statusError && (
+          <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
+            Memory status is unavailable: {statusError}. Retrieval settings and tier counts stay unknown until the status read succeeds.
+          </p>
+        )}
+
+        {loading ? (
+          <SkeletonList rows={4} />
+        ) : (
+          <>
+            {tab === "overview" && (
+              <MemoryTabPanel id="overview">
+                <MemoryRuntimeCard status={status} error={statusError} />
+
+                <SettingsCard
+                  title="Cognitive tiers"
+                  description="Row counts per memory tier from GET /api/memory/cognitive/overview."
+                >
+                  <div className="py-3">
+                    <StateBoundary
+                      error={
+                        overviewError
+                          ? `Cognitive overview unavailable — tier counts could not be loaded, so none are shown. (${overviewError})`
+                          : null
+                      }
+                      empty={cognitive !== null && cognitive.tiers.length === 0}
+                      emptyState={
+                        <EmptyState
+                          title="No tier counts reported"
+                          hint="The runtime answered the overview route with an empty tier list. That is a measured empty response, not a failed read."
+                        />
+                      }
+                      onRetry={loadAll}
+                    >
+                      {cognitive ? (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                          {cognitive.tiers.map((tier) => (
+                            <StatCard
+                              key={tier.tier}
+                              label={tierLabel(tier.tier)}
+                              value={countText(tier.count)}
+                              sub={tier.count === null ? "count not reported" : `tier: ${tier.tier}`}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                    </StateBoundary>
                   </div>
-                </Field>
-              </div>
+                </SettingsCard>
 
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-muted-foreground">
-                  Recall hits ({recallResult?.hits.length ?? 0})
-                  {recallResult?.count !== null && recallResult?.count !== undefined
-                    ? ` · server count ${countText(recallResult.count)}`
-                    : ""}
+                <div className="grid gap-3 xl:grid-cols-2">
+                  <ConsolidationCard result={consolidationResult} />
+                  <ReconciliationCard result={reconciliationResult} evidence={semanticConflictEvidence} evidenceError={semanticConflictError} />
                 </div>
-                {searching ? (
-                  <SkeletonList rows={3} />
-                ) : recallResult === null ? (
-                  <EmptyState title="No recall run yet" hint="Enter a query and press Recall." />
-                ) : recallResult.hits.length === 0 ? (
-                  <EmptyState title="No matches found" hint="The runtime returned zero hits for this query." />
-                ) : (
-                  recallResult.hits.map((item, index) => {
-                    const title = item.title ?? (item.content || item.id || "Untitled hit");
-                    const detail = item.content && item.content !== title ? item.content : null;
-                    return (
-                      <div key={`${item.tier}-${item.id}-${index}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-xs font-semibold text-foreground">{title}</span>
-                            <Badge tone="blue">{item.tier}</Badge>
-                            {item.state && <Badge tone={semanticTone(item.state)}>{item.state}</Badge>}
-                          </div>
-                          <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
-                            {item.confidence !== null && <span>Confidence {Math.round(item.confidence * 100)}%</span>}
-                            {item.strength !== null && <span>Strength {Math.round(item.strength * 100)}%</span>}
-                          </div>
-                        </div>
-                        {detail && (
-                          <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{detail}</p>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
+              </MemoryTabPanel>
+            )}
 
-          {tab === "beliefs" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3">
-                <span className="text-xs font-semibold">Add semantic belief</span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    value={draftSub}
-                    onChange={(e) => setDraftSub(e.target.value)}
-                    placeholder="Subject (e.g. UserPreferredLanguage)"
-                    className={inputCls}
-                  />
-                  <input
-                    value={draftPred}
-                    onChange={(e) => setDraftPred(e.target.value)}
-                    placeholder="Predicate (e.g. is_configured_as)"
-                    className={inputCls}
-                  />
-                  <input
-                    value={draftObj}
-                    onChange={(e) => setDraftObj(e.target.value)}
-                    placeholder="Object (e.g. TypeScript)"
-                    className={inputCls}
-                  />
-                </div>
-                <div className="flex justify-end">
-                  <Btn onClick={onAddBelief} disabled={!draftSub.trim() || !draftPred.trim() || !draftObj.trim()}>
-                    <Plus className="size-3.5" /> Save belief
-                  </Btn>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {beliefsError ? (
-                  <ErrorBox
-                    message={`Semantic beliefs unavailable — failed to load, not empty. (${beliefsError})`}
-                    onRetry={loadBeliefs}
-                  />
-                ) : semanticNodes.length === 0 ? (
-                  <EmptyState title="No semantic beliefs" hint="Add a belief above or consolidate episodic memory." />
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {semanticNodes.map((node) => (
-                      <div key={node.id || `${node.subject}-${node.predicate}-${node.object}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-foreground">{node.subject || "Subject not reported"}</span>
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone={semanticTone(node.state)}>{node.state}</Badge>
-                            <button
-                              onClick={() => onDeleteBelief(node.id)}
-                              className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
-                              aria-label="Delete belief"
-                            >
-                              <Trash2 className="size-3" />
-                            </button>
-                          </div>
-                        </div>
-                        <p className="text-xs text-muted-foreground font-mono">
-                          <span className="text-primary">{node.predicate ?? "predicate not reported"}</span>
-                          {" → "}
-                          {node.object ?? "object not reported"}
-                        </p>
-                        {node.superseded_by ? (
-                          <p className="text-xs text-muted-foreground">Superseded by belief {node.superseded_by}</p>
-                        ) : null}
-                        {node.content && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{node.content}</p>}
-                        <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
-                          <span>
-                            Confidence:{" "}
-                            {node.confidence === null ? "not reported" : `${Math.round(node.confidence * 100)}%`}
-                          </span>
-                          <span>Updated: {timeText(node.updated_at)}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {!beliefsError && semanticNodes.length > 0 && (
-                  <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-foreground">Relationships</span>
-                      <Badge tone="gray">{semanticEdges.length}</Badge>
+            {tab === "prospective" && (
+              <MemoryTabPanel id="prospective">
+                <SettingsCard
+                  title="Reminders & Commitments"
+                  description="Rows returned by GET /api/memory/prospective. The server's state word is shown verbatim."
+                >
+                  <div className="space-y-3 py-3" role="group" aria-label="Manage reminders and commitments">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-semibold">Stored reminders</span>
+                      <Btn variant="ghost" onClick={() => void loadProspective()} disabled={actionBusy}>
+                        <RefreshCw className="size-3.5" /> Refresh
+                      </Btn>
                     </div>
-                    {semanticEdges.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">No complete subject–predicate–object relationships are available.</p>
-                    ) : (
-                      <ul className="space-y-1.5">
-                        {semanticEdges.map((edge) => {
+                    <StateBoundary
+                      error={
+                        prospectiveError
+                          ? `Reminder data unavailable — this is not an empty list. (${prospectiveError})`
+                          : null
+                      }
+                      empty={prospectiveItems.length === 0}
+                      emptyState={
+                        <EmptyState
+                          title="No reminders stored"
+                          hint="The runtime returned an empty prospective-memory list. This is a measured empty response."
+                        />
+                      }
+                      onRetry={loadProspective}
+                    >
+                      <div className="space-y-2">
+                        {prospectiveItems.map((item) => {
+                          const due = item.due_at ? timeText(item.due_at) : null;
+                          const active = item.state === "pending";
                           return (
-                            <li key={edge.id} className="flex flex-wrap items-center gap-1.5 text-xs">
-                              <span className="text-foreground">{edge.from_id}</span>
-                              <span className="text-primary font-mono">{edge.relation}</span>
-                              <span className="text-foreground">{edge.to_id}</span>
-                              {edge.weight !== null && (
-                                <span className="text-xs text-muted-foreground">weight {edge.weight}</span>
-                              )}
-                              {edge.valid_to && (
-                                <span className="text-xs text-muted-foreground">valid until {timeText(edge.valid_to)}</span>
-                              )}
-                            </li>
+                            <article key={item.id || item.intent} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0 space-y-1">
+                                  <p className="text-sm whitespace-pre-wrap break-words">{item.intent || "Intent not reported"}</p>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                    <Badge tone={prospectiveTone(item.state)}>{item.state}</Badge>
+                                    {due && <span>Due {due}</span>}
+                                    <span>Created {timeText(item.created_at)}</span>
+                                    {item.completed_at && <span>Completed {timeText(item.completed_at)}</span>}
+                                  </div>
+                                </div>
+                                {active && (
+                                  <div className="flex shrink-0 gap-2">
+                                    <Btn onClick={() => void onTransitionProspective(item, "complete")} disabled={actionBusy}>
+                                      <CheckCircle2 className="size-3.5" /> Complete
+                                    </Btn>
+                                    <Btn variant="ghost" onClick={() => void onTransitionProspective(item, "cancel")} disabled={actionBusy}>
+                                      <Trash2 className="size-3.5" /> Cancel
+                                    </Btn>
+                                  </div>
+                                )}
+                              </div>
+                            </article>
                           );
                         })}
-                      </ul>
-                    )}
+                      </div>
+                    </StateBoundary>
                   </div>
-                )}
-              </div>
-            </div>
-          )}
+                </SettingsCard>
+              </MemoryTabPanel>
+            )}
 
-          {tab === "skills" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3">
-                <span className="text-xs font-semibold">Register procedural skill</span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    value={draftSkillId}
-                    onChange={(e) => setDraftSkillId(e.target.value)}
-                    placeholder="Skill id (e.g. run_lint_and_build)"
-                    className={inputCls}
-                  />
-                  <input
-                    value={draftSkillTitle}
-                    onChange={(e) => setDraftSkillTitle(e.target.value)}
-                    placeholder="Title (e.g. Run lint and build)"
-                    className={inputCls}
-                  />
-                </div>
-                <textarea
-                  value={draftSkillSteps}
-                  onChange={(e) => setDraftSkillSteps(e.target.value)}
-                  placeholder="Execution steps (one per line)"
-                  rows={3}
-                  className={inputCls}
-                />
-                <div className="flex justify-end">
-                  <Btn onClick={onRegisterSkill} disabled={!draftSkillId.trim() || !draftSkillTitle.trim()}>
-                    <Plus className="size-3.5" /> Save skill
-                  </Btn>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {skillsError ? (
-                  <ErrorBox
-                    message={`Procedural skills unavailable — failed to load, not empty. (${skillsError})`}
-                    onRetry={loadSkills}
-                  />
-                ) : proceduralSkills.length === 0 ? (
-                  <EmptyState title="No procedural skills" hint="Register a skill above. The runtime returns an empty list when none are stored." />
-                ) : (
-                  proceduralSkills.map((skill) => {
-                    const total =
-                      skill.success_count !== null && skill.failure_count !== null
-                        ? skill.success_count + skill.failure_count
-                        : null;
-                    const rate =
-                      total !== null && total > 0 && skill.success_count !== null
-                        ? skill.success_count / total
-                        : null;
-                    return (
-                      <div key={skill.id || skill.skill_id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <span className="text-xs font-bold text-foreground">{skill.title || "Title not reported"}</span>
-                            <span className="ml-2 font-mono text-xs text-muted-foreground">{skill.skill_id}</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone={rate === null ? "gray" : rate >= 0.8 ? "green" : "amber"}>
-                              {rate === null ? "no outcomes recorded" : `${Math.round(rate * 100)}% success`}
-                            </Badge>
-                            <button
-                              onClick={() => onDeleteSkill(skill.skill_id)}
-                              className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
-                              aria-label="Delete skill"
-                            >
-                              <Trash2 className="size-3" />
-                            </button>
-                          </div>
-                        </div>
-                        <div className="flex gap-2 text-xs text-muted-foreground">
-                          <span>{countText(skill.success_count)} success</span>
-                          <span>·</span>
-                          <span>{countText(skill.failure_count)} failure</span>
-                        </div>
-                        {skill.steps.length > 0 && (
-                          <ol className="list-decimal list-inside text-xs text-muted-foreground space-y-0.5">
-                            {skill.steps.map((step, index) => (
-                              <li key={index}>{step}</li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {tab === "working" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold">Add to working memory</span>
-                  <Btn variant="danger" onClick={onClearWorking} disabled={workingItems.length === 0}>
-                    <Trash2 className="size-3.5" /> Clear scratchpad
-                  </Btn>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_10rem_2fr_auto] gap-2">
-                  <input
-                    value={draftWmTask}
-                    onChange={(e) => setDraftWmTask(e.target.value)}
-                    placeholder="Task id"
-                    className={inputCls}
-                  />
-                  <select
-                    value={draftWmKey}
-                    onChange={(e) => setDraftWmKey(e.target.value)}
-                    className="bg-card border border-border/70 rounded-xl px-2.5 py-2 text-xs"
-                  >
-                    <option value="goal">goal</option>
-                    <option value="hypothesis">hypothesis</option>
-                    <option value="focus">focus</option>
-                    <option value="scratch">scratch</option>
-                  </select>
-                  <input
-                    value={draftWmValue}
-                    onChange={(e) => setDraftWmValue(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && void onAddWorking()}
-                    placeholder="Value"
-                    className={inputCls}
-                  />
-                  <Btn onClick={onAddWorking} disabled={!draftWmTask.trim() || !draftWmValue.trim()}>
-                    <Plus className="size-3.5" /> Add
-                  </Btn>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {workingError ? (
-                  <ErrorBox
-                    message={`Working memory unavailable — failed to load, not empty. (${workingError})`}
-                    onRetry={loadWorking}
-                  />
-                ) : workingItems.length === 0 ? (
-                  <EmptyState title="Working memory empty" hint="The runtime returned no working-memory rows." />
-                ) : (
-                  workingItems.map((item) => (
-                    <div key={item.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone="purple">{item.key || "key not reported"}</Badge>
-                        <span className="text-xs text-foreground font-medium whitespace-pre-wrap break-words">
-                          {item.value || "Value not reported"}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                        <span>Task: {item.task_id || "not reported"}</span>
-                        <span>Created: {timeText(item.created_at)}</span>
-                        {item.expires_at && <span>Expires: {timeText(item.expires_at)}</span>}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-
-          {tab === "substrate" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-medium">Canonical memory substrate</h3>
-                    <p className="text-xs text-muted-foreground">
-                      One memory_item table · pillar / category · tri-temporal rows · auto-refresh every 5s
-                    </p>
-                  </div>
-                  <Badge tone="blue">{substrateRecords.length} records</Badge>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    value={substratePillar}
-                    onChange={(e) => setSubstratePillar(e.target.value)}
-                    className={inputCls}
-                    aria-label="Filter by trust pillar"
-                  >
-                    <option value="">All pillars</option>
-                    {["authoritative", "experiential", "elaboration", "reflection", "consolidation"].map((pillar) => (
-                      <option key={pillar} value={pillar}>{pillar}</option>
-                    ))}
-                  </select>
-                  <select
-                    value={substrateCategory}
-                    onChange={(e) => setSubstrateCategory(e.target.value)}
-                    className={inputCls}
-                    aria-label="Filter by memory category"
-                  >
-                    <option value="">All categories</option>
-                    {["episodic", "identity", "knowledge", "context", "instructions", "uncertainty", "procedural", "case", "summary"].map((category) => (
-                      <option key={category} value={category}>{category}</option>
-                    ))}
-                  </select>
-                  <Btn onClick={() => void loadSubstrate()}>Refresh</Btn>
-                </div>
-              </div>
-
-              {substrateError ? (
-                <ErrorBox message={`Substrate unavailable — failed to load, not empty. (${substrateError})`} onRetry={loadSubstrate} />
-              ) : substrateRecords.length === 0 ? (
-                <EmptyState title="No canonical records" hint="Remember something through the memory tools and it will appear here." />
-              ) : (
-                <div className="space-y-2">
-                  {substrateRecords.map((record) => (
-                    <button
-                      type="button"
-                      key={record.id}
-                      onClick={() => void inspectSubstrate(record.id)}
-                      className={`w-full rounded-xl border px-4 py-2.5 text-left transition-colors ${
-                        inspectingSubstrate === record.id
-                          ? "border-primary bg-primary/5"
-                          : "border-border/60 bg-card hover:bg-muted"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Badge tone="blue">{record.pillar}</Badge>
-                        <Badge tone="gray">{record.category}</Badge>
-                        <Badge tone={record.state === "active" ? "green" : "gray"}>{record.state}</Badge>
-                        {record.about && <span className="text-xs text-muted-foreground">about: {record.about}</span>}
-                      </div>
-                      <p className="mt-1.5 text-xs line-clamp-2">{record.content || "Content not reported"}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {record.source_kind ? `source: ${record.source_kind}` : "source: unstamped"}
-                        {record.source_ref ? ` · ${record.source_ref}` : ""}
-                        {record.created_at ? ` · ${timeText(record.created_at)}` : ""}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {substrateDetail && (
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <h3 className="text-sm font-medium">Provenance, trace &amp; governance layer</h3>
-                      <p className="text-xs text-muted-foreground">
-                        {substrateDetail.recent_traces.length} recent recall traces · {substrateDetail.associations.length} linked_to edges · {substrateDetail.corroboration_count ?? 0} corroboration(s)
-                      </p>
-                    </div>
-                    {substrateDetail.record && (
-                      <div className="flex flex-wrap items-center gap-1.5">
+            {tab === "recall" && (
+              <MemoryTabPanel id="recall">
+                <SettingsCard
+                  title="Search memory"
+                  description="The runtime searches episodic, semantic, procedural, working, and prospective rows by text."
+                >
+                  <div className="py-3">
+                    <Field label="Recall query" hint="Enter a query, choose how many hits to return, then run it.">
+                      <div className="flex flex-col gap-2 sm:flex-row">
                         <input
-                          value={corroborateBy}
-                          onChange={(e) => setCorroborateBy(e.target.value)}
-                          placeholder="Agent id"
-                          className="bg-card border border-border/70 rounded-xl px-2 py-1 text-xs w-28"
+                          value={recallQuery}
+                          onChange={(e) => setRecallQuery(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && void onRunRecall()}
+                          placeholder="Enter query to search memory…"
+                          className={inputCls}
                         />
-                        <Btn onClick={() => void onSubstrateCorroborate(substrateDetail.record!.id)} disabled={actionBusy}>
-                          Corroborate
-                        </Btn>
-                        {substrateDetail.record.category === "procedural" && (
-                          <>
-                            <Btn onClick={() => void onSubstrateOutcome(substrateDetail.record!.id, true)} disabled={actionBusy}>
-                              Outcome +1
-                            </Btn>
-                            <Btn variant="danger" onClick={() => void onSubstrateOutcome(substrateDetail.record!.id, false)} disabled={actionBusy}>
-                              Outcome -1
-                            </Btn>
-                          </>
-                        )}
-                        <Btn variant="danger" onClick={() => void onSubstrateForget(substrateDetail.record!.id)} disabled={actionBusy}>
-                          <Trash2 className="size-3.5" /> Soft-forget
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                          Limit
+                          <input
+                            type="number"
+                            min={1}
+                            max={200}
+                            value={recallLimit}
+                            onChange={(e) => setRecallLimit(Number(e.target.value))}
+                            className="w-20 bg-card border border-border/70 rounded-xl px-2 py-2 text-xs"
+                          />
+                        </label>
+                        <Btn onClick={onRunRecall} disabled={searching || !recallQuery.trim()}>
+                          <Search className="size-3.5" /> Recall
                         </Btn>
                       </div>
-                    )}
+                    </Field>
                   </div>
-                  {substrateDetail.recent_traces.length > 0 ? (
-                    <ul className="space-y-1">
-                      {substrateDetail.recent_traces.slice(0, 8).map((trace, index) => (
-                        <li key={`${trace.at}-${index}`} className="text-xs text-muted-foreground">
-                          #{trace.rank} “{trace.query}” {trace.at ? `· ${timeText(trace.at)}` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">No recall traces for this record yet.</p>
-                  )}
-                  {substrateDetail.associations.length > 0 && (
-                    <ul className="space-y-1">
-                      {substrateDetail.associations.slice(0, 8).map((edge, index) => (
-                        <li key={`${edge.to}-${index}`} className="text-xs text-muted-foreground">
-                          {edge.kind} → {edge.to} ({edge.confidence.toFixed(2)})
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
+                </SettingsCard>
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
-                  <h3 className="text-sm font-medium">Remember &amp; reconcile</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Writes through the calibration gate and reconciles same-about facts automatically.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={subRememberPillar}
-                      onChange={(e) => setSubRememberPillar(e.target.value)}
-                      className={inputCls}
-                      aria-label="Remember pillar"
+                <SettingsCard
+                  title="Recall hits"
+                  description="What the runtime matched for the last query, across every memory tier."
+                >
+                  <div className="space-y-2 py-3">
+                    <div className="text-xs font-semibold text-muted-foreground">
+                      Recall hits ({recallResult?.hits.length ?? 0})
+                      {recallResult?.count !== null && recallResult?.count !== undefined
+                        ? ` · server count ${countText(recallResult.count)}`
+                        : ""}
+                    </div>
+                    <StateBoundary
+                      loading={searching}
+                      skeleton={<SkeletonList rows={3} />}
+                      error={recallError}
+                      empty={recallResult === null || recallResult.hits.length === 0}
+                      emptyState={
+                        recallResult === null ? (
+                          <EmptyState title="No recall run yet" hint="Enter a query and press Recall." />
+                        ) : (
+                          <EmptyState title="No matches found" hint="The runtime returned zero hits for this query." />
+                        )
+                      }
+                      onRetry={onRunRecall}
                     >
-                      {["experiential", "authoritative", "elaboration", "reflection", "consolidation"].map((p) => (
-                        <option key={p} value={p}>{p}</option>
-                      ))}
-                    </select>
-                    <select
-                      value={subRememberCategory}
-                      onChange={(e) => setSubRememberCategory(e.target.value)}
-                      className={inputCls}
-                      aria-label="Remember category"
-                    >
-                      {["knowledge", "episodic", "identity", "context", "instructions", "procedural", "case", "summary"].map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="grid grid-cols-[2fr_1fr] gap-2">
-                    <input
-                      value={subRememberAbout}
-                      onChange={(e) => setSubRememberAbout(e.target.value)}
-                      placeholder="Subject / about key (optional)"
-                      className={inputCls}
-                    />
-                    <input
-                      value={subRememberConfidence}
-                      onChange={(e) => setSubRememberConfidence(e.target.value)}
-                      placeholder="Confidence (0-1)"
-                      className={inputCls}
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      value={subRememberContent}
-                      onChange={(e) => setSubRememberContent(e.target.value)}
-                      placeholder="Fact, episode, or procedure content…"
-                      className={inputCls}
-                    />
-                    <Btn onClick={() => void onSubstrateRemember()} disabled={actionBusy || !subRememberContent.trim()}>
-                      <Plus className="size-3.5" /> Write
-                    </Btn>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
-                  <h3 className="text-sm font-medium">Strategy preset recall</h3>
-                  <p className="text-xs text-muted-foreground">
-                    One-query BM25 + HNSW + graph + reinforcement recall with per-type presets.
-                  </p>
-                  <div className="flex flex-wrap gap-2 items-center">
-                    <select
-                      value={subRecallStrategy}
-                      onChange={(e) => setSubRecallStrategy(e.target.value)}
-                      className={inputCls}
-                      aria-label="Recall strategy preset"
-                    >
-                      {["adaptive", "semantic", "episodic", "procedural", "prospective", "reflective", "graph", "uncertainty"].map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
-                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={subRecallUncertain}
-                        onChange={(e) => setSubRecallUncertain(e.target.checked)}
-                      />
-                      Include uncertain
-                    </label>
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      value={subRecallQuery}
-                      onChange={(e) => setSubRecallQuery(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void onSubstrateRecall()}
-                      placeholder="Search canonical substrate…"
-                      className={inputCls}
-                    />
-                    <Btn onClick={() => void onSubstrateRecall()} disabled={actionBusy || !subRecallQuery.trim()}>
-                      <Search className="size-3.5" /> Recall
-                    </Btn>
-                  </div>
-                  {subRecallHits.length > 0 && (
-                    <ul className="space-y-1 pt-1">
-                      {subRecallHits.slice(0, 5).map((hit) => (
-                        <li key={hit.record_id} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="min-w-0 font-medium truncate">{hit.text}</span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <Badge tone="blue">{hit.score.toFixed(2)}</Badge>
-                              <button
-                                type="button"
-                                onClick={() => void onRecallFeedback(true)}
-                                className="text-xs px-1.5 py-0.5 rounded border border-agent-status-online/30 text-agent-status-online hover:bg-agent-status-online/10"
-                                aria-label="Upvote (+1 helpful)"
-                              >
-                                +1
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void onRecallFeedback(false)}
-                                className="text-xs px-1.5 py-0.5 rounded border border-border/60 text-muted-foreground hover:bg-muted"
-                                aria-label="Downvote (0 unhelpful)"
-                              >
-                                0
-                              </button>
+                      <div className="space-y-2">
+                        {recallResult?.hits.map((item, index) => {
+                          const title = item.title ?? (item.content || item.id || "Untitled hit");
+                          const detail = item.content && item.content !== title ? item.content : null;
+                          return (
+                            <div key={`${item.tier}-${item.id}-${index}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-semibold text-foreground">{title}</span>
+                                  <Badge tone="blue">{item.tier}</Badge>
+                                  {item.state && <Badge tone={semanticTone(item.state)}>{item.state}</Badge>}
+                                </div>
+                                <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+                                  {item.confidence !== null && <span>Confidence {Math.round(item.confidence * 100)}%</span>}
+                                  {item.strength !== null && <span>Strength {Math.round(item.strength * 100)}%</span>}
+                                </div>
+                              </div>
+                              {detail && (
+                                <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{detail}</p>
+                              )}
                             </div>
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {hit.pillar} · {hit.category} · {hit.confidence == null ? "conf not reported" : `conf ${hit.confidence.toFixed(2)}`}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
+                          );
+                        })}
+                      </div>
+                    </StateBoundary>
+                  </div>
+                </SettingsCard>
+              </MemoryTabPanel>
+            )}
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-medium">Swarm blackboard ({bbSection})</h3>
-                    <Btn variant="danger" onClick={() => void onClearBlackboard()} disabled={actionBusy || bbEntries.length === 0}>
-                      Clear section
-                    </Btn>
-                  </div>
-                  <div className="grid grid-cols-[1fr_1fr_2fr_auto] gap-2">
-                    <input
-                      value={bbSection}
-                      onChange={(e) => setBbSection(e.target.value)}
-                      placeholder="Section"
-                      className={inputCls}
-                    />
-                    <input
-                      value={bbKey}
-                      onChange={(e) => setBbKey(e.target.value)}
-                      placeholder="Key"
-                      className={inputCls}
-                    />
-                    <input
-                      value={bbValue}
-                      onChange={(e) => setBbValue(e.target.value)}
-                      placeholder="Note value"
-                      className={inputCls}
-                    />
-                    <Btn onClick={() => void onPostBlackboard()} disabled={actionBusy || !bbKey.trim() || !bbValue.trim()}>
-                      Post
-                    </Btn>
-                  </div>
-                  {auxErrors.blackboard ? (
-                    <ErrorBox
-                      message={`Blackboard section could not be read — shown empty, not confirmed empty. (${auxErrors.blackboard})`}
-                      onRetry={() => void loadSubstrateAuxiliary()}
-                    />
-                  ) : bbEntries.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No live entries in section “{bbSection}”.</p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {bbEntries.slice(0, 6).map((entry) => (
-                        <li key={entry.id || entry.key} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
-                          <span className="font-mono text-xs text-agent-accent-8">{entry.key}</span>
-                          <span className="ml-2 text-muted-foreground">by {entry.written_by}</span>
-                          <pre className="mt-1 text-xs text-muted-foreground overflow-x-auto">
-                            {JSON.stringify(entry.payload)}
-                          </pre>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-medium">Parametric model registry</h3>
-                    <Badge tone={auxErrors.parametric ? "gray" : "blue"}>
-                      {auxErrors.parametric ? "not reported" : `${parametricEntries.length} models`}
-                    </Badge>
-                  </div>
-                  {auxErrors.parametric && (
-                    <ErrorBox
-                      message={`Parametric registry could not be read — not confirmed empty. (${auxErrors.parametric})`}
-                      onRetry={() => void loadSubstrateAuxiliary()}
-                    />
-                  )}
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      value={paramModelId}
-                      onChange={(e) => setParamModelId(e.target.value)}
-                      placeholder="Model id (required)"
-                      className={inputCls}
-                    />
-                    <input
-                      value={paramModelName}
-                      onChange={(e) => setParamModelName(e.target.value)}
-                      placeholder="Model name"
-                      className={inputCls}
-                    />
-                    <input
-                      value={paramProvider}
-                      onChange={(e) => setParamProvider(e.target.value)}
-                      placeholder="Provider"
-                      className={inputCls}
-                    />
-                    <div className="flex gap-2">
+            {tab === "beliefs" && (
+              <MemoryTabPanel id="beliefs">
+                <SettingsCard
+                  title="Add semantic belief"
+                  description="Writes one subject–predicate–object belief into the semantic graph."
+                >
+                  <div className="space-y-3 py-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
-                        value={paramVersion}
-                        onChange={(e) => setParamVersion(e.target.value)}
-                        placeholder="Version"
+                        value={draftSub}
+                        onChange={(e) => setDraftSub(e.target.value)}
+                        placeholder="Subject (e.g. UserPreferredLanguage)"
                         className={inputCls}
                       />
-                      <Btn onClick={() => void onUpsertParametric()} disabled={actionBusy || !paramModelId.trim()}>
-                        Register
+                      <input
+                        value={draftPred}
+                        onChange={(e) => setDraftPred(e.target.value)}
+                        placeholder="Predicate (e.g. is_configured_as)"
+                        className={inputCls}
+                      />
+                      <input
+                        value={draftObj}
+                        onChange={(e) => setDraftObj(e.target.value)}
+                        placeholder="Object (e.g. TypeScript)"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <Btn onClick={onAddBelief} disabled={!draftSub.trim() || !draftPred.trim() || !draftObj.trim()}>
+                        <Plus className="size-3.5" /> Save belief
                       </Btn>
                     </div>
                   </div>
-                  {parametricEntries.length > 0 && (
-                    <ul className="space-y-1">
-                      {parametricEntries.slice(0, 4).map((item) => (
-                        <li key={item.record_id} className="text-xs text-muted-foreground">
-                          <span className="text-foreground font-medium">{item.model_name ?? item.model_id}</span>
-                          {item.provider ? ` · ${item.provider}` : ""}
-                          {item.version ? ` (${item.version})` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
+                </SettingsCard>
 
-              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-medium">Lifecycle watermark &amp; supervision</h3>
-                      <Badge tone={lifecycleWatermark ? "green" : "gray"}>
-                        {lifecycleWatermark ? `${lifecycleWatermark.passes_completed} passes` : "idle / unstamped"}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Durable watermark in _lifecycle_watermark blackboard section · survives restart
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={watermarkOwner}
-                      onChange={(e) => setWatermarkOwner(e.target.value)}
-                      placeholder="Owner override"
-                      className="bg-card border border-border/70 rounded-xl px-2.5 py-1 text-xs w-32"
-                      aria-label="Watermark owner"
-                    />
-                    <Btn onClick={() => void loadWatermark()} disabled={watermarkLoading}>
-                      <RefreshCw className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`} /> Refresh
-                    </Btn>
-                    <Btn onClick={() => void onTriggerLifecyclePass()} disabled={actionBusy}>
-                      <Zap className="size-3.5" /> Run Pass
-                    </Btn>
-                  </div>
-                </div>
-
-                {lifecycleWatermark ? (
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Owner / Workspace</p>
-                        <p className="text-xs font-semibold text-foreground truncate">
-                          {lifecycleWatermark.owner || "default"} / {lifecycleWatermark.workspace || "default"}
-                        </p>
-                      </div>
-                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Passes Completed</p>
-                        <p className="text-xs font-semibold text-foreground">
-                          {lifecycleWatermark.passes_completed}
-                        </p>
-                      </div>
-                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Last Pass At</p>
-                        <p className="text-xs font-semibold text-foreground truncate" title={lifecycleWatermark.last_pass_at}>
-                          {timeText(lifecycleWatermark.last_pass_at)}
-                        </p>
-                      </div>
-                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">Dispatched Intentions</p>
-                        <p className="text-xs font-semibold text-foreground">
-                          {lifecycleWatermark.last_dispatched_intentions?.length ?? 0}
-                        </p>
-                      </div>
-                    </div>
-
-                    {lifecycleWatermark.last_dispatched_intentions && lifecycleWatermark.last_dispatched_intentions.length > 0 && (
-                      <div className="text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground">Recently dispatched intentions: </span>
-                        {lifecycleWatermark.last_dispatched_intentions.join(", ")}
-                      </div>
-                    )}
-
-                    {lifecycleWatermark.last_report && (
-                      <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
-                        <div className="flex flex-wrap gap-x-4 gap-y-1">
-                          <span>Due intentions: <strong className="text-foreground">{lifecycleWatermark.last_report.due_intentions ?? 0}</strong></span>
-                          <span>Reflections committed: <strong className="text-foreground">{lifecycleWatermark.last_report.reflections_committed ?? 0}</strong></span>
-                          <span>Open uncertainties: <strong className="text-foreground">{lifecycleWatermark.last_report.open_uncertainties ?? 0}</strong></span>
-                          <span>Elaborated: <strong className="text-foreground">{lifecycleWatermark.last_report.elaborated_records ?? 0}</strong></span>
-                          <span>Watermark saved: <strong className="text-foreground">{lifecycleWatermark.last_report.watermark_saved ? "yes" : "no"}</strong></span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    No durable lifecycle watermark recorded yet. Watermarks are persisted automatically after each supervised pass.
-                  </p>
-                )}
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-medium">Sensory frame promotion</h3>
-                      <p className="text-xs text-muted-foreground">
-                        Promote sensory frames into episodic memory records (`POST /api/memory/substrate/sensory/promote`)
-                      </p>
-                    </div>
-                    <Badge tone="purple">sensory &rarr; episodic</Badge>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_8rem_5rem_5rem] gap-2">
-                    <input
-                      value={sensoryFrameId}
-                      onChange={(e) => setSensoryFrameId(e.target.value)}
-                      placeholder="Frame ID (e.g. frame_vision_01)"
-                      className={inputCls}
-                      aria-label="Sensory frame id"
-                    />
-                    <select
-                      value={sensoryModality}
-                      onChange={(e) => setSensoryModality(e.target.value)}
-                      className="bg-card border border-border/70 rounded-xl px-2.5 py-2 text-xs"
-                      aria-label="Sensory modality"
+                <SettingsCard
+                  title="Stored beliefs"
+                  description="Semantic graph nodes the runtime currently holds."
+                >
+                  <div className="py-3">
+                    <StateBoundary
+                      error={
+                        beliefsError
+                          ? `Semantic beliefs unavailable — failed to load, not empty. (${beliefsError})`
+                          : null
+                      }
+                      empty={semanticNodes.length === 0}
+                      emptyState={<EmptyState title="No semantic beliefs" hint="Add a belief above or consolidate episodic memory." />}
+                      onRetry={loadBeliefs}
                     >
-                      <option value="text">text</option>
-                      <option value="vision">vision</option>
-                      <option value="audio">audio</option>
-                      <option value="action">action</option>
-                      <option value="perception">perception</option>
-                    </select>
-                    <input
-                      value={sensoryImportance}
-                      onChange={(e) => setSensoryImportance(e.target.value)}
-                      placeholder="Importance"
-                      className={inputCls}
-                      aria-label="Sensory importance"
-                    />
-                    <input
-                      value={sensorySalience}
-                      onChange={(e) => setSensorySalience(e.target.value)}
-                      placeholder="Salience"
-                      className={inputCls}
-                      aria-label="Sensory salience"
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      value={sensoryContent}
-                      onChange={(e) => setSensoryContent(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void onPromoteSensory()}
-                      placeholder="Frame observation content or summary to promote…"
-                      className={inputCls}
-                      aria-label="Sensory frame content"
-                    />
-                    <Btn
-                      onClick={() => void onPromoteSensory()}
-                      disabled={actionBusy || !sensoryFrameId.trim() || !sensoryContent.trim()}
-                    >
-                      <Plus className="size-3.5" /> Promote
-                    </Btn>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-medium">Dedicated due intentions</h3>
-                        <Badge tone={dueIntentions.length > 0 ? "amber" : "gray"}>
-                          {dueIntentions.length} due
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        Prospective intentions due for execution (`GET /api/memory/substrate/prospective/due`)
-                      </p>
-                    </div>
-                    <Btn onClick={() => void loadDueIntentionsList()} disabled={actionBusy}>
-                      <RefreshCw className="size-3.5" /> Refresh
-                    </Btn>
-                  </div>
-
-                  {auxErrors.due ? (
-                    <ErrorBox
-                      message={`Due intentions could not be read — not confirmed empty. (${auxErrors.due})`}
-                      onRetry={() => void loadDueIntentionsList()}
-                    />
-                  ) : dueIntentions.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      No due prospective intentions pending at this time.
-                    </p>
-                  ) : (
-                    <div className="space-y-2 max-h-60 overflow-y-auto">
-                      {dueIntentions.map((item) => (
-                        <div
-                          key={item.id}
-                          className="rounded-xl border border-border/60 bg-background/50 p-2.5 space-y-1"
-                        >
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <Badge tone="blue">{item.pillar}</Badge>
-                              <Badge tone="gray">{item.category}</Badge>
-                              <Badge tone={item.state === "active" ? "amber" : "green"}>{item.state}</Badge>
-                              {item.about && <span className="text-xs text-muted-foreground">about: {item.about}</span>}
-                            </div>
-                            {item.valid_until && (
-                              <span className="text-xs text-agent-status-attention font-mono">
-                                deadline: {timeText(item.valid_until)}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs font-medium text-foreground">{item.content || "Intention not reported"}</p>
-                          <div className="flex items-center justify-between text-xs text-muted-foreground">
-                            <span>id: {item.id}</span>
-                            <span>Created: {timeText(item.created_at)}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <h3 className="text-sm font-medium">Portable Substrate Bundle</h3>
-                      <p className="text-xs text-muted-foreground">
-                        Export &amp; import signed cryptographic substrate bundles with SHA-256 verification and calibration gating.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <input
-                          type="checkbox"
-                          checked={bundleDryRun}
-                          onChange={(e) => setBundleDryRun(e.target.checked)}
-                        />
-                        Dry-run
-                      </label>
-                      <Btn onClick={() => void onExportBundle()} disabled={actionBusy}>
-                        Export
-                      </Btn>
-                      <Btn onClick={() => void onImportBundle()} disabled={actionBusy || !bundleJsonText.trim()}>
-                        Import
-                      </Btn>
-                    </div>
-                  </div>
-                  <textarea
-                    value={bundleJsonText}
-                    onChange={(e) => setBundleJsonText(e.target.value)}
-                    placeholder="Substrate bundle JSON payload..."
-                    rows={4}
-                    className={`${inputCls} font-mono text-xs`}
-                    aria-label="Substrate bundle JSON"
-                  />
-                  {bundleImportReport && (
-                    <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
-                      <div className="flex flex-wrap gap-x-4 gap-y-1">
-                        <span>Committed: <strong className="text-foreground">{bundleImportReport.committed}</strong></span>
-                        <span>Superseded: <strong className="text-foreground">{bundleImportReport.superseded}</strong></span>
-                        <span>Skipped: <strong className="text-foreground">{bundleImportReport.skipped}</strong></span>
-                        <span>Uncertainties: <strong className="text-foreground">{bundleImportReport.uncertain_gated}</strong></span>
-                        <span>Relations: <strong className="text-foreground">{bundleImportReport.relations_restored}</strong></span>
-                        <span>Parametric: <strong className="text-foreground">{bundleImportReport.parametric_restored}</strong></span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <h3 className="text-sm font-medium">Strategy Benchmark</h3>
-                      <p className="text-xs text-muted-foreground">
-                        Profile recall strategies across candidate volume, precision, and latency distributions.
-                      </p>
-                    </div>
-                    <Btn onClick={() => void onRunBenchmark()} disabled={actionBusy}>
-                      <Zap className="size-3.5" /> Benchmark
-                    </Btn>
-                  </div>
-                  {benchmarkReport ? (
-                    <div className="space-y-2 max-h-60 overflow-y-auto">
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
-                        <span>Evaluated <strong className="text-foreground">{benchmarkReport.strategies_evaluated}</strong> strategies</span>
-                        <Badge tone="blue">p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95: {benchmarkReport.latency_p95_ms.toFixed(1)}ms</Badge>
-                      </div>
-                      <div className="flex items-center gap-4 text-xs font-semibold text-foreground">
-                        <span>Precision@1: {(benchmarkReport.precision_at_1 * 100).toFixed(0)}%</span>
-                        <span>Recall@K: {(benchmarkReport.recall_at_k * 100).toFixed(0)}%</span>
-                      </div>
-                      <div className="space-y-1 pt-1">
-                        {benchmarkReport.entries.map((entry, idx) => (
-                          <div key={idx} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {semanticNodes.map((node) => (
+                          <div key={node.id || `${node.subject}-${node.predicate}-${node.object}`} className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
                             <div className="flex items-center justify-between">
-                              <span className="font-semibold text-foreground capitalize">{entry.strategy}</span>
-                              <span className="text-xs text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>
+                              <span className="text-xs font-semibold text-foreground">{node.subject || "Subject not reported"}</span>
+                              <div className="flex items-center gap-1.5">
+                                <Badge tone={semanticTone(node.state)}>{node.state}</Badge>
+                                <button
+                                  onClick={() => onDeleteBelief(node.id)}
+                                  className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
+                                  aria-label="Delete belief"
+                                >
+                                  <Trash2 className="size-3" />
+                                </button>
+                              </div>
                             </div>
-                            <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                              <span>query: &ldquo;{entry.query}&rdquo;</span>
-                              <Badge tone={entry.hit_at_1 ? "green" : "gray"}>hit@1: {entry.hit_at_1 ? "yes" : "no"}</Badge>
-                              <Badge tone={entry.hit_at_k ? "green" : "gray"}>hit@k: {entry.hit_at_k ? "yes" : "no"}</Badge>
+                            <p className="text-xs text-muted-foreground font-mono">
+                              <span className="text-primary">{node.predicate ?? "predicate not reported"}</span>
+                              {" → "}
+                              {node.object ?? "object not reported"}
+                            </p>
+                            {node.superseded_by ? (
+                              <p className="text-xs text-muted-foreground">Superseded by belief {node.superseded_by}</p>
+                            ) : null}
+                            {node.content && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{node.content}</p>}
+                            <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
+                              <span>
+                                Confidence:{" "}
+                                {node.confidence === null ? "not reported" : `${Math.round(node.confidence * 100)}%`}
+                              </span>
+                              <span>Updated: {timeText(node.updated_at)}</span>
                             </div>
                           </div>
                         ))}
                       </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      No benchmark run recorded yet. Click &ldquo;Benchmark&rdquo; to profile all recall strategies against current corpus.
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === "facts" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
-                <Field
-                  label="Add a fact"
-                  hint="Creates a semantic fact through POST /api/memory/cognitive/semantic."
-                >
-                  <div className="flex gap-2">
-                    <input
-                      value={draftFact}
-                      onChange={(e) => setDraftFact(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void onAddFact()}
-                      placeholder="Type a fact to remember…"
-                      className={inputCls}
-                      aria-label="New memory fact"
-                    />
-                    <Btn onClick={onAddFact} disabled={!draftFact.trim()}>
-                      <Plus className="size-3.5" /> Remember
-                    </Btn>
+                    </StateBoundary>
                   </div>
-                </Field>
-              </div>
+                </SettingsCard>
 
-              {factsError ? (
-                <ErrorBox
-                  message={`Memory facts unavailable — failed to load, not empty. (${factsError})`}
-                  onRetry={loadAll}
-                />
-              ) : facts.length === 0 ? (
-                <EmptyState title="No facts stored" hint="The runtime returned an empty semantic-facts list." />
-              ) : (
-                <div className="space-y-2">
-                  {facts.map((fact) => (
-                    <div key={fact.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
-                      <span className="flex-1 text-xs">{fact.content || "Content not reported"}</span>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteFact(fact.id)}
-                        className="text-muted-foreground hover:text-destructive p-1"
-                        aria-label="Forget"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                {!beliefsError && semanticNodes.length > 0 && (
+                  <SettingsCard
+                    title="Relationships"
+                    description="Complete subject–predicate–object edges between stored beliefs."
+                  >
+                    <div className="space-y-2 py-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-foreground">Edges</span>
+                        <Badge tone="gray">{semanticEdges.length}</Badge>
+                      </div>
+                      {semanticEdges.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">No complete subject–predicate–object relationships are available.</p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {semanticEdges.map((edge) => {
+                            return (
+                              <li key={edge.id} className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="text-foreground">{edge.from_id}</span>
+                                <span className="text-primary font-mono">{edge.relation}</span>
+                                <span className="text-foreground">{edge.to_id}</span>
+                                {edge.weight !== null && (
+                                  <span className="text-xs text-muted-foreground">weight {edge.weight}</span>
+                                )}
+                                {edge.valid_to && (
+                                  <span className="text-xs text-muted-foreground">valid until {timeText(edge.valid_to)}</span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </>
-      )}
+                  </SettingsCard>
+                )}
+              </MemoryTabPanel>
+            )}
 
-      <ConfirmDialog
-        open={pendingConfirm !== null}
-        title={pendingConfirm?.title ?? "Confirm action"}
-        {...(pendingConfirm?.description ? { description: pendingConfirm.description } : {})}
-        confirmLabel={pendingConfirm?.confirmLabel ?? "Confirm"}
-        destructive={pendingConfirm?.destructive ?? false}
-        onCancel={() => setPendingConfirm(null)}
-        onConfirm={async () => {
-          if (!pendingConfirm) return;
-          await pendingConfirm.run();
-          setPendingConfirm(null);
-        }}
-      />
-    </Section>
+            {tab === "skills" && (
+              <MemoryTabPanel id="skills">
+                <SettingsCard
+                  title="Register procedural skill"
+                  description="Saves a reusable procedure with its ordered execution steps."
+                >
+                  <div className="space-y-3 py-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        value={draftSkillId}
+                        onChange={(e) => setDraftSkillId(e.target.value)}
+                        placeholder="Skill id (e.g. run_lint_and_build)"
+                        className={inputCls}
+                      />
+                      <input
+                        value={draftSkillTitle}
+                        onChange={(e) => setDraftSkillTitle(e.target.value)}
+                        placeholder="Title (e.g. Run lint and build)"
+                        className={inputCls}
+                      />
+                    </div>
+                    <textarea
+                      value={draftSkillSteps}
+                      onChange={(e) => setDraftSkillSteps(e.target.value)}
+                      placeholder="Execution steps (one per line)"
+                      rows={3}
+                      className={inputCls}
+                    />
+                    <div className="flex justify-end">
+                      <Btn onClick={onRegisterSkill} disabled={!draftSkillId.trim() || !draftSkillTitle.trim()}>
+                        <Plus className="size-3.5" /> Save skill
+                      </Btn>
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard
+                  title="Stored procedural skills"
+                  description="Skills the runtime can follow, with their recorded success rate."
+                >
+                  <div className="py-3">
+                    <StateBoundary
+                      error={
+                        skillsError
+                          ? `Procedural skills unavailable — failed to load, not empty. (${skillsError})`
+                          : null
+                      }
+                      empty={proceduralSkills.length === 0}
+                      emptyState={<EmptyState title="No procedural skills" hint="Register a skill above. The runtime returns an empty list when none are stored." />}
+                      onRetry={loadSkills}
+                    >
+                      <div className="space-y-2">
+                        {proceduralSkills.map((skill) => {
+                          const total =
+                            skill.success_count !== null && skill.failure_count !== null
+                              ? skill.success_count + skill.failure_count
+                              : null;
+                          const rate =
+                            total !== null && total > 0 && skill.success_count !== null
+                              ? skill.success_count / total
+                              : null;
+                          return (
+                            <div key={skill.id || skill.skill_id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <span className="text-xs font-bold text-foreground">{skill.title || "Title not reported"}</span>
+                                  <span className="ml-2 font-mono text-xs text-muted-foreground">{skill.skill_id}</span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <Badge tone={rate === null ? "gray" : rate >= 0.8 ? "green" : "amber"}>
+                                    {rate === null ? "no outcomes recorded" : `${Math.round(rate * 100)}% success`}
+                                  </Badge>
+                                  <button
+                                    onClick={() => onDeleteSkill(skill.skill_id)}
+                                    className="text-muted-foreground/60 hover:text-agent-status-error transition-colors p-0.5 rounded"
+                                    aria-label="Delete skill"
+                                  >
+                                    <Trash2 className="size-3" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex gap-2 text-xs text-muted-foreground">
+                                <span>{countText(skill.success_count)} success</span>
+                                <span>·</span>
+                                <span>{countText(skill.failure_count)} failure</span>
+                              </div>
+                              {skill.steps.length > 0 && (
+                                <ol className="list-decimal list-inside text-xs text-muted-foreground space-y-0.5">
+                                  {skill.steps.map((step, index) => (
+                                    <li key={index}>{step}</li>
+                                  ))}
+                                </ol>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </StateBoundary>
+                  </div>
+                </SettingsCard>
+              </MemoryTabPanel>
+            )}
+
+            {tab === "working" && (
+              <MemoryTabPanel id="working">
+                <SettingsCard
+                  title="Working memory"
+                  description="Short-lived scratchpad rows for the running task."
+                >
+                  <div className="space-y-3 py-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold">Add to working memory</span>
+                      <Btn variant="danger" onClick={onClearWorking} disabled={workingItems.length === 0}>
+                        <Trash2 className="size-3.5" /> Clear scratchpad
+                      </Btn>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_10rem_2fr_auto] gap-2">
+                      <input
+                        value={draftWmTask}
+                        onChange={(e) => setDraftWmTask(e.target.value)}
+                        placeholder="Task id"
+                        className={inputCls}
+                      />
+                      <select
+                        value={draftWmKey}
+                        onChange={(e) => setDraftWmKey(e.target.value)}
+                        className="bg-card border border-border/70 rounded-xl px-2.5 py-2 text-xs"
+                      >
+                        <option value="goal">goal</option>
+                        <option value="hypothesis">hypothesis</option>
+                        <option value="focus">focus</option>
+                        <option value="scratch">scratch</option>
+                      </select>
+                      <input
+                        value={draftWmValue}
+                        onChange={(e) => setDraftWmValue(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && void onAddWorking()}
+                        placeholder="Value"
+                        className={inputCls}
+                      />
+                      <Btn onClick={onAddWorking} disabled={!draftWmTask.trim() || !draftWmValue.trim()}>
+                        <Plus className="size-3.5" /> Add
+                      </Btn>
+                    </div>
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard
+                  title="Stored working memory"
+                  description="Rows the runtime returned for this scratchpad."
+                >
+                  <div className="py-3">
+                    <StateBoundary
+                      error={
+                        workingError
+                          ? `Working memory unavailable — failed to load, not empty. (${workingError})`
+                          : null
+                      }
+                      empty={workingItems.length === 0}
+                      emptyState={<EmptyState title="Working memory empty" hint="The runtime returned no working-memory rows." />}
+                      onRetry={loadWorking}
+                    >
+                      <div className="space-y-2">
+                        {workingItems.map((item) => (
+                          <div key={item.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge tone="purple">{item.key || "key not reported"}</Badge>
+                              <span className="text-xs text-foreground font-medium whitespace-pre-wrap break-words">
+                                {item.value || "Value not reported"}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+                              <span>Task: {item.task_id || "not reported"}</span>
+                              <span>Created: {timeText(item.created_at)}</span>
+                              {item.expires_at && <span>Expires: {timeText(item.expires_at)}</span>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </StateBoundary>
+                  </div>
+                </SettingsCard>
+              </MemoryTabPanel>
+            )}
+
+            {tab === "substrate" && (
+              <MemoryTabPanel id="substrate">
+                <PageTabs
+                  aria-label="Substrate views"
+                  variant="segmented"
+                  items={substrateTabItems}
+                  value={substrateTab}
+                  onChange={onSelectSubstrateTab}
+                />
+
+                {substrateError && substrateTab !== "records" && (
+                  <ErrorBox message={`Substrate error: ${substrateError}`} onRetry={loadSubstrate} />
+                )}
+
+                {substrateTab === "records" && (
+                  <SubstrateTabPanel id="records">
+                    <SettingsCard
+                      title="Canonical memory substrate"
+                      description="One memory_item table · pillar / category · tri-temporal rows · auto-refresh every 5s"
+                    >
+                      <div className="space-y-3 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">Records</span>
+                          <Badge tone="blue">{substrateRecords.length} records</Badge>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <select
+                            value={substratePillar}
+                            onChange={(e) => setSubstratePillar(e.target.value)}
+                            className={inputCls}
+                            aria-label="Filter by trust pillar"
+                          >
+                            <option value="">All pillars</option>
+                            {["authoritative", "experiential", "elaboration", "reflection", "consolidation"].map((pillar) => (
+                              <option key={pillar} value={pillar}>{pillar}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={substrateCategory}
+                            onChange={(e) => setSubstrateCategory(e.target.value)}
+                            className={inputCls}
+                            aria-label="Filter by memory category"
+                          >
+                            <option value="">All categories</option>
+                            {["episodic", "identity", "knowledge", "context", "instructions", "uncertainty", "procedural", "case", "summary"].map((category) => (
+                              <option key={category} value={category}>{category}</option>
+                            ))}
+                          </select>
+                          <Btn onClick={() => void loadSubstrate()}>Refresh</Btn>
+                        </div>
+                        <StateBoundary
+                          error={
+                            substrateError
+                              ? `Substrate unavailable — failed to load, not empty. (${substrateError})`
+                              : null
+                          }
+                          empty={substrateRecords.length === 0}
+                          emptyState={<EmptyState title="No canonical records" hint="Remember something through the memory tools and it will appear here." />}
+                          onRetry={loadSubstrate}
+                        >
+                          <div className="space-y-2">
+                            {substrateRecords.map((record) => (
+                              <button
+                                type="button"
+                                key={record.id}
+                                onClick={() => void inspectSubstrate(record.id)}
+                                className={`w-full rounded-xl border px-4 py-2.5 text-left transition-colors ${
+                                  inspectingSubstrate === record.id
+                                    ? "border-primary bg-primary/5"
+                                    : "border-border/60 bg-card hover:bg-muted"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <Badge tone="blue">{record.pillar}</Badge>
+                                  <Badge tone="gray">{record.category}</Badge>
+                                  <Badge tone={record.state === "active" ? "green" : "gray"}>{record.state}</Badge>
+                                  {record.about && <span className="text-xs text-muted-foreground">about: {record.about}</span>}
+                                </div>
+                                <p className="mt-1.5 text-xs line-clamp-2">{record.content || "Content not reported"}</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  {record.source_kind ? `source: ${record.source_kind}` : "source: unstamped"}
+                                  {record.source_ref ? ` · ${record.source_ref}` : ""}
+                                  {record.created_at ? ` · ${timeText(record.created_at)}` : ""}
+                                </p>
+                              </button>
+                            ))}
+                          </div>
+                        </StateBoundary>
+                      </div>
+                    </SettingsCard>
+
+                    {substrateDetail && (
+                      <SettingsCard
+                        title="Provenance, trace & governance layer"
+                        description={`${substrateDetail.recent_traces.length} recent recall traces · ${substrateDetail.associations.length} linked_to edges · ${substrateDetail.corroboration_count ?? 0} corroboration(s)`}
+                      >
+                        <div className="space-y-2 py-3">
+                          {detailRecord && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                value={corroborateBy}
+                                onChange={(e) => setCorroborateBy(e.target.value)}
+                                placeholder="Agent id"
+                                className="bg-card border border-border/70 rounded-xl px-2 py-1 text-xs w-28"
+                              />
+                              <Btn onClick={() => void onSubstrateCorroborate(detailRecord.id)} disabled={actionBusy}>
+                                Corroborate
+                              </Btn>
+                              {detailRecord.category === "procedural" && (
+                                <>
+                                  <Btn onClick={() => void onSubstrateOutcome(detailRecord.id, true)} disabled={actionBusy}>
+                                    Outcome +1
+                                  </Btn>
+                                  <Btn variant="danger" onClick={() => void onSubstrateOutcome(detailRecord.id, false)} disabled={actionBusy}>
+                                    Outcome -1
+                                  </Btn>
+                                </>
+                              )}
+                              <Btn variant="danger" onClick={() => void onSubstrateForget(detailRecord.id)} disabled={actionBusy}>
+                                <Trash2 className="size-3.5" /> Soft-forget
+                              </Btn>
+                            </div>
+                          )}
+                          {substrateDetail.recent_traces.length > 0 ? (
+                            <ul className="space-y-1">
+                              {substrateDetail.recent_traces.slice(0, 8).map((trace, index) => (
+                                <li key={`${trace.at}-${index}`} className="text-xs text-muted-foreground">
+                                  #{trace.rank} “{trace.query}” {trace.at ? `· ${timeText(trace.at)}` : ""}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">No recall traces for this record yet.</p>
+                          )}
+                          {substrateDetail.associations.length > 0 && (
+                            <ul className="space-y-1">
+                              {substrateDetail.associations.slice(0, 8).map((edge, index) => (
+                                <li key={`${edge.to}-${index}`} className="text-xs text-muted-foreground">
+                                  {edge.kind} → {edge.to} ({edge.confidence.toFixed(2)})
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </SettingsCard>
+                    )}
+                  </SubstrateTabPanel>
+                )}
+
+                {substrateTab === "write" && (
+                  <SubstrateTabPanel id="write">
+                    <SettingsCard
+                      title="Remember & reconcile"
+                      description="Writes through the calibration gate and reconciles same-about facts automatically."
+                    >
+                      <div className="space-y-2.5 py-3">
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={subRememberPillar}
+                            onChange={(e) => setSubRememberPillar(e.target.value)}
+                            className={inputCls}
+                            aria-label="Remember pillar"
+                          >
+                            {["experiential", "authoritative", "elaboration", "reflection", "consolidation"].map((p) => (
+                              <option key={p} value={p}>{p}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={subRememberCategory}
+                            onChange={(e) => setSubRememberCategory(e.target.value)}
+                            className={inputCls}
+                            aria-label="Remember category"
+                          >
+                            {["knowledge", "episodic", "identity", "context", "instructions", "procedural", "case", "summary"].map((c) => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-[2fr_1fr] gap-2">
+                          <input
+                            value={subRememberAbout}
+                            onChange={(e) => setSubRememberAbout(e.target.value)}
+                            placeholder="Subject / about key (optional)"
+                            className={inputCls}
+                          />
+                          <input
+                            value={subRememberConfidence}
+                            onChange={(e) => setSubRememberConfidence(e.target.value)}
+                            placeholder="Confidence (0-1)"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            value={subRememberContent}
+                            onChange={(e) => setSubRememberContent(e.target.value)}
+                            placeholder="Fact, episode, or procedure content…"
+                            className={inputCls}
+                          />
+                          <Btn onClick={() => void onSubstrateRemember()} disabled={actionBusy || !subRememberContent.trim()}>
+                            <Plus className="size-3.5" /> Write
+                          </Btn>
+                        </div>
+                      </div>
+                    </SettingsCard>
+
+                    <SettingsCard
+                      title="Strategy preset recall"
+                      description="One-query BM25 + HNSW + graph + reinforcement recall with per-type presets."
+                    >
+                      <div className="space-y-2.5 py-3">
+                        <div className="flex flex-wrap gap-2 items-center">
+                          <select
+                            value={subRecallStrategy}
+                            onChange={(e) => setSubRecallStrategy(e.target.value)}
+                            className={inputCls}
+                            aria-label="Recall strategy preset"
+                          >
+                            {["adaptive", "semantic", "episodic", "procedural", "prospective", "reflective", "graph", "uncertainty"].map((s) => (
+                              <option key={s} value={s}>{s}</option>
+                            ))}
+                          </select>
+                          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <input
+                              type="checkbox"
+                              checked={subRecallUncertain}
+                              onChange={(e) => setSubRecallUncertain(e.target.checked)}
+                            />
+                            Include uncertain
+                          </label>
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            value={subRecallQuery}
+                            onChange={(e) => setSubRecallQuery(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && void onSubstrateRecall()}
+                            placeholder="Search canonical substrate…"
+                            className={inputCls}
+                          />
+                          <Btn onClick={() => void onSubstrateRecall()} disabled={actionBusy || !subRecallQuery.trim()}>
+                            <Search className="size-3.5" /> Recall
+                          </Btn>
+                        </div>
+                        {subRecallHits.length > 0 && (
+                          <ul className="space-y-1 pt-1">
+                            {subRecallHits.slice(0, 5).map((hit) => (
+                              <li key={hit.record_id} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="min-w-0 font-medium truncate">{hit.text}</span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <Badge tone="blue">{hit.score.toFixed(2)}</Badge>
+                                    <button
+                                      type="button"
+                                      onClick={() => void onRecallFeedback(true)}
+                                      className="text-xs px-1.5 py-0.5 rounded border border-agent-status-online/30 text-agent-status-online hover:bg-agent-status-online/10"
+                                      aria-label="Upvote (+1 helpful)"
+                                    >
+                                      +1
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void onRecallFeedback(false)}
+                                      className="text-xs px-1.5 py-0.5 rounded border border-border/60 text-muted-foreground hover:bg-muted"
+                                      aria-label="Downvote (0 unhelpful)"
+                                    >
+                                      0
+                                    </button>
+                                  </div>
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                  {hit.pillar} · {hit.category} · {hit.confidence == null ? "conf not reported" : `conf ${hit.confidence.toFixed(2)}`}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </SettingsCard>
+
+                    <SettingsCard
+                      title="Sensory frame promotion"
+                      description="Promote sensory frames into episodic memory records (`POST /api/memory/substrate/sensory/promote`)"
+                    >
+                      <div className="space-y-3 py-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">Frame</span>
+                          <Badge tone="purple">sensory &rarr; episodic</Badge>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_8rem_5rem_5rem] gap-2">
+                          <input
+                            value={sensoryFrameId}
+                            onChange={(e) => setSensoryFrameId(e.target.value)}
+                            placeholder="Frame ID (e.g. frame_vision_01)"
+                            className={inputCls}
+                            aria-label="Sensory frame id"
+                          />
+                          <select
+                            value={sensoryModality}
+                            onChange={(e) => setSensoryModality(e.target.value)}
+                            className="bg-card border border-border/70 rounded-xl px-2.5 py-2 text-xs"
+                            aria-label="Sensory modality"
+                          >
+                            <option value="text">text</option>
+                            <option value="vision">vision</option>
+                            <option value="audio">audio</option>
+                            <option value="action">action</option>
+                            <option value="perception">perception</option>
+                          </select>
+                          <input
+                            value={sensoryImportance}
+                            onChange={(e) => setSensoryImportance(e.target.value)}
+                            placeholder="Importance"
+                            className={inputCls}
+                            aria-label="Sensory importance"
+                          />
+                          <input
+                            value={sensorySalience}
+                            onChange={(e) => setSensorySalience(e.target.value)}
+                            placeholder="Salience"
+                            className={inputCls}
+                            aria-label="Sensory salience"
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            value={sensoryContent}
+                            onChange={(e) => setSensoryContent(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && void onPromoteSensory()}
+                            placeholder="Frame observation content or summary to promote…"
+                            className={inputCls}
+                            aria-label="Sensory frame content"
+                          />
+                          <Btn
+                            onClick={() => void onPromoteSensory()}
+                            disabled={actionBusy || !sensoryFrameId.trim() || !sensoryContent.trim()}
+                          >
+                            <Plus className="size-3.5" /> Promote
+                          </Btn>
+                        </div>
+                      </div>
+                    </SettingsCard>
+                  </SubstrateTabPanel>
+                )}
+
+                {substrateTab === "coordination" && (
+                  <SubstrateTabPanel id="coordination">
+                    <SettingsCard title={`Swarm blackboard (${bbSection})`}>
+                      <div className="space-y-2.5 py-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold">Section entries</span>
+                          <Btn variant="danger" onClick={() => void onClearBlackboard()} disabled={actionBusy || bbEntries.length === 0}>
+                            Clear section
+                          </Btn>
+                        </div>
+                        <div className="grid grid-cols-[1fr_1fr_2fr_auto] gap-2">
+                          <input
+                            value={bbSection}
+                            onChange={(e) => setBbSection(e.target.value)}
+                            placeholder="Section"
+                            className={inputCls}
+                          />
+                          <input
+                            value={bbKey}
+                            onChange={(e) => setBbKey(e.target.value)}
+                            placeholder="Key"
+                            className={inputCls}
+                          />
+                          <input
+                            value={bbValue}
+                            onChange={(e) => setBbValue(e.target.value)}
+                            placeholder="Note value"
+                            className={inputCls}
+                          />
+                          <Btn onClick={() => void onPostBlackboard()} disabled={actionBusy || !bbKey.trim() || !bbValue.trim()}>
+                            Post
+                          </Btn>
+                        </div>
+                        <StateBoundary
+                          error={
+                            auxErrors.blackboard
+                              ? `Blackboard section could not be read — shown empty, not confirmed empty. (${auxErrors.blackboard})`
+                              : null
+                          }
+                          empty={bbEntries.length === 0}
+                          emptyState={<p className="text-xs text-muted-foreground">No live entries in section “{bbSection}”.</p>}
+                          onRetry={() => void loadSubstrateAuxiliary()}
+                        >
+                          <ul className="space-y-1">
+                            {bbEntries.slice(0, 6).map((entry) => (
+                              <li key={entry.id || entry.key} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
+                                <span className="font-mono text-xs text-agent-accent-8">{entry.key}</span>
+                                <span className="ml-2 text-muted-foreground">by {entry.written_by}</span>
+                                <pre className="mt-1 text-xs text-muted-foreground overflow-x-auto">
+                                  {JSON.stringify(entry.payload)}
+                                </pre>
+                              </li>
+                            ))}
+                          </ul>
+                        </StateBoundary>
+                      </div>
+                    </SettingsCard>
+
+                    <SettingsCard title="Parametric model registry">
+                      <div className="space-y-2 py-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold">Registered models</span>
+                          <Badge tone={auxErrors.parametric ? "gray" : "blue"}>
+                            {auxErrors.parametric ? "not reported" : `${parametricEntries.length} models`}
+                          </Badge>
+                        </div>
+                        {auxErrors.parametric && (
+                          <ErrorBox
+                            message={`Parametric registry could not be read — not confirmed empty. (${auxErrors.parametric})`}
+                            onRetry={() => void loadSubstrateAuxiliary()}
+                          />
+                        )}
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            value={paramModelId}
+                            onChange={(e) => setParamModelId(e.target.value)}
+                            placeholder="Model id (required)"
+                            className={inputCls}
+                          />
+                          <input
+                            value={paramModelName}
+                            onChange={(e) => setParamModelName(e.target.value)}
+                            placeholder="Model name"
+                            className={inputCls}
+                          />
+                          <input
+                            value={paramProvider}
+                            onChange={(e) => setParamProvider(e.target.value)}
+                            placeholder="Provider"
+                            className={inputCls}
+                          />
+                          <div className="flex gap-2">
+                            <input
+                              value={paramVersion}
+                              onChange={(e) => setParamVersion(e.target.value)}
+                              placeholder="Version"
+                              className={inputCls}
+                            />
+                            <Btn onClick={() => void onUpsertParametric()} disabled={actionBusy || !paramModelId.trim()}>
+                              Register
+                            </Btn>
+                          </div>
+                        </div>
+                        {parametricEntries.length > 0 && (
+                          <ul className="space-y-1">
+                            {parametricEntries.slice(0, 4).map((item) => (
+                              <li key={item.record_id} className="text-xs text-muted-foreground">
+                                <span className="text-foreground font-medium">{item.model_name ?? item.model_id}</span>
+                                {item.provider ? ` · ${item.provider}` : ""}
+                                {item.version ? ` (${item.version})` : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </SettingsCard>
+
+                    <SettingsCard
+                      title="Dedicated due intentions"
+                      description="Prospective intentions due for execution (`GET /api/memory/substrate/prospective/due`)"
+                    >
+                      <div className="space-y-2.5 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <Badge tone={dueIntentions.length > 0 ? "amber" : "gray"}>
+                            {dueIntentions.length} due
+                          </Badge>
+                          <Btn onClick={() => void loadDueIntentionsList()} disabled={actionBusy}>
+                            <RefreshCw className="size-3.5" /> Refresh
+                          </Btn>
+                        </div>
+                        <StateBoundary
+                          error={
+                            auxErrors.due
+                              ? `Due intentions could not be read — not confirmed empty. (${auxErrors.due})`
+                              : null
+                          }
+                          empty={dueIntentions.length === 0}
+                          emptyState={
+                            <p className="text-xs text-muted-foreground">
+                              No due prospective intentions pending at this time.
+                            </p>
+                          }
+                          onRetry={() => void loadDueIntentionsList()}
+                        >
+                          <div className="space-y-2 max-h-60 overflow-y-auto">
+                            {dueIntentions.map((item) => (
+                              <div
+                                key={item.id}
+                                className="rounded-xl border border-border/60 bg-background/50 p-2.5 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <Badge tone="blue">{item.pillar}</Badge>
+                                    <Badge tone="gray">{item.category}</Badge>
+                                    <Badge tone={item.state === "active" ? "amber" : "green"}>{item.state}</Badge>
+                                    {item.about && <span className="text-xs text-muted-foreground">about: {item.about}</span>}
+                                  </div>
+                                  {item.valid_until && (
+                                    <span className="text-xs text-agent-status-attention font-mono">
+                                      deadline: {timeText(item.valid_until)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs font-medium text-foreground">{item.content || "Intention not reported"}</p>
+                                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                  <span>id: {item.id}</span>
+                                  <span>Created: {timeText(item.created_at)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </StateBoundary>
+                      </div>
+                    </SettingsCard>
+                  </SubstrateTabPanel>
+                )}
+
+                {substrateTab === "maintenance" && (
+                  <SubstrateTabPanel id="maintenance">
+                    <SettingsCard
+                      title="Lifecycle watermark & supervision"
+                      description="Durable watermark in _lifecycle_watermark blackboard section · survives restart"
+                    >
+                      <div className="space-y-2 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <Badge tone={auxErrors.watermark ? "gray" : lifecycleWatermark ? "green" : "gray"}>
+                            {auxErrors.watermark
+                              ? "not reported"
+                              : lifecycleWatermark
+                                ? `${lifecycleWatermark.passes_completed} passes`
+                                : "idle / unstamped"}
+                          </Badge>
+                          <div className="flex items-center gap-2">
+                            <input
+                              value={watermarkOwner}
+                              onChange={(e) => setWatermarkOwner(e.target.value)}
+                              placeholder="Owner override"
+                              className="bg-card border border-border/70 rounded-xl px-2.5 py-1 text-xs w-32"
+                              aria-label="Watermark owner"
+                            />
+                            <Btn onClick={() => void loadWatermark()} disabled={watermarkLoading}>
+                              <RefreshCw className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`} /> Refresh
+                            </Btn>
+                            <Btn onClick={() => void onTriggerLifecyclePass()} disabled={actionBusy}>
+                              <Zap className="size-3.5" /> Run Pass
+                            </Btn>
+                          </div>
+                        </div>
+
+                        {auxErrors.watermark ? (
+                          <ErrorBox
+                            message={`Lifecycle watermark could not be read — not confirmed idle. (${auxErrors.watermark})`}
+                            onRetry={() => void loadSubstrateAuxiliary()}
+                          />
+                        ) : lifecycleWatermark ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                              <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Owner / Workspace</p>
+                                <p className="text-xs font-semibold text-foreground truncate">
+                                  {lifecycleWatermark.owner || "default"} / {lifecycleWatermark.workspace || "default"}
+                                </p>
+                              </div>
+                              <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Passes Completed</p>
+                                <p className="text-xs font-semibold text-foreground">
+                                  {lifecycleWatermark.passes_completed}
+                                </p>
+                              </div>
+                              <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Last Pass At</p>
+                                <p className="text-xs font-semibold text-foreground truncate" title={lifecycleWatermark.last_pass_at}>
+                                  {timeText(lifecycleWatermark.last_pass_at)}
+                                </p>
+                              </div>
+                              <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Dispatched Intentions</p>
+                                <p className="text-xs font-semibold text-foreground">
+                                  {lifecycleWatermark.last_dispatched_intentions?.length ?? 0}
+                                </p>
+                              </div>
+                            </div>
+
+                            {lifecycleWatermark.last_dispatched_intentions && lifecycleWatermark.last_dispatched_intentions.length > 0 && (
+                              <div className="text-xs text-muted-foreground">
+                                <span className="font-medium text-foreground">Recently dispatched intentions: </span>
+                                {lifecycleWatermark.last_dispatched_intentions.join(", ")}
+                              </div>
+                            )}
+
+                            {lifecycleWatermark.last_report && (
+                              <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
+                                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                                  <span>Due intentions: <strong className="text-foreground">{lifecycleWatermark.last_report.due_intentions ?? 0}</strong></span>
+                                  <span>Reflections committed: <strong className="text-foreground">{lifecycleWatermark.last_report.reflections_committed ?? 0}</strong></span>
+                                  <span>Open uncertainties: <strong className="text-foreground">{lifecycleWatermark.last_report.open_uncertainties ?? 0}</strong></span>
+                                  <span>Elaborated: <strong className="text-foreground">{lifecycleWatermark.last_report.elaborated_records ?? 0}</strong></span>
+                                  <span>Watermark saved: <strong className="text-foreground">{lifecycleWatermark.last_report.watermark_saved ? "yes" : "no"}</strong></span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            No durable lifecycle watermark recorded yet. Watermarks are persisted automatically after each supervised pass.
+                          </p>
+                        )}
+                      </div>
+                    </SettingsCard>
+
+                    <SettingsCard
+                      title="Portable Substrate Bundle"
+                      description="Export & import signed cryptographic substrate bundles with SHA-256 verification and calibration gating."
+                    >
+                      <div className="space-y-3 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">Bundle payload</span>
+                          <div className="flex items-center gap-2">
+                            <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                              <input
+                                type="checkbox"
+                                checked={bundleDryRun}
+                                onChange={(e) => setBundleDryRun(e.target.checked)}
+                              />
+                              Dry-run
+                            </label>
+                            <Btn onClick={() => void onExportBundle()} disabled={actionBusy}>
+                              Export
+                            </Btn>
+                            <Btn onClick={() => void onImportBundle()} disabled={actionBusy || !bundleJsonText.trim()}>
+                              Import
+                            </Btn>
+                          </div>
+                        </div>
+                        <textarea
+                          value={bundleJsonText}
+                          onChange={(e) => setBundleJsonText(e.target.value)}
+                          placeholder="Substrate bundle JSON payload..."
+                          rows={4}
+                          className={`${inputCls} font-mono text-xs`}
+                          aria-label="Substrate bundle JSON"
+                        />
+                        {bundleImportReport && (
+                          <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
+                            <div className="flex flex-wrap gap-x-4 gap-y-1">
+                              <span>Committed: <strong className="text-foreground">{bundleImportReport.committed}</strong></span>
+                              <span>Superseded: <strong className="text-foreground">{bundleImportReport.superseded}</strong></span>
+                              <span>Skipped: <strong className="text-foreground">{bundleImportReport.skipped}</strong></span>
+                              <span>Uncertainties: <strong className="text-foreground">{bundleImportReport.uncertain_gated}</strong></span>
+                              <span>Relations: <strong className="text-foreground">{bundleImportReport.relations_restored}</strong></span>
+                              <span>Parametric: <strong className="text-foreground">{bundleImportReport.parametric_restored}</strong></span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </SettingsCard>
+
+                    <SettingsCard
+                      title="Strategy Benchmark"
+                      description="Profile recall strategies across candidate volume, precision, and latency distributions."
+                    >
+                      <div className="space-y-3 py-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-semibold">Latest report</span>
+                          <Btn onClick={() => void onRunBenchmark()} disabled={actionBusy}>
+                            <Zap className="size-3.5" /> Benchmark
+                          </Btn>
+                        </div>
+                        {benchmarkReport ? (
+                          <div className="space-y-2 max-h-60 overflow-y-auto">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                              <span>Evaluated <strong className="text-foreground">{benchmarkReport.strategies_evaluated}</strong> strategies</span>
+                              <Badge tone="blue">p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95: {benchmarkReport.latency_p95_ms.toFixed(1)}ms</Badge>
+                            </div>
+                            <div className="flex items-center gap-4 text-xs font-semibold text-foreground">
+                              <span>Precision@1: {(benchmarkReport.precision_at_1 * 100).toFixed(0)}%</span>
+                              <span>Recall@K: {(benchmarkReport.recall_at_k * 100).toFixed(0)}%</span>
+                            </div>
+                            <div className="space-y-1 pt-1">
+                              {benchmarkReport.entries.map((entry, idx) => (
+                                <div key={idx} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-semibold text-foreground capitalize">{entry.strategy}</span>
+                                    <span className="text-xs text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>
+                                  </div>
+                                  <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                                    <span>query: &ldquo;{entry.query}&rdquo;</span>
+                                    <Badge tone={entry.hit_at_1 ? "green" : "gray"}>hit@1: {entry.hit_at_1 ? "yes" : "no"}</Badge>
+                                    <Badge tone={entry.hit_at_k ? "green" : "gray"}>hit@k: {entry.hit_at_k ? "yes" : "no"}</Badge>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            No benchmark run recorded yet. Click &ldquo;Benchmark&rdquo; to profile all recall strategies against current corpus.
+                          </p>
+                        )}
+                      </div>
+                    </SettingsCard>
+                  </SubstrateTabPanel>
+                )}
+              </MemoryTabPanel>
+            )}
+
+            {tab === "facts" && (
+              <MemoryTabPanel id="facts">
+                <SettingsCard
+                  title="New fact"
+                  description="Creates a semantic fact through POST /api/memory/cognitive/semantic."
+                >
+                  <div className="py-3">
+                    <Field
+                      label="Add a fact"
+                      hint="A short sentence the runtime should remember."
+                    >
+                      <div className="flex gap-2">
+                        <input
+                          value={draftFact}
+                          onChange={(e) => setDraftFact(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && void onAddFact()}
+                          placeholder="Type a fact to remember…"
+                          className={inputCls}
+                          aria-label="New memory fact"
+                        />
+                        <Btn onClick={onAddFact} disabled={!draftFact.trim()}>
+                          <Plus className="size-3.5" /> Remember
+                        </Btn>
+                      </div>
+                    </Field>
+                  </div>
+                </SettingsCard>
+
+                <SettingsCard
+                  title="Stored facts"
+                  description="Flat semantic facts the runtime returned."
+                >
+                  <div className="py-3">
+                    <StateBoundary
+                      error={
+                        factsError
+                          ? `Memory facts unavailable — failed to load, not empty. (${factsError})`
+                          : null
+                      }
+                      empty={facts.length === 0}
+                      emptyState={<EmptyState title="No facts stored" hint="The runtime returned an empty semantic-facts list." />}
+                      onRetry={loadAll}
+                    >
+                      <div className="space-y-2">
+                        {facts.map((fact) => (
+                          <div key={fact.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
+                            <span className="flex-1 text-xs">{fact.content || "Content not reported"}</span>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteFact(fact.id)}
+                              className="text-muted-foreground hover:text-destructive p-1"
+                              aria-label="Forget"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </StateBoundary>
+                  </div>
+                </SettingsCard>
+              </MemoryTabPanel>
+            )}
+          </>
+        )}
+
+        <ConfirmDialog
+          open={pendingConfirm !== null}
+          title={pendingConfirm?.title ?? "Confirm action"}
+          {...(pendingConfirm?.description ? { description: pendingConfirm.description } : {})}
+          confirmLabel={pendingConfirm?.confirmLabel ?? "Confirm"}
+          destructive={pendingConfirm?.destructive ?? false}
+          onCancel={() => setPendingConfirm(null)}
+          onConfirm={async () => {
+            if (!pendingConfirm) return;
+            await pendingConfirm.run();
+            setPendingConfirm(null);
+          }}
+        />
+      </div>
+    </div>
   );
 }

@@ -251,7 +251,7 @@ export function MentionComposer({
         {palette && (
           <div className="absolute left-0 right-16 z-20 mt-1 max-h-64 overflow-y-auto rounded-xl border border-border/60 bg-card shadow-lg">
             {rosterError && (
-              <p className="border-b border-border/40 px-3 py-1.5 text-[10px] text-destructive">
+              <p className="border-b border-border/40 px-3 py-1.5 text-[11px] text-destructive">
                 The roster could not be read ({rosterError}) — the palette is incomplete, the preview is not.
               </p>
             )}
@@ -271,14 +271,14 @@ export function MentionComposer({
               >
                 <span className="min-w-0">
                   <span className="font-mono">{row.title}</span>
-                  <span className="ml-1.5 text-[10px] text-muted-foreground">{row.subtitle}</span>
-                  {row.refusal && <span className="block text-[10px] text-destructive">{row.refusal}</span>}
+                  <span className="ml-1.5 text-[11px] text-muted-foreground">{row.subtitle}</span>
+                  {row.refusal && <span className="block text-[11px] text-destructive">{row.refusal}</span>}
                 </span>
-                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{row.badge}</span>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{row.badge}</span>
               </button>
             ))}
             {palette.hidden > 0 && (
-              <p className="border-t border-border/40 px-3 py-1 text-[10px] text-muted-foreground">
+              <p className="border-t border-border/40 px-3 py-1 text-[11px] text-muted-foreground">
                 {palette.hidden} more match — keep typing to narrow.
               </p>
             )}

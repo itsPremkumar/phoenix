@@ -108,7 +108,7 @@ export function ChatShellSummary(props: {
     ? botPresence(props.activeBot)
     : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };
   return (
-    <span className="inline-flex items-center gap-1.5 text-[10px] text-muted-foreground">
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
       {props.activeBot ? (
         <BotGlyph
           initials={props.activeBot.display_name.slice(0, 2).toUpperCase()}

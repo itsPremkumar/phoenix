@@ -122,13 +122,13 @@ export function TurnCostStrip(props: {
         {/* Free, already-known counts. They describe the turn, not the
             Gateway's accounting, and are shown before any read happens. */}
         {props.toolCount > 0 && (
-          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+          <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <Wrench className="size-3" aria-hidden="true" />
             {props.toolCount} tool{props.toolCount === 1 ? "" : "s"}
           </span>
         )}
         {props.artifactCount > 0 && (
-          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+          <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <FileOutput className="size-3" aria-hidden="true" />
             {props.artifactCount} artifact{props.artifactCount === 1 ? "" : "s"}
           </span>
@@ -169,27 +169,27 @@ export function TurnCostStrip(props: {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="rounded-xl bg-muted/40 p-2.5 text-center">
                   <div className="text-sm font-bold">{formatTokenCount(usage.total_tokens)}</div>
-                  <div className="text-[10px] text-muted-foreground">total tokens</div>
+                  <div className="text-[11px] text-muted-foreground">total tokens</div>
                 </div>
                 <div className="rounded-xl bg-muted/40 p-2.5 text-center">
                   <div className="text-sm font-bold">
                     {formatTokenCount(usage.total_input_tokens)}
-                    <span className="text-[10px] font-normal text-muted-foreground"> in</span>
+                    <span className="text-[11px] font-normal text-muted-foreground"> in</span>
                   </div>
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-[11px] text-muted-foreground">
                     {formatTokenCount(usage.total_output_tokens)} out
                   </div>
                 </div>
                 <div className="rounded-xl bg-muted/40 p-2.5 text-center">
                   <div className="text-sm font-bold">{formatTokenCount(usage.llm_call_count)}</div>
-                  <div className="text-[10px] text-muted-foreground">LLM calls</div>
+                  <div className="text-[11px] text-muted-foreground">LLM calls</div>
                 </div>
                 <div className="rounded-xl bg-muted/40 p-2.5 text-center">
                   <div className="flex items-center justify-center gap-1 text-sm font-bold">
                     <Cpu className="size-3.5 text-primary" aria-hidden="true" />
                     {formatCost(usage.total_cost, usage.currency) ?? "—"}
                   </div>
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-[11px] text-muted-foreground">
                     {usage.pricing_configured ? "estimated cost" : "cost unavailable"}
                   </div>
                 </div>
@@ -262,7 +262,7 @@ export function TurnCostStrip(props: {
                           key={`${row.seq ?? "?"}-${row.source}-${i}`}
                           className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap"
                         >
-                          <span className="font-mono text-[10px] text-muted-foreground w-8 shrink-0">
+                          <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">
                             {row.seq ?? "—"}
                           </span>
                           <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
@@ -288,7 +288,7 @@ export function TurnCostStrip(props: {
                       ))}
                     </div>
                     {usage.calls.length > MAX_CALL_ROWS && (
-                      <p className="text-[10px] text-muted-foreground">
+                      <p className="text-[11px] text-muted-foreground">
                         Showing the first {MAX_CALL_ROWS} of {usage.calls.length} usage rows.
                       </p>
                     )}

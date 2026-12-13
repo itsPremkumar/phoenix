@@ -3,17 +3,24 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { stampOr } from "@/lib/time";
 import {
-  Section,
-  StatCard,
+  Badge,
+  Btn,
   EmptyState,
   ErrorBox,
+  Field,
   Notice,
   SkeletonList,
-  Btn,
-  Field,
-  Badge,
+  StatCard,
   inputCls,
 } from "@/components/ui";
+import {
+  DataTablePage,
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import {
   type LearningGraph,
@@ -23,9 +30,9 @@ import {
   type ToolSpec,
   type Toolset,
   type VisibleTools,
-  decideApproval,
   canDecideApproval,
   canResumeApproval,
+  decideApproval,
   expireApproval,
   fetchApprovalReview,
   fetchLearningGraph,
@@ -40,19 +47,22 @@ import {
 } from "@/lib/utilities";
 
 /**
- * The utility surfaces: tool catalogue, cross-session search, the learning graph
- * and interrupted-run recovery.
+ * The utility surfaces: tool catalogue, cross-session search, the learning graph,
+ * pending approvals and interrupted-run recovery.
  *
- * These four lived only in the retired `apps/web` console. They share a view
- * because they are read-mostly operator diagnostics rather than primary work
- * surfaces, and because four more top-level tabs would have buried the nav.
- *
- * Each panel owns its own load and its own error: a dead recovery endpoint must
- * not make the tool catalogue look empty.
+ * Each panel is one real domain and owns its own load and its own error: a dead
+ * recovery endpoint must not make the tool catalogue look empty. Panels stay
+ * mounted and are only hidden when inactive, so in-progress state (a typed
+ * query, a note on an approval) survives a tab switch.
  */
 
 type Panel = "tools" | "approvals" | "search" | "learning" | "recovery";
 
+/**
+ * Every domain this page owns, in the order the tab strip shows them. The
+ * labels here are the tab labels *and* the panel labels, so the tablist and its
+ * panels cannot drift apart; the blurb is the panel's one-line lead.
+ */
 const PANELS: { id: Panel; label: string; blurb: string }[] = [
   { id: "tools", label: "Tools", blurb: "Toolset groups, the tool catalogue and what the model can see" },
   { id: "approvals", label: "Approvals", blurb: "Pending tool calls: decide the exact call, then resume the run" },
@@ -61,10 +71,48 @@ const PANELS: { id: Panel; label: string; blurb: string }[] = [
   { id: "recovery", label: "Recovery", blurb: "Runs interrupted mid-flight, with an explicit resume" },
 ];
 
+/** The shared tab/panel label for one domain. */
+function panelLabel(id: Panel): string {
+  const entry = PANELS.find((candidate) => candidate.id === id);
+  return entry ? entry.label : id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * `PageTabs` emits no DOM ids, so the panel is named by its tab label. Every
+ * panel stays mounted and is only hidden when inactive.
+ */
+function UtilitiesPanel({
+  id,
+  active,
+  children,
+}: {
+  id: Panel;
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  const entry = PANELS.find((candidate) => candidate.id === id);
+  return (
+    <div
+      role="tabpanel"
+      hidden={!active}
+      aria-label={panelLabel(id)}
+      tabIndex={0}
+      className="space-y-4 focus-visible:outline-none"
+    >
+      {entry ? <p className="text-xs text-agent-ink-secondary">{entry.blurb}</p> : null}
+      {children}
+    </div>
+  );
+}
+
 function when(value: string | null | undefined): string {
   if (!value) return "not reported";
   return stampOr(value, "raw") ?? value;
 }
+
+/* ══ Tools ═════════════════════════════════════════════════════════ */
 
 function ToolsPanel() {
   const [tools, setTools] = useState<ToolSpec[]>([]);
@@ -107,94 +155,96 @@ function ToolsPanel() {
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {error && <ErrorBox message={error} onRetry={() => void load()} />}
 
-      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-semibold">Toolsets</h3>
+      <SettingsCard title="Toolsets">
+        <div className="flex justify-end py-3">
           <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
             Reload
           </Btn>
         </div>
         {toolsets.known.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No toolsets are defined.</p>
+          <p className="py-3 text-xs text-agent-ink-secondary">No toolsets are defined.</p>
         ) : (
-          <ul className="space-y-1">
+          <ul className="space-y-1 py-3">
             {toolsets.known.map((group) => {
               const active = toolsets.active.find((entry) => entry.name === group.name);
               return (
                 <li
                   key={group.name}
-                  className="rounded-lg border border-border/50 px-2 py-1.5 text-xs space-y-0.5"
+                  className="space-y-0.5 rounded-lg border border-agent-line-subtle px-2 py-1.5 text-xs"
                 >
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={group.enabled ? "green" : "gray"}>
                       {group.enabled ? "enabled" : "disabled"}
                     </Badge>
                     <strong>{group.name}</strong>
-                    <span className="text-muted-foreground">
+                    <span className="text-agent-ink-secondary">
                       {active?.tools ? `${active.tools.length} tools` : "no active summary"}
                     </span>
                   </div>
                   {group.description && (
-                    <p className="text-muted-foreground">{group.description}</p>
+                    <p className="text-agent-ink-secondary">{group.description}</p>
                   )}
                 </li>
               );
             })}
           </ul>
         )}
-      </div>
+      </SettingsCard>
 
-      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Tool catalogue</h3>
-          <p className="text-xs text-muted-foreground">
-            {tools.length} registered · {visible?.visible.length ?? 0} visible to the model · tool
-            search <code>{visible?.tool_search ?? "not reported"}</code>
-            {visible && visible.deferred.length > 0
-              ? ` · ${visible.deferred.length} behind the bridge`
-              : ""}
-          </p>
-        </div>
-        {loading ? (
-          <SkeletonList rows={4} />
-        ) : tools.length === 0 ? (
-          <EmptyState
-            title="No tools are registered"
-            hint="An empty catalogue means the runtime listed no tool specs — a failure to read them is reported above instead."
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="text-left text-muted-foreground">
-                <tr>
-                  <th className="py-1 pr-3">Tool</th>
-                  <th className="py-1 pr-3">Risk</th>
-                  <th className="py-1 pr-3">Description</th>
-                  <th className="py-1">Model</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tools.map((tool) => (
-                  <tr key={tool.name} className="border-t border-border/40 align-top">
-                    <td className="py-1 pr-3 font-mono">{tool.name}</td>
-                    <td className="py-1 pr-3">
-                      <Badge tone={tool.risk === "read_only" ? "gray" : "amber"}>{tool.risk}</Badge>
-                    </td>
-                    <td className="py-1 pr-3 text-muted-foreground">{tool.description}</td>
-                    <td className="py-1">{visibility(tool.name)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+      <div className="space-y-2">
+        <p className="text-xs text-agent-ink-secondary">
+          {tools.length} registered · {visible?.visible.length ?? 0} visible to the model · tool
+          search <code>{visible?.tool_search ?? "not reported"}</code>
+          {visible && visible.deferred.length > 0
+            ? ` · ${visible.deferred.length} behind the bridge`
+            : ""}
+        </p>
+        <DataTablePage
+          caption="Tool catalogue"
+          columns={[
+            {
+              id: "tool",
+              header: "Tool",
+              cell: (tool) => <span className="font-mono">{tool.name}</span>,
+            },
+            {
+              id: "risk",
+              header: "Risk",
+              cell: (tool) => (
+                <Badge tone={tool.risk === "read_only" ? "gray" : "amber"}>{tool.risk}</Badge>
+              ),
+            },
+            {
+              id: "description",
+              header: "Description",
+              cell: (tool) => tool.description,
+              className: "text-agent-ink-secondary",
+            },
+            { id: "model", header: "Model", cell: (tool) => visibility(tool.name) },
+          ]}
+          rows={tools}
+          rowKey={(tool) => tool.name}
+          empty={
+            error ? (
+              <p>The tool catalogue is unavailable; an error is not evidence that no tools are registered.</p>
+            ) : (
+              <EmptyState
+                title="No tools are registered"
+                hint="An empty catalogue means the runtime listed no tool specs — a failure to read them is reported above instead."
+              />
+            )
+          }
+          loading={loading}
+        />
       </div>
     </div>
   );
 }
+
+/* ══ Approvals ═════════════════════════════════════════════════════ */
 
 function ApprovalsPanel() {
   const [rows, setRows] = useState<PendingApproval[]>([]);
@@ -304,118 +354,118 @@ function ApprovalsPanel() {
   );
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <h3 className="text-sm font-semibold">Tool approval review</h3>
-            <p className="text-xs text-muted-foreground">
-              Each decision is bound to one call and expires. Deciding does not resume the run:
-              resume is the separate, explicit step.
-            </p>
+    <div className="space-y-4">
+      <SettingsCard
+        title="Tool approval review"
+        description="Each decision is bound to one call and expires. Deciding does not resume the run: resume is the separate, explicit step."
+      >
+        <div className="space-y-3 py-3">
+          <div className="flex justify-end">
+            <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
+              Refresh
+            </Btn>
           </div>
-          <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
-            Refresh
-          </Btn>
-        </div>
-        {error && <ErrorBox message={error} onRetry={() => void load()} />}
-        {notice && <Notice message={notice} tone="neutral" />}
-        {loading ? (
-          <SkeletonList rows={2} />
-        ) : rows.length === 0 && error ? (
-          <Notice message="The approval list is unavailable; an error is not evidence that no calls are waiting." tone="neutral" />
-        ) : rows.length === 0 ? (
-          <EmptyState
-            title="No approvals waiting for review or continuation"
-            hint="Decided calls remain here until consumed. An unreadable list is reported as unavailable, not empty."
-          />
-        ) : (
-          <ul className="space-y-2">
-            {rows.map((row) => (
-              <li key={row.id} data-approval-id={row.id} className="rounded-xl border border-border/60 p-2.5 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <code className="font-semibold">{row.tool}</code>
-                    <Badge tone={row.risk === "read_only" ? "gray" : "amber"}>{row.risk}</Badge>
-                    <Badge tone="blue">{row.state}</Badge>
+          {error && <ErrorBox message={error} onRetry={() => void load()} />}
+          {notice && <Notice message={notice} tone="neutral" />}
+          {loading ? (
+            <SkeletonList rows={2} />
+          ) : rows.length === 0 && error ? (
+            <Notice message="The approval list is unavailable; an error is not evidence that no calls are waiting." tone="neutral" />
+          ) : rows.length === 0 ? (
+            <EmptyState
+              title="No approvals waiting for review or continuation"
+              hint="Decided calls remain here until consumed. An unreadable list is reported as unavailable, not empty."
+            />
+          ) : (
+            <ul className="space-y-2">
+              {rows.map((row) => (
+                <li key={row.id} data-approval-id={row.id} className="space-y-1.5 rounded-xl border border-agent-line-subtle p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="font-semibold">{row.tool}</code>
+                      <Badge tone={row.risk === "read_only" ? "gray" : "amber"}>{row.risk}</Badge>
+                      <Badge tone="blue">{row.state}</Badge>
+                    </div>
+                    <span className="text-xs text-agent-ink-tertiary">
+                      expires {when(row.expires_at)}
+                    </span>
                   </div>
-                  <span className="text-xs text-muted-foreground">
-                    expires {when(row.expires_at)}
-                  </span>
-                </div>
-                <p className="text-muted-foreground">{row.reason ?? "Reason not reported"}</p>
-                <p className="font-mono text-xs text-muted-foreground">
-                  call {row.call_id} · digest {row.argument_digest}
-                </p>
-                <p className="font-mono text-xs text-muted-foreground">
-                  run {row.run_id} · thread {row.thread_id}
-                </p>
-                <div className="flex flex-wrap items-end gap-2">
-                  <Field label="Note (optional)" className="flex-1 min-w-48">
-                    <input
-                      className={inputCls}
-                      value={notes[row.id] ?? ""}
-                      onChange={(event) =>
-                        setNotes((previous) => ({ ...previous, [row.id]: event.target.value }))
-                      }
-                    />
-                  </Field>
-                  <Btn disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, true, "once")}>
-                    Allow once
-                  </Btn>
-                  <Btn
-                    variant="ghost"
-                    disabled={busy !== null || !canDecideApproval(row)}
-                    onClick={() => void decide(row, true, "session")}
-                  >
-                    Allow for session
-                  </Btn>
-                  <Btn variant="danger" disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, false, "once")}>
-                    Deny
-                  </Btn>
-                  <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
-                    Resume run
-                  </Btn>
-                  {(row.state === "pending" || row.state === "approved") && (
-                    <Btn
-                      variant="ghost"
-                      disabled={busy !== null}
-                      onClick={() => void expire(row)}
-                      ariaLabel="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
-                    >
-                      Expire
-                    </Btn>
-                  )}
-                </div>
-                {row.state === "approved" && (
-                  <div className="flex flex-wrap items-end gap-2 border-t border-border/40 pt-1.5">
-                    <Field label="Revocation reason (required)" className="flex-1 min-w-48">
+                  <p className="text-agent-ink-secondary">{row.reason ?? "Reason not reported"}</p>
+                  <p className="font-mono text-xs text-agent-ink-secondary">
+                    call {row.call_id} · digest {row.argument_digest}
+                  </p>
+                  <p className="font-mono text-xs text-agent-ink-secondary">
+                    run {row.run_id} · thread {row.thread_id}
+                  </p>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <Field label="Note (optional)" className="flex-1 min-w-48">
                       <input
                         className={inputCls}
-                        value={revokeReasons[row.id] ?? ""}
+                        value={notes[row.id] ?? ""}
                         onChange={(event) =>
-                          setRevokeReasons((previous) => ({ ...previous, [row.id]: event.target.value }))
+                          setNotes((previous) => ({ ...previous, [row.id]: event.target.value }))
                         }
-                        placeholder="Why this approved call must not run"
                       />
                     </Field>
-                    <Btn
-                      variant="danger"
-                      disabled={busy !== null || !(revokeReasons[row.id] ?? "").trim()}
-                      onClick={() => void revoke(row)}
-                    >
-                      Revoke
+                    <Btn disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, true, "once")}>
+                      Allow once
                     </Btn>
+                    <Btn
+                      variant="ghost"
+                      disabled={busy !== null || !canDecideApproval(row)}
+                      onClick={() => void decide(row, true, "session")}
+                    >
+                      Allow for session
+                    </Btn>
+                    <Btn variant="danger" disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, false, "once")}>
+                      Deny
+                    </Btn>
+                    <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
+                      Resume run
+                    </Btn>
+                    {(row.state === "pending" || row.state === "approved") && (
+                      <Btn
+                        variant="ghost"
+                        disabled={busy !== null}
+                        onClick={() => void expire(row)}
+                        ariaLabel="Expire: mark this approval expired; the server refuses until its recorded expiry has passed"
+                      >
+                        Expire
+                      </Btn>
+                    )}
                   </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+                  {row.state === "approved" && (
+                    <div className="flex flex-wrap items-end gap-2 border-t border-agent-line-subtle pt-2">
+                      <Field label="Revocation reason (required)" className="flex-1 min-w-48">
+                        <input
+                          className={inputCls}
+                          value={revokeReasons[row.id] ?? ""}
+                          onChange={(event) =>
+                            setRevokeReasons((previous) => ({ ...previous, [row.id]: event.target.value }))
+                          }
+                          placeholder="Why this approved call must not run"
+                        />
+                      </Field>
+                      <Btn
+                        variant="danger"
+                        disabled={busy !== null || !(revokeReasons[row.id] ?? "").trim()}
+                        onClick={() => void revoke(row)}
+                      >
+                        Revoke
+                      </Btn>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </SettingsCard>
     </div>
   );
 }
+
+/* ══ Search ════════════════════════════════════════════════════════ */
 
 function SearchPanel() {
   const [query, setQuery] = useState("");
@@ -452,85 +502,89 @@ function SearchPanel() {
   }, []);
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-        <h3 className="text-sm font-semibold">Search past conversations</h3>
-        <div className="flex flex-wrap items-end gap-2">
-          <Field label="Query" className="flex-1 min-w-60">
-            <input
-              className={inputCls}
-              value={query}
-              placeholder="What did I ask about the release process?"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void run();
-              }}
-            />
-          </Field>
-          <Btn onClick={() => void run()} disabled={busy}>
-            {busy ? "Searching…" : "Search"}
-          </Btn>
-          {results && (
-            <Btn variant="ghost" onClick={() => setResults(null)}>
-              Clear
+    <div className="space-y-4">
+      <SettingsCard title="Search past conversations">
+        <div className="space-y-3 py-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Query" className="flex-1 min-w-60">
+              <input
+                className={inputCls}
+                value={query}
+                placeholder="What did I ask about the release process?"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void run();
+                }}
+              />
+            </Field>
+            <Btn onClick={() => void run()} disabled={busy}>
+              {busy ? "Searching…" : "Search"}
             </Btn>
+            {results && (
+              <Btn variant="ghost" onClick={() => setResults(null)}>
+                Clear
+              </Btn>
+            )}
+          </div>
+          {error && <ErrorBox message={error} />}
+          {results && (
+            <p className="text-xs text-agent-ink-secondary">
+              {results.hits.length} message{results.hits.length === 1 ? "" : "s"} across{" "}
+              {results.sessions.length} session{results.sessions.length === 1 ? "" : "s"} · searched{" "}
+              {results.scanned} rows with {results.strategy}
+            </p>
           )}
         </div>
-        {error && <ErrorBox message={error} />}
-        {results && (
-          <p className="text-xs text-muted-foreground">
-            {results.hits.length} message{results.hits.length === 1 ? "" : "s"} across{" "}
-            {results.sessions.length} session{results.sessions.length === 1 ? "" : "s"} · searched{" "}
-            {results.scanned} rows with {results.strategy}
-          </p>
-        )}
-      </div>
+      </SettingsCard>
 
       {results && (
-        <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-          <h3 className="text-sm font-semibold">Matches</h3>
-          {results.hits.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Nothing matched.</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {results.hits.map((hit) => (
-                <li key={hit.message_id} className="rounded-lg border border-border/50 px-2 py-1.5 text-xs">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs text-muted-foreground">
-                      {when(hit.created_at)} · {hit.role} · score {hit.score.toFixed(2)}
-                    </span>
-                    <Btn variant="ghost" onClick={() => void copy(hit.thread_id)}>
-                      {copied === hit.thread_id ? "Copied" : "Copy thread id"}
-                    </Btn>
-                  </div>
-                  <p className="mt-0.5 whitespace-pre-wrap break-words">
-                    {hit.content.slice(0, 400)}
-                    {hit.truncated ? " …" : ""}
-                  </p>
-                  <p className="font-mono text-xs text-muted-foreground">thread {hit.thread_id}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-          {results.sessions.length > 0 && (
-            <>
-              <h4 className="text-xs font-semibold pt-1">Sessions in this result</h4>
-              <ul className="space-y-1">
-                {results.sessions.map((session) => (
-                  <li key={session.thread_id} className="text-xs text-muted-foreground">
-                    <strong className="text-foreground">{session.title ?? session.thread_id}</strong> ·{" "}
-                    {session.message_count} messages · last {when(session.last_message_at)}
-                    {session.demoted ? " · demoted" : ""}
+        <SettingsCard title="Matches">
+          <div className="space-y-2 py-3">
+            {results.hits.length === 0 ? (
+              <p className="text-xs text-agent-ink-secondary">Nothing matched.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {results.hits.map((hit) => (
+                  <li key={hit.message_id} className="rounded-lg border border-agent-line-subtle px-2 py-1.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-agent-ink-tertiary">
+                        {when(hit.created_at)} · {hit.role} · score {hit.score.toFixed(2)}
+                      </span>
+                      <Btn variant="ghost" onClick={() => void copy(hit.thread_id)}>
+                        {copied === hit.thread_id ? "Copied" : "Copy thread id"}
+                      </Btn>
+                    </div>
+                    <p className="mt-0.5 whitespace-pre-wrap break-words">
+                      {hit.content.slice(0, 400)}
+                      {hit.truncated ? " …" : ""}
+                    </p>
+                    <p className="font-mono text-xs text-agent-ink-secondary">thread {hit.thread_id}</p>
                   </li>
                 ))}
               </ul>
-            </>
-          )}
-        </div>
+            )}
+            {results.sessions.length > 0 && (
+              <>
+                <h4 className="pt-1 text-xs font-semibold">Sessions in this result</h4>
+                <ul className="space-y-1">
+                  {results.sessions.map((session) => (
+                    <li key={session.thread_id} className="text-xs text-agent-ink-secondary">
+                      <strong className="text-agent-ink-primary">{session.title ?? session.thread_id}</strong> ·{" "}
+                      {session.message_count} messages · last {when(session.last_message_at)}
+                      {session.demoted ? " · demoted" : ""}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </SettingsCard>
       )}
     </div>
   );
 }
+
+/* ══ Learning ══════════════════════════════════════════════════════ */
 
 function LearningPanel() {
   const [graph, setGraph] = useState<LearningGraph | null>(null);
@@ -552,99 +606,98 @@ function LearningPanel() {
   const stats = graph?.stats ?? {};
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-semibold">Learning graph</h3>
-          <Btn variant="ghost" onClick={() => void load()}>
-            Reload
-          </Btn>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          A node is here only because it carries a real learning signal — a skill that shipped with
-          the project is not something the agent learned.
-        </p>
-        {error && <ErrorBox message={error} onRetry={() => void load()} />}
-        {!graph && !error ? (
-          <SkeletonList rows={2} />
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            <StatCard label="nodes" value={String(stats.nodes ?? 0)} />
-            <StatCard label="edges" value={String(stats.edges ?? 0)} />
-            <StatCard label="linked" value={String(stats.linked_nodes ?? 0)} />
-            <StatCard label="agent-created" value={String(stats.agent_created ?? 0)} />
-            <StatCard label="categories" value={String(stats.categories ?? 0)} />
+    <div className="space-y-4">
+      <SettingsCard
+        title="Learning graph"
+        description="A node is here only because it carries a real learning signal — a skill that shipped with the project is not something the agent learned."
+      >
+        <div className="space-y-3 py-3">
+          <div className="flex justify-end">
+            <Btn variant="ghost" onClick={() => void load()}>
+              Reload
+            </Btn>
           </div>
-        )}
-      </div>
+          <StateBoundary
+            loading={!graph && !error}
+            skeleton={<SkeletonList rows={2} />}
+            error={error}
+            onRetry={() => void load()}
+          >
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <StatCard label="nodes" value={String(stats.nodes ?? 0)} />
+              <StatCard label="edges" value={String(stats.edges ?? 0)} />
+              <StatCard label="linked" value={String(stats.linked_nodes ?? 0)} />
+              <StatCard label="agent-created" value={String(stats.agent_created ?? 0)} />
+              <StatCard label="categories" value={String(stats.categories ?? 0)} />
+            </div>
+          </StateBoundary>
+        </div>
+      </SettingsCard>
 
       {graph && (
-        <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-          <h3 className="text-sm font-semibold">Nodes</h3>
-          {graph.nodes.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border/70 px-4 py-6 text-center">
-              <p className="text-xs text-muted-foreground">
+        <>
+          <DataTablePage
+            caption="Nodes"
+            columns={[
+              {
+                id: "kind",
+                header: "Kind",
+                cell: (node) => <Badge tone="blue">{node.kind}</Badge>,
+              },
+              { id: "label", header: "Label", cell: (node) => node.label },
+              {
+                id: "category",
+                header: "Category",
+                cell: (node) => node.category,
+                className: "text-agent-ink-secondary",
+              },
+              {
+                id: "uses",
+                header: "Uses",
+                cell: (node) => <span className="font-mono">{node.use_count}</span>,
+              },
+            ]}
+            rows={graph.nodes}
+            rowKey={(node) => node.id}
+            empty={
+              <p>
                 Nothing learned yet. The agent writes here once it has created a skill or a memory.
               </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="text-left text-muted-foreground">
-                  <tr>
-                    <th className="py-1 pr-3">Kind</th>
-                    <th className="py-1 pr-3">Label</th>
-                    <th className="py-1 pr-3">Category</th>
-                    <th className="py-1">Uses</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {graph.nodes.map((node) => (
-                    <tr key={node.id} className="border-t border-border/40">
-                      <td className="py-1 pr-3">
-                        <Badge tone="blue">{node.kind}</Badge>
-                      </td>
-                      <td className="py-1 pr-3">{node.label}</td>
-                      <td className="py-1 pr-3 text-muted-foreground">{node.category}</td>
-                      <td className="py-1 font-mono">{node.use_count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+            }
+          />
           {graph.edges.length > 0 && (
-            <>
-              <h4 className="text-xs font-semibold pt-1">Links</h4>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="text-left text-muted-foreground">
-                    <tr>
-                      <th className="py-1 pr-3">From</th>
-                      <th className="py-1 pr-3">To</th>
-                      <th className="py-1 pr-3">Relation</th>
-                      <th className="py-1">Weight</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {graph.edges.map((edge, index) => (
-                      <tr key={`${edge.from}-${edge.to}-${index}`} className="border-t border-border/40">
-                        <td className="py-1 pr-3 font-mono">{edge.from}</td>
-                        <td className="py-1 pr-3 font-mono">{edge.to}</td>
-                        <td className="py-1 pr-3">{edge.relation}</td>
-                        <td className="py-1 font-mono">{edge.weight}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+            <DataTablePage
+              caption="Links"
+              columns={[
+                {
+                  id: "from",
+                  header: "From",
+                  cell: (edge) => <span className="font-mono">{edge.from}</span>,
+                },
+                {
+                  id: "to",
+                  header: "To",
+                  cell: (edge) => <span className="font-mono">{edge.to}</span>,
+                },
+                { id: "relation", header: "Relation", cell: (edge) => edge.relation },
+                {
+                  id: "weight",
+                  header: "Weight",
+                  cell: (edge) => <span className="font-mono">{edge.weight}</span>,
+                },
+              ]}
+              rows={graph.edges}
+              rowKey={(edge) => `${edge.from}-${edge.to}-${edge.relation}-${edge.weight}`}
+              empty={<p>No links between learned nodes.</p>}
+            />
           )}
-        </div>
+        </>
       )}
     </div>
   );
 }
+
+/* ══ Recovery ══════════════════════════════════════════════════════ */
 
 function RecoveryPanel() {
   const [runs, setRuns] = useState<RecoveryRun[]>([]);
@@ -687,86 +740,95 @@ function RecoveryPanel() {
   );
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <h3 className="text-sm font-semibold">Interrupted run recovery</h3>
-            <p className="text-xs text-muted-foreground">
-              A resume records the operator's intent; the run's own lifecycle still decides its
-              terminal state.
-            </p>
+    <div className="space-y-4">
+      <SettingsCard
+        title="Interrupted run recovery"
+        description="A resume records the operator's intent; the run's own lifecycle still decides its terminal state."
+      >
+        <div className="space-y-3 py-3">
+          <div className="flex justify-end">
+            <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
+              Refresh
+            </Btn>
           </div>
-          <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
-            Refresh
-          </Btn>
-        </div>
-        {error && <ErrorBox message={error} onRetry={() => void load()} />}
-        {notice && <Notice message={notice} tone="neutral" />}
-        {loading ? (
-          <SkeletonList rows={2} />
-        ) : runs.length === 0 ? (
-          <EmptyState
-            title="No active runs need recovery"
-            hint="Runs appear here only while they are non-terminal and were left behind by an earlier process."
-          />
-        ) : (
-          <ul className="space-y-1.5">
-            {runs.map((run) => (
-              <li key={run.id} className="rounded-lg border border-border/50 px-2 py-1.5 text-xs">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
+          {error && <ErrorBox message={error} onRetry={() => void load()} />}
+          {notice && <Notice message={notice} tone="neutral" />}
+          {loading ? (
+            <SkeletonList rows={2} />
+          ) : runs.length === 0 ? (
+            <EmptyState
+              title="No active runs need recovery"
+              hint="Runs appear here only while they are non-terminal and were left behind by an earlier process."
+            />
+          ) : (
+            <ul className="divide-y divide-agent-line-subtle">
+              {runs.map((run) => (
+                <li key={run.id}>
+                  <SettingsRow
+                    label={run.id}
+                    description={`${run.latest_event?.kind ?? "no journal event"} · ${run.latest_event?.message ?? run.error ?? "No interruption detail"}`}
+                  >
+                    <div className="flex items-center gap-2">
                       <Badge tone="amber">{run.state}</Badge>
-                      <code className="text-xs">{run.id}</code>
+                      <Btn disabled={busy !== null} onClick={() => void resume(run)}>
+                        {busy === run.id ? "Resuming…" : "Resume"}
+                      </Btn>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {run.latest_event?.kind ?? "no journal event"} ·{" "}
-                      {run.latest_event?.message ?? run.error ?? "No interruption detail"}
-                    </p>
-                  </div>
-                  <Btn disabled={busy !== null} onClick={() => void resume(run)}>
-                    {busy === run.id ? "Resuming…" : "Resume"}
-                  </Btn>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+                  </SettingsRow>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </SettingsCard>
     </div>
   );
 }
+
+/* ══ Page shell ════════════════════════════════════════════════════ */
 
 export function UtilitiesSection() {
   const [panel, setPanel] = useState<Panel>(() => typeof window !== "undefined"
     && new URLSearchParams(window.location.search).has("approval") ? "approvals" : "tools");
 
+  /** Narrow a `PageTabs` selection back to this page's own panel union. */
+  const selectPanel = (id: string) => {
+    const next = PANELS.find((entry) => entry.id === id);
+    if (next) setPanel(next.id);
+  };
+
   return (
-    <Section
-      title="Utilities"
-      hint="Operator diagnostics the workspace keeps: the tool catalogue, search over past conversations, the learning graph and interrupted-run recovery."
-      actions={
-        <div className="flex items-center gap-1 flex-wrap" role="tablist" aria-label="Utility panels">
-          {PANELS.map((entry) => (
-            <Btn
-              key={entry.id}
-              variant={panel === entry.id ? "primary" : "ghost"}
-              onClick={() => setPanel(entry.id)}
-              ariaLabel={`${entry.label}: ${entry.blurb}`}
-              ariaCurrent={panel === entry.id}
-            >
-              {entry.label}
-            </Btn>
-          ))}
-        </div>
-      }
-    >
-      {panel === "tools" && <ToolsPanel />}
-      {panel === "approvals" && <ApprovalsPanel />}
-      {panel === "search" && <SearchPanel />}
-      {panel === "learning" && <LearningPanel />}
-      {panel === "recovery" && <RecoveryPanel />}
-    </Section>
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Utilities"
+          description="Operator diagnostics the workspace keeps: the tool catalogue, search over past conversations, the learning graph and interrupted-run recovery."
+          tabs={
+            <PageTabs
+              aria-label="Utility panels"
+              items={PANELS.map((entry) => ({ id: entry.id, label: entry.label }))}
+              value={panel}
+              onChange={selectPanel}
+            />
+          }
+        />
+
+        <UtilitiesPanel id="tools" active={panel === "tools"}>
+          <ToolsPanel />
+        </UtilitiesPanel>
+        <UtilitiesPanel id="approvals" active={panel === "approvals"}>
+          <ApprovalsPanel />
+        </UtilitiesPanel>
+        <UtilitiesPanel id="search" active={panel === "search"}>
+          <SearchPanel />
+        </UtilitiesPanel>
+        <UtilitiesPanel id="learning" active={panel === "learning"}>
+          <LearningPanel />
+        </UtilitiesPanel>
+        <UtilitiesPanel id="recovery" active={panel === "recovery"}>
+          <RecoveryPanel />
+        </UtilitiesPanel>
+      </div>
+    </div>
   );
 }

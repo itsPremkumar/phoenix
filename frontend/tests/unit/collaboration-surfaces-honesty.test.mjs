@@ -840,6 +840,15 @@ const arenaPanelUrl = toUrl("export function ArenaPanel() { return null; }");
 // the real one reaches into react-dom and the browser a11y hooks; the shared
 // stub keeps the same props contract without a browser.
 const confirmDialogUrl = confirmDialogStubUrl(resolveUrl("react"));
+// Team Ops now builds its header and tab strip from the shared page patterns.
+// Those components are presentational and are not what this suite measures.
+const patternsUrl = toUrl(`
+export function PageHeader() { return null; }
+export function PageTabs() { return null; }
+export function StateBoundary(props) { return props.children ?? null; }
+export function SettingsCard(props) { return props.children ?? null; }
+export function SettingsRow(props) { return props.children ?? null; }
+`);
 // The owned notice timer is a React hook; this pure render harness stubs it.
 const useNoticeStubUrl = toUrl(`
   export function useNoticeTimer(setNotice) {
@@ -858,6 +867,7 @@ const loadSection = async (file) => {
     )
     .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
+    .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)
@@ -910,6 +920,9 @@ const loadAgentsSection = async () => {
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
     .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
+    // The page is built from the shared patterns now; they are presentational
+    // and are not what this suite measures.
+    .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/server-reasons"/, `from "${serverReasonsUrl}"`)
     .replace(/from\s+"@\/lib\/use-notice"/, `from "${useNoticeStubUrl}"`)

@@ -4,7 +4,8 @@ import { useNoticeTimer } from "@/lib/use-notice";
 import React, { useEffect, useState } from "react";
 import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
 import { BotProfile } from "@/types/bots";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { OctagonAlert, Play, Pause, ArrowRightLeft, Search, RefreshCw } from "lucide-react";
@@ -52,7 +53,56 @@ export function killSwitchView(kill: KillSwitchState): {
   };
 }
 
+/** The page's real domains; every tab is one `role="tabpanel"` below. */
+type OpsTab = "roster" | "routing" | "health" | "activity";
+
+const TAB_LABELS: Record<OpsTab, string> = {
+  roster: "Roster",
+  routing: "Routing",
+  health: "Health",
+  activity: "Activity",
+};
+
+const TAB_IDS: OpsTab[] = ["roster", "routing", "health", "activity"];
+
+/** The four independent server reads this page performs. */
+type ReadId = "chart" | "health" | "kill" | "events";
+
+interface ReadStatus {
+  loading: boolean;
+  error: string | null;
+}
+
+const INITIAL_READS: Record<ReadId, ReadStatus> = {
+  chart: { loading: true, error: null },
+  health: { loading: true, error: null },
+  kill: { loading: true, error: null },
+  events: { loading: true, error: null },
+};
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Every panel stays mounted and is only hidden when inactive: each read fires
+ * on page open exactly as it always did, and in-progress state (a typed handoff
+ * form, a match query, the loaded audit trail) survives a tab switch.
+ */
+function OpsTabPanel(props: { id: OpsTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      role="tabpanel"
+      aria-label={TAB_LABELS[props.id]}
+      hidden={!props.active}
+      tabIndex={0}
+      className="space-y-3 focus-visible:outline-none"
+    >
+      {props.children}
+    </div>
+  );
+}
+
 export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => void }) {
+  const [tab, setTab] = useState<OpsTab>("roster");
   const [chart, setChart] = useState<Record<string, unknown> | null>(null);
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
   // `active: null` = the Gateway's stop state is UNKNOWN, which is a different
@@ -60,15 +110,17 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
   // green "running" badge was on screen before the first read resolved — and
   // the read could only ever produce `false` anyway.
   const [kill, setKill] = useState<KillSwitchState>({ active: null, detail: "", reason: null, paused_count: null });
-
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [reads, setReads] = useState<Record<ReadId, ReadStatus>>(INITIAL_READS);
   const [notice, setNotice] = useState<string | null>(null);
-  const killView = killSwitchView(kill);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState({ task_id: "", from_bot: "", to_bot: "", objective: "" });
   const [matchQuery, setMatchQuery] = useState("");
   const [matches, setMatches] = useState<Array<Record<string, unknown>>>([]);
+  const [matchSearched, setMatchSearched] = useState(false);
+  const [matchLoading, setMatchLoading] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const killView = killSwitchView(kill);
   /**
    * The browser confirm() replaced by the app's ConfirmDialog. Each entry owns
    * the sentence and the action, so a destructive control asks once, in the
@@ -82,34 +134,68 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     run: () => Promise<void>;
   }>(null);
 
-  const load = async (opts?: { refresh?: boolean }) => {
-    // A background poll must not swap the whole panel for a skeleton — that
-    // unmounts the handoff/match forms and drops keyboard focus mid-typing.
-    if (!opts?.refresh) setLoading(true);
-    setError(null);
+  const setRead = (id: ReadId, next: ReadStatus) => {
+    setReads((prev) => ({ ...prev, [id]: next }));
+  };
+
+  /**
+   * Four reads, four outcomes: a failed audit-trail read must not blank the
+   * emergency stop, and a slow chart must not hold the roster back.
+   *
+   * `refresh` is the background poll: it keeps the previous content on screen
+   * instead of swapping cards for skeletons, which would unmount the handoff
+   * and match forms and drop keyboard focus mid-typing.
+   */
+  const loadChart = async (opts?: { refresh?: boolean }) => {
+    if (!opts?.refresh) setRead("chart", { loading: true, error: null });
     try {
-      const [c, h, k, e] = await Promise.all([orgChart(), fleetHealth(), killSwitchState(), orgEvents(20)]);
-      setChart(c);
-      setHealth(h);
-      setKill(k);
-      setEvents(e);
+      setChart(await orgChart());
+      setRead("chart", { loading: false, error: null });
     } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      if (!opts?.refresh) setLoading(false);
+      setRead("chart", { loading: false, error: errMsg(e) });
     }
+  };
+  const loadHealth = async (opts?: { refresh?: boolean }) => {
+    if (!opts?.refresh) setRead("health", { loading: true, error: null });
+    try {
+      setHealth(await fleetHealth());
+      setRead("health", { loading: false, error: null });
+    } catch (e) {
+      setRead("health", { loading: false, error: errMsg(e) });
+    }
+  };
+  const loadKill = async (opts?: { refresh?: boolean }) => {
+    if (!opts?.refresh) setRead("kill", { loading: true, error: null });
+    try {
+      setKill(await killSwitchState());
+      setRead("kill", { loading: false, error: null });
+    } catch (e) {
+      setRead("kill", { loading: false, error: errMsg(e) });
+    }
+  };
+  const loadEvents = async (opts?: { refresh?: boolean }) => {
+    if (!opts?.refresh) setRead("events", { loading: true, error: null });
+    try {
+      setEvents(await orgEvents(20));
+      setRead("events", { loading: false, error: null });
+    } catch (e) {
+      setRead("events", { loading: false, error: errMsg(e) });
+    }
+  };
+  const loadAll = async (opts?: { refresh?: boolean }) => {
+    await Promise.all([loadChart(opts), loadHealth(opts), loadKill(opts), loadEvents(opts)]);
   };
 
   useEffect(() => {
-    load();
+    void loadAll();
     const onRefresh = () => {
-      void load({ refresh: true });
+      void loadAll({ refresh: true });
       props.onRefreshBots();
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void load({ refresh: true });
+        void loadAll({ refresh: true });
       }
     }, 15_000);
     return () => {
@@ -124,44 +210,76 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     try {
       await fn();
       flash(ok);
+      setActionError(null);
       props.onRefreshBots();
-      await load();
+      await loadAll();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError(errMsg(e));
     }
   };
 
   const onMatch = async () => {
-    if (!matchQuery.trim()) return;
+    const query = matchQuery.trim();
+    if (!query) return;
+    setMatchLoading(true);
+    setMatchError(null);
     try {
-      setMatches(await matchBots(matchQuery.trim()));
+      setMatches(await matchBots(query));
+      setMatchSearched(true);
     } catch (e) {
-      setError(errMsg(e));
+      setMatchError(errMsg(e));
+    } finally {
+      setMatchLoading(false);
     }
   };
 
   const str = (v: unknown) => (typeof v === "string" ? v : "");
 
+  const eventsCount = reads.events.loading || reads.events.error !== null ? null : events.length;
+  const tabItems = [
+    { id: "roster", label: TAB_LABELS.roster, count: props.bots.length },
+    { id: "routing", label: TAB_LABELS.routing, count: null },
+    { id: "health", label: TAB_LABELS.health, count: null },
+    { id: "activity", label: TAB_LABELS.activity, count: eventsCount },
+  ];
+
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = TAB_IDS.find((candidate) => candidate === id);
+    if (next) setTab(next);
+  };
+
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 w-full">
       <div className="max-w-6xl mx-auto space-y-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight">Team operations</h2>
-            <p className="text-xs text-muted-foreground mt-0.5 max-w-2xl">
-              Run the bot team like a manager: pause someone, move work between bots, find the best bot for a job, and review the audit trail.
-            </p>
-          </div>
-          <Btn variant="ghost" onClick={() => void load()}>
-            <RefreshCw className="size-3.5" /> Refresh
-          </Btn>
-        </div>
+        <PageHeader
+          eyebrow="Team operations"
+          title="Bots"
+          description="Run the bot team like a manager: pause someone, move work between bots, find the best bot for a job, and review the audit trail."
+          actions={
+            <Btn variant="ghost" onClick={() => void loadAll()}>
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+              aria-label="Bot operations views"
+            />
+          }
+        />
 
-        {error && <ErrorBox message={error} onRetry={load} />}
+        {actionError && <ErrorBox message={actionError} onRetry={() => void loadAll()} />}
         {notice && <Notice message={notice} />}
 
-        {/* Safety controls */}
-        <div className={`rounded-2xl border p-4 ${killView.engaged ? "border-destructive bg-destructive/5" : "border-border/60 bg-card"}`}>
+        {/* Safety stays above the tabs: an emergency stop must never be one tab away. */}
+        <section
+          aria-label="Emergency stop"
+          className={`rounded-2xl border p-4 ${killView.engaged ? "border-destructive bg-destructive/5" : "border-border/60 bg-card"}`}
+        >
           <div className="flex items-center gap-2 flex-wrap">
             <OctagonAlert className={`size-4 ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`} />
             <p className="text-xs font-semibold flex-1 min-w-40">
@@ -194,153 +312,231 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               </Btn>
             )}
           </div>
-        </div>
+          {reads.kill.loading && (
+            <div className="mt-2">
+              <SkeletonList rows={1} />
+            </div>
+          )}
+          {reads.kill.error && (
+            <div className="mt-2">
+              <ErrorBox message={`The emergency-stop state could not be read: ${reads.kill.error}`} onRetry={() => void loadKill()} />
+            </div>
+          )}
+        </section>
 
-        {loading ? (
-          <SkeletonList rows={4} />
-        ) : (
-          <>
-            {/* Per-bot pause / resume */}
-            <div className="rounded-2xl border border-border/60 bg-card p-4">
-              <p className="text-xs font-semibold mb-2">Pause / resume ({props.bots.length})</p>
-              {props.bots.length === 0 ? (
+        <OpsTabPanel id="roster" active={tab === "roster"}>
+          <SettingsCard
+            title={`Pause / resume (${props.bots.length})`}
+            description="Stop one bot without halting the whole team, and resume it when it should take work again."
+          >
+            {props.bots.length === 0 ? (
+              <div className="py-3">
                 <EmptyState title="No bots" hint="Bot profiles load from the Bots tab." />
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {props.bots.map((b) => (
-                    <div key={b.name} className="flex items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-2">
-                      <span className="text-base">{b.avatar || "🤖"}</span>
-                      <span className="text-xs font-semibold flex-1 truncate">{b.display_name || b.name}</span>
-                      <Badge tone={b.status === "active" ? "green" : b.status === "paused" ? "amber" : "gray"}>
-                        {b.status ?? "status not reported"}
-                      </Badge>
-                      {b.status === "paused" ? (
-                        <button type="button" onClick={() => act(() => resumeBot(b.name), `${b.name} resumed.`)} className="p-1.5 rounded-lg hover:bg-muted" title={`Resume ${b.name}`} aria-label={`Resume ${b.name}`}>
-                          <Play className="size-3.5" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirm({
-                              title: `Pause ${b.name}?`,
-                              confirmLabel: "Pause",
-                              run: () => act(() => pauseBot(b.name, "Paused from UI"), `${b.name} paused.`),
-                            })
-                          }
-                          className="p-1.5 rounded-lg hover:bg-muted"
-                          title={`Pause ${b.name}`}
-                          aria-label={`Pause ${b.name}`}
-                        >
-                          <Pause className="size-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {/* Handoff */}
-              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
-                <p className="text-xs font-semibold inline-flex items-center gap-1.5">
-                  <ArrowRightLeft className="size-3.5 text-primary" /> Move work between bots
-                </p>
-                <Field label="Task ID">
-                  <input value={handoff.task_id} onChange={(e) => setHandoff({ ...handoff, task_id: e.target.value })} placeholder="task-123" className={`${inputCls} font-mono`} />
-                </Field>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="From">
-                    <select value={handoff.from_bot} onChange={(e) => setHandoff({ ...handoff, from_bot: e.target.value })} className={inputCls}>
-                      <option value="">Pick…</option>
-                      {props.bots.map((b) => (
-                        <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="To">
-                    <select value={handoff.to_bot} onChange={(e) => setHandoff({ ...handoff, to_bot: e.target.value })} className={inputCls}>
-                      <option value="">Pick…</option>
-                      {props.bots.map((b) => (
-                        <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
-                      ))}
-                    </select>
-                  </Field>
-                </div>
-                <Field label="What needs doing?">
-                  <input value={handoff.objective} onChange={(e) => setHandoff({ ...handoff, objective: e.target.value })} placeholder="Finish the API tests…" className={inputCls} />
-                </Field>
-                <Btn
-                  onClick={() => act(() => handoffTask({ task_id: handoff.task_id.trim(), from_bot: handoff.from_bot, to_bot: handoff.to_bot, objective: handoff.objective.trim() }), "Work handed over.")}
-                  disabled={!handoff.task_id.trim() || !handoff.from_bot || !handoff.to_bot || !handoff.objective.trim()}
-                >
-                  Hand over
-                </Btn>
               </div>
+            ) : (
+              props.bots.map((b) => (
+                <SettingsRow key={b.name} label={b.display_name || b.name}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-base" aria-hidden="true">{b.avatar || "🤖"}</span>
+                    <Badge tone={b.status === "active" ? "green" : b.status === "paused" ? "amber" : "gray"}>
+                      {b.status ?? "status not reported"}
+                    </Badge>
+                    {b.status === "paused" ? (
+                      <button
+                        type="button"
+                        onClick={() => act(() => resumeBot(b.name), `${b.name} resumed.`)}
+                        className="p-1.5 rounded-lg hover:bg-muted"
+                        title={`Resume ${b.name}`}
+                        aria-label={`Resume ${b.name}`}
+                      >
+                        <Play className="size-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirm({
+                            title: `Pause ${b.name}?`,
+                            confirmLabel: "Pause",
+                            run: () => act(() => pauseBot(b.name, "Paused from UI"), `${b.name} paused.`),
+                          })
+                        }
+                        className="p-1.5 rounded-lg hover:bg-muted"
+                        title={`Pause ${b.name}`}
+                        aria-label={`Pause ${b.name}`}
+                      >
+                        <Pause className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </SettingsRow>
+              ))
+            )}
+          </SettingsCard>
+        </OpsTabPanel>
 
-              {/* Best-bot finder */}
-              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
-                <p className="text-xs font-semibold inline-flex items-center gap-1.5">
-                  <Search className="size-3.5 text-primary" /> Who's best for a job?
-                </p>
-                <Field label="Describe the job" hint="The server ranks bots by capability match.">
-                  <div className="flex gap-2">
-                    <input value={matchQuery} onChange={(e) => setMatchQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onMatch()} placeholder="Review a pull request for security issues…" className={inputCls} />
-                    <Btn onClick={onMatch} disabled={!matchQuery.trim()}>Find</Btn>
-                  </div>
-                </Field>
-                {matches.length > 0 && (
-                  <div className="space-y-1.5">
-                    {matches.slice(0, 5).map((m, i) => (
-                      <div key={i} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
-                        <span className="font-semibold">#{i + 1} {str(m.bot) || str(m.name) || "candidate"}</span>
-                        {typeof m.score === "number" && <span className="font-mono text-muted-foreground"> — score {m.score.toFixed(2)}</span>}
-                        {str(m.reason) && <p className="text-muted-foreground mt-0.5">{str(m.reason)}</p>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+        <OpsTabPanel id="routing" active={tab === "routing"}>
+          <SettingsCard
+            title="Move work between bots"
+            description="Hand an open task from one bot to another, with the objective attached."
+          >
+            <SettingsRow label="Task ID">
+              <input
+                value={handoff.task_id}
+                onChange={(e) => setHandoff({ ...handoff, task_id: e.target.value })}
+                placeholder="task-123"
+                className={`${inputCls} w-56 max-w-full font-mono`}
+              />
+            </SettingsRow>
+            <SettingsRow label="From">
+              <select
+                value={handoff.from_bot}
+                onChange={(e) => setHandoff({ ...handoff, from_bot: e.target.value })}
+                className={`${inputCls} w-44 max-w-full`}
+              >
+                <option value="">Pick…</option>
+                {props.bots.map((b) => (
+                  <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
+                ))}
+              </select>
+            </SettingsRow>
+            <SettingsRow label="To">
+              <select
+                value={handoff.to_bot}
+                onChange={(e) => setHandoff({ ...handoff, to_bot: e.target.value })}
+                className={`${inputCls} w-44 max-w-full`}
+              >
+                <option value="">Pick…</option>
+                {props.bots.map((b) => (
+                  <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
+                ))}
+              </select>
+            </SettingsRow>
+            <SettingsRow label="What needs doing?">
+              <input
+                value={handoff.objective}
+                onChange={(e) => setHandoff({ ...handoff, objective: e.target.value })}
+                placeholder="Finish the API tests…"
+                className={`${inputCls} w-72 max-w-full`}
+              />
+            </SettingsRow>
+            <div className="py-3">
+              <Btn
+                onClick={() => act(() => handoffTask({ task_id: handoff.task_id.trim(), from_bot: handoff.from_bot, to_bot: handoff.to_bot, objective: handoff.objective.trim() }), "Work handed over.")}
+                disabled={!handoff.task_id.trim() || !handoff.from_bot || !handoff.to_bot || !handoff.objective.trim()}
+              >
+                Hand over
+              </Btn>
             </div>
+          </SettingsCard>
 
-            {/* Org chart + health (server-rendered data, shown readably) */}
-            {(chart || health) && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {health && (
-                  <div className="rounded-2xl border border-border/60 bg-card p-4">
-                    <p className="text-xs font-semibold mb-2">Fleet health (server)</p>
-                    <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(health, null, 2).slice(0, 4000)}</pre>
-                  </div>
-                )}
-                {chart && (
-                  <div className="rounded-2xl border border-border/60 bg-card p-4">
-                    <p className="text-xs font-semibold mb-2">Organization chart (server)</p>
-                    <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(chart, null, 2).slice(0, 4000)}</pre>
-                  </div>
-                )}
+          <SettingsCard
+            title="Who's best for a job?"
+            description="The server ranks bots by capability match."
+          >
+            <SettingsRow label="Describe the job">
+              <div className="flex w-72 max-w-full gap-2">
+                <input
+                  value={matchQuery}
+                  onChange={(e) => setMatchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && onMatch()}
+                  placeholder="Review a pull request for security issues…"
+                  className={`${inputCls} min-w-0 flex-1`}
+                />
+                <Btn onClick={onMatch} disabled={!matchQuery.trim() || matchLoading}>Find</Btn>
+              </div>
+            </SettingsRow>
+            {matchLoading && (
+              <div className="py-3">
+                <SkeletonList rows={2} />
               </div>
             )}
+            {matchError && (
+              <div className="py-3">
+                <ErrorBox message={matchError} onRetry={() => void onMatch()} />
+              </div>
+            )}
+            {!matchLoading && !matchError && matchSearched && matches.length === 0 && (
+              <div className="py-3">
+                <EmptyState title="No matching bots" hint="The server ranked none for this description. Try describing the job more broadly." />
+              </div>
+            )}
+            {matches.length > 0 && (
+              <div className="py-3 space-y-1.5">
+                {matches.slice(0, 5).map((m, i) => (
+                  <div key={i} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
+                    <span className="font-semibold">#{i + 1} {str(m.bot) || str(m.name) || "candidate"}</span>
+                    {typeof m.score === "number" && <span className="font-mono text-muted-foreground"> — score {m.score.toFixed(2)}</span>}
+                    {str(m.reason) && <p className="text-muted-foreground mt-0.5">{str(m.reason)}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </SettingsCard>
+        </OpsTabPanel>
 
-            {/* Audit trail */}
-            <div className="rounded-2xl border border-border/60 bg-card p-4">
-              <p className="text-xs font-semibold mb-2">Recent team events ({events.length})</p>
-              {events.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No events recorded yet.</p>
-              ) : (
-                <div className="space-y-1.5 max-h-72 overflow-y-auto">
-                  {events.map((e, i) => (
-                    <div key={i} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
-                      <Badge tone="blue">{str(e.event_type) || str(e.type) || "event"}</Badge>
-                      <span className="flex-1 min-w-40">{str(e.summary) || str(e.description) || JSON.stringify(e).slice(0, 160)}</span>
-                      {str(e.created_at) && <span className="text-muted-foreground">{new Date(str(e.created_at)).toLocaleString()}</span>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </>
-        )}
+        <OpsTabPanel id="health" active={tab === "health"}>
+          <SettingsCard
+            title="Fleet health (server)"
+            description="The Gateway's own fleet-health report, shown as it was sent."
+          >
+            <StateBoundary
+              loading={reads.health.loading}
+              error={reads.health.error === null ? null : `Fleet health could not be read: ${reads.health.error}`}
+              empty={health === null}
+              emptyState={<p className="py-3 text-xs text-muted-foreground">The Gateway reported no fleet health.</p>}
+              skeleton={<div className="py-3"><SkeletonList rows={2} /></div>}
+              onRetry={() => void loadHealth()}
+            >
+              <div className="py-3">
+                <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(health, null, 2).slice(0, 4000)}</pre>
+              </div>
+            </StateBoundary>
+          </SettingsCard>
+          <SettingsCard
+            title="Organization chart (server)"
+            description="Who is on the team and who reports to whom, as the Gateway sent it."
+          >
+            <StateBoundary
+              loading={reads.chart.loading}
+              error={reads.chart.error === null ? null : `Organization chart could not be read: ${reads.chart.error}`}
+              empty={chart === null}
+              emptyState={<p className="py-3 text-xs text-muted-foreground">The Gateway reported no organization chart.</p>}
+              skeleton={<div className="py-3"><SkeletonList rows={2} /></div>}
+              onRetry={() => void loadChart()}
+            >
+              <div className="py-3">
+                <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(chart, null, 2).slice(0, 4000)}</pre>
+              </div>
+            </StateBoundary>
+          </SettingsCard>
+        </OpsTabPanel>
+
+        <OpsTabPanel id="activity" active={tab === "activity"}>
+          <SettingsCard
+            title={eventsCount === null ? "Recent team events" : `Recent team events (${eventsCount})`}
+            description="The audit trail of team actions in the latest window."
+          >
+            <StateBoundary
+              loading={reads.events.loading}
+              error={reads.events.error === null ? null : `Team events could not be read: ${reads.events.error}`}
+              empty={events.length === 0}
+              emptyState={<p className="py-3 text-xs text-muted-foreground">No events recorded yet.</p>}
+              skeleton={<div className="py-3"><SkeletonList rows={3} /></div>}
+              onRetry={() => void loadEvents()}
+            >
+              <div className="py-3 space-y-1.5 max-h-72 overflow-y-auto">
+                {events.map((e, i) => (
+                  <div key={i} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
+                    <Badge tone="blue">{str(e.event_type) || str(e.type) || "event"}</Badge>
+                    <span className="flex-1 min-w-40">{str(e.summary) || str(e.description) || JSON.stringify(e).slice(0, 160)}</span>
+                    {str(e.created_at) && <span className="text-muted-foreground">{new Date(str(e.created_at)).toLocaleString()}</span>}
+                  </div>
+                ))}
+              </div>
+            </StateBoundary>
+          </SettingsCard>
+        </OpsTabPanel>
       </div>
 
       <ConfirmDialog

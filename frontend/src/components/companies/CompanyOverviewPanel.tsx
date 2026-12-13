@@ -1,9 +1,21 @@
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 
 import { healthLabel, type Overview } from "@/lib/company";
 
 import { CompanyCard, Chip, FactRow, MeasuredCount, Tile } from "./company-state";
 import { CompanyOrgChart } from "./CompanyOrgChart";
+import { CompanyTabPanel, CompanyTabs } from "./company-tabs";
+
+/** The overview's domains, in reading order. */
+const OVERVIEW_TABS = [
+  { id: "charter", label: "Charter" },
+  { id: "organization", label: "Organization" },
+  { id: "metrics", label: "Metrics" },
+  { id: "objectives", label: "Objectives" },
+  { id: "events", label: "Recent events" },
+] as const;
+
+type OverviewView = (typeof OVERVIEW_TABS)[number]["id"];
 
 interface TimelineEvent {
   id: string;
@@ -59,6 +71,22 @@ export function CompanyOverviewPanel({ data }: { data: Overview }): ReactElement
   const metrics = data.metrics;
   const work = data.work;
   const events = recentEvents(data);
+  const [view, setView] = useState<OverviewView>("charter");
+  const tabs = OVERVIEW_TABS.map((tab) => ({
+    ...tab,
+    count:
+      tab.id === "organization"
+        ? company.employments.length
+        : tab.id === "objectives"
+          ? company.objectives.length
+          : tab.id === "events"
+            ? events.length
+            : null,
+  }));
+  const selectView = (id: string) => {
+    const next = OVERVIEW_TABS.find((tab) => tab.id === id);
+    if (next) setView(next.id);
+  };
 
   return (
     <div className="space-y-3">
@@ -75,6 +103,9 @@ export function CompanyOverviewPanel({ data }: { data: Overview }): ReactElement
         </div>
       ) : null}
 
+      <CompanyTabs label="Overview views" tabs={tabs} value={view} onChange={selectView} />
+
+      <CompanyTabPanel label="Charter" active={view === "charter"}>
       <CompanyCard title="Charter" hint="The mission, vision and values this company operates by.">
         <div className="space-y-2">
           <div>
@@ -123,14 +154,18 @@ export function CompanyOverviewPanel({ data }: { data: Overview }): ReactElement
           </dl>
         </details>
       </CompanyCard>
+      </CompanyTabPanel>
 
+      <CompanyTabPanel label="Organization" active={view === "organization"}>
       <CompanyCard
         title="Organization"
         hint="The reporting line from the overview's employments and units."
       >
         <CompanyOrgChart data={data} />
       </CompanyCard>
+      </CompanyTabPanel>
 
+      <CompanyTabPanel label="Metrics" active={view === "metrics"}>
       <CompanyCard
         title="Headline metrics"
         hint="Read from the overview. A figure the server did not send stays not reported."
@@ -161,7 +196,9 @@ export function CompanyOverviewPanel({ data }: { data: Overview }): ReactElement
           </p>
         ) : null}
       </CompanyCard>
+      </CompanyTabPanel>
 
+      <CompanyTabPanel label="Objectives" active={view === "objectives"}>
       <CompanyCard
         title="Objectives"
         hint="Key results state the basis they were measured on; an unmeasured result is not 0."
@@ -192,7 +229,9 @@ export function CompanyOverviewPanel({ data }: { data: Overview }): ReactElement
           </div>
         )}
       </CompanyCard>
+      </CompanyTabPanel>
 
+      <CompanyTabPanel label="Recent events" active={view === "events"}>
       <CompanyCard title="Recent events" hint="Loop outcomes, rituals and approvals the overview already carries.">
         {events.length === 0 ? (
           <p className="text-xs text-agent-ink-tertiary">
@@ -216,6 +255,7 @@ export function CompanyOverviewPanel({ data }: { data: Overview }): ReactElement
           </ol>
         )}
       </CompanyCard>
+      </CompanyTabPanel>
     </div>
   );
 }

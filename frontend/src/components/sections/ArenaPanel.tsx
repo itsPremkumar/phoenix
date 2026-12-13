@@ -84,33 +84,33 @@ export function ArenaPanel() {
       <Field label="Arena competition" hint="Independent competitors work on one task; a bracket judge selects a champion. Start is a separate action and may request cost confirmation.">
         <textarea value={task} onChange={(event) => setTask(event.target.value)} rows={2} className={inputCls} aria-label="Arena task" placeholder="Describe the task candidates should solve…" />
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
-          <label className="text-[10px] text-muted-foreground">Profile
+          <label className="text-[11px] text-muted-foreground">Profile
             <select value={profile} onChange={(event) => { setProfile(event.target.value); const spec = profiles.find((item) => item.profile === event.target.value); if (spec) setAgents(spec.agents); }} className={inputCls}>
               {profiles.map((item) => <option key={item.profile} value={item.profile}>{item.profile} · {item.agents} competitors</option>)}
               <option value="custom">custom count</option>
             </select>
           </label>
-          <label className="text-[10px] text-muted-foreground">Run mode
+          <label className="text-[11px] text-muted-foreground">Run mode
             <select value={mode} onChange={(event) => setMode(event.target.value)} className={inputCls} aria-label="Arena run mode">
               {(modes?.modes ?? []).map((item) => <option key={item.mode} value={item.mode} disabled={!modes?.implemented_modes.includes(item.mode)}>{item.mode} · {modes?.implemented_modes.includes(item.mode) ? item.description : "not executable in this build"}</option>)}
             </select>
           </label>
-          <label className="text-[10px] text-muted-foreground">Competitors (operator max {config?.max_agents ?? "unknown"})
+          <label className="text-[11px] text-muted-foreground">Competitors (operator max {config?.max_agents ?? "unknown"})
             <input type="number" min={1} max={config?.max_agents} value={agents} onChange={(event) => { setProfile("custom"); setAgents(Number(event.target.value)); }} className={inputCls} aria-label="Arena competitor count" />
           </label>
         </div>
         {config?.enabled === false && <p className="mt-2 text-xs text-amber-600">Arena is disabled by Gateway configuration.</p>}
         <div className="mt-2 flex justify-end"><Btn onClick={() => void create()} disabled={!task.trim() || busy !== null || loading || config?.enabled === false || (mode !== "plan" && !modes?.implemented_modes.includes(mode))}><Swords className="size-3.5" />{mode === "plan" ? "Estimate only" : "Create arena draft"}</Btn></div>
       </Field>
-      <p className="mt-2 text-[10px] text-muted-foreground">Safe preset: standard uses 5 competitors. Operator ceiling and run budgets are enforced by the Gateway; estimates are not execution verification.</p>
+      <p className="mt-2 text-[11px] text-muted-foreground">Safe preset: standard uses 5 competitors. Operator ceiling and run budgets are enforced by the Gateway; estimates are not execution verification.</p>
     </div>
     {notice && <p role="status" className="rounded-lg bg-muted p-3 text-xs">{notice}</p>}
     {error && <ErrorBox message={`Arena action or read failed: ${error}`} onRetry={() => void refresh()} />}
     <div className="flex items-center justify-between"><h3 className="text-xs font-semibold">Arena runs</h3><Btn variant="ghost" onClick={() => void refresh()}><RefreshCw className="size-3.5"/>Refresh</Btn></div>
     {loading ? <p className="text-xs text-muted-foreground">Loading arena state…</p> : runs.length === 0 ? <EmptyState title="No arena runs" hint="Create a draft above to compare solutions." /> : runs.map((run) => <div key={run.run_id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-card p-3">
-      <div className="min-w-0 flex-1"><p className="break-all font-mono text-[10px]">{run.run_id}</p><p className="mt-1 text-xs text-muted-foreground">{run.task || "Task summary not returned"}</p></div>
+      <div className="min-w-0 flex-1"><p className="break-all font-mono text-[11px]">{run.run_id}</p><p className="mt-1 text-xs text-muted-foreground">{run.task || "Task summary not returned"}</p></div>
       <Badge tone={run.status === "completed" ? "green" : run.status === "failed" ? "red" : "gray"}>{run.status || "status unknown"}</Badge>
-      <span className="text-[10px] text-muted-foreground">{run.profile ?? "profile unknown"} · {run.agents_n ?? "?"} agents</span>
+      <span className="text-[11px] text-muted-foreground">{run.profile ?? "profile unknown"} · {run.agents_n ?? "?"} agents</span>
       {run.status === "draft" && <Btn onClick={() => void start(run.run_id, confirmRun === run.run_id)} disabled={busy !== null}><Play className="size-3.5"/>{busy === run.run_id ? "Starting…" : confirmRun === run.run_id ? "Confirm spend & start" : "Start"}</Btn>}
     </div>)}
   </div>;

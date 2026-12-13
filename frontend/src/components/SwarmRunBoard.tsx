@@ -234,7 +234,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     // reason and hand off to Team Ops. No auto-retry storms from chat; Team
     // Ops' own refresh and the next mount re-attempt.
     return (
-      <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2 text-[10px] text-muted-foreground" data-swarm-run-board>
+      <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2 text-[11px] text-muted-foreground" data-swarm-run-board>
         <p>
           The swarm list could not be read ({readError}) — this is not a claim that no swarm is running.
         </p>
@@ -284,14 +284,14 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
         </button>
       </div>
 
-      {modelNote && <p className="px-1 pb-2 text-[10px] text-amber-600 dark:text-amber-400">{modelNote}</p>}
+      {modelNote && <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400">{modelNote}</p>}
       {streamNote && (
-        <p className="px-1 pb-2 text-[10px] text-amber-600 dark:text-amber-400" data-swarm-stream-fallback>
+        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-stream-fallback>
           {streamNote}
         </p>
       )}
       {recovery && (
-        <p className="px-1 pb-2 text-[10px] text-amber-600 dark:text-amber-400" data-swarm-recovery-banner>
+        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-recovery-banner>
           {recovery.count === 1 ? "1 swarm was" : `${recovery.count} swarms were`} parked by a process restart
           ({recovery.terminalReason}) — resume or abandon them in Team Ops.
         </p>
@@ -314,7 +314,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
               <Layers3 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[11px] font-medium">{row.objective}</span>
-                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
                   <span className="font-mono">{row.id}</span>
                   {/* status text is 10px — the -400 steps keep WCAG AA (4.5:1) on
                       the dark board; the -500 originals measured 2.65:1 for sky */}
@@ -322,7 +322,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
                   {row.topology && <span>{row.topology}</span>}
                   <span>{row.requestedConcurrency}</span>
                 </span>
-                <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+                <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
                   <ListChecks className="size-3" aria-hidden="true" />
                   {row.progressLabel}
                 </span>
@@ -333,23 +333,23 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
               <div className="mt-2 space-y-2 border-t border-border/40 pt-2">
                 <SwarmOpsStrip swarmId={row.id} />
                 {expanded?.mode && (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     Topology: <span className="font-mono">{expanded.mode.mode}</span> · {expanded.mode.note}
                   </p>
                 )}
                 {expanded?.structureError && (
-                  <p className="text-[10px] text-red-500">This swarm&apos;s task DAG could not be read ({expanded.structureError}).</p>
+                  <p className="text-[11px] text-red-500">This swarm&apos;s task DAG could not be read ({expanded.structureError}).</p>
                 )}
                 {expanded?.metricError && (
-                  <p className="text-[10px] text-red-500">This swarm&apos;s measured telemetry could not be read ({expanded.metricError}).</p>
+                  <p className="text-[11px] text-red-500">This swarm&apos;s measured telemetry could not be read ({expanded.metricError}).</p>
                 )}
                 {expanded && expanded.detail.taskReadNote && !expanded.structureError && (
-                  <p className="text-[10px] text-muted-foreground">{expanded.detail.taskReadNote}</p>
+                  <p className="text-[11px] text-muted-foreground">{expanded.detail.taskReadNote}</p>
                 )}
                 {expanded && expanded.detail.tasks.length > 0 && (
                   <ul className="space-y-1 pl-1">
                     {expanded.detail.tasks.map((task) => (
-                      <li key={task.taskId} className="flex items-center gap-1.5 text-[10px]">
+                      <li key={task.taskId} className="flex items-center gap-1.5 text-[11px]">
                         <span className={`size-1.5 shrink-0 rounded-full ${task.stateTone === "green" ? "bg-emerald-500" : task.stateTone === "red" ? "bg-red-500" : task.stateTone === "blue" ? "bg-sky-500" : task.stateTone === "amber" ? "bg-amber-500" : "bg-muted-foreground/40"}`} aria-hidden="true" />
                         <span className="truncate font-mono">{task.taskId}</span>
                         <span className="text-muted-foreground">· {task.stateNote}</span>
@@ -359,7 +359,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
                   </ul>
                 )}
                 {expanded?.telemetry && (
-                  <p className="flex items-start gap-1.5 text-[10px] text-muted-foreground">
+                  <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
                     <Users className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                     <span>
                       Parallelism: {expanded.telemetry.parallelism} · Meaningful completion: {expanded.telemetry.completion} ·

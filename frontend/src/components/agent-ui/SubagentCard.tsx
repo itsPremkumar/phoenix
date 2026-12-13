@@ -129,12 +129,12 @@ export function SubagentCard({ task }: SubagentCardProps) {
               </span>
             )}
             <span
-              className={`shrink-0 text-[10px] font-medium ${view.className}`}
+              className={`shrink-0 text-[11px] font-medium ${view.className}`}
             >
               {view.label}
             </span>
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
             {steps && (
               <span className="shrink-0 tabular-nums">step {steps}</span>
             )}
@@ -172,7 +172,7 @@ export function SubagentCard({ task }: SubagentCardProps) {
 
       {open && (
         <div className="border-t border-border/50 px-3 py-2">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Subagent transcript
           </div>
           {task.message ? (

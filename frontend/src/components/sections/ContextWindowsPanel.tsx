@@ -88,7 +88,7 @@ export function ContextWindowsPanel() {
             window needs to know whether the runtime is even willing to switch
             models, and that is one policy — never per model.
           */}
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground">
             escalation to a larger window:{" "}
             {windows.escalationEnabled === null ? (
               <span className="font-mono">not reported</span>
@@ -108,7 +108,7 @@ export function ContextWindowsPanel() {
                   {r.declaredInputWindow !== null && !r.clamped && <Badge tone="green">{view.usableText} usable</Badge>}
                   {r.clamped && <Badge tone="amber">reserve clamped</Badge>}
                 </div>
-                <div className="text-[10px] text-muted-foreground font-mono">
+                <div className="text-[11px] text-muted-foreground font-mono">
                   declared {view.declaredText} · usable {view.usableText} · reserved {view.reservedText} · escalates to{" "}
                   {view.escalationText}
                 </div>
@@ -120,13 +120,13 @@ export function ContextWindowsPanel() {
                   wrote.
                 */}
                 {r.clamped && (
-                  <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
                     The response and next-turn reserves exceed this window, so the usable figure was clamped to the configured
                     floor <span className="font-mono">(context_window.minimum_usable_input_window)</span>. Raise the declared
                     window or lower the reserves.
                   </p>
                 )}
-                <p className="text-[10px] text-muted-foreground/80">
+                <p className="text-[11px] text-muted-foreground/80">
                   reason: <span className="font-mono">{view.reason}</span>
                 </p>
               </div>
@@ -136,7 +136,7 @@ export function ContextWindowsPanel() {
       )}
 
       {windows?.notes.map((note) => (
-        <p key={note} className="text-[10px] text-muted-foreground">
+        <p key={note} className="text-[11px] text-muted-foreground">
           {note}
         </p>
       ))}

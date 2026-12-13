@@ -3,13 +3,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
-  Cpu,
   Database,
   Gauge,
   Globe,
-  HardDrive,
-  Layers,
-  MemoryStick,
   Monitor,
   RefreshCw,
   Server,
@@ -18,15 +14,20 @@ import {
 } from "lucide-react";
 
 import {
+  DataTablePage,
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
+import {
   Badge,
   Btn,
   DetailRow,
   LoadingRows,
   MeasuredNumber,
   NullDisclosure,
-  UnavailableNotice,
-  ViewPage,
-  Block,
 } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { Probe, probeAll } from "@/lib/system";
@@ -185,6 +186,7 @@ function Sparkline({
   pick: (p: SystemHistoryPoint) => number | null;
   label: string;
   unit: string;
+  /** A semantic token class, e.g. `text-agent-accent-8`; the stroke is currentColor. */
   tone: string;
 }) {
   const values = points.map(pick);
@@ -232,7 +234,14 @@ function Sparkline({
         role="img"
         aria-label={`${label}: ${finite.length} measured samples, ranging ${min.toFixed(1)} to ${max.toFixed(1)} ${unit}`}
       >
-        <path d={path} fill="none" stroke={tone} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        <path
+          d={path}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          vectorEffect="non-scaling-stroke"
+          className={tone}
+        />
       </svg>
     </div>
   );
@@ -350,14 +359,111 @@ export function VitalsSection() {
 
   if (loading || !data) {
     return (
-      <ViewPage title="Vitals" purpose="Reading every live measurement from this Gateway…">
-        <LoadingRows what="the system, network and subsystem readings" rows={4} />
-      </ViewPage>
+      <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+        <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+          <PageHeader title="Vitals" description="Reading every live measurement from this Gateway…" />
+          <LoadingRows what="the system, network and subsystem readings" rows={4} />
+        </div>
+      </div>
     );
   }
 
   return (
     <VitalsBody data={data} onRecheck={onRecheck} rechecking={rechecking} recheckError={recheckError} onRefresh={load} />
+  );
+}
+
+/* -------------------------------------------------------------------------- *
+ * Navigation: one tab per question the page answers. Every panel stays
+ * mounted and is only hidden when inactive, so a scroll position and a
+ * in-flight re-check survive a switch. `PageTabs` emits no DOM ids, so each
+ * panel is named by its tab label.
+ * -------------------------------------------------------------------------- */
+
+const VITALS_TABS = [
+  { id: "host", label: "Host" },
+  { id: "load", label: "Load" },
+  { id: "network", label: "Network" },
+  { id: "processes", label: "Processes" },
+  { id: "subsystems", label: "Subsystems" },
+  { id: "workspace", label: "Workspace" },
+] as const;
+
+type VitalsTab = (typeof VITALS_TABS)[number]["id"];
+
+function tabLabel(id: VitalsTab): string {
+  return VITALS_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
+/** Narrow a `PageTabs` selection back to this page's own tab union. */
+function isVitalsTab(value: string): value is VitalsTab {
+  return VITALS_TABS.some((tab) => tab.id === value);
+}
+
+function TabPanel({ id, active, children }: { id: VitalsTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      role="tabpanel"
+      hidden={!active}
+      aria-label={tabLabel(id)}
+      tabIndex={0}
+      className="space-y-4 focus-visible:outline-none"
+    >
+      {children}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- *
+ * Read states. A failed read names the read and repeats the Gateway's reason;
+ * a read that has not answered is not emptiness, and neither is a zero.
+ * -------------------------------------------------------------------------- */
+
+/** The sentence a failed read states: the read's name plus the server's reason. */
+function readFailure(what: string, reason: string | null): string {
+  const detail =
+    reason && reason.trim()
+      ? reason
+      : "The Gateway gave no reason, so nothing here is measured — not even emptiness.";
+  return `Could not read ${what}. ${detail}`;
+}
+
+/**
+ * One independent read in the shared four-state boundary.
+ *
+ * `what` names the read the way a route does, so the error sentence stays
+ * actionable when several reads on one page fail differently.
+ */
+function ReadBoundary({
+  what,
+  error,
+  loading = false,
+  empty = false,
+  emptyState,
+  skeleton,
+  onRetry,
+  children = null,
+}: {
+  what: string;
+  error: string | null;
+  loading?: boolean;
+  empty?: boolean;
+  emptyState?: React.ReactNode;
+  skeleton?: React.ReactNode;
+  onRetry: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <StateBoundary
+      loading={loading}
+      error={error ? readFailure(what, error) : null}
+      empty={empty}
+      emptyState={emptyState}
+      skeleton={skeleton}
+      onRetry={onRetry}
+    >
+      {children}
+    </StateBoundary>
   );
 }
 
@@ -375,499 +481,575 @@ function VitalsBody({
   recheckError: string | null;
   onRefresh: () => void;
 }) {
+  const [tab, setTab] = useState<VitalsTab>("host");
   const link = connectivityView(data.connectivity ?? null, data.connectivityError !== null);
   const host = data.host;
-  const s = data.stats;
+  const stats = data.stats;
+  const connectivity = data.connectivity;
+  const processes = data.processes;
+  const interfaces = data.interfaces;
+
+  const selectTab = (id: string) => {
+    if (isVitalsTab(id)) setTab(id);
+  };
+
+  // A count is only claimed when its read succeeded: an unreachable route must
+  // not render as a measured zero.
+  const tabItems = [
+    { id: "host", label: tabLabel("host") },
+    { id: "load", label: tabLabel("load") },
+    { id: "network", label: tabLabel("network"), count: connectivity ? connectivity.targets.length : null },
+    { id: "processes", label: tabLabel("processes"), count: processes && processes.processes ? processes.processes.length : null },
+    { id: "subsystems", label: tabLabel("subsystems"), count: data.probesFailed ? null : data.probes.length },
+    { id: "workspace", label: tabLabel("workspace") },
+  ];
 
   return (
-    <ViewPage
-      title="Vitals"
-      purpose="Every live measurement this Gateway reports: the internet link per endpoint, how loaded the machine is, which subsystems are answering, and what this workspace has done. Each block names the route it came from, and a reading that never arrived says so instead of showing a zero."
-      facts={
-        <>
-          <Badge tone={data.connectivityError ? "gray" : link.tone}>
-            <Globe className="size-3" />
-            {link.value} {link.label}
-          </Badge>
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Vitals"
+          description="Every live measurement this Gateway reports: the internet link per endpoint, how loaded the machine is, which subsystems are answering, and what this workspace has done."
+          badge={
+            <Badge tone={data.connectivityError ? "gray" : link.tone}>
+              <Globe className="size-3" />
+              {link.value} {link.label}
+            </Badge>
+          }
+          actions={
+            <Btn variant="ghost" onClick={onRefresh} ariaLabel="Refresh: re-read every measurement on this page">
+              <RefreshCw className="size-3.5" />
+              Refresh
+            </Btn>
+          }
+          tabs={<PageTabs aria-label="Vitals domains" items={tabItems} value={tab} onChange={selectTab} />}
+        />
+
+        <div className="flex items-center gap-1.5 flex-wrap">
           <MeasuredNumber value={host && host.ram.percent !== null ? Math.round(host.ram.percent) : null} noun="% RAM" />
           <MeasuredNumber value={host ? Math.round(host.cpu.percent) : null} noun="% CPU" />
-          {data.connectivity ? (
-            <MeasuredNumber value={data.connectivity.latency_ms === null ? null : Math.round(data.connectivity.latency_ms)} noun="ms link" />
+          {connectivity ? (
+            <MeasuredNumber value={connectivity.latency_ms === null ? null : Math.round(connectivity.latency_ms)} noun="ms link" />
           ) : (
             <Badge tone="amber" title="GET /api/ops/network did not answer.">
               link not reported
             </Badge>
           )}
-          <MeasuredNumber value={s ? s.runs : null} noun="runs" />
-        </>
-      }
-      actions={
-        <Btn variant="ghost" onClick={onRefresh} ariaLabel="Refresh: re-read every measurement on this page">
-          <RefreshCw className="size-3.5" />
-          Refresh
-        </Btn>
-      }
-    >
-      {/* ── Internet: per-endpoint, because "the link is up" hides which half ── */}
-      <Block
-        title="Internet link"
-        hint="The runtime's own four-state connectivity reading with per-endpoint round-trips, from GET /api/ops/network — not the host monitor's single TCP probe."
-      >
-        {data.connectivityError ? (
-          <UnavailableNotice what="the internet connectivity reading" reason={data.connectivityError} />
-        ) : !data.connectivity ? (
-          <NullDisclosure what="connectivity reading" why="the route has not answered for this view yet" />
-        ) : (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={link.tone}>{link.value}</Badge>
-              <span className="text-xs text-muted-foreground">{link.title}</span>
-              {link.canRetry && (
-                <Btn variant="ghost" onClick={onRecheck} disabled={rechecking} className="!px-2 !py-1 !text-xs">
-                  <RefreshCw className={`size-3 ${rechecking ? "animate-spin" : ""}`} />
-                  {rechecking ? "Re-checking…" : "Measure now"}
-                </Btn>
+          <MeasuredNumber value={stats ? stats.runs : null} noun="runs" />
+        </div>
+
+        {/* ── Host: identity, then the conditions the monitor raised ───────── */}
+        <TabPanel id="host" active={tab === "host"}>
+          <SettingsCard
+            title="Host"
+            description="The machine this Gateway runs on, from GET /api/system/vitals (system)."
+          >
+            <div className="py-3">
+              <ReadBoundary
+                what="host information"
+                error={data.hostError}
+                empty={!host}
+                emptyState={<NullDisclosure what="host information" why="the host monitor has not answered for this view" />}
+                onRetry={onRefresh}
+              >
+                {host ? (
+                  <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                    <DetailRow label="Hostname" value={host.system.hostname || "not reported"} />
+                    <DetailRow label="Operating system" value={[host.system.os, host.system.os_version].filter(Boolean).join(" ") || "not reported"} />
+                    <DetailRow label="Uptime" value={formatUptime(host.system.uptime_seconds)} />
+                    <DetailRow label="Health" value={host.health || "not reported"} />
+                    <DetailRow
+                      label="Detailed telemetry"
+                      // The wire field is still `psutil_available`, but the server now
+                      // reads the OS counters directly (sysinfo), so claiming "psutil"
+                      // here would name a source that is not involved.
+                      value={host.psutil_available ? "available (host OS counters)" : "not available on this host"}
+                    />
+                    <DetailRow label="Phoenix version" value={`v${data.version}`} />
+                  </div>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+
+          <SettingsCard
+            title="Active alerts"
+            description="Conditions the host monitor has raised, from GET /api/system/vitals (alerts)."
+          >
+            <div className="py-3">
+              <ReadBoundary
+                what="host alerts"
+                error={data.hostError}
+                empty={!host || host.alerts.length === 0}
+                emptyState={
+                  host ? (
+                    <p className="text-xs text-muted-foreground">No active alerts. The Gateway measured and raised none.</p>
+                  ) : (
+                    <NullDisclosure what="host alerts" why="the host monitor has not answered for this view" />
+                  )
+                }
+                onRetry={onRefresh}
+              >
+                {host && host.alerts.length > 0 ? (
+                  <ul className="space-y-1.5">
+                    {host.alerts.map((a, i) => (
+                      <li
+                        key={`${a.key}-${i}`}
+                        className="flex items-start gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-1.5 text-xs"
+                      >
+                        <TriangleAlert
+                          className={`mt-0.5 size-3.5 shrink-0 ${a.severity === "critical" ? "text-agent-status-error" : "text-agent-status-attention"}`}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline gap-2 flex-wrap">
+                            <span className="font-semibold">{a.category}</span>
+                            <Badge tone={a.severity === "critical" ? "red" : "amber"}>{a.severity || "unknown severity"}</Badge>
+                          </div>
+                          <p className="text-muted-foreground">{a.message}</p>
+                          {a.value !== null && a.threshold !== null && (
+                            <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+                              measured {a.value} against a threshold of {a.threshold}
+                            </p>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+        </TabPanel>
+
+        {/* ── Load: the host's four resource domains ───────────────────────── */}
+        <TabPanel id="load" active={tab === "load"}>
+          <SettingsCard title="Memory" description="Host RAM and swap, from GET /api/system/vitals (memory).">
+            <div className="py-3">
+              <ReadBoundary
+                what="host memory readings"
+                error={data.hostError}
+                empty={!host}
+                emptyState={<NullDisclosure what="host memory readings" why="the host monitor has not answered for this view" />}
+                onRetry={onRefresh}
+              >
+                {host ? (
+                  <div className="space-y-3">
+                    <LoadBar percent={host.ram.percent} label="RAM used" />
+                    <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                      <DetailRow label="Used" value={formatGiB(host.ram.used_mb)} />
+                      <DetailRow label="Total installed" value={formatGiB(host.ram.total_mb)} />
+                      <DetailRow label="Available" value={formatGiB(host.ram.available_mb)} />
+                      <DetailRow label="Free" value={formatGiB(host.ram.free_mb)} />
+                      <DetailRow label="Used percentage" value={pct(host.ram.percent)} />
+                      <DetailRow label="Used, in MB" value={formatMB(host.ram.used_mb)} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Swap: {formatGiB(host.swap.used_mb)} used of {formatGiB(host.swap.total_mb)} ({pct(host.swap.percent)}),{" "}
+                      {formatGiB(host.swap.free_mb)} free.
+                    </p>
+                    <Sparkline points={data.history} pick={(p) => p.ram_percent} label="RAM load, last 5 minutes" unit="%" tone="text-agent-accent-3" />
+                  </div>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Processor" description="Host CPU, from GET /api/system/vitals (cpu).">
+            <div className="py-3">
+              <ReadBoundary
+                what="host CPU readings"
+                error={data.hostError}
+                empty={!host}
+                emptyState={<NullDisclosure what="host CPU readings" why="the host monitor has not answered for this view" />}
+                onRetry={onRefresh}
+              >
+                {host ? (
+                  <div className="space-y-3">
+                    <LoadBar percent={host.cpu.percent} label="CPU used" />
+                    <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                      <DetailRow label="Cores" value={host.cpu.cores ? num(host.cpu.cores) : "not reported"} />
+                      <DetailRow label="Physical cores" value={host.cpu.physical_cores === null ? "not reported" : num(host.cpu.physical_cores)} />
+                      <DetailRow label="Current frequency" value={host.cpu.frequency_mhz === null ? "not reported" : `${Math.round(host.cpu.frequency_mhz)} MHz`} />
+                      <DetailRow label="Maximum frequency" value={host.cpu.max_frequency_mhz === null ? "not reported" : `${Math.round(host.cpu.max_frequency_mhz)} MHz`} />
+                    </div>
+                    <Sparkline points={data.history} pick={(p) => p.cpu_percent} label="CPU load, last 5 minutes" unit="%" tone="text-agent-accent-7" />
+                  </div>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Storage" description="Per-mount disk usage, from GET /api/system/vitals (disks).">
+            <div className="py-3">
+              <DataTablePage
+                caption="Disk mounts"
+                rows={host?.disks ?? []}
+                rowKey={(d) => `${d.mount}:${d.device}`}
+                error={data.hostError ? readFailure("host disk readings", data.hostError) : null}
+                columns={[
+                  { id: "mount", header: "Mount", cell: (d) => <span className="font-mono">{d.mount}</span> },
+                  { id: "device", header: "Device", cell: (d) => <span className="font-mono text-agent-ink-secondary">{d.device || "—"}</span> },
+                  { id: "filesystem", header: "Filesystem", cell: (d) => <span className="text-agent-ink-secondary">{d.filesystem || "—"}</span> },
+                  { id: "used", header: "Used", cell: (d) => <span className="tabular-nums">{formatGiB(d.used_mb)}</span> },
+                  { id: "total", header: "Total", cell: (d) => <span className="tabular-nums">{formatGiB(d.total_mb)}</span> },
+                  { id: "free", header: "Free", cell: (d) => <span className="tabular-nums">{formatGiB(d.free_mb)}</span> },
+                  { id: "load", header: "Load", cell: (d) => <LoadBar percent={d.percent} label={`${d.mount} used`} /> },
+                ]}
+                empty={
+                  host ? (
+                    <NullDisclosure what="disk mounts" why="the Gateway reported no mounts for this host" />
+                  ) : (
+                    <NullDisclosure what="host disk readings" why="the host monitor has not answered for this view" />
+                  )
+                }
+              />
+            </div>
+          </SettingsCard>
+
+          {host && host.gpus.length > 0 && (
+            <SettingsCard title="Graphics" description="Per-GPU utilisation, memory and temperature, from GET /api/system/vitals (gpus).">
+              <div className="grid gap-2 py-3 sm:grid-cols-2">
+                {host.gpus.map((g) => (
+                  <div key={g.index} className="rounded-xl border border-border/60 bg-card/60 p-3 space-y-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs font-semibold">{g.name}</span>
+                      <span className="text-xs text-muted-foreground">{g.vendor || "vendor not reported"}</span>
+                    </div>
+                    <LoadBar percent={g.utilization_percent} label={`${g.name} utilisation`} />
+                    <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                      <DetailRow label="Memory" value={g.memory_total_mb === null ? "not reported" : `${formatGiB(g.memory_used_mb)} of ${formatGiB(g.memory_total_mb)}`} />
+                      <DetailRow label="Memory load" value={pct(g.memory_percent)} />
+                      <DetailRow label="Temperature" value={g.temperature_c === null ? "not reported" : `${g.temperature_c.toFixed(0)} °C`} />
+                      <DetailRow label="Reported by" value={g.source || "not reported"} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </SettingsCard>
+          )}
+        </TabPanel>
+
+        {/* ── Network: link, throughput and interfaces ─────────────────────── */}
+        <TabPanel id="network" active={tab === "network"}>
+          <SettingsCard
+            title="Internet link"
+            description="The runtime's own four-state connectivity reading with per-endpoint round-trips, from GET /api/ops/network — not the host monitor's single TCP probe."
+          >
+            <div className="py-3">
+              <ReadBoundary
+                what="the internet connectivity reading"
+                error={data.connectivityError}
+                empty={!connectivity}
+                emptyState={<NullDisclosure what="connectivity reading" why="the route has not answered for this view yet" />}
+                onRetry={onRefresh}
+              >
+                {connectivity ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge tone={link.tone}>{link.value}</Badge>
+                      <span className="text-xs text-muted-foreground">{link.title}</span>
+                      {link.canRetry && (
+                        <Btn variant="ghost" onClick={onRecheck} disabled={rechecking} className="!px-2 !py-1 !text-xs">
+                          <RefreshCw className={`size-3 ${rechecking ? "animate-spin" : ""}`} />
+                          {rechecking ? "Re-checking…" : "Measure now"}
+                        </Btn>
+                      )}
+                    </div>
+                    {recheckError && (
+                      <p className="text-xs text-agent-status-attention">Last re-check did not run: {recheckError}</p>
+                    )}
+
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      <Tile
+                        icon={<Wifi className="size-3.5" />}
+                        value={connectivity.latency_ms === null ? "not reported" : `${Math.round(connectivity.latency_ms)} ms`}
+                        label="mean round-trip"
+                        tone={link.tone}
+                        title={
+                          connectivity.latency_ms === null
+                            ? "Mean connect round-trip: NOT REPORTED. No reachable endpoint produced a latency in the last probe, so this is not 0 ms."
+                            : `Mean measured TCP connect round-trip across the reachable endpoints. It is a TCP connect only — no HTTP request and no payload — so it measures the route, not any provider's health. From GET /api/ops/network (latency_ms).`
+                        }
+                      />
+                      <Tile
+                        icon={<Activity className="size-3.5" />}
+                        value={formatAge(connectivity.observed_age_seconds)}
+                        label="reading age"
+                        title="Seconds since the last completed probe. The route carries no wall-clock timestamp because the reading is stamped from a monotonic clock, so an age is the only honest figure."
+                      />
+                      <Tile
+                        icon={<Server className="size-3.5" />}
+                        value={connectivity.monitoring ? "measuring" : "not measuring"}
+                        label="monitor state"
+                        title={`Whether this Gateway process is measuring connectivity at all. ${connectivity.reason ? `Reason: ${connectivity.reason}.` : ""}`}
+                      />
+                    </div>
+
+                    {connectivity.targets.length > 0 && (
+                      <DataTablePage
+                        caption="Per endpoint"
+                        rows={connectivity.targets}
+                        rowKey={(t) => t.name}
+                        columns={[
+                          { id: "endpoint", header: "Endpoint", cell: (t) => <span className="font-mono">{t.name}</span> },
+                          {
+                            id: "reachable",
+                            header: "Reachable",
+                            cell: (t) => <Badge tone={t.reachable ? "green" : "red"}>{t.reachable ? "yes" : "no"}</Badge>,
+                          },
+                          {
+                            id: "round-trip",
+                            header: "Round-trip",
+                            cell: (t) => (
+                              <span className="font-mono tabular-nums">
+                                {t.latency_ms === null ? "not reported" : `${t.latency_ms.toFixed(1)} ms`}
+                              </span>
+                            ),
+                          },
+                          { id: "failure", header: "Failure", cell: (t) => t.failure_kind || "—" },
+                          { id: "detail", header: "Detail", cell: (t) => <span className="text-agent-ink-secondary">{t.detail || "—"}</span> },
+                        ]}
+                        empty={<span className="text-agent-ink-secondary">No endpoints were reported, so no per-endpoint round-trip was measured.</span>}
+                      />
+                    )}
+                  </div>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+
+          {connectivity && (
+            <SettingsCard
+              title="Probe schedule"
+              description="The automatic re-probe timetable as the backend itself decided it, from GET /api/ops/network (retry)."
+            >
+              <SettingsRow label="Automatic re-probing">
+                <span className="text-xs font-medium">
+                  {connectivity.retry.automatic
+                    ? connectivity.retry.retrying
+                      ? "running — retrying until the link returns"
+                      : "running"
+                    : "switched off in this process"}
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Next probe in">
+                <span className="text-xs font-medium tabular-nums">
+                  {connectivity.retry.next_probe_seconds === null ? "not reported" : `~${Math.round(connectivity.retry.next_probe_seconds)}s`}
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Poll interval">
+                <span className="text-xs font-medium tabular-nums">
+                  {connectivity.retry.poll_interval_seconds === null ? "not reported" : `${connectivity.retry.poll_interval_seconds}s`}
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Backoff ceiling">
+                <span className="text-xs font-medium tabular-nums">
+                  {connectivity.retry.backoff_max_seconds === null ? "not reported" : `${connectivity.retry.backoff_max_seconds}s`}
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Network attempt allowed">
+                <span className="text-xs font-medium">
+                  {connectivity.allows_network_attempt === null ? "not reported" : connectivity.allows_network_attempt ? "yes" : "no"}
+                </span>
+              </SettingsRow>
+              <SettingsRow label="Parked-work durability">
+                <span className="text-xs font-medium">{connectivity.parked_durability || "not reported"}</span>
+              </SettingsRow>
+            </SettingsCard>
+          )}
+
+          <SettingsCard
+            title="Throughput"
+            description="Live send/receive rate and total bytes moved, from GET /api/system/vitals (network)."
+          >
+            <div className="py-3">
+              <ReadBoundary
+                what="host throughput readings"
+                error={data.hostError}
+                empty={!host}
+                emptyState={<NullDisclosure what="host throughput readings" why="the host monitor has not answered for this view" />}
+                onRetry={onRefresh}
+              >
+                {host ? (
+                  <div className="space-y-3">
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      <Tile icon={<Activity className="size-3.5" />} value={formatMbps(host.network.upload_mbps)} label="upload" title="Current upload rate measured on the host, from GET /api/system/vitals (network.upload_mbps)." />
+                      <Tile icon={<Activity className="size-3.5" />} value={formatMbps(host.network.download_mbps)} label="download" title="Current download rate measured on the host, from GET /api/system/vitals (network.download_mbps)." />
+                      <Tile icon={<Database className="size-3.5" />} value={formatBytes(host.network.bytes_sent)} label="total sent" title="Lifetime bytes sent on the host, from GET /api/system/vitals (network.bytes_sent)." />
+                      <Tile icon={<Database className="size-3.5" />} value={formatBytes(host.network.bytes_recv)} label="total received" title="Lifetime bytes received on the host, from GET /api/system/vitals (network.bytes_recv)." />
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Sparkline points={data.history} pick={(p) => p.download_mbps} label="Download, last 5 minutes" unit="Mbps" tone="text-agent-accent-8" />
+                      <Sparkline points={data.history} pick={(p) => p.upload_mbps} label="Upload, last 5 minutes" unit="Mbps" tone="text-agent-accent-2" />
+                    </div>
+                    {data.historyError && (
+                      <p className="text-xs text-muted-foreground">
+                        Trend not drawn — the history read failed: {data.historyError}.
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+
+          <SettingsCard
+            title="Network interfaces"
+            description="Per-interface state and counters, from GET /api/system/network/interfaces."
+          >
+            <div className="py-3">
+              {data.interfacesError ? (
+                <ReadBoundary what="network interface readings" error={data.interfacesError} onRetry={onRefresh} />
+              ) : !interfaces ? (
+                <NullDisclosure what="interface list" why="the route has not answered for this view yet" />
+              ) : interfaces.interfaces === null ? (
+                // A disclosed host limitation: null, never a fabricated empty list.
+                <p className="text-xs text-muted-foreground">
+                  Interface enumeration is not supported on this host
+                  {interfaces.reason ? ` — ${interfaces.reason}` : ""}. No interface is claimed to exist.
+                </p>
+              ) : (
+                <DataTablePage
+                  caption="Interfaces"
+                  rows={interfaces.interfaces}
+                  rowKey={(i) => i.name}
+                  columns={[
+                    { id: "name", header: "Interface", cell: (i) => <span className="font-mono font-medium">{i.name}</span> },
+                    { id: "state", header: "State", cell: (i) => <Badge tone={i.is_up ? "green" : "gray"}>{i.is_up ? "up" : "down"}</Badge> },
+                    {
+                      id: "speed",
+                      header: "Link speed",
+                      cell: (i) => <span className="tabular-nums">{i.speed_mbps === null ? "not reported" : `${i.speed_mbps} Mbps`}</span>,
+                    },
+                    {
+                      id: "ipv4",
+                      header: "IPv4",
+                      cell: (i) => <span className="font-mono text-agent-ink-secondary">{i.ipv4.length ? i.ipv4.join(", ") : "none"}</span>,
+                    },
+                    { id: "sent", header: "Sent", cell: (i) => <span className="tabular-nums">{formatBytes(i.bytes_sent)}</span> },
+                    { id: "received", header: "Received", cell: (i) => <span className="tabular-nums">{formatBytes(i.bytes_recv)}</span> },
+                  ]}
+                  empty={<NullDisclosure what="interfaces" why="the Gateway reported none" />}
+                />
               )}
             </div>
-            {recheckError && (
-              <p className="text-xs text-agent-status-attention">Last re-check did not run: {recheckError}</p>
-            )}
+          </SettingsCard>
+        </TabPanel>
 
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <Tile
-                icon={<Wifi className="size-3.5" />}
-                value={data.connectivity.latency_ms === null ? "not reported" : `${Math.round(data.connectivity.latency_ms)} ms`}
-                label="mean round-trip"
-                tone={link.tone}
-                title={
-                  data.connectivity.latency_ms === null
-                    ? "Mean connect round-trip: NOT REPORTED. No reachable endpoint produced a latency in the last probe, so this is not 0 ms."
-                    : `Mean measured TCP connect round-trip across the reachable endpoints. It is a TCP connect only — no HTTP request and no payload — so it measures the route, not any provider's health. From GET /api/ops/network (latency_ms).`
-                }
-              />
-              <Tile
-                icon={<Activity className="size-3.5" />}
-                value={formatAge(data.connectivity.observed_age_seconds)}
-                label="reading age"
-                title="Seconds since the last completed probe. The route carries no wall-clock timestamp because the reading is stamped from a monotonic clock, so an age is the only honest figure."
-              />
-              <Tile
-                icon={<Server className="size-3.5" />}
-                value={data.connectivity.monitoring ? "measuring" : "not measuring"}
-                label="monitor state"
-                title={`Whether this Gateway process is measuring connectivity at all. ${data.connectivity.reason ? `Reason: ${data.connectivity.reason}.` : ""}`}
-              />
-            </div>
-
-            {data.connectivity.targets.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-xs font-semibold">Per endpoint</p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-left text-muted-foreground">
-                        <th className="py-1 pr-3 font-medium">Endpoint</th>
-                        <th className="py-1 pr-3 font-medium">Reachable</th>
-                        <th className="py-1 pr-3 font-medium">Round-trip</th>
-                        <th className="py-1 pr-3 font-medium">Failure</th>
-                        <th className="py-1 font-medium">Detail</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.connectivity.targets.map((t) => (
-                        <tr key={t.name} className="border-t border-border/40">
-                          <td className="py-1 pr-3 font-mono">{t.name}</td>
-                          <td className="py-1 pr-3">
-                            <Badge tone={t.reachable ? "green" : "red"}>{t.reachable ? "yes" : "no"}</Badge>
-                          </td>
-                          <td className="py-1 pr-3 font-mono tabular-nums">
-                            {t.latency_ms === null ? "not reported" : `${t.latency_ms.toFixed(1)} ms`}
-                          </td>
-                          <td className="py-1 pr-3">{t.failure_kind || "—"}</td>
-                          <td className="py-1 text-muted-foreground">{t.detail || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-              <DetailRow
-                label="Automatic re-probing"
-                value={
-                  data.connectivity.retry.automatic
-                    ? data.connectivity.retry.retrying
-                      ? `running — retrying until the link returns`
-                      : `running`
-                    : "switched off in this process"
-                }
-              />
-              <DetailRow
-                label="Next probe in"
-                value={data.connectivity.retry.next_probe_seconds === null ? "not reported" : `~${Math.round(data.connectivity.retry.next_probe_seconds)}s`}
-              />
-              <DetailRow
-                label="Poll interval"
-                value={data.connectivity.retry.poll_interval_seconds === null ? "not reported" : `${data.connectivity.retry.poll_interval_seconds}s`}
-              />
-              <DetailRow
-                label="Backoff ceiling"
-                value={data.connectivity.retry.backoff_max_seconds === null ? "not reported" : `${data.connectivity.retry.backoff_max_seconds}s`}
-              />
-              <DetailRow
-                label="Network attempt allowed"
-                value={data.connectivity.allows_network_attempt === null ? "not reported" : data.connectivity.allows_network_attempt ? "yes" : "no"}
-              />
-              <DetailRow label="Parked-work durability" value={data.connectivity.parked_durability || "not reported"} />
-            </div>
-          </div>
-        )}
-      </Block>
-
-      {/* ── Speed: the throughput readings, which the strip never showed ─────── */}
-      <Block
-        title="Throughput"
-        hint="Live send/receive rate and total bytes moved, from GET /api/system/vitals (network)."
-      >
-        {!host ? (
-          <UnavailableNotice what="host throughput readings" reason={data.hostError} />
-        ) : (
-          <div className="space-y-3">
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              <Tile icon={<Activity className="size-3.5" />} value={formatMbps(host.network.upload_mbps)} label="upload" title="Current upload rate measured on the host, from GET /api/system/vitals (network.upload_mbps)." />
-              <Tile icon={<Activity className="size-3.5" />} value={formatMbps(host.network.download_mbps)} label="download" title="Current download rate measured on the host, from GET /api/system/vitals (network.download_mbps)." />
-              <Tile icon={<Database className="size-3.5" />} value={formatBytes(host.network.bytes_sent)} label="total sent" title="Lifetime bytes sent on the host, from GET /api/system/vitals (network.bytes_sent)." />
-              <Tile icon={<Database className="size-3.5" />} value={formatBytes(host.network.bytes_recv)} label="total received" title="Lifetime bytes received on the host, from GET /api/system/vitals (network.bytes_recv)." />
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Sparkline points={data.history} pick={(p) => p.download_mbps} label="Download, last 5 minutes" unit="Mbps" tone="#38bdf8" />
-              <Sparkline points={data.history} pick={(p) => p.upload_mbps} label="Upload, last 5 minutes" unit="Mbps" tone="#a78bfa" />
-            </div>
-            {data.historyError && (
-              <p className="text-xs text-muted-foreground">
-                Trend not drawn — the history read failed: {data.historyError}.
-              </p>
-            )}
-          </div>
-        )}
-      </Block>
-
-      {/* ── Memory ──────────────────────────────────────────────────────────── */}
-      <Block title="Memory" hint="Host RAM and swap, from GET /api/system/vitals (memory).">
-        {!host ? (
-          <UnavailableNotice what="host memory readings" reason={data.hostError} />
-        ) : (
-          <div className="space-y-3">
-            <LoadBar percent={host.ram.percent} label="RAM used" />
-            <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-              <DetailRow label="Used" value={formatGiB(host.ram.used_mb)} />
-              <DetailRow label="Total installed" value={formatGiB(host.ram.total_mb)} />
-              <DetailRow label="Available" value={formatGiB(host.ram.available_mb)} />
-              <DetailRow label="Free" value={formatGiB(host.ram.free_mb)} />
-              <DetailRow label="Used percentage" value={pct(host.ram.percent)} />
-              <DetailRow label="Used, in MB" value={formatMB(host.ram.used_mb)} />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Swap: {formatGiB(host.swap.used_mb)} used of {formatGiB(host.swap.total_mb)} ({pct(host.swap.percent)}),{" "}
-              {formatGiB(host.swap.free_mb)} free.
-            </p>
-            <Sparkline points={data.history} pick={(p) => p.ram_percent} label="RAM load, last 5 minutes" unit="%" tone="#f472b6" />
-          </div>
-        )}
-      </Block>
-
-      {/* ── CPU ─────────────────────────────────────────────────────────────── */}
-      <Block title="Processor" hint="Host CPU, from GET /api/system/vitals (cpu).">
-        {!host ? (
-          <UnavailableNotice what="host CPU readings" reason={data.hostError} />
-        ) : (
-          <div className="space-y-3">
-            <LoadBar percent={host.cpu.percent} label="CPU used" />
-            <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-              <DetailRow label="Cores" value={host.cpu.cores ? num(host.cpu.cores) : "not reported"} />
-              <DetailRow label="Physical cores" value={host.cpu.physical_cores === null ? "not reported" : num(host.cpu.physical_cores)} />
-              <DetailRow label="Current frequency" value={host.cpu.frequency_mhz === null ? "not reported" : `${Math.round(host.cpu.frequency_mhz)} MHz`} />
-              <DetailRow label="Maximum frequency" value={host.cpu.max_frequency_mhz === null ? "not reported" : `${Math.round(host.cpu.max_frequency_mhz)} MHz`} />
-            </div>
-            <Sparkline points={data.history} pick={(p) => p.cpu_percent} label="CPU load, last 5 minutes" unit="%" tone="#4ade80" />
-          </div>
-        )}
-      </Block>
-
-      {/* ── Storage ─────────────────────────────────────────────────────────── */}
-      <Block title="Storage" hint="Per-mount disk usage, from GET /api/system/vitals (disks).">
-        {!host ? (
-          <UnavailableNotice what="host disk readings" reason={data.hostError} />
-        ) : host.disks.length === 0 ? (
-          <NullDisclosure what="disk mounts" why="the Gateway reported no mounts for this host" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-muted-foreground">
-                  <th className="py-1 pr-3 font-medium">Mount</th>
-                  <th className="py-1 pr-3 font-medium">Device</th>
-                  <th className="py-1 pr-3 font-medium">Filesystem</th>
-                  <th className="py-1 pr-3 font-medium">Used</th>
-                  <th className="py-1 pr-3 font-medium">Total</th>
-                  <th className="py-1 pr-3 font-medium">Free</th>
-                  <th className="py-1 font-medium">Load</th>
-                </tr>
-              </thead>
-              <tbody>
-                {host.disks.map((d) => (
-                  <tr key={`${d.mount}:${d.device}`} className="border-t border-border/40">
-                    <td className="py-1 pr-3 font-mono">{d.mount}</td>
-                    <td className="py-1 pr-3 font-mono text-muted-foreground">{d.device || "—"}</td>
-                    <td className="py-1 pr-3 text-muted-foreground">{d.filesystem || "—"}</td>
-                    <td className="py-1 pr-3 tabular-nums">{formatGiB(d.used_mb)}</td>
-                    <td className="py-1 pr-3 tabular-nums">{formatGiB(d.total_mb)}</td>
-                    <td className="py-1 pr-3 tabular-nums">{formatGiB(d.free_mb)}</td>
-                    <td className="py-1">
-                      <LoadBar percent={d.percent} label={`${d.mount} used`} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Block>
-
-      {/* ── GPUs ────────────────────────────────────────────────────────────── */}
-      {host && host.gpus.length > 0 && (
-        <Block title="Graphics" hint="Per-GPU utilisation, memory and temperature, from GET /api/system/vitals (gpus).">
-          <div className="grid gap-2 sm:grid-cols-2">
-            {host.gpus.map((g) => (
-              <div key={g.index} className="rounded-xl border border-border/60 bg-card/60 p-3 space-y-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-semibold">{g.name}</span>
-                  <span className="text-xs text-muted-foreground">{g.vendor || "vendor not reported"}</span>
-                </div>
-                <LoadBar percent={g.utilization_percent} label={`${g.name} utilisation`} />
-                <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                  <DetailRow label="Memory" value={g.memory_total_mb === null ? "not reported" : `${formatGiB(g.memory_used_mb)} of ${formatGiB(g.memory_total_mb)}`} />
-                  <DetailRow label="Memory load" value={pct(g.memory_percent)} />
-                  <DetailRow label="Temperature" value={g.temperature_c === null ? "not reported" : `${g.temperature_c.toFixed(0)} °C`} />
-                  <DetailRow label="Reported by" value={g.source || "not reported"} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Block>
-      )}
-
-      {/* ── Top processes ───────────────────────────────────────────────────── */}
-      <Block title="Busiest processes" hint="Top processes by memory, from GET /api/system/processes. Safe telemetry only — no command lines and no environment.">
-        {data.processesError ? (
-          <UnavailableNotice what="host process readings" reason={data.processesError} />
-        ) : !data.processes ? (
-          <NullDisclosure what="process list" why="the route has not answered for this view yet" />
-        ) : data.processes.processes === null ? (
-          // The route succeeded and told us it could not enumerate. That is a
-          // THIRD state, distinct from "no processes" and from a failed read.
-          <p className="text-xs text-muted-foreground">
-            Process telemetry is not available on this host
-            {data.processes.reason ? ` — ${data.processes.reason}` : ""}. An absent list here is not a host
-            running no processes.
-          </p>
-        ) : data.processes.processes.length === 0 ? (
-          <NullDisclosure what="processes" why="the Gateway reported none" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-muted-foreground">
-                  <th className="py-1 pr-3 font-medium">PID</th>
-                  <th className="py-1 pr-3 font-medium">Name</th>
-                  <th className="py-1 pr-3 font-medium">Memory</th>
-                  <th className="py-1 pr-3 font-medium">Memory %</th>
-                  <th className="py-1 pr-3 font-medium">CPU %</th>
-                  <th className="py-1 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.processes.processes.map((p) => (
-                  <tr key={`${p.pid}-${p.name}`} className="border-t border-border/40">
-                    <td className="py-1 pr-3 font-mono text-muted-foreground">{p.pid}</td>
-                    <td className="py-1 pr-3 font-medium">{p.name}</td>
-                    <td className="py-1 pr-3 tabular-nums">{formatMB(p.memory_mb)}</td>
-                    <td className="py-1 pr-3 tabular-nums">{pct(p.memory_percent)}</td>
-                    <td className="py-1 pr-3 tabular-nums">{pct(p.cpu_percent)}</td>
-                    <td className="py-1 text-muted-foreground">{p.status || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Block>
-
-      {/* ── Network interfaces ──────────────────────────────────────────────── */}
-      <Block title="Network interfaces" hint="Per-interface state and counters, from GET /api/system/network/interfaces.">
-        {data.interfacesError ? (
-          <UnavailableNotice what="network interface readings" reason={data.interfacesError} />
-        ) : !data.interfaces ? (
-          <NullDisclosure what="interface list" why="the route has not answered for this view yet" />
-        ) : data.interfaces.interfaces === null ? (
-          // A disclosed host limitation: null, never a fabricated empty list.
-          <p className="text-xs text-muted-foreground">
-            Interface enumeration is not supported on this host
-            {data.interfaces.reason ? ` — ${data.interfaces.reason}` : ""}. No interface is claimed to exist.
-          </p>
-        ) : data.interfaces.interfaces.length === 0 ? (
-          <NullDisclosure what="interfaces" why="the Gateway reported none" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-muted-foreground">
-                  <th className="py-1 pr-3 font-medium">Interface</th>
-                  <th className="py-1 pr-3 font-medium">State</th>
-                  <th className="py-1 pr-3 font-medium">Link speed</th>
-                  <th className="py-1 pr-3 font-medium">IPv4</th>
-                  <th className="py-1 pr-3 font-medium">Sent</th>
-                  <th className="py-1 font-medium">Received</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.interfaces.interfaces.map((i) => (
-                  <tr key={i.name} className="border-t border-border/40">
-                    <td className="py-1 pr-3 font-mono font-medium">{i.name}</td>
-                    <td className="py-1 pr-3">
-                      <Badge tone={i.is_up ? "green" : "gray"}>{i.is_up ? "up" : "down"}</Badge>
-                    </td>
-                    <td className="py-1 pr-3 tabular-nums">{i.speed_mbps === null ? "not reported" : `${i.speed_mbps} Mbps`}</td>
-                    <td className="py-1 pr-3 font-mono text-muted-foreground">{i.ipv4.length ? i.ipv4.join(", ") : "none"}</td>
-                    <td className="py-1 pr-3 tabular-nums">{formatBytes(i.bytes_sent)}</td>
-                    <td className="py-1 tabular-nums">{formatBytes(i.bytes_recv)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Block>
-
-      {/* ── Host ────────────────────────────────────────────────────────────── */}
-      <Block title="Host" hint="The machine this Gateway runs on, from GET /api/system/vitals (system).">
-        {!host ? (
-          <UnavailableNotice what="host information" reason={data.hostError} />
-        ) : (
-          <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-            <DetailRow label="Hostname" value={host.system.hostname || "not reported"} />
-            <DetailRow label="Operating system" value={[host.system.os, host.system.os_version].filter(Boolean).join(" ") || "not reported"} />
-            <DetailRow label="Uptime" value={formatUptime(host.system.uptime_seconds)} />
-            <DetailRow label="Health" value={host.health || "not reported"} />
-            <DetailRow
-              label="Detailed telemetry"
-              // The wire field is still `psutil_available`, but the server now
-              // reads the OS counters directly (sysinfo), so claiming "psutil"
-              // here would name a source that is not involved.
-              value={host.psutil_available ? "available (host OS counters)" : "not available on this host"}
-            />
-            <DetailRow label="Phoenix version" value={`v${data.version}`} />
-          </div>
-        )}
-      </Block>
-
-      {/* ── Alerts ──────────────────────────────────────────────────────────── */}
-      <Block title="Active alerts" hint="Conditions the host monitor has raised, from GET /api/system/vitals (alerts).">
-        {!host ? (
-          <UnavailableNotice what="host alerts" reason={data.hostError} />
-        ) : host.alerts.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            No active alerts. The Gateway measured and raised none.
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {host.alerts.map((a, i) => (
-              <li
-                key={`${a.key}-${i}`}
-                className="flex items-start gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-1.5 text-xs"
-              >
-                <TriangleAlert
-                  className={`mt-0.5 size-3.5 shrink-0 ${a.severity === "critical" ? "text-agent-status-error" : "text-agent-status-attention"}`}
-                  aria-hidden="true"
+        {/* ── Processes: what is consuming the host right now ──────────────── */}
+        <TabPanel id="processes" active={tab === "processes"}>
+          <SettingsCard
+            title="Busiest processes"
+            description="Top processes by memory, from GET /api/system/processes. Safe telemetry only — no command lines and no environment."
+          >
+            <div className="py-3">
+              {data.processesError ? (
+                <ReadBoundary what="host process readings" error={data.processesError} onRetry={onRefresh} />
+              ) : !processes ? (
+                <NullDisclosure what="process list" why="the route has not answered for this view yet" />
+              ) : processes.processes === null ? (
+                // The route succeeded and told us it could not enumerate. That is a
+                // THIRD state, distinct from "no processes" and from a failed read.
+                <p className="text-xs text-muted-foreground">
+                  Process telemetry is not available on this host
+                  {processes.reason ? ` — ${processes.reason}` : ""}. An absent list here is not a host
+                  running no processes.
+                </p>
+              ) : (
+                <DataTablePage
+                  caption="Top processes by memory"
+                  rows={processes.processes}
+                  rowKey={(p) => `${p.pid}-${p.name}`}
+                  columns={[
+                    { id: "pid", header: "PID", cell: (p) => <span className="font-mono text-agent-ink-secondary">{p.pid}</span> },
+                    { id: "name", header: "Name", cell: (p) => <span className="font-medium">{p.name}</span> },
+                    { id: "memory", header: "Memory", cell: (p) => <span className="tabular-nums">{formatMB(p.memory_mb)}</span> },
+                    { id: "memory-percent", header: "Memory %", cell: (p) => <span className="tabular-nums">{pct(p.memory_percent)}</span> },
+                    { id: "cpu-percent", header: "CPU %", cell: (p) => <span className="tabular-nums">{pct(p.cpu_percent)}</span> },
+                    { id: "status", header: "Status", cell: (p) => <span className="text-agent-ink-secondary">{p.status || "—"}</span> },
+                  ]}
+                  empty={<NullDisclosure what="processes" why="the Gateway reported none" />}
                 />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="font-semibold">{a.category}</span>
-                    <Badge tone={a.severity === "critical" ? "red" : "amber"}>{a.severity || "unknown severity"}</Badge>
-                  </div>
-                  <p className="text-muted-foreground">{a.message}</p>
-                  {a.value !== null && a.threshold !== null && (
-                    <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                      measured {a.value} against a threshold of {a.threshold}
-                    </p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Block>
+              )}
+            </div>
+          </SettingsCard>
+        </TabPanel>
 
-      {/* ── Workspace totals ──────────────────────────────────────────────── */}
-      <Block title="Workspace totals" hint="Lifetime counts from GET /api/console/stats. These are the server's own counts, not this UI's.">
-        {data.statsError ? (
-          <UnavailableNotice what="workspace totals" reason={data.statsError} />
-        ) : !s ? (
-          <NullDisclosure what="totals" why="the route has not answered for this view yet" />
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <Tile icon={<Activity className="size-3.5" />} value={num(s.runs)} label="runs" title="Recorded runs on this Gateway, from GET /api/console/stats (total_runs)." />
-            <Tile icon={<Database className="size-3.5" />} value={num(s.threads)} label="chats" title="Conversations stored on this Gateway, from GET /api/console/stats (total_threads)." />
-            <Tile
-              icon={<Monitor className="size-3.5" />}
-              value={s.agents === null ? "not reported" : num(s.agents)}
-              label="agent profiles"
-              title={
-                s.agents === null
-                  ? `Agent profiles: NOT REPORTED. ${s.agentsReason ?? "GET /api/console/stats returned total_agents: null"}. This is a failed read, not zero profiles.`
-                  : "Custom agent profiles, from GET /api/console/stats (total_agents). Zero means none are defined."
-              }
-            />
-            <Tile icon={<Gauge className="size-3.5" />} value={num(s.tokens)} label="tokens" title="Model tokens billed to this workspace, from GET /api/console/stats (total_tokens)." />
-          </div>
-        )}
-      </Block>
+        {/* ── Subsystems: every probe, three verdicts ──────────────────────── */}
+        <TabPanel id="subsystems" active={tab === "subsystems"}>
+          <SettingsCard title="Subsystem readiness" description="Every subsystem the Gateway probes, from GET /api/features.">
+            <div className="py-3">
+              <ReadBoundary
+                what="subsystem probes"
+                error={data.probesFailed ? "The probe request itself failed, so no subsystem was measured. This is neither 0 of 7 nor 7 of 7 — nobody measured anything." : null}
+                empty={!data.probesFailed && data.probes.length === 0}
+                emptyState={
+                  <p className="text-xs text-muted-foreground">
+                    The Gateway reported no subsystems to probe, which is its answer rather than a failed measurement.
+                  </p>
+                }
+                onRetry={onRefresh}
+              >
+                <ul className="space-y-1.5">
+                  {data.probes.map((p) => (
+                    <li key={p.key} className="flex items-start gap-2 text-xs">
+                      <span className={`mt-1 size-2 shrink-0 rounded-full ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-agent-status-online" : "bg-agent-status-error"}`} aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline gap-2 flex-wrap">
+                          <span className="font-medium">{p.label}</span>
+                          {/* Three verdicts, three renderings: an unreported answer is
+                              neither "ready" nor "not ready" — those are both claims
+                              about a measurement that never happened. */}
+                          <Badge tone={p.ok === null ? "gray" : p.ok ? "green" : "red"}>{p.ok === null ? "not reported" : p.ok ? "ready" : "not ready"}</Badge>
+                        </div>
+                        {p.ok !== true && p.detail && <p className="text-muted-foreground">{p.detail}</p>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+        </TabPanel>
 
-      {/* ── Subsystem readiness ───────────────────────────────────────────── */}
-      <Block title="Subsystem readiness" hint="Every subsystem the Gateway probes, from GET /api/features.">
-        {data.probesFailed ? (
-          <UnavailableNotice what="subsystem probes" reason="The probe request itself failed, so no subsystem was measured. This is neither 0 of 7 nor 7 of 7 — nobody measured anything." />
-        ) : data.probes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            The Gateway reported no subsystems to probe, which is its answer rather than a failed measurement.
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {data.probes.map((p) => (
-              <li key={p.key} className="flex items-start gap-2 text-xs">
-                <span className={`mt-1 size-2 shrink-0 rounded-full ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-agent-status-online" : "bg-agent-status-error"}`} aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="font-medium">{p.label}</span>
-                    {/* Three verdicts, three renderings: an unreported answer is
-                        neither "ready" nor "not ready" — those are both claims
-                        about a measurement that never happened. */}
-                    <Badge tone={p.ok === null ? "gray" : p.ok ? "green" : "red"}>{p.ok === null ? "not reported" : p.ok ? "ready" : "not ready"}</Badge>
+        {/* ── Workspace: the server's own lifetime counts ──────────────────── */}
+        <TabPanel id="workspace" active={tab === "workspace"}>
+          <SettingsCard
+            title="Workspace totals"
+            description="Lifetime counts from GET /api/console/stats. These are the server's own counts, not this UI's."
+          >
+            <div className="py-3">
+              <ReadBoundary
+                what="workspace totals"
+                error={data.statsError}
+                empty={!stats}
+                emptyState={<NullDisclosure what="totals" why="the route has not answered for this view yet" />}
+                onRetry={onRefresh}
+              >
+                {stats ? (
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <Tile icon={<Activity className="size-3.5" />} value={num(stats.runs)} label="runs" title="Recorded runs on this Gateway, from GET /api/console/stats (total_runs)." />
+                    <Tile icon={<Database className="size-3.5" />} value={num(stats.threads)} label="chats" title="Conversations stored on this Gateway, from GET /api/console/stats (total_threads)." />
+                    <Tile
+                      icon={<Monitor className="size-3.5" />}
+                      value={stats.agents === null ? "not reported" : num(stats.agents)}
+                      label="agent profiles"
+                      title={
+                        stats.agents === null
+                          ? `Agent profiles: NOT REPORTED. ${stats.agentsReason ?? "GET /api/console/stats returned total_agents: null"}. This is a failed read, not zero profiles.`
+                          : "Custom agent profiles, from GET /api/console/stats (total_agents). Zero means none are defined."
+                      }
+                    />
+                    <Tile icon={<Gauge className="size-3.5" />} value={num(stats.tokens)} label="tokens" title="Model tokens billed to this workspace, from GET /api/console/stats (total_tokens)." />
                   </div>
-                  {p.ok !== true && p.detail && <p className="text-muted-foreground">{p.detail}</p>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Block>
-    </ViewPage>
+                ) : null}
+              </ReadBoundary>
+            </div>
+          </SettingsCard>
+        </TabPanel>
+      </div>
+    </div>
   );
 }
-
-
-
-

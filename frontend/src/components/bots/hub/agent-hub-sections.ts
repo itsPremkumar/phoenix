@@ -160,21 +160,32 @@ export function buildAgentSummary(input: AgentSummaryInput): AgentSummaryItem[] 
   };
   if (input.lastActive) lastActiveItem.title = input.lastActive;
 
+  // A rate the server could not measure is "not measured", never `0%`:
+  // `no_runs` means nothing has run yet, and a 0% would read as a failing
+  // history the Gateway never reported.
+  const noRuns = input.performanceBasis?.trim().toLowerCase() === "no_runs";
   return [
     {
       label: "Tasks",
       value: input.tasks === null ? "not reported" : String(input.tasks),
       sub:
         input.tasks === null
-          ? "board not reported"
+          ? "the board count was not reported"
           : input.boardTotal === null
             ? "assigned on the board"
             : `${input.boardTotal} on the board`,
     },
     {
       label: "Success rate",
-      value: input.successRatePercent === null ? "not reported" : `${input.successRatePercent}%`,
-      sub: input.performanceBasis ?? (input.successRatePercent === null ? "no measured value" : "measured runs"),
+      value:
+        input.successRatePercent === null
+          ? noRuns
+            ? "no runs yet"
+            : "not measured"
+          : `${input.successRatePercent}%`,
+      sub: noRuns
+        ? "nothing has run, so there is no rate to fail"
+        : (input.performanceBasis ?? (input.successRatePercent === null ? "no measured value" : "measured runs")),
     },
     lastActiveItem,
     {

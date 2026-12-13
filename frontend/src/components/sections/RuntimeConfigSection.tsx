@@ -4,7 +4,12 @@
  * Runtime configuration.
  *
  * One editor per section from `GET /admin/config`, plus provider-key
- * management and a "reload from disk" control. The rules the surface keeps:
+ * management and a "reload from disk" control. The surface is navigated by
+ * domain tabs (models/plugins, workspace/UI, security/limits, any extra
+ * section the Gateway reports, provider keys); every panel stays mounted and
+ * is only hidden when inactive, so an in-progress edit survives a tab switch.
+ *
+ * The rules the surface keeps:
  *
  *   - A section the Gateway did not report renders as "not reported", never
  *     as an empty editor that would erase a stored value on save.
@@ -17,10 +22,17 @@
  *     rendered as an empty list.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { KeyRound, Loader2, Plus, RefreshCw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Loader2, Plus, RefreshCw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 
-import { Badge, Btn, Field, Notice, Section, UnavailableNotice, inputCls } from "@/components/ui";
+import { Badge, Btn, Field, Notice, UnavailableNotice, inputCls } from "@/components/ui";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { readServerPreference } from "@/lib/preferences";
@@ -51,10 +63,64 @@ import {
   uiDefaultsProblems,
   type ProviderKeyRow,
   type RuntimeConfigEntry,
+  type RuntimeSectionRow,
   type UiDefaults,
   type UiOverrides,
 } from "@/lib/runtime-config";
 import { useAsyncRead } from "@/lib/use-async-read";
+
+/* ── Domains ───────────────────────────────────────────────────────────── */
+
+/** The page's real domains; every tab is one `role="tabpanel"` below. */
+type RuntimeTab = "models" | "workspace" | "safety" | "other" | "keys";
+
+const RUNTIME_TABS: ReadonlyArray<{ id: RuntimeTab; label: string }> = [
+  { id: "models", label: "Models & plugins" },
+  { id: "workspace", label: "Workspace & UI" },
+  { id: "safety", label: "Security & limits" },
+  { id: "other", label: "Other sections" },
+  { id: "keys", label: "Provider keys" },
+];
+
+/** Canonical config sections grouped by the domain they configure. */
+const MODELS_SECTION_IDS = ["model_catalog", "operator_selections", "plugin_enablement"] as const;
+const WORKSPACE_SECTION_IDS = ["workspace_settings"] as const;
+const SAFETY_SECTION_IDS = ["security", "limits"] as const;
+
+/** The tab's label, shared by the tablist and its panel's accessible name. */
+function tabLabel(id: RuntimeTab): string {
+  return RUNTIME_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Every panel stays mounted and is only hidden when inactive: the section
+ * editors hold unsaved text, the `[ui]` form holds unsaved fields and the
+ * provider-key card holds a loaded key list, and all of it must survive a tab
+ * switch.
+ */
+function TabPanel({
+  id,
+  active,
+  children,
+}: {
+  id: RuntimeTab;
+  active: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      hidden={!active}
+      aria-label={tabLabel(id)}
+      tabIndex={0}
+      className="space-y-4 focus-visible:outline-none"
+    >
+      {children}
+    </div>
+  );
+}
 
 export function RuntimeConfigSection() {
   const load = useCallback(() => fetchRuntimeConfig(), []);
@@ -63,6 +129,7 @@ export function RuntimeConfigSection() {
   const [reloadBusy, setReloadBusy] = useState(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
   const [reloadNotice, setReloadNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<RuntimeTab>("models");
 
   const onSaved = useCallback((entry: RuntimeConfigEntry) => {
     setSavedEntries((current) => ({ ...current, [entry.section]: entry }));
@@ -74,6 +141,15 @@ export function RuntimeConfigSection() {
   const workspaceEntry = configValue
     ? (savedEntries["workspace_settings"] ?? runtimeSection(configValue, "workspace_settings"))
     : null;
+
+  const rows = configValue ? runtimeSectionRows(configValue) : [];
+  const rowsIn = (ids: readonly string[]) => rows.filter((row) => ids.includes(row.id));
+  const groupedIds = new Set<string>([
+    ...MODELS_SECTION_IDS,
+    ...WORKSPACE_SECTION_IDS,
+    ...SAFETY_SECTION_IDS,
+  ]);
+  const otherRows = rows.filter((row) => !groupedIds.has(row.id));
 
   const reloadFromDisk = async () => {
     if (reloadBusy) return;
@@ -102,48 +178,104 @@ export function RuntimeConfigSection() {
     }
   };
 
+  /** Narrow a `PageTabs` selection back to this page's own tab union. */
+  const selectTab = (id: string) => {
+    const next = RUNTIME_TABS.find((candidate) => candidate.id === id);
+    if (next) setTab(next.id);
+  };
+
+  const sectionEditor = (row: RuntimeSectionRow) => {
+    const entry = savedEntries[row.id] ?? row.entry;
+    return (
+      <SectionEditor
+        key={`${row.id}:${entry?.version ?? "none"}:${entry?.updatedAt ?? "none"}`}
+        sectionId={row.id}
+        label={row.label}
+        entry={entry}
+        onSaved={onSaved}
+      />
+    );
+  };
+
   return (
-    <Section
-      title="Runtime configuration"
-      hint="Edit the configuration the Gateway serves, rotate provider keys, or re-read the files on disk. Values are redacted by the server before they reach this page."
-      actions={
-        <Btn variant="ghost" onClick={() => void reloadFromDisk()} disabled={reloadBusy}>
-          {reloadBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-          Reload from disk
-        </Btn>
-      }
-    >
-      {read.state === "loading" ? (
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
-          <Loader2 className="size-3.5 animate-spin" /> Loading runtime configuration…
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Runtime config"
+          description="Edit the configuration the Gateway serves, rotate provider keys, or re-read the files on disk."
+          leading={<SlidersHorizontal className="size-5 text-primary" />}
+          actions={
+            <Btn variant="ghost" onClick={() => void reloadFromDisk()} disabled={reloadBusy}>
+              {reloadBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+              Reload from disk
+            </Btn>
+          }
+          tabs={
+            read.state === "ok" ? (
+              <PageTabs
+                aria-label="Runtime config domains"
+                items={RUNTIME_TABS.map((entry) =>
+                  entry.id === "other"
+                    ? { id: entry.id, label: entry.label, count: otherRows.length }
+                    : { id: entry.id, label: entry.label },
+                )}
+                value={tab}
+                onChange={selectTab}
+              />
+            ) : undefined
+          }
+        />
+
+        <p className="text-xs text-muted-foreground">
+          Values are redacted by the server before they reach this page.
         </p>
-      ) : read.state === "error" ? (
-        <UnavailableNotice what="the runtime configuration" reason={read.reason} onRetry={reload} />
-      ) : (
-        <div className="space-y-4">
-          {reloadError ? <Notice tone="warn" message={reloadError} /> : null}
-          {reloadNotice ? <Notice tone="neutral" message={reloadNotice} /> : null}
-          {runtimeSectionRows(read.value).map((row) => {
-            const entry = savedEntries[row.id] ?? row.entry;
-            return (
-              <SectionEditor
-                key={`${row.id}:${entry?.version ?? "none"}:${entry?.updatedAt ?? "none"}`}
-                sectionId={row.id}
-                label={row.label}
-                entry={entry}
+
+        {reloadError ? <Notice tone="warn" message={reloadError} /> : null}
+        {reloadNotice ? <Notice tone="neutral" message={reloadNotice} /> : null}
+
+        {read.state === "loading" ? (
+          <p className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+            <Loader2 className="size-3.5 animate-spin" /> Loading runtime configuration…
+          </p>
+        ) : read.state === "error" ? (
+          <UnavailableNotice what="the runtime configuration" reason={read.reason} onRetry={reload} />
+        ) : (
+          <>
+            <TabPanel id="models" active={tab === "models"}>
+              {rowsIn(MODELS_SECTION_IDS).map(sectionEditor)}
+            </TabPanel>
+
+            <TabPanel id="workspace" active={tab === "workspace"}>
+              {rowsIn(WORKSPACE_SECTION_IDS).map(sectionEditor)}
+              <UiDefaultsCard
+                key={`ui:${workspaceEntry?.version ?? "none"}:${workspaceEntry?.updatedAt ?? "none"}`}
+                entry={workspaceEntry}
                 onSaved={onSaved}
               />
-            );
-          })}
-          <UiDefaultsCard
-            key={`ui:${workspaceEntry?.version ?? "none"}:${workspaceEntry?.updatedAt ?? "none"}`}
-            entry={workspaceEntry}
-            onSaved={onSaved}
-          />
-          <ProviderKeysCard />
-        </div>
-      )}
-    </Section>
+            </TabPanel>
+
+            <TabPanel id="safety" active={tab === "safety"}>
+              {rowsIn(SAFETY_SECTION_IDS).map(sectionEditor)}
+            </TabPanel>
+
+            <TabPanel id="other" active={tab === "other"}>
+              {otherRows.length === 0 ? (
+                <p className="text-xs italic text-muted-foreground">
+                  The Gateway reported no sections outside the canonical list; anything it adds
+                  appears here.
+                </p>
+              ) : (
+                otherRows.map(sectionEditor)
+              )}
+            </TabPanel>
+
+            <TabPanel id="keys" active={tab === "keys"}>
+              <ProviderKeysCard />
+            </TabPanel>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -645,36 +777,32 @@ function ProviderKeysCard() {
   };
 
   return (
-    <section className="rounded-xl border border-border/60 bg-card/40 p-3" data-panel="provider-keys">
-      <header className="flex items-center gap-1.5">
-        <KeyRound className="size-3.5" />
-        <h3 className="text-xs font-semibold">Provider keys</h3>
-      </header>
-      <p className="mt-0.5 text-xs text-muted-foreground">
-        The server returns references and status only. A new key is write-only: it is sent once and
-        never shown again.
-      </p>
-
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <input
-          className={`${inputCls} min-w-40 flex-1`}
-          value={providerId}
-          onChange={(event) => setProviderId(event.target.value)}
-          placeholder="provider id"
-          aria-label="provider id"
-        />
-        <Btn
-          variant="ghost"
-          onClick={() => void loadKeys(providerId)}
-          disabled={loading || !providerId.trim()}
-        >
-          {loading ? <Loader2 className="size-3.5 animate-spin" /> : null}
-          Load keys
-        </Btn>
-      </div>
+    <SettingsCard
+      title="Provider keys"
+      description="The server returns references and status only. A new key is write-only: it is sent once and never shown again."
+    >
+      <SettingsRow label="Provider" description="Load the key references for one provider.">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            className={`${inputCls} w-44`}
+            value={providerId}
+            onChange={(event) => setProviderId(event.target.value)}
+            placeholder="provider id"
+            aria-label="provider id"
+          />
+          <Btn
+            variant="ghost"
+            onClick={() => void loadKeys(providerId)}
+            disabled={loading || !providerId.trim()}
+          >
+            {loading ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            Load keys
+          </Btn>
+        </div>
+      </SettingsRow>
 
       {error ? (
-        <div className="mt-2">
+        <div className="py-3">
           <UnavailableNotice
             what={`keys for ${loadedFor ?? (providerId.trim() || "this provider")}`}
             reason={error}
@@ -682,83 +810,83 @@ function ProviderKeysCard() {
             retrying={loading}
           />
         </div>
-      ) : null}
-
-      {!error && keys === null && !loading ? (
-        <p className="mt-2 text-xs italic text-muted-foreground">
+      ) : keys === null && !loading ? (
+        <p className="py-3 text-xs italic text-muted-foreground">
           Load a provider to see its key references.
         </p>
-      ) : null}
-
-      {!error && keys !== null ? (
-        keys.length === 0 ? (
-          <p className="mt-2 text-xs italic text-muted-foreground">
-            The Gateway reported no keys for {loadedFor}.
-          </p>
-        ) : (
-          <ul className="mt-2 space-y-1">
-            {keys.map((row) => (
-              <li
-                key={row.ref}
-                className="flex flex-wrap items-center gap-2 rounded-md border border-border/50 bg-card/40 px-2 py-1.5"
-              >
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{row.ref}</span>
-                <Badge tone={providerKeyStatusTone(row.status)}>
-                  {providerKeyStatusLabel(row.status)}
-                </Badge>
-                <span className="text-xs text-muted-foreground">
-                  added: {row.addedAt ?? "not reported"}
-                </span>
-                <Btn
-                  variant="danger"
-                  className="!px-2 !py-1 text-xs"
-                  onClick={() => void removeKey(row.ref)}
-                  disabled={removing !== null}
+      ) : (
+        <div className="py-3">
+          <StateBoundary
+            loading={loading}
+            empty={keys !== null && keys.length === 0}
+            emptyState={
+              <p className="text-xs italic text-muted-foreground">
+                The Gateway reported no keys for {loadedFor}.
+              </p>
+            }
+          >
+            <ul className="space-y-1">
+              {keys?.map((row) => (
+                <li
+                  key={row.ref}
+                  className="flex flex-wrap items-center gap-2 rounded-md border border-border/50 bg-card/40 px-2 py-1.5"
                 >
-                  {removing === row.ref ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <Trash2 className="size-3" />
-                  )}
-                  Remove
-                </Btn>
-              </li>
-            ))}
-          </ul>
-        )
-      ) : null}
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{row.ref}</span>
+                  <Badge tone={providerKeyStatusTone(row.status)}>
+                    {providerKeyStatusLabel(row.status)}
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">
+                    added: {row.addedAt ?? "not reported"}
+                  </span>
+                  <Btn
+                    variant="danger"
+                    className="!px-2 !py-1 text-xs"
+                    onClick={() => void removeKey(row.ref)}
+                    disabled={removing !== null}
+                  >
+                    {removing === row.ref ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="size-3" />
+                    )}
+                    Remove
+                  </Btn>
+                </li>
+              ))}
+            </ul>
+          </StateBoundary>
+        </div>
+      )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <input
-          type="password"
-          autoComplete="new-password"
-          spellCheck={false}
-          className={`${inputCls} min-w-40 flex-1`}
-          value={keyInput}
-          onChange={(event) => setKeyInput(event.target.value)}
-          placeholder="new provider key (write-only)"
-          aria-label="new provider key"
-        />
-        <Btn
-          onClick={() => void addKey()}
-          disabled={adding || !providerId.trim() || !keyInput}
-        >
-          {adding ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-          Add key
-        </Btn>
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        The input clears as soon as you submit. The value is never stored in this page and is never
-        shown again.
-      </p>
+      <SettingsRow
+        label="New key"
+        description="The input clears as soon as you submit. The value is never stored in this page and is never shown again."
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            className={`${inputCls} w-44`}
+            value={keyInput}
+            onChange={(event) => setKeyInput(event.target.value)}
+            placeholder="new provider key (write-only)"
+            aria-label="new provider key"
+          />
+          <Btn onClick={() => void addKey()} disabled={adding || !providerId.trim() || !keyInput}>
+            {adding ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+            Add key
+          </Btn>
+        </div>
+      </SettingsRow>
 
       {actionError ? (
-        <div className="mt-2">
+        <div className="py-3">
           <Notice tone="warn" message={actionError} />
         </div>
       ) : null}
       {notice ? (
-        <div className="mt-2">
+        <div className="py-3">
           <Notice message={notice} />
         </div>
       ) : null}
@@ -772,6 +900,6 @@ function ProviderKeysCard() {
         onCancel={() => setPendingRemove(null)}
         onConfirm={onConfirmRemoveKey}
       />
-    </section>
+    </SettingsCard>
   );
 }

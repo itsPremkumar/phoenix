@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   inspectProject,
   inspectionSections,
@@ -32,7 +32,8 @@ import {
 import { errMsg } from "@/lib/http";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { absoluteStamp, parseTime } from "@/lib/time";
-import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
+import { Badge, Btn, SkeletonList } from "@/components/ui";
+import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
 import {
   boardColumns,
   loadProjectBoard,
@@ -111,17 +112,22 @@ export type InspectorTab =
   | "operations"
   | "autonomy";
 
-const TABS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
-  { id: "overview", label: "Overview", icon: <ShieldCheck className="size-3" /> },
-  { id: "crew", label: "Crew & room", icon: <Users className="size-3" /> },
-  { id: "board", label: "Board", icon: <LayoutGrid className="size-3" /> },
-  { id: "conversations", label: "Conversations", icon: <MessagesSquare className="size-3" /> },
-  { id: "memory", label: "Memory & context", icon: <Brain className="size-3" /> },
-  { id: "governance", label: "Governance", icon: <Gavel className="size-3" /> },
-  { id: "activity", label: "Activity", icon: <Activity className="size-3" /> },
-  { id: "operations", label: "Work & cost", icon: <Coins className="size-3" /> },
-  { id: "autonomy", label: "Autonomy", icon: <FlaskConical className="size-3" /> },
+const TABS: Array<{ id: InspectorTab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "crew", label: "Crew & room" },
+  { id: "board", label: "Board" },
+  { id: "conversations", label: "Conversations" },
+  { id: "memory", label: "Memory & context" },
+  { id: "governance", label: "Governance" },
+  { id: "activity", label: "Activity" },
+  { id: "operations", label: "Work & cost" },
+  { id: "autonomy", label: "Autonomy" },
 ];
+
+/** The label a tab renders under, shared by the strip and its panel. */
+function tabLabel(id: InspectorTab): string {
+  return TABS.find((tab) => tab.id === id)?.label ?? id;
+}
 
 /**
  * A measured number, or the honest unknown.
@@ -132,7 +138,7 @@ const TABS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = 
 function Count(props: { label: string; value: number | null; hint?: string }) {
   return (
     <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5" title={props.hint}>
-      <p className="text-[10px] text-muted-foreground">{props.label}</p>
+      <p className="text-[11px] text-muted-foreground">{props.label}</p>
       <p className={`text-sm font-semibold tabular-nums ${props.value === null ? "text-muted-foreground" : ""}`}>
         {props.value === null ? "—" : props.value}
       </p>
@@ -144,7 +150,7 @@ function Count(props: { label: string; value: number | null; hint?: string }) {
 function Field2(props: { label: string; value: string | null | undefined; mono?: boolean }) {
   return (
     <div className="min-w-0">
-      <p className="text-[10px] text-muted-foreground">{props.label}</p>
+      <p className="text-[11px] text-muted-foreground">{props.label}</p>
       <p
         className={`text-[11px] break-words ${props.mono ? "font-mono" : ""} ${props.value ? "" : "text-muted-foreground"}`}
       >
@@ -182,10 +188,10 @@ function Grid(props: { children: React.ReactNode; cols?: number }) {
 function Head(props: { icon: React.ReactNode; title: string; right?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
-      <p className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+      <h2 className="text-[11px] font-semibold inline-flex items-center gap-1.5">
         {props.icon}
         {props.title}
-      </p>
+      </h2>
       {props.right ? <div className="ml-auto flex items-center gap-1.5">{props.right}</div> : null}
     </div>
   );
@@ -201,20 +207,20 @@ function Head(props: { icon: React.ReactNode; title: string; right?: React.React
 function Failed(props: { label: string; section: InspectorSection<unknown> }) {
   if (props.section.status !== "error") return null;
   return (
-    <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 py-2">
-      <p className="text-[11px] font-semibold text-destructive">{props.label} could not be read</p>
-      <p className="text-[11px] text-destructive/90 mt-0.5 break-words">{props.section.error}</p>
+    <div className="rounded-lg border border-agent-status-error/40 bg-agent-status-error/5 px-2.5 py-2">
+      <p className="text-[11px] font-semibold text-agent-status-error">{props.label} could not be read</p>
+      <p className="text-[11px] text-agent-status-error/90 mt-0.5 break-words">{props.section.error}</p>
     </div>
   );
 }
 
 function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; note?: string | undefined }) {
   return (
-    <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
+    <section aria-label={props.title} className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
       <Head icon={props.icon} title={props.title} />
-      {props.note ? <p className="text-[10px] text-muted-foreground">{props.note}</p> : null}
+      {props.note ? <p className="text-[11px] text-muted-foreground">{props.note}</p> : null}
       {props.children}
-    </div>
+    </section>
   );
 }
 
@@ -256,7 +262,7 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
         {s.last_verified ? (
           // The server sent a timestamp, so the project has been verified. This
           // panel rendering is NOT what makes that true.
-          <span className="text-emerald-600 dark:text-emerald-400">
+          <span className="text-agent-status-online">
             <When value={s.last_verified} />
           </span>
         ) : (
@@ -268,16 +274,16 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
         {s.latest_decision || <span className="text-muted-foreground">none recorded</span>}
       </p>
       {s.updated_at ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           <When value={s.updated_at} prefix="State last changed" />
         </p>
       ) : null}
       {s.open_risks.length > 0 && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
-          <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Open risks ({s.open_risks.length})</p>
+        <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
+          <p className="text-[11px] font-semibold text-agent-status-attention">Open risks ({s.open_risks.length})</p>
           <ul className="mt-1 space-y-0.5">
             {s.open_risks.map((risk, i) => (
-              <li key={i} className="text-[11px] text-amber-700/90 dark:text-amber-400/90">
+              <li key={i} className="text-[11px] text-agent-status-attention/90">
                 {risk || <span className="italic text-muted-foreground">the server sent a risk with no text</span>}
               </li>
             ))}
@@ -304,7 +310,7 @@ function RecordPanel(props: { section: InspectorSection<ProjectRecord> }) {
         <Field2 label="last updated" value={r.updated_at || null} />
       </Grid>
       <div>
-        <p className="text-[10px] text-muted-foreground">instructions</p>
+        <p className="text-[11px] text-muted-foreground">instructions</p>
         <p className="text-[11px] whitespace-pre-wrap break-words">
           {r.instructions || <span className="text-muted-foreground italic">none set</span>}
         </p>
@@ -314,7 +320,7 @@ function RecordPanel(props: { section: InspectorSection<ProjectRecord> }) {
           <summary className="cursor-pointer text-[11px] font-medium">
             presentation metadata ({presentationKeys.length} key{presentationKeys.length === 1 ? "" : "s"})
           </summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {JSON.stringify(r.presentation, null, 2)}
           </pre>
         </details>
@@ -383,9 +389,9 @@ function CrewPanel(props: {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[11px] font-semibold">{m.bot_name}</span>
                   <Badge tone={m.status === "active" ? "green" : "gray"}>{m.status || "unknown"}</Badge>
-                  <span className="text-[10px] text-muted-foreground">{m.role_in_project || "no role reported"}</span>
+                  <span className="text-[11px] text-muted-foreground">{m.role_in_project || "no role reported"}</span>
                   {m.current_task_id ? (
-                    <span className="text-[10px] text-muted-foreground font-mono">task {m.current_task_id}</span>
+                    <span className="text-[11px] text-muted-foreground font-mono">task {m.current_task_id}</span>
                   ) : null}
                   {/*
                     An agent on a project is one click from its own full record.
@@ -396,17 +402,17 @@ function CrewPanel(props: {
                   */}
                   <Link
                     href={`/bots/${encodeURIComponent(m.bot_name)}`}
-                    className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[10px] font-semibold hover:bg-muted"
+                    className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[11px] font-semibold hover:bg-muted"
                     title={`Open ${m.bot_name}'s full profile: soul, capabilities, skills, model and performance`}
                   >
                     <ExternalLink className="size-3" /> Details
                   </Link>
                 </div>
                 {m.blocked_reason ? (
-                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">blocked: {m.blocked_reason}</p>
+                  <p className="text-[11px] text-agent-status-attention mt-0.5">blocked: {m.blocked_reason}</p>
                 ) : null}
                 {m.last_activity ? (
-                  <p className="text-[10px] text-muted-foreground mt-0.5">
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
                     <When value={m.last_activity} prefix="last activity" />
                   </p>
                 ) : null}
@@ -462,7 +468,7 @@ function CrewPanel(props: {
               </p>
             )}
             {room.parked === true && (
-              <p className="text-[10px] text-amber-600 dark:text-amber-400">
+              <p className="text-[11px] text-agent-status-attention">
                 The room is parked with its history kept. Add an agent to resume it.
               </p>
             )}
@@ -493,7 +499,7 @@ function CrewPanel(props: {
           <Field2 label="standup interval (turns)" value={c.standup_interval_turns === null ? null : String(c.standup_interval_turns)} />
         </Grid>
         {crew.updated_at ? (
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground">
             <When value={crew.updated_at} prefix="Crew last reconciled" />
           </p>
         ) : null}
@@ -531,15 +537,17 @@ function ProjectRoomsPanel(props: {
       icon={<MessagesSquare className="size-3.5 text-primary" />}
       note="The group channel this project's agents talk in, plus any subgroup it owns. From the second agent on, a project has at least one room; subgroups are optional."
     >
-      {state === "loading" ? (
-        <p className="text-[11px] text-muted-foreground">Reading this project&rsquo;s rooms…</p>
-      ) : state === "failed" ? (
-        <p className="text-[11px] text-muted-foreground">The rooms could not be read: {error}</p>
-      ) : view && view.rooms.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">
-          No room is bound to this project. A project room opens automatically once the crew reaches two agents.
-        </p>
-      ) : (
+      <StateBoundary
+        loading={state === "loading"}
+        error={state === "failed" ? `The rooms could not be read: ${error ?? "the server gave no reason"}` : null}
+        empty={state === "ok" && view !== null && view.rooms.length === 0}
+        emptyState={
+          <p className="text-[11px] text-muted-foreground">
+            No room is bound to this project. A project room opens automatically once the crew reaches two agents.
+          </p>
+        }
+        skeleton={<p className="text-[11px] text-muted-foreground">Reading this project&rsquo;s rooms…</p>}
+      >
         <div className="space-y-1">
           {view?.rooms.map((room) => (
             <div
@@ -548,7 +556,7 @@ function ProjectRoomsPanel(props: {
             >
               <span className="text-[11px] font-medium truncate">{room.name}</span>
               <Badge tone="gray">{room.status}</Badge>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-[11px] text-muted-foreground">
                 {room.memberCount} member{room.memberCount === 1 ? "" : "s"}
               </span>
               {props.onOpenRoom ? (
@@ -564,7 +572,7 @@ function ProjectRoomsPanel(props: {
             </div>
           ))}
         </div>
-      )}
+      </StateBoundary>
     </Panel>
   );
 }
@@ -615,16 +623,18 @@ function CompanyPanel(props: {
       icon={<Building2 className="size-3.5 text-primary" />}
       note="Which company owns this project, read from each company's own portfolio."
     >
-      {state === "loading" ? (
-        <p className="text-[11px] text-muted-foreground">Reading the company list…</p>
-      ) : state === "failed" ? (
-        <p className="text-[11px] text-muted-foreground">Company attribution could not be read: {error}</p>
-      ) : companies.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">
-          Not linked to any company{unreadable.length ? " that could be read" : ""}. A company&rsquo;s Projects panel links
-          an existing project to it.
-        </p>
-      ) : (
+      <StateBoundary
+        loading={state === "loading"}
+        error={state === "failed" ? `Company attribution could not be read: ${error ?? "the server gave no reason"}` : null}
+        empty={state === "ok" && companies.length === 0}
+        emptyState={
+          <p className="text-[11px] text-muted-foreground">
+            Not linked to any company{unreadable.length ? " that could be read" : ""}. A company&rsquo;s Projects panel links
+            an existing project to it.
+          </p>
+        }
+        skeleton={<p className="text-[11px] text-muted-foreground">Reading the company list…</p>}
+      >
         <div className="space-y-1">
           {companies.map((company) => (
             <div
@@ -645,9 +655,9 @@ function CompanyPanel(props: {
             </div>
           ))}
         </div>
-      )}
+      </StateBoundary>
       {unreadable.length > 0 ? (
-        <p className="text-[10px] text-amber-700 dark:text-amber-400 pt-1">
+        <p className="text-[11px] text-agent-status-attention pt-1">
           {unreadable.length} company read{unreadable.length === 1 ? "" : "s"} failed, so this project may sit under a
           company that was not listed.
         </p>
@@ -699,7 +709,6 @@ function SkillsPanel(props: { crew: InspectorSection<CrewView> }) {
     };
     // The roster is the identity of this union: one name more or less is a
     // different set of profiles to read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [names]);
 
   return (
@@ -710,40 +719,44 @@ function SkillsPanel(props: { crew: InspectorSection<CrewView> }) {
     >
       {state === "idle" ? (
         <p className="text-[11px] text-muted-foreground">No crew has been read for this project, so no skills can be listed.</p>
-      ) : state === "loading" ? (
-        <p className="text-[11px] text-muted-foreground">Reading each agent&rsquo;s profile…</p>
-      ) : state === "failed" ? (
-        <p className="text-[11px] text-muted-foreground">The agents' profiles could not be read.</p>
-      ) : skills.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">
-          None of this project&rsquo;s agents declares a skill{unreadable.length ? " that could be read" : ""}.
-        </p>
       ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {skills.map((skill) => (
-            <span
-              key={skill.skill}
-              className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 text-[11px]"
-              title={`Carried by ${skill.agents.join(", ")}`}
-            >
-              <Wrench className="size-3 text-muted-foreground" />
-              <span className="font-medium">{skill.skill}</span>
-              <span className="text-[10px] text-muted-foreground">
-                {skill.agents.map((agent, index) => (
-                  <React.Fragment key={agent}>
-                    {index > 0 ? ", " : ""}
-                    <Link href={`/bots/${encodeURIComponent(agent)}`} className="hover:text-primary underline-offset-2 hover:underline">
-                      {agent}
-                    </Link>
-                  </React.Fragment>
-                ))}
+        <StateBoundary
+          loading={state === "loading"}
+          error={state === "failed" ? "The agents' profiles could not be read." : null}
+          empty={state === "ok" && skills.length === 0}
+          emptyState={
+            <p className="text-[11px] text-muted-foreground">
+              None of this project&rsquo;s agents declares a skill{unreadable.length ? " that could be read" : ""}.
+            </p>
+          }
+          skeleton={<p className="text-[11px] text-muted-foreground">Reading each agent&rsquo;s profile…</p>}
+        >
+          <div className="flex flex-wrap gap-1.5">
+            {skills.map((skill) => (
+              <span
+                key={skill.skill}
+                className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 text-[11px]"
+                title={`Carried by ${skill.agents.join(", ")}`}
+              >
+                <Wrench className="size-3 text-muted-foreground" />
+                <span className="font-medium">{skill.skill}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {skill.agents.map((agent, index) => (
+                    <React.Fragment key={agent}>
+                      {index > 0 ? ", " : ""}
+                      <Link href={`/bots/${encodeURIComponent(agent)}`} className="hover:text-primary underline-offset-2 hover:underline">
+                        {agent}
+                      </Link>
+                    </React.Fragment>
+                  ))}
+                </span>
               </span>
-            </span>
-          ))}
-        </div>
+            ))}
+          </div>
+        </StateBoundary>
       )}
       {unreadable.length > 0 ? (
-        <p className="text-[10px] text-amber-700 dark:text-amber-400 pt-1">
+        <p className="text-[11px] text-agent-status-attention pt-1">
           {unreadable.join(", ")} could not be read, so their skills are unknown rather than absent.
         </p>
       ) : null}
@@ -797,14 +810,14 @@ function BoardPanel(props: {
       icon={<LayoutGrid className="size-3.5 text-primary" />}
       note="Every card on the shared board that names this project. Moving and editing a card belongs to the Board view, which owns the write."
     >
-      {state === "loading" ? (
-        <p className="text-[11px] text-muted-foreground">Reading this project&rsquo;s board…</p>
-      ) : state === "failed" ? (
-        <p className="text-[11px] text-muted-foreground">The board could not be read: {serverBoardError}</p>
-      ) : (
+      <StateBoundary
+        loading={state === "loading"}
+        error={state === "failed" ? `The board could not be read: ${serverBoardError ?? "the server gave no reason"}` : null}
+        skeleton={<p className="text-[11px] text-muted-foreground">Reading this project&rsquo;s board…</p>}
+      >
         <>
           {serverBoardError ? (
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+            <p className="text-[11px] text-agent-status-attention">
               The server&rsquo;s board did not answer ({serverBoardError}), so the cards below are this browser&rsquo;s
               local board only.
             </p>
@@ -818,19 +831,19 @@ function BoardPanel(props: {
             <div className="space-y-2">
               {columns.map((column) => (
                 <div key={column.id}>
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                     {column.label} ({column.cards.length})
                   </p>
                   <div className="space-y-1 mt-1">
                     {column.cards.map((card) => (
                       <div key={card.id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
                         <p className="text-[11px] font-medium">{card.title}</p>
-                        <p className="text-[10px] text-muted-foreground">
+                        <p className="text-[11px] text-muted-foreground">
                           {card.agent ? `assigned to ${card.agent}` : "unassigned"} · {card.priority} priority
                           {card.progress === null ? "" : ` · ${card.progress}%`}
                         </p>
                         {card.blockedReason ? (
-                          <p className="text-[10px] text-amber-700 dark:text-amber-400">blocked: {card.blockedReason}</p>
+                          <p className="text-[11px] text-agent-status-attention">blocked: {card.blockedReason}</p>
                         ) : null}
                       </div>
                     ))}
@@ -851,7 +864,7 @@ function BoardPanel(props: {
             </div>
           ) : null}
         </>
-      )}
+      </StateBoundary>
     </Panel>
   );
 }
@@ -885,9 +898,9 @@ function ConversationsPanel(props: {
               >
                 {/* An absent display name is a real state; the raw id is shown
                     rather than an invented title. */}
-                {t.display_name || <span className="font-mono text-[10px] text-muted-foreground">{t.thread_id}</span>}
+                {t.display_name || <span className="font-mono text-[11px] text-muted-foreground">{t.thread_id}</span>}
               </button>
-              <span className="text-[10px] text-muted-foreground shrink-0">
+              <span className="text-[11px] text-muted-foreground shrink-0">
                 {t.updated_at ? <When value={t.updated_at} /> : "no date"}
               </span>
             </div>
@@ -989,7 +1002,7 @@ function MemoryPanel(props: { section: InspectorSection<ProjectMemory> }) {
                       <span className="text-[11px] font-semibold">{message.from || "unknown"}</span>
                       <Badge tone="blue">{message.intent || "unspecified"}</Badge>
                       {message.at ? (
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-[11px] text-muted-foreground">
                           <When value={message.at} />
                         </span>
                       ) : null}
@@ -1057,7 +1070,7 @@ function DecisionsPanel(props: { section: InspectorSection<ProjectDecision[]> })
                 </div>
                 {d.body ? <p className="text-[11px] text-muted-foreground whitespace-pre-wrap">{d.body}</p> : null}
                 {d.reason ? <p className="text-[11px] text-muted-foreground">Why: {d.reason}</p> : null}
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   {d.made_by ? `by ${d.made_by} · ` : ""}
                   <When value={d.created_at} />
                 </p>
@@ -1077,7 +1090,7 @@ function ConstitutionPanel(props: { section: InspectorSection<ProjectConstitutio
   return (
     <Panel title="Constitution" icon={<ShieldCheck className="size-3.5 text-primary" />}>
       {c.present === true ? (
-        <p className="text-[11px] text-emerald-600 dark:text-emerald-400">A constitution is in place for this project.</p>
+        <p className="text-[11px] text-agent-status-online">A constitution is in place for this project.</p>
       ) : c.present === false ? (
         <p className="text-[11px] text-muted-foreground">No constitution yet.</p>
       ) : (
@@ -1090,7 +1103,7 @@ function ConstitutionPanel(props: { section: InspectorSection<ProjectConstitutio
       {c.markdown ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Show the constitution</summary>
-          <pre className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {c.markdown}
           </pre>
         </details>
@@ -1098,7 +1111,7 @@ function ConstitutionPanel(props: { section: InspectorSection<ProjectConstitutio
       {!c.markdown && c.template ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Show the seed template</summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {c.template}
           </pre>
         </details>
@@ -1128,7 +1141,7 @@ function ContextPanel(props: { section: InspectorSection<ProjectContext> }) {
           {keys.map((key) => (
             <details key={key} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
               <summary className="cursor-pointer text-[11px] font-semibold">{key}</summary>
-              <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+              <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
                 {JSON.stringify(c.sections[key], null, 2)}
               </pre>
             </details>
@@ -1160,7 +1173,7 @@ function ContractsPanel(props: { war: WarRoomAggregate | null }) {
                   <Badge tone="amber">no evidence receipts</Badge>
                 )}
               </div>
-              <p className="text-[10px] text-muted-foreground mt-0.5">
+              <p className="text-[11px] text-muted-foreground mt-0.5">
                 assignee {c.assignee_bot || "not reported"}
                 {c.verifier_bot ? ` · verifier ${c.verifier_bot}` : ""}
               </p>
@@ -1181,7 +1194,7 @@ function LivingSpecPanel(props: { war: WarRoomAggregate | null }) {
         <span className="text-[11px] font-medium">{spec.title || "Untitled specification"}</span>
         <Badge tone="gray">{spec.sections.length} section{spec.sections.length === 1 ? "" : "s"}</Badge>
         {spec.updated_at ? (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-[11px] text-muted-foreground">
             <When value={spec.updated_at} prefix="updated" />
           </span>
         ) : null}
@@ -1195,11 +1208,11 @@ function LivingSpecPanel(props: { war: WarRoomAggregate | null }) {
               <summary className="cursor-pointer text-[11px] font-semibold">
                 {s.title || s.section_key}
                 {s.version !== null ? (
-                  <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">v{s.version}</span>
+                  <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">v{s.version}</span>
                 ) : null}
               </summary>
               <p className="text-[11px] text-muted-foreground whitespace-pre-wrap mt-1">{s.content}</p>
-              <p className="text-[10px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-muted-foreground mt-1">
                 {s.last_author_bot ? `author ${s.last_author_bot} · ` : ""}
                 {s.updated_at ? <When value={s.updated_at} /> : "time not reported"}
               </p>
@@ -1230,7 +1243,7 @@ function EventsPanel(props: { section: InspectorSection<ProjectEvent[]> }) {
           {events.map((e) => (
             <li key={e.id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
               <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
+                <span className="text-muted-foreground shrink-0 font-mono text-[11px]">
                   {e.seq !== null ? `#${e.seq} · ` : ""}
                   <When value={e.created_at} />
                 </span>
@@ -1238,7 +1251,7 @@ function EventsPanel(props: { section: InspectorSection<ProjectEvent[]> }) {
                 {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
               </div>
               {e.payload ? (
-                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
                   {JSON.stringify(e.payload, null, 2)}
                 </pre>
               ) : null}
@@ -1269,12 +1282,12 @@ function LocksPanel(props: { section: InspectorSection<LocksView> }) {
                   <Badge tone="cyan">{lock.scope || "unknown scope"}</Badge>
                   <span className="text-[11px] font-mono break-all">{lock.path || "no path reported"}</span>
                 </div>
-                <p className="text-[10px] text-muted-foreground mt-0.5">
+                <p className="text-[11px] text-muted-foreground mt-0.5">
                   held by {lock.owner_bot || "not reported"}
                   {lock.reason ? ` · ${lock.reason}` : ""}
                 </p>
                 {lock.expires_at !== null && (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     <When value={lock.expires_at} prefix="expires" />
                   </p>
                 )}
@@ -1294,7 +1307,7 @@ function LocksPanel(props: { section: InspectorSection<LocksView> }) {
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge tone="amber">{r.status || "unknown"}</Badge>
                   <span className="text-[11px]">{r.requester_bot || "requester not reported"}</span>
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     wants {r.mode || "access"} on {r.scope} {r.path}
                   </span>
                 </div>
@@ -1334,12 +1347,12 @@ function HandoffsPanel(props: { section: InspectorSection<HandoffRecord[]> }) {
                 )}
                 {h.tests.length > 0 && <p className="text-muted-foreground break-words">Tests: {h.tests.join(", ")}</p>}
                 {h.known_risks.length > 0 && (
-                  <p className="text-amber-700 dark:text-amber-400">Known risks: {h.known_risks.join("; ")}</p>
+                  <p className="text-agent-status-attention">Known risks: {h.known_risks.join("; ")}</p>
                 )}
                 {h.recommended_next_action ? (
                   <p className="text-muted-foreground">Next: {h.recommended_next_action}</p>
                 ) : null}
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   <When value={h.created_at} prefix="created" />
                   {h.accepted_at ? (
                     <>
@@ -1390,17 +1403,17 @@ function ApprovalsPanel(props: { section: InspectorSection<ApprovalRequest[]> })
               <div className="mt-1 space-y-1 text-[11px]">
                 <p className="text-muted-foreground">requested by {a.bot_name || "not reported"}</p>
                 {a.diff_preview ? (
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-[10px]">
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-[11px]">
                     {a.diff_preview}
                   </pre>
                 ) : null}
                 {a.resolution_comment ? <p className="whitespace-pre-wrap">{a.resolution_comment}</p> : null}
                 {Object.keys(a.details).length > 0 && (
-                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
                     {JSON.stringify(a.details, null, 2)}
                   </pre>
                 )}
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   <When value={a.created_at} prefix="raised" />
                   {a.resolved_by ? (
                     <>
@@ -1430,7 +1443,7 @@ function StandupPanel(props: { war: WarRoomAggregate | null }) {
   return (
     <Panel title="Async standup" icon={<TrendingUp className="size-3.5 text-primary" />} note="The server's own briefing: who is active, what is finished, and what is stuck.">
       {standup.timestamp ? (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           <When value={standup.timestamp} prefix="generated" />
         </p>
       ) : null}
@@ -1446,11 +1459,11 @@ function StandupPanel(props: { war: WarRoomAggregate | null }) {
         </p>
       )}
       {standup.blockers.length > 0 ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
-          <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Blockers ({standup.blockers.length})</p>
+        <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
+          <p className="text-[11px] font-semibold text-agent-status-attention">Blockers ({standup.blockers.length})</p>
           <ul className="mt-1 space-y-0.5">
             {standup.blockers.map((blocker, i) => (
-              <li key={i} className="text-[11px] text-amber-700/90 dark:text-amber-400/90">
+              <li key={i} className="text-[11px] text-agent-status-attention/90">
                 {blocker}
               </li>
             ))}
@@ -1458,13 +1471,13 @@ function StandupPanel(props: { war: WarRoomAggregate | null }) {
         </div>
       ) : null}
       {standup.stagnant_alerts.length > 0 && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
-          <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+        <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-2">
+          <p className="text-[11px] font-semibold text-agent-status-attention">
             Stagnant tasks ({standup.stagnant_alerts.length})
           </p>
           <ul className="mt-1 space-y-1">
             {standup.stagnant_alerts.map((alert, i) => (
-              <li key={i} className="text-[11px] text-amber-700/90 dark:text-amber-400/90">
+              <li key={i} className="text-[11px] text-agent-status-attention/90">
                 {alert.task_id} · {alert.assignee_bot || "assignee not reported"} ·{" "}
                 {alert.minutes_inactive === null ? "idle time not reported" : `${alert.minutes_inactive} min idle`}
                 {alert.recommendation ? ` — ${alert.recommendation}` : ""}
@@ -1525,18 +1538,18 @@ function CheckpointsPanel(props: { section: InspectorSection<WorkspaceCheckpoint
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[11px] font-semibold">{c.tag || "untagged"}</span>
                 {c.timestamp_iso ? (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     <When value={c.timestamp_iso} />
                   </span>
                 ) : c.created_at !== null ? (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     <When value={c.created_at} />
                   </span>
                 ) : (
-                  <span className="text-[10px] text-muted-foreground">time not reported</span>
+                  <span className="text-[11px] text-muted-foreground">time not reported</span>
                 )}
               </div>
-              <p className="text-[10px] text-muted-foreground mt-0.5">
+              <p className="text-[11px] text-muted-foreground mt-0.5">
                 {c.members === null && c.locks === null && c.contracts === null
                   ? "The server reported no snapshot contents for this checkpoint."
                   : `${c.members ?? "—"} members · ${c.locks ?? "—"} locks · ${c.contracts ?? "—"} contracts · ${c.worktrees ?? "—"} worktrees`}
@@ -1597,12 +1610,12 @@ function CanaryPanel(props: { war: WarRoomAggregate | null }) {
                 <Badge tone={probe.status === "healthy" ? "green" : probe.status === "degraded" ? "amber" : "red"}>
                   {probe.status || "not reported"}
                 </Badge>
-                <span className="font-mono text-[10px] break-all">{probe.target_url || "no target reported"}</span>
+                <span className="font-mono text-[11px] break-all">{probe.target_url || "no target reported"}</span>
                 <span className="text-muted-foreground">
                   http {probe.http_status === null ? "—" : probe.http_status} · {probe.latency_ms === null ? "—" : probe.latency_ms}ms
                 </span>
                 {probe.tested_at ? (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     <When value={probe.tested_at} />
                   </span>
                 ) : null}
@@ -1628,12 +1641,12 @@ function CanaryPanel(props: { war: WarRoomAggregate | null }) {
                   ) : (
                     <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "passed" : "failed"}</Badge>
                   )}
-                  <span className="font-mono text-[10px] break-all">{r.url || "no url reported"}</span>
+                  <span className="font-mono text-[11px] break-all">{r.url || "no url reported"}</span>
                   <span className="text-muted-foreground">
                     stability {r.visual_stability_score === null ? "—" : r.visual_stability_score}
                   </span>
                 </div>
-                <p className="text-[10px] text-muted-foreground mt-0.5">
+                <p className="text-[11px] text-muted-foreground mt-0.5">
                   {r.verified_by ? `verified by ${r.verified_by}` : "verifier not reported"}
                   {r.verified_at ? (
                     <>
@@ -1669,7 +1682,7 @@ function AVOPanel(props: { lineage: AVOLineage | null }) {
           {l.versions.map((v) => (
             <div key={v.version_id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5 text-[11px]">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono text-[10px]">{v.version_id}</span>
+                <span className="font-mono text-[11px]">{v.version_id}</span>
                 {v.correctness === null ? (
                   <Badge tone="gray">correctness not reported</Badge>
                 ) : (
@@ -1679,7 +1692,7 @@ function AVOPanel(props: { lineage: AVOLineage | null }) {
               </div>
               {v.hypothesis ? <p className="text-muted-foreground mt-0.5">Hypothesis: {v.hypothesis}</p> : null}
               {v.modification ? <p className="text-muted-foreground">Change: {v.modification}</p> : null}
-              {v.rejection_reason ? <p className="text-amber-700 dark:text-amber-400">Rejected: {v.rejection_reason}</p> : null}
+              {v.rejection_reason ? <p className="text-agent-status-attention">Rejected: {v.rejection_reason}</p> : null}
             </div>
           ))}
         </div>
@@ -1713,15 +1726,15 @@ function EpistemicsPanel(props: { claims: EpistemicClaim[] }) {
                   <p className="text-muted-foreground break-words">Supporting: {c.supporting_evidence.join("; ")}</p>
                 )}
                 {c.contradicting_evidence.length > 0 && (
-                  <p className="text-amber-700 dark:text-amber-400 break-words">
+                  <p className="text-agent-status-attention break-words">
                     Contradicting: {c.contradicting_evidence.join("; ")}
                   </p>
                 )}
                 {/* `is_verified` absent is unknown, not "unverified". */}
                 {c.is_verified === null ? (
-                  <p className="text-[10px] text-muted-foreground">The server reported no verified flag.</p>
+                  <p className="text-[11px] text-muted-foreground">The server reported no verified flag.</p>
                 ) : (
-                  <p className="text-[10px] text-muted-foreground">{c.is_verified ? "marked verified" : "not marked verified"}</p>
+                  <p className="text-[11px] text-muted-foreground">{c.is_verified ? "marked verified" : "not marked verified"}</p>
                 )}
               </div>
             </details>
@@ -1748,7 +1761,7 @@ function RSIPanel(props: { war: WarRoomAggregate | null }) {
         <p className="text-[11px] text-muted-foreground">No cycle summary reported.</p>
       )}
       {configs.length > 0 && (
-        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-[10px]">
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-[11px]">
           {JSON.stringify(rsi.active_configurations, null, 2)}
         </pre>
       )}
@@ -1769,7 +1782,7 @@ function TrajectoriesPanel(props: { trajectories: TrajectoryTrace[] }) {
                 {t.goal_id} · {t.total_steps === null ? "steps not reported" : `${t.total_steps} steps`}
               </summary>
               {t.created_at ? (
-                <p className="text-[10px] text-muted-foreground mt-1">
+                <p className="text-[11px] text-muted-foreground mt-1">
                   <When value={t.created_at} prefix="recorded" />
                 </p>
               ) : null}
@@ -1778,7 +1791,7 @@ function TrajectoriesPanel(props: { trajectories: TrajectoryTrace[] }) {
               ) : (
                 <ol className="mt-1 space-y-1">
                   {t.steps.map((step, i) => (
-                    <li key={i} className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-[10px]">
+                    <li key={i} className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px]">
                       <span className="font-medium">{String(step.tool_name || step.thought || `step ${i + 1}`)}</span>
                       {step.status ? <span className="ml-1.5 text-muted-foreground">{String(step.status)}</span> : null}
                     </li>
@@ -1823,7 +1836,7 @@ function SelfConfigPanel(props: { section: InspectorSection<SelfConfigStatus> })
       {c.last_analysis ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Last goal analysis</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {JSON.stringify(c.last_analysis, null, 2)}
           </pre>
         </details>
@@ -1860,7 +1873,7 @@ function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
           {m.passed_regression_suite === null ? (
             <span className="text-muted-foreground"> · regression suite not reported</span>
           ) : (
-            <span className={m.passed_regression_suite ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+            <span className={m.passed_regression_suite ? "text-agent-status-online" : "text-agent-status-attention"}>
               {m.passed_regression_suite ? " · regression suite passed" : " · regression suite failed"}
             </span>
           )}
@@ -1888,7 +1901,7 @@ function PerpetualPanel(props: { section: InspectorSection<PerpetualStatus> }) {
           {p.state || "state not reported"}
         </Badge>
         {p.last_heartbeat_at ? (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-[11px] text-muted-foreground">
             <When value={p.last_heartbeat_at} prefix="last heartbeat" />
           </span>
         ) : null}
@@ -1906,7 +1919,7 @@ function PerpetualPanel(props: { section: InspectorSection<PerpetualStatus> }) {
       {p.active_goal ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Active goal</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {JSON.stringify(p.active_goal, null, 2)}
           </pre>
         </details>
@@ -1916,7 +1929,7 @@ function PerpetualPanel(props: { section: InspectorSection<PerpetualStatus> }) {
       {p.latest_consolidation ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Latest memory consolidation</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {JSON.stringify(p.latest_consolidation, null, 2)}
           </pre>
         </details>
@@ -1982,7 +1995,7 @@ export function ProjectInspectorSection(props: {
   // the project now on screen (or its tab). Each load carries its own token.
   const generation = useRef(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const token = ++generation.current;
     setRefreshing(true);
     setError(null);
@@ -2002,17 +2015,25 @@ export function ProjectInspectorSection(props: {
         setRefreshing(false);
       }
     }
-  };
+  }, [props.projectId, botRole]);
+
+  // Opening another project resets the destination tab, so a tab left behind
+  // by the previous project cannot leak into the next one. The inspected role
+  // is a parameter of the read, not a navigation: changing it re-reads without
+  // moving the operator off the tab they are editing on.
+  useEffect(() => {
+    setTab(props.initialTab ?? "overview");
+  }, [props.projectId, props.initialTab]);
 
   useEffect(() => {
     setLoading(true);
-    setTab(props.initialTab ?? "overview");
     void load();
-    // Re-reads when the opened project or the inspected role changes. The tab
-    // is reset alongside so a project switch never keeps the previous
-    // project's destination tab.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.projectId, botRole]);
+  }, [load]);
+
+  const selectTab = (id: string) => {
+    const next = TABS.find((candidate) => candidate.id === id);
+    if (next) setTab(next.id);
+  };
 
   // Named explicitly rather than by walking Object.keys: `partial` is a boolean,
   // and a filter that reaches for `.status` on it is one refactor away from
@@ -2029,160 +2050,149 @@ export function ProjectInspectorSection(props: {
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
       <div className="max-w-6xl mx-auto space-y-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold tracking-tight flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={props.onClose}
-                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
+        <PageHeader
+          eyebrow="Project detail"
+          title="Project"
+          badge={<Badge tone="gray">{title}</Badge>}
+          description={`Everything the Gateway knows about this one project, read live. Actions live in the project card and the Workforce view.${record ? ` Project id: ${record.id}.` : ""}`}
+          actions={
+            <>
+              <Btn variant="ghost" onClick={props.onClose}>
                 <ArrowLeft className="size-3.5" /> All projects
-              </button>
-            </h2>
-            <p className="text-sm font-semibold mt-1 break-words">{title}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Everything the Gateway knows about this one project, read live. Actions live in the project card and
-              the Workforce view.
-            </p>
-            {record ? (
-              <p className="text-[10px] text-muted-foreground mt-1 font-mono break-all" title={`Project id: ${record.id}`}>
-                {record.id}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {props.onOpenLiveProject && (
-              <Btn
-                variant="ghost"
-                onClick={() => props.onOpenLiveProject?.(props.projectId)}
-                title="Open the live per-project control surface with this project selected"
-              >
-                <Activity className="size-3.5" /> Live controls
               </Btn>
-            )}
-            <Btn variant="ghost" onClick={() => void load()} disabled={refreshing}>
-              <RefreshCw className="size-3.5" /> {refreshing ? "Refreshing…" : "Refresh"}
-            </Btn>
-          </div>
-        </div>
-
-        {error && <ErrorBox message={error} onRetry={() => void load()} />}
+              {props.onOpenLiveProject && (
+                <Btn
+                  variant="ghost"
+                  onClick={() => props.onOpenLiveProject?.(props.projectId)}
+                  title="Open the live per-project control surface with this project selected"
+                >
+                  <Activity className="size-3.5" /> Live controls
+                </Btn>
+              )}
+              <Btn variant="ghost" onClick={() => void load()} disabled={refreshing}>
+                <RefreshCw className="size-3.5" /> {refreshing ? "Refreshing…" : "Refresh"}
+              </Btn>
+            </>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Project domains"
+              items={TABS.map((t) => ({ id: t.id, label: t.label }))}
+              value={tab}
+              onChange={selectTab}
+            />
+          }
+        />
 
         {inspection?.partial && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-[11px] text-amber-700 dark:text-amber-400">
+          <div className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5 text-[11px] text-agent-status-attention">
             Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
             {failedSections.join(", ")}). Everything else below is the server&rsquo;s own data — a missing section means
             the read failed, not that the project has none.
           </div>
         )}
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex rounded-xl bg-muted/60 p-1 gap-0.5 flex-wrap">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                  tab === t.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {t.icon}
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {tab === "memory" && (
-            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span>as role</span>
-              <input
-                value={botRole}
-                onChange={(event) => setBotRole(event.target.value)}
-                maxLength={64}
-                className="bg-card border border-border/70 rounded-lg px-2 py-1 text-[11px] w-28"
-                aria-label="Bot role for the context projection"
-              />
-              <span className="text-[10px]">the server filters context sections by role</span>
-            </label>
+        <StateBoundary
+          loading={loading && !inspection}
+          error={error}
+          onRetry={() => void load()}
+          skeleton={<SkeletonList rows={4} />}
+        >
+          {!inspection ? null : (
+            <>
+              {tab === "overview" && (
+                <div role="tabpanel" aria-label={tabLabel("overview")} className="space-y-3">
+                  <RecordPanel section={inspection.record} />
+                  <StatePanel section={inspection.state} />
+                  {/* The two facts a project card never showed and the hub exists
+                      to answer: whose project this is, and what its crew can do. */}
+                  <CompanyPanel projectId={props.projectId} onOpenCompany={props.onOpenCompany} />
+                  <SkillsPanel crew={inspection.crew} />
+                  <KillSwitchPanel kill={inspection.warRoom.status === "ok" ? inspection.warRoom.data.kill_switch : { active: null, reason: "", paused_bots: {} }} />
+                  {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
+                </div>
+              )}
+
+              {tab === "crew" && (
+                <div role="tabpanel" aria-label={tabLabel("crew")} className="space-y-3">
+                  <CrewPanel section={inspection.crew} projectId={props.projectId} onOpenRoom={props.onOpenRoom} />
+                </div>
+              )}
+
+              {tab === "board" && (
+                <div role="tabpanel" aria-label={tabLabel("board")} className="space-y-3">
+                  <BoardPanel projectId={props.projectId} onOpenBoard={props.onOpenProjectBoard} />
+                </div>
+              )}
+
+              {tab === "conversations" && (
+                <div role="tabpanel" aria-label={tabLabel("conversations")} className="space-y-3">
+                  <ConversationsPanel section={inspection.conversations} onOpenThread={props.onOpenThread} />
+                </div>
+              )}
+
+              {tab === "memory" && (
+                <div role="tabpanel" aria-label={tabLabel("memory")} className="space-y-3">
+                  <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span>as role</span>
+                    <input
+                      value={botRole}
+                      onChange={(event) => setBotRole(event.target.value)}
+                      maxLength={64}
+                      className="bg-card border border-border/70 rounded-lg px-2 py-1 text-[11px] w-28"
+                      aria-label="Bot role for the context projection"
+                    />
+                    <span className="text-[11px]">the server filters context sections by role</span>
+                  </label>
+                  <MemoryPanel section={inspection.memory} />
+                  <ContextPanel section={inspection.context} />
+                </div>
+              )}
+
+              {tab === "governance" && (
+                <div role="tabpanel" aria-label={tabLabel("governance")} className="space-y-3">
+                  <ConstitutionPanel section={inspection.constitution} />
+                  <DecisionsPanel section={inspection.decisions} />
+                  <ContractsPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                  <LivingSpecPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                </div>
+              )}
+
+              {tab === "activity" && (
+                <div role="tabpanel" aria-label={tabLabel("activity")} className="space-y-3">
+                  <EventsPanel section={inspection.events} />
+                </div>
+              )}
+
+              {tab === "operations" && (
+                <div role="tabpanel" aria-label={tabLabel("operations")} className="space-y-3">
+                  <StandupPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                  <CostPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                  <LocksPanel section={inspection.locks} />
+                  <HandoffsPanel section={inspection.handoffs} />
+                  <ApprovalsPanel section={inspection.approvals} />
+                  <CheckpointsPanel section={inspection.checkpoints} />
+                  {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
+                </div>
+              )}
+
+              {tab === "autonomy" && (
+                <div role="tabpanel" aria-label={tabLabel("autonomy")} className="space-y-3">
+                  <RSIPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                  <AVOPanel lineage={inspection.warRoom.status === "ok" ? inspection.warRoom.data.avo_lineage : null} />
+                  <EpistemicsPanel claims={inspection.warRoom.status === "ok" ? inspection.warRoom.data.epistemic_claims : []} />
+                  <TrajectoriesPanel trajectories={inspection.warRoom.status === "ok" ? inspection.warRoom.data.trajectories : []} />
+                  <LeaderboardPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                  <CanaryPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
+                  <SelfConfigPanel section={inspection.selfConfig} />
+                  <MetaCompilerPanel section={inspection.metaCompiler} />
+                  <PerpetualPanel section={inspection.perpetual} />
+                  {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
+                </div>
+              )}
+            </>
           )}
-        </div>
-
-        {loading && !inspection ? (
-          <SkeletonList rows={4} />
-        ) : !inspection ? null : (
-          <div className="space-y-3">
-            {tab === "overview" && (
-              <>
-                <RecordPanel section={inspection.record} />
-                <StatePanel section={inspection.state} />
-                {/* The two facts a project card never showed and the hub exists
-                    to answer: whose project this is, and what its crew can do. */}
-                <CompanyPanel projectId={props.projectId} onOpenCompany={props.onOpenCompany} />
-                <SkillsPanel crew={inspection.crew} />
-                <KillSwitchPanel kill={inspection.warRoom.status === "ok" ? inspection.warRoom.data.kill_switch : { active: null, reason: "", paused_bots: {} }} />
-                {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
-              </>
-            )}
-
-            {tab === "crew" && (
-              <CrewPanel section={inspection.crew} projectId={props.projectId} onOpenRoom={props.onOpenRoom} />
-            )}
-
-            {tab === "board" && (
-              <BoardPanel projectId={props.projectId} onOpenBoard={props.onOpenProjectBoard} />
-            )}
-
-            {tab === "conversations" && (
-              <ConversationsPanel section={inspection.conversations} onOpenThread={props.onOpenThread} />
-            )}
-
-            {tab === "memory" && (
-              <>
-                <MemoryPanel section={inspection.memory} />
-                <ContextPanel section={inspection.context} />
-              </>
-            )}
-
-            {tab === "governance" && (
-              <>
-                <ConstitutionPanel section={inspection.constitution} />
-                <DecisionsPanel section={inspection.decisions} />
-                <ContractsPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                <LivingSpecPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-              </>
-            )}
-
-            {tab === "activity" && <EventsPanel section={inspection.events} />}
-
-            {tab === "operations" && (
-              <>
-                <StandupPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                <CostPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                <LocksPanel section={inspection.locks} />
-                <HandoffsPanel section={inspection.handoffs} />
-                <ApprovalsPanel section={inspection.approvals} />
-                <CheckpointsPanel section={inspection.checkpoints} />
-                {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
-              </>
-            )}
-
-            {tab === "autonomy" && (
-              <>
-                <RSIPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                <AVOPanel lineage={inspection.warRoom.status === "ok" ? inspection.warRoom.data.avo_lineage : null} />
-                <EpistemicsPanel claims={inspection.warRoom.status === "ok" ? inspection.warRoom.data.epistemic_claims : []} />
-                <TrajectoriesPanel trajectories={inspection.warRoom.status === "ok" ? inspection.warRoom.data.trajectories : []} />
-                <LeaderboardPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                <CanaryPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                <SelfConfigPanel section={inspection.selfConfig} />
-                <MetaCompilerPanel section={inspection.metaCompiler} />
-                <PerpetualPanel section={inspection.perpetual} />
-                {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
-              </>
-            )}
-          </div>
-        )}
+        </StateBoundary>
       </div>
     </div>
   );

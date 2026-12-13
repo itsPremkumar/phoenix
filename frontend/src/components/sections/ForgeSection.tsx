@@ -2,7 +2,7 @@
 import { useNoticeTimer } from "@/lib/use-notice";
 import { stampOr } from "@/lib/time";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   listWorkshopProposals, distillSkillDraft, publishSkillDraft, proposeSkillEvolution,
   evaluateSkillEvolution, promoteSkillEvolution, rollbackSkillEvolution,
@@ -20,10 +20,11 @@ import {
 import type { PolicyRule, PolicyDecision, ApprovalRequest } from "@/lib/policy";
 import { listBenchmarkSuites, listBenchmarkResults, runBenchmarkSuite } from "@/lib/benchmarks";
 import type { BenchmarkSuite, BenchmarkCaseResult, BenchmarkRunReport } from "@/lib/benchmarks";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
-import { RefreshCw, Play, Plus, Trash2, Check, X, RotateCcw, FlaskConical, ShieldCheck, GitBranch, Hammer } from "lucide-react";
+import { RefreshCw, Play, Plus, Trash2, Check, X, RotateCcw, ShieldCheck, Hammer } from "lucide-react";
 
 type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
@@ -94,7 +95,28 @@ function BasisChips(props: { record?: unknown }) {
   );
 }
 
-type PanelId = "workshop" | "evolution" | "policy" | "benchmarks";
+/* ──────────────────────────────── The page ──────────────────────────────── */
+
+const FORGE_TABS = [
+  { id: "workshop", label: "Skill Workshop" },
+  { id: "evolution", label: "Evolution" },
+  { id: "policy", label: "Policy" },
+  { id: "benchmarks", label: "Benchmarks" },
+] as const;
+
+type PanelId = (typeof FORGE_TABS)[number]["id"];
+
+/** The tab's label, shared by the tablist and its panel's accessible name. */
+function tabLabel(panel: PanelId): string {
+  return FORGE_TABS.find((t) => t.id === panel)?.label ?? panel;
+}
+
+/** Narrow a `PageTabs` selection back to this page's own tab union. */
+function isPanelId(value: string): value is PanelId {
+  return FORGE_TABS.some((t) => t.id === value);
+}
+
+type WorkshopView = "proposals" | "authoring";
 
 export function ForgeSection() {
   const [panel, setPanel] = useState<PanelId>("workshop");
@@ -104,31 +126,41 @@ export function ForgeSection() {
   const { flash } = useNoticeTimer(setNotice, 8000);
 
   return (
-    <Section
-      title="Skill Forge"
-      hint="Skill synthesis workshop, bounded evolution, approval policy and the benchmark plane — every value below is read live from the gateway APIs. Empty and unverified states are shown as such; API-provided `basis` / `evidence_kind` disclosures are surfaced when present."
-      actions={
-        <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
-          <RefreshCw className="size-3.5" /> Refresh
-        </Btn>
-      }
-    >
-      <SubTabs
-        value={panel}
-        onChange={(v) => setPanel(v as PanelId)}
-        tabs={[
-          { id: "workshop", label: "Skill Workshop" },
-          { id: "evolution", label: "Evolution" },
-          { id: "policy", label: "Policy" },
-          { id: "benchmarks", label: "Benchmarks" },
-        ]}
-      />
-      {notice && <Notice message={notice} />}
-      {panel === "workshop" && <WorkshopPanel refreshKey={refreshKey} onNotice={flash} />}
-      {panel === "evolution" && <EvolutionPanel refreshKey={refreshKey} onNotice={flash} />}
-      {panel === "policy" && <PolicyPanel refreshKey={refreshKey} onNotice={flash} />}
-      {panel === "benchmarks" && <BenchmarksPanel refreshKey={refreshKey} onNotice={flash} />}
-    </Section>
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Forge"
+          description="Skill synthesis workshop, bounded evolution, approval policy and the benchmark plane — every value below is read live from the gateway APIs."
+          leading={<Hammer className="size-5 text-primary" />}
+          actions={
+            <Btn variant="ghost" onClick={() => setRefreshKey((k) => k + 1)}>
+              <RefreshCw className="size-3.5" /> Refresh
+            </Btn>
+          }
+          tabs={
+            <PageTabs
+              aria-label="Forge domains"
+              items={FORGE_TABS.map((t) => ({ id: t.id, label: t.label }))}
+              value={panel}
+              onChange={(id) => {
+                if (isPanelId(id)) setPanel(id);
+              }}
+            />
+          }
+        />
+        <p className="text-xs text-muted-foreground">
+          Empty and unverified states are shown as such; API-provided `basis` / `evidence_kind` disclosures are
+          surfaced when present.
+        </p>
+        {notice && <Notice message={notice} />}
+        <div role="tabpanel" aria-label={tabLabel(panel)} className="space-y-4">
+          {panel === "workshop" && <WorkshopPanel refreshKey={refreshKey} onNotice={flash} />}
+          {panel === "evolution" && <EvolutionPanel refreshKey={refreshKey} onNotice={flash} />}
+          {panel === "policy" && <PolicyPanel refreshKey={refreshKey} onNotice={flash} />}
+          {panel === "benchmarks" && <BenchmarksPanel refreshKey={refreshKey} onNotice={flash} />}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -140,6 +172,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [view, setView] = useState<WorkshopView>("proposals");
 
   const [dName, setDName] = useState("");
   const [dDesc, setDDesc] = useState("");
@@ -153,7 +186,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; destructive?: boolean; run: () => Promise<void> } | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -165,12 +198,11 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey]);
+  }, [props.refreshKey, load]);
 
   const runAction = async (id: string, label: string, fn: () => Promise<unknown>) => {
     setBusyId(id);
@@ -281,224 +313,235 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="space-y-2">
-          <p className="text-xs font-semibold flex items-center gap-1.5">
-            <Hammer className="size-3.5 text-primary" /> Evolution proposals
-          </p>
-          {loading ? (
-            <SkeletonList rows={4} />
-          ) : error ? (
-            <ErrorBox
-              message={`Couldn't load workshop proposals — they are unavailable, not empty. (${error})`}
+      <SubTabs
+        value={view}
+        onChange={(v) => setView(v === "authoring" ? "authoring" : "proposals")}
+        tabs={[
+          { id: "proposals", label: "Proposals" },
+          { id: "authoring", label: "Authoring" },
+        ]}
+      />
+
+      {view === "proposals" && (
+        <SettingsCard title="Evolution proposals">
+          <div className="py-3">
+            <StateBoundary
+              loading={loading}
+              error={error ? `Couldn't load workshop proposals — they are unavailable, not empty. (${error})` : null}
+              empty={rows.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No proposals yet"
+                  hint="No skill evolution has been proposed through the workshop. Proposals only appear after POST /api/skills/workshop/evolution."
+                />
+              }
+              skeleton={<SkeletonList rows={4} />}
               onRetry={load}
-            />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              title="No proposals yet"
-              hint="No skill evolution has been proposed through the workshop. Proposals only appear after POST /api/skills/workshop/evolution."
-            />
-          ) : (
-            <div className="space-y-2">
-              {actionError && <ErrorBox message={actionError} />}
-              {rows.map((p) => (
-                <div key={p.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge tone={statusTone(p.status)}>{p.status}</Badge>
-                    <span className="text-xs font-semibold">{p.skill_name || "(unnamed skill)"}</span>
-                    <span className="text-xs font-mono text-muted-foreground">
-                      candidate v{p.candidate_version || "?"}
-                      {p.base_version ? ` (base v${p.base_version})` : ""}
-                    </span>
-                    <BasisChips record={p} />
-                  </div>
-
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {p.evidence.length === 0 ? (
-                      <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
-                    ) : (
-                      p.evidence.map((e, i) => (
-                        <Badge key={`${e.ref}-${i}`} tone="cyan">
-                          {e.ref || "(evidence without ref)"}
-                        </Badge>
-                      ))
-                    )}
-                  </div>
-
-                  {p.evaluation ? (
-                    <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-semibold">Offline evaluation</span>
-                        {typeof p.evaluation.validation_kind === "string" && (
-                          <Badge tone={p.evaluation.validation_kind === "structural-only" ? "amber" : "blue"}>
-                            {p.evaluation.validation_kind}
-                          </Badge>
-                        )}
-                        {typeof p.evaluation.checks_passed === "number" && (
-                          <span className="text-xs text-muted-foreground">
-                            {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks passed
-                          </span>
-                        )}
-                        {typeof p.evaluation.score === "number" && (
-                          <span className="text-xs text-muted-foreground">score {p.evaluation.score}</span>
-                        )}
-                      </div>
-                      {p.evaluation.validation_kind === "structural-only" && (
-                        <p className="text-xs text-agent-status-attention">
-                          Structural checks only — runtime behavior was not executed.
-                        </p>
-                      )}
-                      {p.evaluation.error && (
-                        <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
-                      )}
-                      {(p.evaluation.findings ?? []).map((f, i) => (
-                        <p key={i} className="text-xs text-muted-foreground">
-                          {f}
-                        </p>
-                      ))}
+            >
+              <div className="space-y-2">
+                {actionError && <ErrorBox message={actionError} />}
+                {rows.map((p) => (
+                  <div key={p.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge tone={statusTone(p.status)}>{p.status}</Badge>
+                      <span className="text-xs font-semibold">{p.skill_name || "(unnamed skill)"}</span>
+                      <span className="text-xs font-mono text-muted-foreground">
+                        candidate v{p.candidate_version || "?"}
+                        {p.base_version ? ` (base v${p.base_version})` : ""}
+                      </span>
+                      <BasisChips record={p} />
                     </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      No offline evaluation recorded yet — this candidate is unverified.
-                    </p>
-                  )}
 
-                  {p.moderation ? (
-                    <p className="text-xs text-muted-foreground">
-                      moderation: <Badge tone="gray">{p.moderation.status ?? "unknown"}</Badge>{" "}
-                      {p.moderation.model ? `model ${p.moderation.model}` : "no model configured"}
-                      {p.moderation.reason ? ` — ${p.moderation.reason}` : ""}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">No moderation result recorded.</p>
-                  )}
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {p.evidence.length === 0 ? (
+                        <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
+                      ) : (
+                        p.evidence.map((e, i) => (
+                          <Badge key={`${e.ref}-${i}`} tone="cyan">
+                            {e.ref || "(evidence without ref)"}
+                          </Badge>
+                        ))
+                      )}
+                    </div>
 
-                  {(p.notes ?? []).length > 0 && (
-                    <ul className="space-y-0.5">
-                      {(p.notes ?? []).map((n, i) => (
-                        <li key={i} className="text-xs text-muted-foreground">
-                          • {n}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                    {p.evaluation ? (
+                      <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-semibold">Offline evaluation</span>
+                          {typeof p.evaluation.validation_kind === "string" && (
+                            <Badge tone={p.evaluation.validation_kind === "structural-only" ? "amber" : "blue"}>
+                              {p.evaluation.validation_kind}
+                            </Badge>
+                          )}
+                          {typeof p.evaluation.checks_passed === "number" && (
+                            <span className="text-xs text-muted-foreground">
+                              {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks passed
+                            </span>
+                          )}
+                          {typeof p.evaluation.score === "number" && (
+                            <span className="text-xs text-muted-foreground">score {p.evaluation.score}</span>
+                          )}
+                        </div>
+                        {p.evaluation.validation_kind === "structural-only" && (
+                          <p className="text-xs text-agent-status-attention">
+                            Structural checks only — runtime behavior was not executed.
+                          </p>
+                        )}
+                        {p.evaluation.error && (
+                          <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
+                        )}
+                        {(p.evaluation.findings ?? []).map((f, i) => (
+                          <p key={i} className="text-xs text-muted-foreground">
+                            {f}
+                          </p>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        No offline evaluation recorded yet — this candidate is unverified.
+                      </p>
+                    )}
 
-                  {p.reject_reason && (
-                    <p className="text-xs text-destructive">reject reason: {p.reject_reason}</p>
-                  )}
+                    {p.moderation ? (
+                      <p className="text-xs text-muted-foreground">
+                        moderation: <Badge tone="gray">{p.moderation.status ?? "unknown"}</Badge>{" "}
+                        {p.moderation.model ? `model ${p.moderation.model}` : "no model configured"}
+                        {p.moderation.reason ? ` — ${p.moderation.reason}` : ""}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No moderation result recorded.</p>
+                    )}
 
-                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                    <Btn
-                      variant="ghost"
-                      disabled={busyId === p.id}
-                      onClick={() => onEvaluate(p)}
-                      ariaLabel="Evaluate: run the offline validation + moderation pass"
-                    >
-                      Evaluate
-                    </Btn>
-                    <Btn
-                      disabled={busyId === p.id}
-                      onClick={() => onPromote(p)}
-                      ariaLabel="Promote: requires explicit approval; auto-promote is off"
-                    >
-                      <Check className="size-3.5" /> Promote
-                    </Btn>
-                    <Btn
-                      variant="danger"
-                      disabled={busyId === p.id}
-                      onClick={() => onRollback(p)}
-                      ariaLabel="Rollback: restore the retained pre-promotion body"
-                    >
-                      <RotateCcw className="size-3.5" /> Rollback
-                    </Btn>
+                    {(p.notes ?? []).length > 0 && (
+                      <ul className="space-y-0.5">
+                        {(p.notes ?? []).map((n, i) => (
+                          <li key={i} className="text-xs text-muted-foreground">
+                            • {n}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {p.reject_reason && (
+                      <p className="text-xs text-destructive">reject reason: {p.reject_reason}</p>
+                    )}
+
+                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                      <Btn
+                        variant="ghost"
+                        disabled={busyId === p.id}
+                        onClick={() => onEvaluate(p)}
+                        ariaLabel="Evaluate: run the offline validation + moderation pass"
+                      >
+                        Evaluate
+                      </Btn>
+                      <Btn
+                        disabled={busyId === p.id}
+                        onClick={() => onPromote(p)}
+                        ariaLabel="Promote: requires explicit approval; auto-promote is off"
+                      >
+                        <Check className="size-3.5" /> Promote
+                      </Btn>
+                      <Btn
+                        variant="danger"
+                        disabled={busyId === p.id}
+                        onClick={() => onRollback(p)}
+                        ariaLabel="Rollback: restore the retained pre-promotion body"
+                      >
+                        <RotateCcw className="size-3.5" /> Rollback
+                      </Btn>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-xs font-semibold flex items-center gap-1.5">
-            <FlaskConical className="size-3.5 text-primary" /> Distill &amp; publish a draft
-          </p>
-          <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-            <Field label="Skill name">
-              <input className={inputCls} value={dName} onChange={(e) => setDName(e.target.value)} placeholder="research" />
-            </Field>
-            <Field label="Description">
-              <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="What this skill does" />
-            </Field>
-            <Field label="Steps (JSON array)" hint='e.g. [{"op": "read"}, {"op": "summarize"}]'>
-              <textarea className={`${inputCls} font-mono h-20`} value={dSteps} onChange={(e) => setDSteps(e.target.value)} />
-            </Field>
-            <div className="flex gap-1.5 flex-wrap">
-              <Btn disabled={busy} onClick={onDistill}>
-                Distill draft
-              </Btn>
-              <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: publishes exactly the markdown shown below">
-                <Plus className="size-3.5" /> Publish
-              </Btn>
-            </div>
-            {formError && <ErrorBox message={formError} />}
-
-            {draft && (
-              <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-semibold">Draft: {String(draft.name ?? dName)}</span>
-                  {typeof draft.is_valid === "boolean" && (
-                    <Badge tone={draft.is_valid ? "green" : "amber"}>
-                      is_valid: {String(draft.is_valid)}
-                    </Badge>
-                  )}
-                  <BasisChips record={draft} />
-                </div>
-                {draftFindings.map((f, i) => (
-                  <p key={i} className="text-xs text-muted-foreground">
-                    {String(f)}
-                  </p>
                 ))}
-                <Field label="Markdown to publish (exactly what is written)" hint="Publishing writes a real file via the gateway; 409/422 answers surface above.">
-                  <textarea
-                    className={`${inputCls} font-mono h-32`}
-                    value={pMarkdown}
-                    onChange={(e) => setPMarkdown(e.target.value)}
-                  />
-                </Field>
               </div>
-            )}
+            </StateBoundary>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Distill is a draft builder only — nothing is written until Publish. Publish answers with{" "}
-            <span className="font-mono">{"{status, name, path}"}</span> or a 409/422 rejection.
-          </p>
+        </SettingsCard>
+      )}
 
-          <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-            <p className="text-xs font-semibold">Propose an evolution (201 — active skill untouched)</p>
-            <Field label="Existing skill name">
-              <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
-            </Field>
-            <Field label="Candidate markdown" hint="The full replacement body for the skill.">
-              <textarea
-                className={`${inputCls} font-mono h-24`}
-                value={propCandidate}
-                onChange={(e) => setPropCandidate(e.target.value)}
-                placeholder={"# research\n..."}
-              />
-            </Field>
-            <Field label="Evidence references (one per line)" hint='e.g. run:abc123, benchmark:workforce-smoke@v1'>
-              <textarea
-                className={`${inputCls} font-mono h-16`}
-                value={propEvidence}
-                onChange={(e) => setPropEvidence(e.target.value)}
-              />
-            </Field>
-            <Btn disabled={busy} onClick={onPropose}>
-              Propose
-            </Btn>
-          </div>
+      {view === "authoring" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <SettingsCard title="Distill & publish a draft">
+            <div className="py-3 space-y-2">
+              <Field label="Skill name">
+                <input className={inputCls} value={dName} onChange={(e) => setDName(e.target.value)} placeholder="research" />
+              </Field>
+              <Field label="Description">
+                <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="What this skill does" />
+              </Field>
+              <Field label="Steps (JSON array)" hint='e.g. [{"op": "read"}, {"op": "summarize"}]'>
+                <textarea className={`${inputCls} font-mono h-20`} value={dSteps} onChange={(e) => setDSteps(e.target.value)} />
+              </Field>
+              <div className="flex gap-1.5 flex-wrap">
+                <Btn disabled={busy} onClick={onDistill}>
+                  Distill draft
+                </Btn>
+                <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: publishes exactly the markdown shown below">
+                  <Plus className="size-3.5" /> Publish
+                </Btn>
+              </div>
+              {formError && <ErrorBox message={formError} />}
+
+              {draft && (
+                <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold">Draft: {String(draft.name ?? dName)}</span>
+                    {typeof draft.is_valid === "boolean" && (
+                      <Badge tone={draft.is_valid ? "green" : "amber"}>
+                        is_valid: {String(draft.is_valid)}
+                      </Badge>
+                    )}
+                    <BasisChips record={draft} />
+                  </div>
+                  {draftFindings.map((f, i) => (
+                    <p key={i} className="text-xs text-muted-foreground">
+                      {String(f)}
+                    </p>
+                  ))}
+                  <Field label="Markdown to publish (exactly what is written)" hint="Publishing writes a real file via the gateway; 409/422 answers surface above.">
+                    <textarea
+                      className={`${inputCls} font-mono h-32`}
+                      value={pMarkdown}
+                      onChange={(e) => setPMarkdown(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              )}
+
+              <p className="text-xs text-muted-foreground">
+                Distill is a draft builder only — nothing is written until Publish. Publish answers with{" "}
+                <span className="font-mono">{"{status, name, path}"}</span> or a 409/422 rejection.
+              </p>
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Propose an evolution (201 — active skill untouched)">
+            <div className="py-3 space-y-2">
+              <Field label="Existing skill name">
+                <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
+              </Field>
+              <Field label="Candidate markdown" hint="The full replacement body for the skill.">
+                <textarea
+                  className={`${inputCls} font-mono h-24`}
+                  value={propCandidate}
+                  onChange={(e) => setPropCandidate(e.target.value)}
+                  placeholder={"# research\n..."}
+                />
+              </Field>
+              <Field label="Evidence references (one per line)" hint='e.g. run:abc123, benchmark:workforce-smoke@v1'>
+                <textarea
+                  className={`${inputCls} font-mono h-16`}
+                  value={propEvidence}
+                  onChange={(e) => setPropEvidence(e.target.value)}
+                />
+              </Field>
+              <Btn disabled={busy} onClick={onPropose}>
+                Propose
+              </Btn>
+            </div>
+          </SettingsCard>
         </div>
-      </div>
+      )}
 
       <ConfirmDialog
         open={confirming !== null}
@@ -543,7 +586,7 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setIdentityError(null);
     setUpdateError(null);
@@ -575,12 +618,11 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
       })(),
     ]);
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey]);
+  }, [props.refreshKey, load]);
 
   const onCheck = async () => {
     setChecking(true);
@@ -660,155 +702,163 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-xs font-semibold flex items-center gap-1.5">
-            <GitBranch className="size-3.5 text-primary" /> Runtime identity
-          </p>
-          {loading && !identity && !identityError ? (
-            <SkeletonList rows={3} />
-          ) : identityError ? (
-            <ErrorBox message={`Identity is unavailable, not unknown-by-default. (${identityError})`} onRetry={load} />
-          ) : identity ? (
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono">{identity.agentId}</span>
-                <Badge tone="blue">v{identity.alphaVersion}</Badge>
-                <BasisChips record={identity} />
-              </div>
-              <p>
-                commit: <span className="font-mono">{identity.gitCommit}</span>{" "}
-                <span className="text-muted-foreground">(source: {identity.gitCommitSource})</span>
-              </p>
-              {identity.gitCommitNote && (
-                <p className="text-muted-foreground">{identity.gitCommitNote}</p>
+        <SettingsCard title="Runtime identity">
+          <div className="py-3 space-y-3">
+            <StateBoundary
+              loading={loading && !identity && !identityError}
+              error={identityError ? `Identity is unavailable, not unknown-by-default. (${identityError})` : null}
+              empty={identity === null}
+              emptyState={<EmptyState title="No identity record" hint="The gateway returned no identity payload." />}
+              skeleton={<SkeletonList rows={3} />}
+              onRetry={load}
+            >
+              {identity && (
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono">{identity.agentId}</span>
+                    <Badge tone="blue">v{identity.alphaVersion}</Badge>
+                    <BasisChips record={identity} />
+                  </div>
+                  <p>
+                    commit: <span className="font-mono">{identity.gitCommit}</span>{" "}
+                    <span className="text-muted-foreground">(source: {identity.gitCommitSource})</span>
+                  </p>
+                  {identity.gitCommitNote && (
+                    <p className="text-muted-foreground">{identity.gitCommitNote}</p>
+                  )}
+                  <p className="text-muted-foreground">
+                    {identity.os} • {identity.architecture} • {identity.runtime} • channel {identity.releaseChannel}
+                  </p>
+                  <div className="flex gap-1 flex-wrap">
+                    {identity.capabilities.map((c) => (
+                      <Badge key={c} tone="cyan">
+                        {c}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
               )}
-              <p className="text-muted-foreground">
-                {identity.os} • {identity.architecture} • {identity.runtime} • channel {identity.releaseChannel}
-              </p>
-              <div className="flex gap-1 flex-wrap">
-                {identity.capabilities.map((c) => (
-                  <Badge key={c} tone="cyan">
-                    {c}
-                  </Badge>
+            </StateBoundary>
+
+            <div className="pt-2 border-t border-border/50 space-y-1.5">
+              <p className="text-xs font-semibold">Update state</p>
+              <StateBoundary
+                loading={updateError === null && updateState === null}
+                error={updateError ? `Update state is unavailable, not idle. (${updateError})` : null}
+                skeleton={<SkeletonList rows={1} />}
+                onRetry={load}
+              >
+                {updateState && (
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge tone={statusTone(updateState.state)}>{updateState.state}</Badge>
+                      <span className="text-muted-foreground">checked {fmtEpochSafe(updateState.checkedAt)}</span>
+                    </div>
+                    <p className="text-muted-foreground">
+                      installed {updateState.installedVersion ?? "—"} • latest{" "}
+                      {updateState.latestTag ?? "no tag recorded"}
+                    </p>
+                    {updateState.error && <p className="text-destructive">{updateState.error}</p>}
+                    <Btn variant="ghost" disabled={checking} onClick={onCheck} ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway">
+                      {checking ? "Checking…" : "Check for updates"}
+                    </Btn>
+                  </div>
+                )}
+              </StateBoundary>
+            </div>
+            {formError && <ErrorBox message={formError} />}
+          </div>
+        </SettingsCard>
+
+        <SettingsCard title="Evolution ledger">
+          <div className="py-3">
+            <StateBoundary
+              loading={loading && !events.length && !ledgerError}
+              error={ledgerError ? `Ledger is unavailable, not empty. (${ledgerError})` : null}
+              empty={events.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No ledger events"
+                  hint="Nothing has been proposed, gated or rolled back in this gateway process — the ledger is genuinely empty, not filtered."
+                />
+              }
+              skeleton={<SkeletonList rows={3} />}
+              onRetry={load}
+            >
+              <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
+                {events.map((ev, i) => (
+                  <div key={i} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
+                    <Badge tone={statusTone(ev.event)}>{ev.event}</Badge>
+                    {ev.candidate_id && <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>}
+                    <span className="text-muted-foreground ml-auto">{fmtEpoch(ev.at)}</span>
+                    {strField(ev, "reason") && <span className="w-full text-muted-foreground">{strField(ev, "reason")}</span>}
+                    <BasisChips record={ev} />
+                  </div>
                 ))}
               </div>
-            </div>
-          ) : (
-            <EmptyState title="No identity record" hint="The gateway returned no identity payload." />
-          )}
+            </StateBoundary>
+          </div>
+        </SettingsCard>
+      </div>
 
-          <div className="pt-2 border-t border-border/50 space-y-1.5">
-            <p className="text-xs font-semibold">Update state</p>
-            {updateError ? (
-              <ErrorBox message={`Update state is unavailable, not idle. (${updateError})`} onRetry={load} />
-            ) : updateState ? (
-              <div className="space-y-1 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge tone={statusTone(updateState.state)}>{updateState.state}</Badge>
-                  <span className="text-muted-foreground">checked {fmtEpochSafe(updateState.checkedAt)}</span>
+      <SettingsCard title="Candidate tools (propose → benchmark → gate → rollback)">
+        <div className="py-3 space-y-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Field label="Surface">
+                <input className={inputCls} value={surface} onChange={(e) => setSurface(e.target.value)} placeholder="prompt" />
+              </Field>
+              <Field label="Target">
+                <input className={inputCls} value={target} onChange={(e) => setTarget(e.target.value)} placeholder="summarizer" />
+              </Field>
+              <Field label="Payload (JSON object)">
+                <textarea className={`${inputCls} font-mono h-16`} value={payload} onChange={(e) => setPayload(e.target.value)} />
+              </Field>
+              <Btn disabled={busy} onClick={onPropose}>
+                Propose candidate
+              </Btn>
+            </div>
+            <div className="space-y-2">
+              <Field label="Candidate ID" hint="Prefilled from the propose answer when the API returns one.">
+                <input className={inputCls} value={candidateId} onChange={(e) => setCandidateId(e.target.value)} />
+              </Field>
+              <Field label="Benchmark report (JSON)">
+                <textarea className={`${inputCls} font-mono h-16`} value={benchmarkJson} onChange={(e) => setBenchmarkJson(e.target.value)} />
+              </Field>
+              <Btn variant="ghost" disabled={busy} onClick={onRecordBenchmark}>
+                Record benchmark
+              </Btn>
+              <Field label="Gate baseline (JSON)">
+                <textarea className={`${inputCls} font-mono h-16`} value={baseline} onChange={(e) => setBaseline(e.target.value)} />
+              </Field>
+              <SettingsRow label="human_approved">
+                <input type="checkbox" aria-label="human_approved" checked={humanApproved} onChange={(e) => setHumanApproved(e.target.checked)} />
+              </SettingsRow>
+              <SettingsRow label="autonomous_mode" description="off unless a human explicitly grants it">
+                <input type="checkbox" aria-label="autonomous_mode (off unless a human explicitly grants it)" checked={autonomous} onChange={(e) => setAutonomous(e.target.checked)} />
+              </SettingsRow>
+              <Btn disabled={busy} onClick={onGate} ariaLabel="Gate: omission never grants autonomy - both flags default to false">
+                <ShieldCheck className="size-3.5" /> Gate
+              </Btn>
+              {gateOutcome && (
+                <div className="rounded-lg bg-muted/40 p-2 space-y-1 text-xs">
+                  <Badge tone={gateOutcome.promoted ? "green" : "amber"}>
+                    {gateOutcome.promoted ? "promoted" : "not promoted"}
+                  </Badge>
+                  <p className="text-muted-foreground">{gateOutcome.reason || "(no reason returned)"}</p>
                 </div>
-                <p className="text-muted-foreground">
-                  installed {updateState.installedVersion ?? "—"} • latest{" "}
-                  {updateState.latestTag ?? "no tag recorded"}
-                </p>
-                {updateState.error && <p className="text-destructive">{updateState.error}</p>}
-                <Btn variant="ghost" disabled={checking} onClick={onCheck} ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway">
-                  {checking ? "Checking…" : "Check for updates"}
-                </Btn>
-              </div>
-            ) : (
-              <SkeletonList rows={1} />
-            )}
+              )}
+              <Field label="Rollback reason">
+                <input className={inputCls} value={rollbackReason} onChange={(e) => setRollbackReason(e.target.value)} />
+              </Field>
+              <Btn variant="danger" disabled={busy || !candidateId.trim()} onClick={onRollbackCandidate}>
+                <RotateCcw className="size-3.5" /> Rollback candidate
+              </Btn>
+            </div>
           </div>
           {formError && <ErrorBox message={formError} />}
         </div>
-
-        <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-xs font-semibold">Evolution ledger</p>
-          {loading && !events.length && !ledgerError ? (
-            <SkeletonList rows={3} />
-          ) : ledgerError ? (
-            <ErrorBox message={`Ledger is unavailable, not empty. (${ledgerError})`} onRetry={load} />
-          ) : events.length === 0 ? (
-            <EmptyState
-              title="No ledger events"
-              hint="Nothing has been proposed, gated or rolled back in this gateway process — the ledger is genuinely empty, not filtered."
-            />
-          ) : (
-            <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
-              {events.map((ev, i) => (
-                <div key={i} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
-                  <Badge tone={statusTone(ev.event)}>{ev.event}</Badge>
-                  {ev.candidate_id && <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>}
-                  <span className="text-muted-foreground ml-auto">{fmtEpoch(ev.at)}</span>
-                  {strField(ev, "reason") && <span className="w-full text-muted-foreground">{strField(ev, "reason")}</span>}
-                  <BasisChips record={ev} />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-        <p className="text-xs font-semibold">Candidate tools (propose → benchmark → gate → rollback)</p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="space-y-2">
-            <Field label="Surface">
-              <input className={inputCls} value={surface} onChange={(e) => setSurface(e.target.value)} placeholder="prompt" />
-            </Field>
-            <Field label="Target">
-              <input className={inputCls} value={target} onChange={(e) => setTarget(e.target.value)} placeholder="summarizer" />
-            </Field>
-            <Field label="Payload (JSON object)">
-              <textarea className={`${inputCls} font-mono h-16`} value={payload} onChange={(e) => setPayload(e.target.value)} />
-            </Field>
-            <Btn disabled={busy} onClick={onPropose}>
-              Propose candidate
-            </Btn>
-          </div>
-          <div className="space-y-2">
-            <Field label="Candidate ID" hint="Prefilled from the propose answer when the API returns one.">
-              <input className={inputCls} value={candidateId} onChange={(e) => setCandidateId(e.target.value)} />
-            </Field>
-            <Field label="Benchmark report (JSON)">
-              <textarea className={`${inputCls} font-mono h-16`} value={benchmarkJson} onChange={(e) => setBenchmarkJson(e.target.value)} />
-            </Field>
-            <Btn variant="ghost" disabled={busy} onClick={onRecordBenchmark}>
-              Record benchmark
-            </Btn>
-            <Field label="Gate baseline (JSON)">
-              <textarea className={`${inputCls} font-mono h-16`} value={baseline} onChange={(e) => setBaseline(e.target.value)} />
-            </Field>
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={humanApproved} onChange={(e) => setHumanApproved(e.target.checked)} />
-              human_approved
-            </label>
-            <label className="flex items-center gap-2 text-xs text-agent-status-attention">
-              <input type="checkbox" checked={autonomous} onChange={(e) => setAutonomous(e.target.checked)} />
-              autonomous_mode (off unless a human explicitly grants it)
-            </label>
-            <Btn disabled={busy} onClick={onGate} ariaLabel="Gate: omission never grants autonomy - both flags default to false">
-              <ShieldCheck className="size-3.5" /> Gate
-            </Btn>
-            {gateOutcome && (
-              <div className="rounded-lg bg-muted/40 p-2 space-y-1 text-xs">
-                <Badge tone={gateOutcome.promoted ? "green" : "amber"}>
-                  {gateOutcome.promoted ? "promoted" : "not promoted"}
-                </Badge>
-                <p className="text-muted-foreground">{gateOutcome.reason || "(no reason returned)"}</p>
-              </div>
-            )}
-            <Field label="Rollback reason">
-              <input className={inputCls} value={rollbackReason} onChange={(e) => setRollbackReason(e.target.value)} />
-            </Field>
-            <Btn variant="danger" disabled={busy || !candidateId.trim()} onClick={onRollbackCandidate}>
-              <RotateCcw className="size-3.5" /> Rollback candidate
-            </Btn>
-          </div>
-        </div>
-        {formError && <ErrorBox message={formError} />}
-      </div>
+      </SettingsCard>
 
       <ConfirmDialog
         open={confirming !== null}
@@ -869,7 +919,7 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<{ title: string; description?: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -883,12 +933,11 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey]);
+  }, [props.refreshKey, load]);
 
   const onEvaluate = async () => {
     setEvalBusy(true);
@@ -949,77 +998,83 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-xs font-semibold flex items-center gap-1.5">
-            <ShieldCheck className="size-3.5 text-primary" /> Evaluate an action
-          </p>
-          <Field label="Action" hint="e.g. shell.exec, files.delete, chat.send">
-            <input className={inputCls} value={action} onChange={(e) => setAction(e.target.value)} />
-          </Field>
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="Actor">
-              <input className={inputCls} value={actor} onChange={(e) => setActor(e.target.value)} />
+        <SettingsCard title="Evaluate an action">
+          <div className="py-3 space-y-2">
+            <Field label="Action" hint="e.g. shell.exec, files.delete, chat.send">
+              <input className={inputCls} value={action} onChange={(e) => setAction(e.target.value)} />
             </Field>
-            <Field label="Project">
-              <input className={inputCls} value={projectId} onChange={(e) => setProjectId(e.target.value)} />
-            </Field>
-          </div>
-          <Btn disabled={evalBusy} onClick={onEvaluate}>
-            {evalBusy ? "Evaluating…" : "Evaluate"}
-          </Btn>
-          {evalError && <ErrorBox message={`Evaluation failed — ${evalError}`} />}
-          {decision && (
-            <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge tone={statusTone(decision.verdict)}>{decision.verdict}</Badge>
-                <BasisChips record={decision} />
-              </div>
-              <p className="text-xs text-muted-foreground">{decision.reason}</p>
-              <p className="text-xs">
-                matched rule:{" "}
-                {decision.matched_rule ? (
-                  <span className="font-mono">{decision.matched_rule}</span>
-                ) : (
-                  <span className="text-muted-foreground">none — the engine failed closed to approval</span>
-                )}
-              </p>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Actor">
+                <input className={inputCls} value={actor} onChange={(e) => setActor(e.target.value)} />
+              </Field>
+              <Field label="Project">
+                <input className={inputCls} value={projectId} onChange={(e) => setProjectId(e.target.value)} />
+              </Field>
             </div>
-          )}
-        </div>
+            <Btn disabled={evalBusy} onClick={onEvaluate}>
+              {evalBusy ? "Evaluating…" : "Evaluate"}
+            </Btn>
+            {evalError && <ErrorBox message={`Evaluation failed — ${evalError}`} />}
+            {decision && (
+              <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Badge tone={statusTone(decision.verdict)}>{decision.verdict}</Badge>
+                  <BasisChips record={decision} />
+                </div>
+                <p className="text-xs text-muted-foreground">{decision.reason}</p>
+                <p className="text-xs">
+                  matched rule:{" "}
+                  {decision.matched_rule ? (
+                    <span className="font-mono">{decision.matched_rule}</span>
+                  ) : (
+                    <span className="text-muted-foreground">none — the engine failed closed to approval</span>
+                  )}
+                </p>
+              </div>
+            )}
+          </div>
+        </SettingsCard>
 
-        <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-xs font-semibold">Operator policies</p>
-          <p className="text-xs text-muted-foreground">
+        <SettingsCard title="Operator policies">
+          <p className="py-3 text-xs text-muted-foreground">
             These are the operator-added rows only — base rules live server-side and are not editable from here.
           </p>
-          {loading ? (
-            <SkeletonList rows={3} />
-          ) : error ? (
-            <ErrorBox message={`Policies are unavailable, not empty. (${error})`} onRetry={load} />
-          ) : policies.length === 0 ? (
-            <EmptyState title="No operator policies" hint="Only base rules are in effect; nothing has been added through POST /api/policy/policies." />
-          ) : (
-            <div className="space-y-1.5">
-              {policies.map((p) => (
-                <div key={p.policy_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge tone={statusTone(p.auto)}>{p.auto}</Badge>
-                    <span className="font-mono">{p.action_pattern}</span>
-                    <span className="text-muted-foreground">
-                      actor {p.actor} • project {p.project_id}
-                    </span>
-                    <BasisChips record={p} />
-                    <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} ariaLabel="Delete this policy">
-                      <Trash2 className="size-3.5" />
-                    </Btn>
+          <div className="py-3">
+            <StateBoundary
+              loading={loading}
+              error={error ? `Policies are unavailable, not empty. (${error})` : null}
+              empty={policies.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No operator policies"
+                  hint="Only base rules are in effect; nothing has been added through POST /api/policy/policies."
+                />
+              }
+              skeleton={<SkeletonList rows={3} />}
+              onRetry={load}
+            >
+              <div className="space-y-1.5">
+                {policies.map((p) => (
+                  <div key={p.policy_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge tone={statusTone(p.auto)}>{p.auto}</Badge>
+                      <span className="font-mono">{p.action_pattern}</span>
+                      <span className="text-muted-foreground">
+                        actor {p.actor} • project {p.project_id}
+                      </span>
+                      <BasisChips record={p} />
+                      <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} ariaLabel="Delete this policy">
+                        <Trash2 className="size-3.5" />
+                      </Btn>
+                    </div>
+                    {p.note && <p className="text-muted-foreground">{p.note}</p>}
+                    <p className="text-xs text-muted-foreground">added {fmtCreatedAt(p.created_at)}</p>
                   </div>
-                  {p.note && <p className="text-muted-foreground">{p.note}</p>}
-                  <p className="text-xs text-muted-foreground">added {fmtCreatedAt(p.created_at)}</p>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="pt-2 border-t border-border/50 space-y-2">
+                ))}
+              </div>
+            </StateBoundary>
+          </div>
+          <div className="py-3 space-y-2">
             <Field label="Action pattern">
               <input className={inputCls} value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="shell.*" />
             </Field>
@@ -1037,45 +1092,49 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
               <Plus className="size-3.5" /> Add policy
             </Btn>
           </div>
-        </div>
+        </SettingsCard>
       </div>
 
-      <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-        <p className="text-xs font-semibold">Human approvals</p>
-        {loading ? (
-          <SkeletonList rows={2} />
-        ) : error ? (
-          <ErrorBox message={`Approvals are unavailable, not empty. (${error})`} onRetry={load} />
-        ) : approvals.length === 0 ? (
-          <EmptyState title="No approval requests" hint="Nothing is waiting on a human decision right now." />
-        ) : (
-          <div className="space-y-1.5">
-            {approvals.map((r) => (
-              <div key={r.request_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
-                <Badge tone={statusTone(r.status)}>{r.status}</Badge>
-                <span className="font-mono">{r.action}</span>
-                <span className="text-muted-foreground">
-                  {r.actor} • {r.project_id}
-                </span>
-                <BasisChips record={r} />
-                {r.reason && <span className="w-full text-muted-foreground">{r.reason}</span>}
-                <span className="text-xs text-muted-foreground">{fmtCreatedAt(r.created_at)}</span>
-                {r.decided_by && <span className="text-xs text-muted-foreground">decided by {r.decided_by}</span>}
-                {r.status === "pending" && (
-                  <span className="ml-auto flex gap-1.5">
-                    <Btn disabled={busy} onClick={() => onDecide(r, true)}>
-                      <Check className="size-3.5" /> Approve
-                    </Btn>
-                    <Btn variant="danger" disabled={busy} onClick={() => onDecide(r, false)}>
-                      <X className="size-3.5" /> Reject
-                    </Btn>
+      <SettingsCard title="Human approvals">
+        <div className="py-3">
+          <StateBoundary
+            loading={loading}
+            error={error ? `Approvals are unavailable, not empty. (${error})` : null}
+            empty={approvals.length === 0}
+            emptyState={
+              <EmptyState title="No approval requests" hint="Nothing is waiting on a human decision right now." />
+            }
+            skeleton={<SkeletonList rows={2} />}
+            onRetry={load}
+          >
+            <div className="space-y-1.5">
+              {approvals.map((r) => (
+                <div key={r.request_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
+                  <Badge tone={statusTone(r.status)}>{r.status}</Badge>
+                  <span className="font-mono">{r.action}</span>
+                  <span className="text-muted-foreground">
+                    {r.actor} • {r.project_id}
                   </span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="pt-2 border-t border-border/50 grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+                  <BasisChips record={r} />
+                  {r.reason && <span className="w-full text-muted-foreground">{r.reason}</span>}
+                  <span className="text-xs text-muted-foreground">{fmtCreatedAt(r.created_at)}</span>
+                  {r.decided_by && <span className="text-xs text-muted-foreground">decided by {r.decided_by}</span>}
+                  {r.status === "pending" && (
+                    <span className="ml-auto flex gap-1.5">
+                      <Btn disabled={busy} onClick={() => onDecide(r, true)}>
+                        <Check className="size-3.5" /> Approve
+                      </Btn>
+                      <Btn variant="danger" disabled={busy} onClick={() => onDecide(r, false)}>
+                        <X className="size-3.5" /> Reject
+                      </Btn>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </StateBoundary>
+        </div>
+        <div className="py-3 grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
           <Field label="Action to request">
             <input className={inputCls} value={newAction} onChange={(e) => setNewAction(e.target.value)} />
           </Field>
@@ -1086,8 +1145,12 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
             <Plus className="size-3.5" /> Request approval
           </Btn>
         </div>
-        {formError && <ErrorBox message={formError} />}
-      </div>
+        {formError && (
+          <div className="py-3">
+            <ErrorBox message={formError} />
+          </div>
+        )}
+      </SettingsCard>
 
       <ConfirmDialog
         open={confirming !== null}
@@ -1118,7 +1181,7 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
   const [runError, setRunError] = useState<string | null>(null);
   const [report, setReport] = useState<BenchmarkRunReport | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setSuitesError(null);
     setResultsError(null);
@@ -1141,12 +1204,11 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
       })(),
     ]);
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.refreshKey]);
+  }, [props.refreshKey, load]);
 
   const onRun = async (name: string) => {
     setRunning(name);
@@ -1172,103 +1234,109 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-xs font-semibold flex items-center gap-1.5">
-            <Play className="size-3.5 text-primary" /> Registered suites
-          </p>
-          {loading && suites.length === 0 && !suitesError ? (
-            <SkeletonList rows={3} />
-          ) : suitesError ? (
-            <ErrorBox message={`Suites are unavailable, not empty. (${suitesError})`} onRetry={load} />
-          ) : suites.length === 0 ? (
-            <EmptyState
-              title="No suites registered"
-              hint="The gateway reports zero registered benchmark suites — nothing to run."
-            />
-          ) : (
-            <div className="space-y-1.5">
-              {suites.map((s) => (
-                <div key={`${s.name}@${s.version}`} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
-                  <span className="font-mono font-semibold">{s.name}</span>
-                  <Badge tone="blue">{s.version}</Badge>
-                  <span className="text-muted-foreground">{s.cases} cases</span>
-                  <BasisChips record={s} />
-                  <Btn
-                    variant="ghost"
-                    className="ml-auto"
-                    disabled={running !== null}
-                    onClick={() => onRun(s.name)}
-                    ariaLabel="Run every case in this suite now"
-                  >
-                    <Play className="size-3.5" /> {running === s.name ? "Running…" : "Run"}
-                  </Btn>
-                </div>
-              ))}
-            </div>
-          )}
-          {runError && <ErrorBox message={runError} />}
-
-          {report && (
-            <div className="rounded-lg border border-border/60 p-2.5 space-y-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-semibold font-mono">
-                  {report.suite}@{report.version}
-                </span>
-                <Badge tone={report.failed === 0 ? "green" : "red"}>
-                  {report.passed}/{report.total} passed
-                </Badge>
-                <span className="text-xs text-muted-foreground">failed {report.failed}</span>
-                <BasisChips record={report} />
+        <SettingsCard title="Registered suites">
+          <div className="py-3 space-y-2">
+            <StateBoundary
+              loading={loading && suites.length === 0 && !suitesError}
+              error={suitesError ? `Suites are unavailable, not empty. (${suitesError})` : null}
+              empty={suites.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No suites registered"
+                  hint="The gateway reports zero registered benchmark suites — nothing to run."
+                />
+              }
+              skeleton={<SkeletonList rows={3} />}
+              onRetry={load}
+            >
+              <div className="space-y-1.5">
+                {suites.map((s) => (
+                  <div key={`${s.name}@${s.version}`} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
+                    <span className="font-mono font-semibold">{s.name}</span>
+                    <Badge tone="blue">{s.version}</Badge>
+                    <span className="text-muted-foreground">{s.cases} cases</span>
+                    <BasisChips record={s} />
+                    <Btn
+                      variant="ghost"
+                      className="ml-auto"
+                      disabled={running !== null}
+                      onClick={() => onRun(s.name)}
+                      ariaLabel="Run every case in this suite now"
+                    >
+                      <Play className="size-3.5" /> {running === s.name ? "Running…" : "Run"}
+                    </Btn>
+                  </div>
+                ))}
               </div>
-              {report.results.length === 0 ? (
-                <p className="text-xs text-muted-foreground">The run returned no per-case rows.</p>
-              ) : (
-                <div className="space-y-1">
-                  {report.results.map((r) => (
-                    <div key={r.result_id || r.case_id} className="text-xs flex items-center gap-2 flex-wrap">
+            </StateBoundary>
+            {runError && <ErrorBox message={runError} />}
+
+            {report && (
+              <div className="rounded-lg border border-border/60 p-2.5 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold font-mono">
+                    {report.suite}@{report.version}
+                  </span>
+                  <Badge tone={report.failed === 0 ? "green" : "red"}>
+                    {report.passed}/{report.total} passed
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">failed {report.failed}</span>
+                  <BasisChips record={report} />
+                </div>
+                {report.results.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">The run returned no per-case rows.</p>
+                ) : (
+                  <div className="space-y-1">
+                    {report.results.map((r) => (
+                      <div key={r.result_id || r.case_id} className="text-xs flex items-center gap-2 flex-wrap">
+                        <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
+                        <span className="font-mono">{r.case_id}</span>
+                        <span className="text-muted-foreground">score {r.score}</span>
+                        <BasisChips record={r} />
+                        {r.detail && <span className="w-full text-muted-foreground">{r.detail}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </SettingsCard>
+
+        <SettingsCard title="Recorded results">
+          <div className="py-3">
+            <StateBoundary
+              loading={loading && results.length === 0 && !resultsError}
+              error={resultsError ? `Results are unavailable, not empty. (${resultsError})` : null}
+              empty={results.length === 0}
+              emptyState={
+                <EmptyState
+                  title="No recorded results"
+                  hint="No benchmark case has been recorded by this gateway process — run a suite to produce real results. Nothing is faked or back-filled."
+                />
+              }
+              skeleton={<SkeletonList rows={3} />}
+              onRetry={load}
+            >
+              <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
+                {results.map((r) => (
+                  <div key={r.result_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
                       <span className="font-mono">{r.case_id}</span>
-                      <span className="text-muted-foreground">score {r.score}</span>
+                      <span className="text-muted-foreground">{r.suite}</span>
                       <BasisChips record={r} />
-                      {r.detail && <span className="w-full text-muted-foreground">{r.detail}</span>}
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-          <p className="text-xs font-semibold">Recorded results</p>
-          {loading && results.length === 0 && !resultsError ? (
-            <SkeletonList rows={3} />
-          ) : resultsError ? (
-            <ErrorBox message={`Results are unavailable, not empty. (${resultsError})`} onRetry={load} />
-          ) : results.length === 0 ? (
-            <EmptyState
-              title="No recorded results"
-              hint="No benchmark case has been recorded by this gateway process — run a suite to produce real results. Nothing is faked or back-filled."
-            />
-          ) : (
-            <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
-              {results.map((r) => (
-                <div key={r.result_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
-                    <span className="font-mono">{r.case_id}</span>
-                    <span className="text-muted-foreground">{r.suite}</span>
-                    <BasisChips record={r} />
+                    <div className="text-xs text-muted-foreground">
+                      score {r.score} • {r.duration_sec}s • {fmtEpoch(r.created_at)}
+                    </div>
+                    {r.detail && <p className="text-xs text-muted-foreground">{r.detail}</p>}
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    score {r.score} • {r.duration_sec}s • {fmtEpoch(r.created_at)}
-                  </div>
-                  {r.detail && <p className="text-xs text-muted-foreground">{r.detail}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            </StateBoundary>
+          </div>
+        </SettingsCard>
       </div>
 
       <p className="text-xs text-muted-foreground">

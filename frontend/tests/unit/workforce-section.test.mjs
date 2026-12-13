@@ -104,26 +104,25 @@ function loadWorkforce() {
   return module.exports;
 }
 
-const React = require("react");
-const { renderToStaticMarkup } = require("react-dom/server");
-
-/** Three queues are enough to prove filtering and selection semantics. */
-const QUEUE_ROSTER = [
-  { id: "warroom", label: "War Room", hint: "Approvals and telemetry", icon: () => null },
-  { id: "inbox", label: "Bot Inbox", hint: "Direct messages", icon: () => null },
-  { id: "presence", label: "Presence", hint: "Project roster", icon: () => null },
-];
-
 /* ── Page shell ─────────────────────────────────────────────────────────── */
 
-test("the page is built from the shared PageHeader and MasterDetail patterns", () => {
+test("the page is built from the shared PageHeader and PageTabs patterns", () => {
   const importStatement =
     WORKFORCE_SRC.match(/import\s*\{[^}]*\}\s*from\s*"@\/components\/patterns"/s)?.[0] ?? "";
   assert.match(importStatement, /\bPageHeader\b/, "PageHeader comes from @/components/patterns");
-  assert.match(importStatement, /\bMasterDetail\b/, "MasterDetail comes from @/components/patterns");
+  assert.match(importStatement, /\bPageTabs\b/, "PageTabs comes from @/components/patterns");
   assert.match(WORKFORCE_SRC, /<PageHeader[\s\S]*?title="Workforce"/, "the page opens with the Workforce header");
-  assert.match(WORKFORCE_SRC, /<MasterDetail[\s\S]*?listLabel="Workforce queues"/, "the master list is labelled");
-  assert.match(WORKFORCE_SRC, /empty=\{(?!\s*\})/, "the empty slot is supplied, not left blank");
+  assert.match(
+    WORKFORCE_SRC,
+    /<PageHeader[\s\S]*?<PageTabs[\s\S]*?aria-label="Workforce queues"/,
+    "the seven queues are the header's tab strip",
+  );
+  assert.match(WORKFORCE_SRC, /role="tabpanel"/, "the selected queue is rendered as a tabpanel");
+  assert.match(
+    WORKFORCE_SRC,
+    /role="tabpanel" aria-label=\{selectedQueue\.label\}/,
+    "the tabpanel is labelled by the tab that owns it",
+  );
 });
 
 /* ── Retention: nothing the old page rendered may disappear ─────────────── */
@@ -239,53 +238,49 @@ test("every original read and action is still wired", () => {
 
 /* ── States ─────────────────────────────────────────────────────────────── */
 
-test("the war-room error branch names the reason, offers a retry, and never renders the empty state", () => {
-  const start = WORKFORCE_SRC.indexOf("warRoom.error");
+test("the war-room read names the reason, offers a retry, and never renders the empty state", () => {
+  const start = WORKFORCE_SRC.indexOf("error={warRoom.error}");
+  assert.ok(start > 0, "the war-room error is handed to its boundary");
   const end = WORKFORCE_SRC.indexOf("warRoom.data ?", start);
-  assert.ok(start > 0 && end > start, "the war-room branch order must be error before data");
-  const branch = WORKFORCE_SRC.slice(start, end);
-  assert.match(branch, /<ErrorBox message=\{warRoom\.error\} onRetry=\{warRoom\.reload\}/, "the reason and a retry");
-  assert.doesNotMatch(branch, /EmptyState/, "a failed read is never the empty state");
+  assert.ok(end > start, "the war-room branch order must be error before data");
+  const boundary = WORKFORCE_SRC.slice(WORKFORCE_SRC.lastIndexOf("<StateBoundary", start), end);
+  assert.match(boundary, /error=\{warRoom\.error\}/, "the reason and a retry");
+  assert.match(boundary, /onRetry=\{warRoom\.reload\}/, "the failure is retryable");
+  assert.doesNotMatch(boundary, /EmptyState/, "a failed read is never the empty state");
+  assert.doesNotMatch(boundary, /empty=/, "the war-room boundary has no empty state to fall through to");
 });
 
-/* ── Search + selection ─────────────────────────────────────────────────── */
+/* ── Queue set ──────────────────────────────────────────────────────────── */
+
+test("the queue set is explicit, complete, and drives the tab strip", () => {
+  const { QUEUES } = loadWorkforce();
+  assert.deepEqual(
+    QUEUES.map((queue) => queue.id),
+    ["warroom", "inbox", "presence", "curator", "automation", "oversight", "insights"],
+    "all seven queues, in the old tab order",
+  );
+  for (const queue of QUEUES) {
+    assert.ok(queue.label.length > 0, `${queue.id} has a tab label`);
+    assert.ok(queue.hint.length > 0, `${queue.id} keeps its hint`);
+  }
+  const body = stripComments(WORKFORCE_SRC);
+  assert.match(body, /items=\{queues\.map\(\(queue\) => \(\{ id: queue\.id, label: queue\.label \}\)\)\}/, "the strip renders the filtered roster");
+  assert.match(body, /value=\{selected\}/, "the strip reflects the selected queue");
+  assert.match(body, /const selectedQueue = queues\.find\(\(queue\) => queue\.id === selected\) \?\? null/, "the panel is the selected queue");
+});
 
 test("search filters the queue roster by label and hint", () => {
   const { filterQueues } = loadWorkforce();
-  assert.deepEqual(filterQueues(QUEUE_ROSTER, "inbox").map((queue) => queue.id), ["inbox"]);
-  assert.deepEqual(filterQueues(QUEUE_ROSTER, "  DIRECT  ").map((queue) => queue.id), ["inbox"], "hint match, trimmed and case-insensitive");
-  assert.deepEqual(filterQueues(QUEUE_ROSTER, "zzz"), [], "no match is an explicit empty result");
-  assert.deepEqual(filterQueues(QUEUE_ROSTER, ""), QUEUE_ROSTER, "a blank query keeps every queue");
-});
-
-test("the selected queue row is the only one marked aria-current", () => {
-  const { QueueList } = loadWorkforce();
-  const render = (selected, queues = QUEUE_ROSTER) =>
-    renderToStaticMarkup(
-      React.createElement(QueueList, {
-        queues,
-        query: "",
-        onQueryChange: () => {},
-        selected,
-        onSelect: () => {},
-      }),
-    );
-
-  const markup = render("inbox");
-  assert.match(markup, /aria-label="Workforce queues"/, "the list has an accessible name");
-  const rows = [...markup.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
-  assert.equal(rows.length, QUEUE_ROSTER.length, "one row per queue");
-  assert.ok(rows.every((row) => /<button[^>]*type="button"/.test(row)), "rows are real buttons, so Enter and Space activate");
-  const current = rows.filter((row) => row.includes('aria-current="true"'));
-  assert.equal(current.length, 1, "exactly one row is current");
-  assert.ok(current[0].includes("Bot Inbox"), "the current row is the selected queue");
-
-  assert.doesNotMatch(render(null), /aria-current=/, "no selection marks no row");
-  assert.match(
-    render(null, []),
-    /No queue matches/,
-    "an empty search result renders an explicit state rather than an empty list",
-  );
+  const roster = [
+    { id: "warroom", label: "War Room", hint: "Approvals and telemetry" },
+    { id: "inbox", label: "Bot Inbox", hint: "Direct messages" },
+    { id: "presence", label: "Presence", hint: "Project roster" },
+  ];
+  assert.deepEqual(filterQueues(roster, "inbox").map((queue) => queue.id), ["inbox"]);
+  assert.deepEqual(filterQueues(roster, "  DIRECT  ").map((queue) => queue.id), ["inbox"], "hint match, trimmed and case-insensitive");
+  assert.deepEqual(filterQueues(roster, "zzz"), [], "no match is an explicit empty result");
+  assert.deepEqual(filterQueues(roster, ""), roster, "a blank query keeps every queue");
+  assert.match(stripComments(WORKFORCE_SRC), /No queue matches “\{query\}”\. Try “war room”, “inbox”, “skills”, or clear the search\./, "an empty result is stated, never a blank pane");
 });
 
 test("both project pickers disclose a failed list, retry it, and never keep a stale roster", () => {

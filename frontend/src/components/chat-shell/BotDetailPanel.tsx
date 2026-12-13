@@ -212,7 +212,7 @@ function Field({
     </label>
   );
 
-  const hint = <p className="text-[10px] text-muted-foreground/80">{field.hint}</p>;
+  const hint = <p className="text-[11px] text-muted-foreground/80">{field.hint}</p>;
 
   if (field.kind === "longtext") {
     return (
@@ -252,13 +252,13 @@ function Field({
       <div className="space-y-1">
         {label}
         {rows.length === 0 ? (
-          <p className="text-[10px] italic text-muted-foreground/80">
+          <p className="text-[11px] italic text-muted-foreground/80">
             {field.key in original ? "None recorded." : "Not reported."}
           </p>
         ) : (
           <ul className="space-y-1">
             {rows.map((row, i) => (
-              <li key={i} className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <li key={i} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <span className="truncate font-mono">{JSON.stringify(row)}</span>
                 <button
                   type="button"
@@ -321,7 +321,7 @@ function Field({
         onChange={(e) => onChange(field.key, e.target.value)}
         className="w-full rounded-lg border border-border/70 bg-card/60 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50"
       />
-      {empty && reported && <p className="text-[10px] italic text-muted-foreground/70">Empty.</p>}
+      {empty && reported && <p className="text-[11px] italic text-muted-foreground/70">Empty.</p>}
       {hint}
     </div>
   );
@@ -360,7 +360,7 @@ function StringListField({
     <div className="space-y-1">
       {label}
       {value.length === 0 ? (
-        <p className="text-[10px] italic text-muted-foreground/80">
+        <p className="text-[11px] italic text-muted-foreground/80">
           {reported ? "None." : "Not reported."}
         </p>
       ) : (
@@ -409,7 +409,7 @@ function StringListField({
         </button>
       </div>
       {field.maxItems !== undefined && value.length >= field.maxItems && (
-        <p className="text-[10px] text-amber-400">
+        <p className="text-[11px] text-amber-400">
           At the server limit of {field.maxItems}.
         </p>
       )}

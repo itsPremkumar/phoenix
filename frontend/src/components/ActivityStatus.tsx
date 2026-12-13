@@ -73,7 +73,7 @@ export function ActivityStatus({
         </span>
 
         {state.toolTotal > 0 && (
-          <span className="shrink-0 rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <span className="shrink-0 rounded-full bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
             {state.toolTotal} tool call{state.toolTotal === 1 ? "" : "s"}
           </span>
         )}

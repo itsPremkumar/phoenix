@@ -102,7 +102,7 @@ export function ToolGroup({ toolCalls, live = false }: ToolGroupProps) {
           </span>
         )}
         {running > 0 && (
-          <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-500">
+          <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-500">
             {running} running
           </span>
         )}

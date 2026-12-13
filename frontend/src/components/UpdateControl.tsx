@@ -211,7 +211,7 @@ export function UpdateControl() {
         <div className="absolute right-0 top-full mt-1.5 w-80 rounded-2xl border border-border/80 bg-card elev-3 z-50 p-3 space-y-2.5 text-left">
           <div>
             <p className="text-[11px] font-semibold">Software update</p>
-            <p className="text-[10px] text-muted-foreground mt-0.5">
+            <p className="text-[11px] text-muted-foreground mt-0.5">
               Checks the GitHub release configured for this build.
             </p>
           </div>
@@ -229,16 +229,16 @@ export function UpdateControl() {
           </dl>
 
           {state?.reason && (
-            <p className="text-[10px] text-amber-600 dark:text-amber-300">{state.reason}</p>
+            <p className="text-[11px] text-amber-600 dark:text-amber-300">{state.reason}</p>
           )}
-          {state?.error && <p className="text-[10px] text-destructive">{state.error}</p>}
+          {state?.error && <p className="text-[11px] text-destructive">{state.error}</p>}
           {state?.stateCorrupt === true && (
-            <p className="text-[10px] text-destructive">
+            <p className="text-[11px] text-destructive">
               The persisted update state is corrupt and was not trusted, so no update state is claimed.
             </p>
           )}
-          {error && <p className="text-[10px] text-destructive">{error}</p>}
-          {notice && <p className="text-[10px] text-emerald-600 dark:text-emerald-400">{notice}</p>}
+          {error && <p className="text-[11px] text-destructive">{error}</p>}
+          {notice && <p className="text-[11px] text-emerald-600 dark:text-emerald-400">{notice}</p>}
 
           <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
             <SmallBtn onClick={() => void check()} disabled={busy}>
@@ -270,7 +270,7 @@ export function UpdateControl() {
           </div>
 
           {!applicable && available && (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               Apply stays disabled until the server&apos;s own safety checks pass. A newer tag on its own is
               not permission to change the checkout.
             </p>

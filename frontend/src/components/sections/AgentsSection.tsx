@@ -1,12 +1,43 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, CustomAgent } from "@/lib/agents";
-import { Section, EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { isAgentsApiDisabled, serverReason, AGENTS_API_DISABLED_VIEW } from "@/lib/server-reasons";
 import { Plus, Trash2, RefreshCw } from "lucide-react";
+
+/**
+ * The page's two real domains: the custom agents themselves, and the one
+ * profile (USER.md) every custom agent reads.
+ */
+type AgentsTab = "agents" | "about";
+
+const AGENTS_TABS: ReadonlyArray<{ id: AgentsTab; label: string }> = [
+  { id: "agents", label: "Agents" },
+  { id: "about", label: "About you" },
+];
+
+/** The one label source: the tab strip and each panel's `aria-label` read it. */
+function tabLabel(id: AgentsTab): string {
+  return AGENTS_TABS.find((item) => item.id === id)?.label ?? id;
+}
+
+/**
+ * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
+ *
+ * Inactive panels are hidden, not unmounted: a half-written agent form and an
+ * unsaved profile edit survive a look at the other tab.
+ */
+function AgentsTabPanel(props: { id: AgentsTab; active: boolean; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" aria-label={tabLabel(props.id)} hidden={!props.active} className="space-y-4">
+      {props.children}
+    </div>
+  );
+}
 
 export function AgentsSection(props: { enabled: boolean | null }) {
   const [agents, setAgents] = useState<CustomAgent[]>([]);
@@ -17,6 +48,9 @@ export function AgentsSection(props: { enabled: boolean | null }) {
   const [showForm, setShowForm] = useState(false);
   const [profile, setProfile] = useState("");
   const [profileLoaded, setProfileLoaded] = useState(false);
+  // The two domains are navigated, not stacked: the agent list and its create
+  // form on one tab, the shared USER.md profile on the other.
+  const [tab, setTab] = useState<AgentsTab>("agents");
   /**
    * The Gateway answered the read with its own "this API is off" 403.
    *
@@ -28,7 +62,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
    */
   const [disabledByConfig, setDisabledByConfig] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setDisabledByConfig(false);
@@ -49,13 +83,12 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (props.enabled) load();
     else setLoading(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.enabled]);
+  }, [props.enabled, load]);
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
@@ -80,6 +113,12 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     }
   };
 
+  /** Narrow a PageTabs selection back to the section's own tab union. */
+  const selectTab = (id: string) => {
+    const next = AGENTS_TABS.find((item) => item.id === id);
+    if (next) setTab(next.id);
+  };
+
   if (!props.enabled || disabledByConfig) {
     // `enabled` is tri-state, and a live 403 refusal counts as "off" too.
     // A failed `/features` read used to arrive as `false`, so an unreachable
@@ -89,81 +128,136 @@ export function AgentsSection(props: { enabled: boolean | null }) {
     // unanswered question.
     const notReported = props.enabled === null && !disabledByConfig;
     return (
-      <Section title="Custom agents" hint="Build your own persistent personas with their own instructions.">
-        <EmptyState
-          title={notReported ? "Agent management status was not reported" : AGENTS_API_DISABLED_VIEW.title}
-          hint={
-            notReported
-              ? "The Gateway did not answer which capabilities are enabled, so Phoenix cannot tell whether this is on or off. Check the Gateway connection, then reload."
-              : AGENTS_API_DISABLED_VIEW.hint
-          }
-        />
-      </Section>
+      <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+        <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+          <PageHeader
+            title="Agents"
+            description="Your own persistent personas — each with its own description, model and personality notes (soul). Chat with them by name."
+          />
+          <SettingsCard title="Custom agents" description="Build your own persistent personas with their own instructions.">
+            <div className="py-3">
+              <EmptyState
+                title={notReported ? "Agent management status was not reported" : AGENTS_API_DISABLED_VIEW.title}
+                hint={
+                  notReported
+                    ? "The Gateway did not answer which capabilities are enabled, so Phoenix cannot tell whether this is on or off. Check the Gateway connection, then reload."
+                    : AGENTS_API_DISABLED_VIEW.hint
+                }
+              />
+            </div>
+          </SettingsCard>
+        </div>
+      </div>
     );
   }
 
+  const tabItems = AGENTS_TABS.map((item) => ({
+    id: item.id,
+    label: item.label,
+    count: item.id === "agents" ? (loading || error !== null ? null : agents.length) : null,
+  }));
+
   return (
-    <Section
-      title="Custom agents"
-      hint="Your own persistent personas — each with its own description, model and personality notes (soul). Chat with them by name."
-      actions={
-        <>
-          <Btn variant="ghost" onClick={load}>
-            <RefreshCw className="size-3.5" /> Refresh
-          </Btn>
-          <Btn onClick={() => setShowForm((v) => !v)}>
-            <Plus className="size-3.5" /> New agent
-          </Btn>
-        </>
-      }
-    >
-      {error && <ErrorBox message={error} onRetry={load} />}
-      {notice && <Notice message={notice} />}
+    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
+        <PageHeader
+          title="Agents"
+          description="Your own persistent personas — each with its own description, model and personality notes (soul). Chat with them by name."
+          actions={
+            <>
+              <Btn variant="ghost" onClick={load}>
+                <RefreshCw className="size-3.5" /> Refresh
+              </Btn>
+              <Btn
+                onClick={() => {
+                  // The create form lives on the Agents tab; opening it from
+                  // the header must not leave it hidden behind another tab.
+                  setTab("agents");
+                  setShowForm((v) => !v);
+                }}
+              >
+                <Plus className="size-3.5" /> New agent
+              </Btn>
+            </>
+          }
+          tabs={<PageTabs aria-label="Agents domains" items={tabItems} value={tab} onChange={selectTab} />}
+        />
 
-      {showForm && (
-        <div className="rounded-2xl border border-primary/30 bg-card p-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Field label="Name" hint="Lowercase, hyphens ok.">
-              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="my-assistant" className={`${inputCls} font-mono`} />
-            </Field>
-            <Field label="Description">
-              <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What is it for?" className={inputCls} />
-            </Field>
-            <Field label="Model (optional)" hint="Leave blank for default.">
-              <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="default" className={`${inputCls} font-mono`} />
-            </Field>
-          </div>
-          <Field label="Personality notes (soul)" hint="How should it behave? Tone, rules, style.">
-            <textarea value={form.soul} onChange={(e) => setForm({ ...form, soul: e.target.value })} rows={3} className={inputCls} placeholder="You are concise, friendly…" />
-          </Field>
-          <div className="flex gap-2">
-            <Btn onClick={onCreate}>Create agent</Btn>
-            <Btn variant="ghost" onClick={() => setShowForm(false)}>Cancel</Btn>
-          </div>
-        </div>
-      )}
+        {/* One error surface for both domains: the read and every action in
+            this section report into the same server-reason sentence. */}
+        {error && <ErrorBox message={error} onRetry={load} />}
+        {notice && <Notice message={notice} />}
 
-      {loading ? (
-        <SkeletonList rows={3} />
-      ) : agents.length === 0 ? (
-        <EmptyState title="No custom agents" hint="Create your first one above." />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {agents.map((a) => (
-            <AgentCard key={a.name} agent={a} onChanged={load} onError={setError} />
-          ))}
-        </div>
-      )}
+        <AgentsTabPanel id="agents" active={tab === "agents"}>
+          {showForm && (
+            <SettingsCard
+              title="New agent"
+              footer={
+                <div className="flex gap-2">
+                  <Btn onClick={onCreate}>Create agent</Btn>
+                  <Btn variant="ghost" onClick={() => setShowForm(false)}>Cancel</Btn>
+                </div>
+              }
+            >
+              <div className="space-y-3 py-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label="Name" hint="Lowercase, hyphens ok.">
+                    <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="my-assistant" className={`${inputCls} font-mono`} />
+                  </Field>
+                  <Field label="Description">
+                    <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What is it for?" className={inputCls} />
+                  </Field>
+                  <Field label="Model (optional)" hint="Leave blank for default.">
+                    <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="default" className={`${inputCls} font-mono`} />
+                  </Field>
+                </div>
+                <Field label="Personality notes (soul)" hint="How should it behave? Tone, rules, style.">
+                  <textarea value={form.soul} onChange={(e) => setForm({ ...form, soul: e.target.value })} rows={3} className={inputCls} placeholder="You are concise, friendly…" />
+                </Field>
+              </div>
+            </SettingsCard>
+          )}
 
-      <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
-        <p className="text-xs font-semibold">About you (USER.md)</p>
-        <p className="text-xs text-muted-foreground">One profile injected into every custom agent — background, preferences, how to address you.</p>
-        <textarea aria-label="About you (USER.md)" value={profile} onChange={(e) => { setProfile(e.target.value); setProfileLoaded(true); }} rows={4} placeholder="I am… I prefer…" className={inputCls} />
-        <Btn onClick={() => saveUserProfile(profile).then(() => flash("Profile saved.")).catch((e) => setError(serverReason(e)))} disabled={!profileLoaded && !profile}>
-          Save profile
-        </Btn>
+          <SettingsCard title="Custom agents">
+            <div className="py-3">
+              <StateBoundary
+                loading={loading}
+                empty={!loading && error === null && agents.length === 0}
+                emptyState={<EmptyState title="No custom agents" hint="Create your first one above." />}
+                skeleton={<SkeletonList rows={3} />}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {agents.map((a) => (
+                    <AgentCard key={a.name} agent={a} onChanged={load} onError={setError} />
+                  ))}
+                </div>
+              </StateBoundary>
+            </div>
+          </SettingsCard>
+        </AgentsTabPanel>
+
+        <AgentsTabPanel id="about" active={tab === "about"}>
+          <SettingsCard
+            title="About you (USER.md)"
+            description="One profile injected into every custom agent — background, preferences, how to address you."
+          >
+            <div className="py-3">
+              {/* The profile read shares `load` with the agent list, so its
+                  skeleton waits on the same `loading` — but only until the
+                  first answer, so a refresh never unmounts an edited draft. */}
+              <StateBoundary loading={loading && !profileLoaded} skeleton={<SkeletonList rows={2} />}>
+                <div className="space-y-3">
+                  <textarea aria-label="About you (USER.md)" value={profile} onChange={(e) => { setProfile(e.target.value); setProfileLoaded(true); }} rows={4} placeholder="I am… I prefer…" className={inputCls} />
+                  <Btn onClick={() => saveUserProfile(profile).then(() => flash("Profile saved.")).catch((e) => setError(serverReason(e)))} disabled={!profileLoaded && !profile}>
+                    Save profile
+                  </Btn>
+                </div>
+              </StateBoundary>
+            </div>
+          </SettingsCard>
+        </AgentsTabPanel>
       </div>
-    </Section>
+    </div>
   );
 }
 

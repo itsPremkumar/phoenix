@@ -76,9 +76,42 @@ const integrationUrl = toDataUrl(
   rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }),
 );
 const uiUrl = toDataUrl(reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })));
+// The page now opens with the shared patterns. Their own behaviour suite is
+// page-patterns.test.mjs; this harness stubs the slots the page uses and keeps
+// StateBoundary's real state ordering so a rendered panel still shows
+// loading/error/ready truthfully.
+const patternsUrl = toDataUrl(`
+const el = (type, props) => ({ $$typeof: Symbol.for("react.transitional.element"), type, key: null, ref: null, props, _owner: null });
+const slot = (key, value) => el("div", { key, children: value });
+export function PageHeader(props) {
+  return el("header", { "data-stub": "page-header", children: [slot("title", props.title), slot("description", props.description), slot("actions", props.actions), slot("tabs", props.tabs)] });
+}
+export function PageTabs(props) {
+  return el("div", {
+    role: "tablist",
+    "aria-label": props["aria-label"],
+    "data-items": props.items.map((item) => item.label).join("|"),
+    "data-value": props.value,
+    children: props.items.map((item) => el("button", { key: item.id, type: "button", role: "tab", "aria-selected": item.id === props.value, children: item.label })),
+  });
+}
+export function SettingsCard(props) {
+  return el("section", { "data-stub": "settings-card", children: [slot("title", props.title), slot("description", props.description), slot("body", props.children), slot("footer", props.footer)] });
+}
+export function SettingsRow(props) {
+  return el("div", { "data-stub": "settings-row", children: [slot("label", props.label), slot("description", props.description), slot("control", props.children)] });
+}
+export function StateBoundary(props) {
+  if (props.error !== null && props.error !== undefined) return el("div", { role: "alert", "data-state": "error", children: props.error });
+  if (props.loading) return el("div", { "data-state": "loading", "aria-busy": "true", children: props.skeleton ?? null });
+  if (props.empty) return el("div", { "data-state": "empty", children: props.emptyState ?? null });
+  return el("div", { "data-state": "ready", children: props.children });
+}
+`);
 const sectionUrl = toDataUrl(
   reactRewrites(transpile(read("../../src/components/sections/IntegrationSection.tsx"), { jsx: ts.JsxEmit.ReactJSX }))
     .replace(/from "@\/components\/ui"/g, `from "${uiUrl}"`)
+    .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`)
     .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
     .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
     .replace(/from "lucide-react"/g,
@@ -315,4 +348,20 @@ test("the existing Integration view mounts the Rust plugin inventory", () => {
   const markup = renderToStaticMarkup(createElement(IntegrationSection));
   assert.match(markup, /Plugin inventory/);
   assert.match(markup, /Backend-reported lifecycle state/);
+});
+
+test("the section opens with PageHeader and four mounted PageTabs domains", () => {
+  const markup = renderToStaticMarkup(createElement(IntegrationSection));
+  assert.match(markup, /data-stub="page-header"/);
+  assert.match(markup, /role="tablist"/);
+  assert.match(markup, /aria-label="Integration domains"/);
+  // The selected domain is the first one; PageTabs emits no DOM ids, so every
+  // panel names itself with the same label its tab carries.
+  assert.match(markup, /data-value="coverage"/);
+  for (const label of ["Manifest coverage", "Autonomy &amp; event bus", "Opt-in capabilities", "Plugins"]) {
+    assert.ok(markup.includes(`role="tabpanel" aria-label="${label}"`), `missing tabpanel ${label}`);
+  }
+  assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 4, "every domain is mounted, hidden or not");
+  // Only the first domain is visible; the other three are hidden, not unmounted.
+  assert.equal((markup.match(/hidden=""/g) ?? []).length, 3);
 });

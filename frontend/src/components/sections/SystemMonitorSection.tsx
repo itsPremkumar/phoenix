@@ -50,8 +50,8 @@ function AlertList({ alerts }: { alerts: SystemAlert[] }) {
           key={a.key}
           className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
             a.severity === "critical"
-              ? "border-red-500/40 bg-red-500/5"
-              : "border-amber-500/40 bg-amber-500/5"
+              ? "border-agent-status-error/40 bg-agent-status-error/5"
+              : "border-agent-status-attention/40 bg-agent-status-attention/5"
           }`}
         >
           <TriangleAlert className="size-3.5 mt-0.5 shrink-0" />
@@ -218,9 +218,9 @@ export function SystemMonitorSection() {
       <div
         className={`rounded-2xl border p-4 sm:p-5 ${
           tone === "red"
-            ? "border-red-500/50 bg-red-500/5"
+            ? "border-agent-status-error/50 bg-agent-status-error/5"
             : tone === "amber"
-              ? "border-amber-500/50 bg-amber-500/5"
+              ? "border-agent-status-attention/50 bg-agent-status-attention/5"
               : "border-border/60 bg-card"
         }`}
       >
@@ -412,7 +412,7 @@ export function SystemMonitorSection() {
                 </div>
                 <div className="mt-2 h-1.5 w-full rounded-full bg-muted overflow-hidden">
                   <div
-                    className={`h-full rounded-full ${d.percent >= 95 ? "bg-red-500" : d.percent >= 90 ? "bg-amber-500" : "bg-emerald-500"}`}
+                    className={`h-full rounded-full ${d.percent >= 95 ? "bg-agent-status-error" : d.percent >= 90 ? "bg-agent-status-attention" : "bg-agent-status-online"}`}
                     style={{ width: `${Math.min(100, Math.max(0, d.percent))}%` }}
                   />
                 </div>
