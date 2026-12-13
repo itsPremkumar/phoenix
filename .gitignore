@@ -101,3 +101,9 @@ typecheck-errors*.txt
 # Local agent-review scratch (SDD ledgers and security scanner baselines)
 /.superpowers/
 /.safe-anything-baseline.json
+
+# Throwaway build/agent scratch (never commit)
+/lint_probe*
+/.zcode/
+/.zwork/
+/frontend/.tmp_*_served.js
