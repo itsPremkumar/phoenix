@@ -173,10 +173,10 @@ Never introduce, and remove when touching:
 
 - Baseline (2026-12-06, historical ratchet origin;
   `scripts/integrity/integrity-baseline.json`): **137 `unsafe` sites, 1,177
-  `allow`/`expect` attributes**. Current recount (2026-12-10, register commands
-  over `crates/**/*.rs`, after HEAD `6f71e0d2`): **109 literal `unsafe`
-  occurrences (106 three-alternative + 3 `unsafe extern`), 102
-  `allow`/`expect` attributes** (+9 `cfg_attr`-wrapped). Neither current count
+  `allow`/`expect` attributes**. Current recount (2026-12-13, register commands
+  over `crates/**/*.rs`): **75 literal `unsafe` occurrences (72
+  three-alternative + 3 `unsafe extern`), 87 `allow`/`expect` attributes**
+  (+9 `cfg_attr`-wrapped). Neither current count
   may increase; every touched crate should reduce its own count or justify each
   remaining item in review.
 - `cargo geiger` reports unsafe usage per crate; thresholds only lower.

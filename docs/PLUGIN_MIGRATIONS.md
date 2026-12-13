@@ -40,10 +40,10 @@ not change the plugin-surface ledger gate.
 
 | Removed item | Kind | Replacement / alias | Stage | Evidence |
 |---|---|---|---|---|
-| `phoenix.config.models` | `plugin_id` | new canonical plugin (no removal) | S1 | `docs/PROFESSIONAL_MODEL_CONFIG_ARCHITECTURE.md` §5.4; registered additively in `qa/plugin-format-ledger.json` (`plugin_id` items for `phoenix.config.models` and `phoenix.model-config`) |
-| `/api/config/models` | `route` | new GET route owned by `phoenix.config.models` | S1 | §5.4 route contract; no alias needed, old routes remain |
-| `/api/config/models/reload` | `route` | new POST route owned by `phoenix.config.models` (supports `dry_run`) | S1 | §5.4 route contract; no alias needed, old routes remain |
-| `phoenix.model-config` | `service` | new typed `ServiceKey<ModelConfigHandle>` | S1 | §5.2/§5.4; registered via `context.register_service_key` (`model_config_plugin.rs:241`), gated by `services.read`; ledger carries it as a `plugin_id` item |
+| `phoenix.config.models` | `plugin_id` | new canonical plugin (no removal) | S1 | `docs/ARCHITECTURE.md` §8 (plugin seam); registered additively in `qa/plugin-format-ledger.json` (`plugin_id` items for `phoenix.config.models` and `phoenix.model-config`) |
+| `/api/config/models` | `route` | new GET route owned by `phoenix.config.models` | S1 | `docs/ARCHITECTURE.md` §8 route contract; no alias needed, old routes remain |
+| `/api/config/models/reload` | `route` | new POST route owned by `phoenix.config.models` (supports `dry_run`) | S1 | `docs/ARCHITECTURE.md` §8 route contract; no alias needed, old routes remain |
+| `phoenix.model-config` | `service` | new typed `ServiceKey<ModelConfigHandle>` | S1 | `docs/ARCHITECTURE.md` §8; registered via `context.register_service_key` (`model_config_plugin.rs:241`), gated by `services.read`; ledger carries it as a `plugin_id` item |
 
 Ledger note (2026-12-10): the routes above are not ledger-scanned items
 (Wave-2 note below); they are live via the host-mounted `canonical_router`
@@ -156,8 +156,9 @@ Two dispositions remain report-only by design in
   type for a static scan to attribute. The `phoenix-cli` site is outside the
   host-composition change scope.
 
-* **`phoenix.session.format`** was unwired and dormant (see
-  `docs/SAFE_TO_REMOVE_ANALYSIS.md`, Tier 1). No delete-gate packet exists in
+* **`phoenix.session.format`** was unwired and dormant (the analysis document
+  was removed in `0a03b302` as a superseded point-in-time report and is
+  preserved in git history; Tier 1). No delete-gate packet exists in
   `qa/delete-gate/` today (only `README.md`); no deletion was performed and no
   KEEP/DELETE decision is recorded there — open a packet in `qa/delete-gate/`
   (evidence + generated JSON via `powershell/qa/gates/qa-delete-gate.ps1`)

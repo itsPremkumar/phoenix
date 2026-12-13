@@ -31,8 +31,8 @@ second must be `debug`, rate-limited, or counted in metrics instead.
 Rules that follow from the policy:
 
 - A repeating warning is a `WARN` only if it is deduped or rate-limited;
-  otherwise it is `DEBUG` plus a metric. The current codebase has 355 `WARN`
-  sites against 94 `DEBUG` sites (784 total, recomputed 2026-12-10), so the default for a new non-actionable site
+  otherwise it is `DEBUG` plus a metric. The current codebase has 402 `WARN`
+  sites against 99 `DEBUG` sites (917 total, recomputed 2026-12-13), so the default for a new non-actionable site
   is **not** `WARN`.
 - `ERROR` means "a human must act", not "this request failed". A 404 or a
   validation error is `DEBUG`; a 5xx with no automatic recovery is `ERROR`.
@@ -192,16 +192,16 @@ The tray runs in the operator's session, so it always uses the per-user home
 
 ## Current level distribution
 
-From the inventory in [`event-schema.md`](event-schema.md) (784 `tracing` macro
-sites, recomputed 2026-12-10):
+From a textual `git grep` inventory over `crates/**/*.rs` (includes test code
+and comments; 917 `tracing` macro sites, recomputed 2026-12-13):
 
 | Level | Sites | Share |
 |---|---:|---:|
-| `WARN` | 355 | 45% |
-| `INFO` | 215 | 27% |
-| `ERROR` | 113 | 14% |
-| `DEBUG` | 94 | 12% |
-| `TRACE` | 7 | 1% |
+| `WARN` | 402 | 44% |
+| `INFO` | 279 | 30% |
+| `ERROR` | 120 | 13% |
+| `DEBUG` | 99 | 11% |
+| `TRACE` | 18 | 2% |
 
 The warning-heavy baseline is the risk the plan's Review Focus names
 ("warning storms hiding the real error"). New sites should move the

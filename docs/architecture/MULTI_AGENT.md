@@ -68,7 +68,7 @@ Each assignment executes as a host-scoped agent turn.
 Agents communicate through durable repositories (runs, tasks, session
 messages, tool ledger, approvals), in-process `watch`/`mpsc` channels,
 cancellation tokens, plugin services (`phoenix.agent.loop`,
-`phoenix.subagents.runtime`, `phoenix.swarm.context`), HTTP plugin routes and a
+`phoenix.subagents.runtime`, `phoenix.model-config`), HTTP plugin routes and a
 cross-session inbox. Shared state is predominantly the database, not shared
 memory.
 
