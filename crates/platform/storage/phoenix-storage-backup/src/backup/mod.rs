@@ -481,15 +481,9 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
 /// Verify a backup and refuse to import it into a different namespace,
 /// database or owner. A legacy (text) manifest has no target identity and is
 /// rejected rather than restored into an unknown target.
-pub fn verify_backup_for_target(
-    directory: &Path,
-    target: &SurrealConfig,
-) -> SurrealResult<Backup> {
+pub fn verify_backup_for_target(directory: &Path, target: &SurrealConfig) -> SurrealResult<Backup> {
     let backup = verify_backup(directory)?;
-    if backup.namespace.is_empty()
-        || backup.database.is_empty()
-        || backup.owner.is_empty()
-    {
+    if backup.namespace.is_empty() || backup.database.is_empty() || backup.owner.is_empty() {
         return Err(SurrealError::Backup(
             "this backup has a legacy manifest without namespace, database or owner; \
              re-export it with the current Phoenix build before restoring"
@@ -557,8 +551,7 @@ pub async fn restore_backup_with_attestation(
 }
 
 /// Full restore result: engine, validated manifest metadata and the data
-/// attestation state. The manifest metadata is reused when a staged restore is
-/// re-verified immediately before being published.
+/// attestation state.
 pub async fn restore_backup_detailed(
     directory: &Path,
     target: &SurrealConfig,
@@ -566,11 +559,10 @@ pub async fn restore_backup_detailed(
     let directory = directory.to_path_buf();
     let target = target.clone();
     let verify_target = target.clone();
-    let mut backup = tokio::task::spawn_blocking(move || {
-        verify_backup_for_target(&directory, &verify_target)
-    })
-        .await
-        .map_err(|error| SurrealError::Backup(format!("backup verifier stopped: {error}")))??;
+    let mut backup =
+        tokio::task::spawn_blocking(move || verify_backup_for_target(&directory, &verify_target))
+            .await
+            .map_err(|error| SurrealError::Backup(format!("backup verifier stopped: {error}")))??;
     refuse_active_target(&target)?;
     let engine = SurrealEngine::create_restore_target(&target).await?;
 
@@ -603,239 +595,6 @@ pub async fn restore_backup_detailed(
     engine.write_marker().await?;
     engine.health_check().await?;
     Ok((engine, backup, attestation))
-}
-
-/// Identity and row counts a staged datastore must still match at switch time.
-/// Captured from the validated backup so the final rename can re-check the
-/// staged store instead of trusting a plan made seconds earlier.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedStoreExpectation {
-    pub namespace: String,
-    pub database: String,
-    pub owner: String,
-    pub row_counts: BackupRowCounts,
-}
-
-/// Deterministic plan for swapping a validated, staged restore into the
-/// location the running server reads. The previous store is quarantined, not
-/// deleted, so an operator can roll back after a failed verification.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActiveStoreSwitch {
-    pub staged: PathBuf,
-    pub active: PathBuf,
-    pub quarantined: PathBuf,
-    pub receipt: PathBuf,
-    /// `None` for a raw filesystem-only switch; the validated restore flow
-    /// fills this in so `switch_active_store` can re-verify before renaming.
-    pub expected: Option<StagedStoreExpectation>,
-}
-
-fn absolute_lexical(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// Refuse obviously unsafe switches before any filesystem mutation.
-pub fn plan_active_store_switch(active: &Path, staged: &Path) -> SurrealResult<ActiveStoreSwitch> {
-    if !active.is_dir() {
-        return Err(SurrealError::Backup(format!(
-            "the active datastore `{}` does not exist; refusing to activate a restore",
-            active.display()
-        )));
-    }
-    if !staged.is_dir() {
-        return Err(SurrealError::Backup(format!(
-            "the staged restore `{}` is missing or not a directory",
-            staged.display()
-        )));
-    }
-    let same = std::fs::canonicalize(active)
-        .ok()
-        .zip(std::fs::canonicalize(staged).ok())
-        .is_some_and(|(left, right)| left == right)
-        || absolute_lexical(active) == absolute_lexical(staged);
-    if same {
-        return Err(SurrealError::Backup(
-            "refusing to restore into the active datastore: a validated restore must be staged \
-             in a NEW directory before it can be switched into place"
-                .into(),
-        ));
-    }
-    let file_name = active
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| SurrealError::Backup("the active datastore has no file name".into()))?;
-    let stamp = chrono::Utc::now().timestamp_millis().to_string();
-    let parent = active.parent().unwrap_or_else(|| Path::new("."));
-    let quarantined = parent.join(format!("{file_name}.phoenix-pre-restore-{stamp}"));
-    let receipt = parent.join(format!("{file_name}.phoenix-activation-{stamp}.json"));
-    if quarantined.exists() || receipt.exists() {
-        return Err(SurrealError::Backup(
-            "a restore activation with this timestamp already exists; retry after it is resolved"
-                .into(),
-        ));
-    }
-    Ok(ActiveStoreSwitch {
-        staged: staged.to_path_buf(),
-        active: active.to_path_buf(),
-        quarantined,
-        receipt,
-        expected: None,
-    })
-}
-
-/// Re-open the staged datastore without mutating its schema and re-check its
-/// identity and row counts against the validated backup. Called immediately
-/// before the rename so a staged store swapped or edited after planning is
-/// refused instead of published.
-async fn verify_staged_store(
-    plan: &ActiveStoreSwitch,
-    expected: &StagedStoreExpectation,
-) -> SurrealResult<()> {
-    let config = SurrealConfig {
-        endpoint: SurrealEndpoint::Local {
-            path: plan.staged.clone(),
-        },
-        namespace: expected.namespace.clone(),
-        database: expected.database.clone(),
-        username: None,
-        password: None,
-        tuning: Default::default(),
-    };
-    let engine = SurrealEngine::open_for_verification(&config).await.map_err(|error| {
-        SurrealError::Backup(format!(
-            "cannot reopen the staged restore `{}` for final verification: {error}",
-            plan.staged.display()
-        ))
-    })?;
-    let verification = async {
-        if engine.namespace() != expected.namespace || engine.database() != expected.database {
-            return Err(SurrealError::Backup(format!(
-                "staged restore identity changed: expected {}/{} but found {}/{}",
-                expected.namespace,
-                expected.database,
-                engine.namespace(),
-                engine.database()
-            )));
-        }
-        if crate::engine::configured_owner() != expected.owner {
-            return Err(SurrealError::Backup(format!(
-                "staged restore owner changed: configured owner `{}` does not match `{}`",
-                crate::engine::configured_owner(),
-                expected.owner
-            )));
-        }
-        if engine.read_marker().await?.as_deref() != Some("surrealdb") {
-            return Err(SurrealError::Backup(
-                "the staged restore lost its Phoenix SurrealDB engine marker".into(),
-            ));
-        }
-        let actual = capture_row_counts(&engine).await?;
-        // For an unattested manifest this reports `Unattested` without a row
-        // comparison; identity and marker checks above still apply.
-        let _state = verify_row_counts(&expected.row_counts, &actual)?;
-        Ok(())
-    }
-    .await;
-    let shutdown = engine.shutdown().await;
-    verification?;
-    shutdown?;
-    Ok(())
-}
-
-/// Atomically rename the staged store into the active location, keeping the
-/// previous store as a quarantine directory. A failed publish rolls the swap
-/// back so the old datastore remains the active one.
-///
-/// When the plan carries expectations from a validated restore, identity and
-/// row counts are re-checked *immediately* before the first rename. This
-/// closes the planning-to-rename TOCTOU window: a staged store that changed
-/// after planning is refused without touching the active datastore.
-pub async fn switch_active_store(plan: &ActiveStoreSwitch) -> SurrealResult<()> {
-    if let Some(expected) = &plan.expected {
-        verify_staged_store(plan, expected).await?;
-    }
-    std::fs::rename(&plan.active, &plan.quarantined).map_err(|error| {
-        SurrealError::Backup(format!(
-            "cannot quarantine the active datastore `{}` (is the Phoenix service still running?): {error}",
-            plan.active.display()
-        ))
-    })?;
-    if let Err(error) = std::fs::rename(&plan.staged, &plan.active) {
-        let rollback = std::fs::rename(&plan.quarantined, &plan.active);
-        return Err(SurrealError::Backup(format!(
-            "cannot publish the staged restore into `{}`: {error}; active store rollback: {:?}",
-            plan.active.display(),
-            rollback
-        )));
-    }
-    let receipt = format!(
-        "{{\"active\":\"{}\",\"quarantined\":\"{}\",\"switch\":\"switch_active_store\"}}\n",
-        plan.active.display(),
-        plan.quarantined.display()
-    );
-    let write_receipt = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&plan.receipt)
-        .and_then(|mut file| {
-            file.write_all(receipt.as_bytes())?;
-            file.sync_all()
-        });
-    if let Err(error) = write_receipt {
-        // Do not leave an unreported activation: undo both renames.
-        let _ = std::fs::rename(&plan.active, &plan.staged);
-        let _ = std::fs::rename(&plan.quarantined, &plan.active);
-        return Err(SurrealError::Backup(format!(
-            "cannot write the activation receipt `{}`: {error}; the switch was rolled back",
-            plan.receipt.display()
-        )));
-    }
-    Ok(())
-}
-
-/// Validate and restore into a staging directory, then switch it into the
-/// active location. Remote targets are refused: their switch is a config
-/// change to a new database name and must be done by the operator.
-pub async fn restore_backup_and_activate(
-    directory: &Path,
-    target: &SurrealConfig,
-    active: &Path,
-) -> SurrealResult<ActiveStoreSwitch> {
-    let staged = match &target.endpoint {
-        SurrealEndpoint::Local { path } => path.clone(),
-        SurrealEndpoint::Remote { .. } => {
-            return Err(SurrealError::Backup(
-                "atomic active-store switching is only supported for local datastores; \
-                 restore a remote target into a NEW database name and switch configuration \
-                 after verifying the restored database"
-                    .into(),
-            ))
-        }
-    };
-    if absolute_lexical(active) == absolute_lexical(&staged) {
-        return Err(SurrealError::Backup(
-            "refusing to restore into the active datastore: a validated restore must be staged \
-             in a NEW directory before it can be switched into place"
-                .into(),
-        ));
-    }
-    let (engine, backup, _attestation) = restore_backup_detailed(directory, target).await?;
-    engine.shutdown().await?;
-    drop(engine);
-    // Only now does the staged directory exist and the validated restore can
-    // be swapped in. The active path was captured before any mutation.
-    let mut plan = plan_active_store_switch(active, &staged)?;
-    // Carry the validated identity/counts into the switch so it can re-check
-    // the staged store right before renaming it over the active one.
-    plan.expected = Some(StagedStoreExpectation {
-        namespace: backup.namespace.clone(),
-        database: backup.database.clone(),
-        owner: backup.owner.clone(),
-        row_counts: backup.row_counts.clone(),
-    });
-    switch_active_store(&plan).await?;
-    Ok(plan)
 }
 
 #[cfg(test)]
@@ -1120,12 +879,7 @@ mod tests {
 
         for (namespace, database, owner_value, expected) in [
             ("phoenix", "other-db", owner.as_str(), "target mismatch"),
-            (
-                "phoenix",
-                "phoenix",
-                "someone-else",
-                "target mismatch",
-            ),
+            ("phoenix", "phoenix", "someone-else", "target mismatch"),
         ] {
             let directory = fixture(&target_manifest(namespace, database, owner_value), data);
             let error = verify_backup_for_target(&directory, &target)
@@ -1288,69 +1042,5 @@ mod tests {
             RowCountAttestation::Counted
         );
         remove_fixture(&current);
-    }
-
-    #[tokio::test]
-    async fn active_store_switch_refuses_same_path_and_keeps_a_quarantine_and_receipt() {
-        let root = tempfile::tempdir().unwrap();
-        let active = root.path().join("active-store");
-        let staged = root.path().join("staged-store");
-        std::fs::create_dir(&active).unwrap();
-        std::fs::create_dir(&staged).unwrap();
-        std::fs::write(active.join("old"), b"old data").unwrap();
-        std::fs::write(staged.join("new"), b"restored data").unwrap();
-
-        assert!(plan_active_store_switch(&active, &active).is_err());
-        let plan = plan_active_store_switch(&active, &staged).unwrap();
-        switch_active_store(&plan).await.unwrap();
-        assert_eq!(std::fs::read(active.join("new")).unwrap(), b"restored data");
-        assert_eq!(
-            std::fs::read(plan.quarantined.join("old")).unwrap(),
-            b"old data"
-        );
-        assert!(plan.receipt.is_file());
-    }
-
-    #[tokio::test]
-    async fn restore_and_activate_refuses_an_active_or_remote_target() {
-        let root = tempfile::tempdir().unwrap();
-        let active = root.path().join("active-store");
-        std::fs::create_dir(&active).unwrap();
-        let config = SurrealConfig {
-            endpoint: SurrealEndpoint::Local {
-                path: active.clone(),
-            },
-            namespace: "phoenix".to_string(),
-            database: "phoenix".to_string(),
-            username: None,
-            password: None,
-            tuning: Default::default(),
-        };
-        let directory = fixture(
-            &target_manifest("phoenix", "phoenix", &crate::engine::configured_owner()),
-            b"x",
-        );
-        let error = restore_backup_and_activate(&directory, &config, &active)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("refusing to restore into the active datastore"), "{error}");
-
-        let remote = SurrealConfig {
-            endpoint: SurrealEndpoint::Remote {
-                url: "ws://localhost:9500".to_string(),
-            },
-            namespace: "phoenix".to_string(),
-            database: "phoenix".to_string(),
-            username: None,
-            password: None,
-            tuning: Default::default(),
-        };
-        let error = restore_backup_and_activate(&directory, &remote, &active)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("only supported for local datastores"), "{error}");
-        remove_fixture(&directory);
     }
 }
