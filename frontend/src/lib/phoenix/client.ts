@@ -10,6 +10,7 @@
 import { relay } from "./proxy";
 import { apiUrl } from "../api-client";
 import { debugLog } from "../debug-log";
+import { REQUEST_ID_FALLBACK_HEADER, REQUEST_ID_HEADER } from "./http-headers";
 
 /** The only shape an API failure summary may carry into the debug log. */
 interface ApiFailureSummary {
@@ -31,7 +32,7 @@ function isLocalAbort(error: unknown, signal?: AbortSignal | null): boolean {
 
 function requestIdFromHeaders(response: Response): string | undefined {
   try {
-    const value = response.headers.get("x-request-id") ?? response.headers.get("request-id");
+    const value = response.headers.get(REQUEST_ID_HEADER) ?? response.headers.get(REQUEST_ID_FALLBACK_HEADER);
     const trimmed = value?.trim();
     return trimmed ? trimmed : undefined;
   } catch {
