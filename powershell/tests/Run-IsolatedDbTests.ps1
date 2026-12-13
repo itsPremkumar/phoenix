@@ -19,7 +19,8 @@
     "cargo test -p phoenix-storage-surrealdb --test backup_restore a_surreal_kv_backup_restores_records_into_a_new_store -j 1"
 
 .PARAMETER Port
-    Test-store port. Defaults to PHOENIX_TEST_SURREAL_PORT or 18000.
+    Test-store port. Defaults to PHOENIX_TEST_SURREAL_PORT, then the
+    test_surreal entry in config/endpoints.json, then 18000.
 
 .PARAMETER KeepStore
     Leave a store started by this run alive for a follow-up command. The next

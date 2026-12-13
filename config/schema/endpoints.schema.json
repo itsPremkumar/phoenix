@@ -72,6 +72,12 @@
       "minimum": 1,
       "maximum": 65535,
       "description": "OTLP receiver port."
+    },
+    "test_surreal": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Port of the isolated SurrealDB test store (optional; defaults to 18000)."
     }
   }
 }

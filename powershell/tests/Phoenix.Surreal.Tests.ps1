@@ -146,4 +146,20 @@ if ($surrealExe) {
     }
 }
 
+# Get-TestStorePort resolves env override -> config/endpoints.json -> 18000.
+. (Join-Path $root 'powershell/tests/TestStore.ps1')
+$savedEndpoints = $script:Endpoints
+$savedTestPort = $env:PHOENIX_TEST_SURREAL_PORT
+try {
+    $env:PHOENIX_TEST_SURREAL_PORT = ''
+    $script:Endpoints = [pscustomobject]@{ test_surreal = 19002 }
+    Assert-Equal (Get-TestStorePort) 19002 'test store port comes from the endpoint authority'
+    $env:PHOENIX_TEST_SURREAL_PORT = '19001'
+    Assert-Equal (Get-TestStorePort) 19001 'test store port honors the environment override'
+}
+finally {
+    $script:Endpoints = $savedEndpoints
+    $env:PHOENIX_TEST_SURREAL_PORT = $savedTestPort
+}
+
 Write-Host 'Phoenix.Surreal tests passed'

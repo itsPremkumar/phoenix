@@ -8,5 +8,6 @@
   "lm_studio": 1234,
   "vllm": 8000,
   "peer_hints": 8001,
-  "otlp": 4318
+  "otlp": 4318,
+  "test_surreal": 18000
 }

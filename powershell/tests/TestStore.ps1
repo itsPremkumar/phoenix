@@ -14,6 +14,11 @@ function Get-TestStorePort {
     if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_TEST_SURREAL_PORT)) {
         return [int]$env:PHOENIX_TEST_SURREAL_PORT
     }
+    $endpoints = Get-Variable -Name Endpoints -Scope Script -ErrorAction SilentlyContinue
+    if ($null -ne $endpoints -and $null -ne $endpoints.Value -and
+        $endpoints.Value.PSObject.Properties['test_surreal']) {
+        return [int]$endpoints.Value.test_surreal
+    }
     return 18000
 }
 
