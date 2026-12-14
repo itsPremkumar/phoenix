@@ -94,6 +94,18 @@ pub struct SurrealSkillRepository {
     engine: SurrealEngine,
 }
 
+// Every list statement carries the page bound into SQL, so a list endpoint
+// costs the requested page instead of the whole table. Ordering is total
+// (a unique column ends each ORDER BY) so offset pages never overlap.
+const LIST_SKILLS_STATEMENT: &str =
+    "SELECT * FROM skill ORDER BY name ASC LIMIT $limit START $offset;";
+const LIST_SKILL_TIERS_STATEMENT: &str =
+    "SELECT * FROM skill_tier ORDER BY skill_name ASC LIMIT $limit START $offset;";
+const LIST_SKILL_USAGE_STATEMENT: &str =
+    "SELECT * FROM skill_usage ORDER BY count DESC, skill_name ASC LIMIT $limit START $offset;";
+const LIST_PINNED_SKILLS_STATEMENT: &str =
+    "SELECT * FROM skill_pin ORDER BY pinned_at DESC, skill_name ASC LIMIT $limit START $offset;";
+
 impl SurrealSkillRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
@@ -180,10 +192,14 @@ impl SurrealSkillRepository {
 
 #[async_trait]
 impl SkillRepository for SurrealSkillRepository {
-    async fn list_skills(&self) -> Result<Vec<SkillRow>> {
+    async fn list_skills(&self, limit: usize, offset: usize) -> Result<Vec<SkillRow>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
         let rows: Vec<SkillRecord> = self
             .engine
-            .query("SELECT * FROM skill ORDER BY name ASC;")
+            .query_with(
+                LIST_SKILLS_STATEMENT,
+                vec![("limit", value(limit)), ("offset", value(offset))],
+            )
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::skill).collect())
@@ -304,10 +320,14 @@ impl SkillRepository for SurrealSkillRepository {
             .map_err(Self::storage)?;
         Ok(())
     }
-    async fn list_skill_tiers(&self) -> Result<Vec<SkillTierRow>> {
+    async fn list_skill_tiers(&self, limit: usize, offset: usize) -> Result<Vec<SkillTierRow>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
         let rows: Vec<TierRecord> = self
             .engine
-            .query("SELECT * FROM skill_tier ORDER BY skill_name ASC;")
+            .query_with(
+                LIST_SKILL_TIERS_STATEMENT,
+                vec![("limit", value(limit)), ("offset", value(offset))],
+            )
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::tier).collect())
@@ -381,10 +401,25 @@ impl SkillRepository for SurrealSkillRepository {
         }
         Ok(())
     }
-    async fn list_skill_usage(&self) -> Result<Vec<SkillUsageRow>> {
+    async fn get_skill_usage(&self, skill_name: &str) -> Result<Option<SkillUsageRow>> {
         let rows: Vec<UsageRecord> = self
             .engine
-            .query("SELECT * FROM skill_usage ORDER BY count DESC, skill_name ASC;")
+            .query_with(
+                "SELECT * FROM skill_usage WHERE skill_name = $name LIMIT 1;",
+                vec![("name", value(skill_name.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().next().map(Self::usage))
+    }
+    async fn list_skill_usage(&self, limit: usize, offset: usize) -> Result<Vec<SkillUsageRow>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
+        let rows: Vec<UsageRecord> = self
+            .engine
+            .query_with(
+                LIST_SKILL_USAGE_STATEMENT,
+                vec![("limit", value(limit)), ("offset", value(offset))],
+            )
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::usage).collect())
@@ -425,10 +460,14 @@ impl SkillRepository for SurrealSkillRepository {
             .map_err(Self::storage)?;
         Ok(!rows.is_empty())
     }
-    async fn list_pinned_skills(&self) -> Result<Vec<String>> {
+    async fn list_pinned_skills(&self, limit: usize, offset: usize) -> Result<Vec<String>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
         let rows: Vec<PinRecord> = self
             .engine
-            .query("SELECT * FROM skill_pin ORDER BY pinned_at DESC;")
+            .query_with(
+                LIST_PINNED_SKILLS_STATEMENT,
+                vec![("limit", value(limit)), ("offset", value(offset))],
+            )
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(|row| row.skill_name).collect())
@@ -527,5 +566,82 @@ impl SkillRepository for SurrealSkillRepository {
     async fn list_skill_curator_log(&self, limit: usize) -> Result<Vec<SkillCuratorRow>> {
         let rows: Vec<CuratorRecord> = self.engine.query_with("SELECT * FROM skill_curator ORDER BY created_at DESC, record_id DESC LIMIT $limit;", vec![("limit", value(limit.clamp(1, 500) as i64))]).await.map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::curator).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Task E2: the list endpoints must be bounded by the datastore, not by
+    /// an in-memory truncation of a full table read. Four rows with a page of
+    /// three must return three rows, and the second page the remaining one.
+    #[tokio::test]
+    async fn list_endpoints_bound_the_datastore_work_not_just_the_response() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealSkillRepository::new(engine.clone());
+        for index in 0..4 {
+            let name = format!("page-skill-{index}");
+            repository
+                .register_skill(&name, "seeded", None)
+                .await
+                .unwrap();
+            repository
+                .set_skill_tier(&name, SkillTier::Loadable, None)
+                .await
+                .unwrap();
+            // `record_skill_use` still emits `UPSERT skill_usage:$name`, which
+            // this SurrealDB version rejects (`$param` is not a record-id key),
+            // so the usage fixture is seeded directly.
+            engine
+                .execute_with(
+                    "CREATE skill_usage CONTENT { skill_name: $name, count: 1, \
+                     last_used_at: NONE, updated_at: $now };",
+                    vec![
+                        ("name", value(name.clone())),
+                        ("now", value(chrono::Utc::now().to_rfc3339())),
+                    ],
+                )
+                .await
+                .unwrap();
+            repository.pin_skill(&name).await.unwrap();
+        }
+        let limit = 3;
+        assert_eq!(
+            repository.list_skills(limit, 0).await.unwrap().len(),
+            limit,
+            "list_skills must carry the page bound into SQL"
+        );
+        assert_eq!(
+            repository.list_skills(limit, limit).await.unwrap().len(),
+            1,
+            "the second page carries the offset into SQL"
+        );
+        assert_eq!(
+            repository.list_skill_tiers(limit, 0).await.unwrap().len(),
+            limit,
+            "list_skill_tiers must carry the page bound into SQL"
+        );
+        assert_eq!(
+            repository.list_skill_usage(limit, 0).await.unwrap().len(),
+            limit,
+            "list_skill_usage must carry the page bound into SQL"
+        );
+        assert_eq!(
+            repository.list_pinned_skills(limit, 0).await.unwrap().len(),
+            limit,
+            "list_pinned_skills must carry the page bound into SQL"
+        );
+        for statement in [
+            LIST_SKILLS_STATEMENT,
+            LIST_SKILL_TIERS_STATEMENT,
+            LIST_SKILL_USAGE_STATEMENT,
+            LIST_PINNED_SKILLS_STATEMENT,
+        ] {
+            assert!(
+                statement.contains("LIMIT $limit START $offset"),
+                "the list statement must bound the datastore work: {statement}"
+            );
+        }
     }
 }

@@ -517,8 +517,12 @@ impl Store {
             .await
     }
 
-    pub async fn list_skills(&self) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
-        self.repositories.skills.list_skills().await
+    pub async fn list_skills(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
+        self.repositories.skills.list_skills(limit, offset).await
     }
 
     pub async fn get_skill(
@@ -574,8 +578,15 @@ impl Store {
             .await
     }
 
-    pub async fn list_skill_tiers(&self) -> phoenix_core::Result<Vec<crate::skills::SkillTierRow>> {
-        self.repositories.skills.list_skill_tiers().await
+    pub async fn list_skill_tiers(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<crate::skills::SkillTierRow>> {
+        self.repositories
+            .skills
+            .list_skill_tiers(limit, offset)
+            .await
     }
 
     pub async fn insert_skill_proposal(
@@ -625,8 +636,13 @@ impl Store {
 
     pub async fn list_skill_usage(
         &self,
+        limit: usize,
+        offset: usize,
     ) -> phoenix_core::Result<Vec<crate::skills::SkillUsageRow>> {
-        self.repositories.skills.list_skill_usage().await
+        self.repositories
+            .skills
+            .list_skill_usage(limit, offset)
+            .await
     }
 
     pub async fn pin_skill(&self, skill_name: &str) -> phoenix_core::Result<()> {
@@ -637,8 +653,15 @@ impl Store {
         self.repositories.skills.unpin_skill(skill_name).await
     }
 
-    pub async fn list_pinned_skills(&self) -> phoenix_core::Result<Vec<String>> {
-        self.repositories.skills.list_pinned_skills().await
+    pub async fn list_pinned_skills(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<String>> {
+        self.repositories
+            .skills
+            .list_pinned_skills(limit, offset)
+            .await
     }
 
     pub async fn insert_skill_revision(
@@ -1071,8 +1094,12 @@ impl crate::ModRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::SkillRepository for Store {
-    async fn list_skills(&self) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
-        self.repositories.skills.list_skills().await
+    async fn list_skills(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<crate::skills::SkillRow>> {
+        self.repositories.skills.list_skills(limit, offset).await
     }
     async fn get_skill(&self, name: &str) -> phoenix_core::Result<Option<crate::skills::SkillRow>> {
         self.repositories.skills.get_skill(name).await
@@ -1118,8 +1145,15 @@ impl crate::SkillRepository for Store {
             .set_skill_tier(skill_name, tier, reason)
             .await
     }
-    async fn list_skill_tiers(&self) -> phoenix_core::Result<Vec<crate::skills::SkillTierRow>> {
-        self.repositories.skills.list_skill_tiers().await
+    async fn list_skill_tiers(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<crate::skills::SkillTierRow>> {
+        self.repositories
+            .skills
+            .list_skill_tiers(limit, offset)
+            .await
     }
     async fn insert_skill_proposal(
         &self,
@@ -1161,8 +1195,21 @@ impl crate::SkillRepository for Store {
     async fn record_skill_use(&self, skill_name: &str) -> phoenix_core::Result<()> {
         self.repositories.skills.record_skill_use(skill_name).await
     }
-    async fn list_skill_usage(&self) -> phoenix_core::Result<Vec<crate::skills::SkillUsageRow>> {
-        self.repositories.skills.list_skill_usage().await
+    async fn get_skill_usage(
+        &self,
+        skill_name: &str,
+    ) -> phoenix_core::Result<Option<crate::skills::SkillUsageRow>> {
+        self.repositories.skills.get_skill_usage(skill_name).await
+    }
+    async fn list_skill_usage(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<crate::skills::SkillUsageRow>> {
+        self.repositories
+            .skills
+            .list_skill_usage(limit, offset)
+            .await
     }
     async fn pin_skill(&self, skill_name: &str) -> phoenix_core::Result<()> {
         self.repositories.skills.pin_skill(skill_name).await
@@ -1170,8 +1217,15 @@ impl crate::SkillRepository for Store {
     async fn unpin_skill(&self, skill_name: &str) -> phoenix_core::Result<bool> {
         self.repositories.skills.unpin_skill(skill_name).await
     }
-    async fn list_pinned_skills(&self) -> phoenix_core::Result<Vec<String>> {
-        self.repositories.skills.list_pinned_skills().await
+    async fn list_pinned_skills(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<String>> {
+        self.repositories
+            .skills
+            .list_pinned_skills(limit, offset)
+            .await
     }
     async fn insert_skill_revision(
         &self,

@@ -99,8 +99,19 @@ pub trait WorktreeRepository: Send + Sync {
         summary: &str,
     ) -> Result<IntegrationReport>;
     async fn get_worktree(&self, worktree_id: &str) -> Result<Option<Worktree>>;
-    async fn list_worktrees(&self, scope_id: &str) -> Result<Vec<Worktree>>;
-    async fn list_changes(&self, worktree_id: &str) -> Result<Vec<ChangedFile>>;
+    /// `limit` is clamped by the implementation; `offset` skips that many rows.
+    async fn list_worktrees(
+        &self,
+        scope_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Worktree>>;
+    async fn list_changes(
+        &self,
+        worktree_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ChangedFile>>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

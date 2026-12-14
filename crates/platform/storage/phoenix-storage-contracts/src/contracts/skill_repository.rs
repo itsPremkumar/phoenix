@@ -7,7 +7,8 @@ use phoenix_core::Result;
 
 #[async_trait]
 pub trait SkillRepository: Send + Sync {
-    async fn list_skills(&self) -> Result<Vec<SkillRow>>;
+    /// `limit` is clamped by the implementation; `offset` skips that many rows.
+    async fn list_skills(&self, limit: usize, offset: usize) -> Result<Vec<SkillRow>>;
     async fn get_skill(&self, name: &str) -> Result<Option<SkillRow>>;
     async fn register_skill(&self, name: &str, description: &str, path: Option<&str>)
         -> Result<()>;
@@ -20,7 +21,7 @@ pub trait SkillRepository: Send + Sync {
         tier: SkillTier,
         reason: Option<&str>,
     ) -> Result<()>;
-    async fn list_skill_tiers(&self) -> Result<Vec<SkillTierRow>>;
+    async fn list_skill_tiers(&self, limit: usize, offset: usize) -> Result<Vec<SkillTierRow>>;
     async fn insert_skill_proposal(&self, proposal: &SkillProposalRow) -> Result<()>;
     async fn list_skill_proposals(
         &self,
@@ -36,10 +37,11 @@ pub trait SkillRepository: Send + Sync {
         note: Option<&str>,
     ) -> Result<bool>;
     async fn record_skill_use(&self, skill_name: &str) -> Result<()>;
-    async fn list_skill_usage(&self) -> Result<Vec<SkillUsageRow>>;
+    async fn get_skill_usage(&self, skill_name: &str) -> Result<Option<SkillUsageRow>>;
+    async fn list_skill_usage(&self, limit: usize, offset: usize) -> Result<Vec<SkillUsageRow>>;
     async fn pin_skill(&self, skill_name: &str) -> Result<()>;
     async fn unpin_skill(&self, skill_name: &str) -> Result<bool>;
-    async fn list_pinned_skills(&self) -> Result<Vec<String>>;
+    async fn list_pinned_skills(&self, limit: usize, offset: usize) -> Result<Vec<String>>;
     async fn insert_skill_revision(&self, revision: &SkillRevisionRow) -> Result<()>;
     async fn list_skill_revisions(&self, skill_name: &str) -> Result<Vec<SkillRevisionRow>>;
     async fn next_skill_version(&self, skill_name: &str) -> Result<i64>;

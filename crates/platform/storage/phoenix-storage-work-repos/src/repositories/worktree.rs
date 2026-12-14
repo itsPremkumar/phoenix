@@ -56,6 +56,16 @@ const ASSIGN_STATEMENT: &str =
 const SET_STATUS_STATEMENT: &str =
     "UPDATE type::record('worktree', $id) SET status = $status WHERE owner_id = $owner RETURN AFTER;";
 
+// List statements carry the page bound into SQL so the datastore work is the
+// requested page, not the table size. Ordering ends on a unique column so
+// offset pages never overlap.
+const LIST_WORKTREES_STATEMENT: &str =
+    "SELECT * FROM worktree WHERE owner_id = $owner AND scope_id = $scope \
+     ORDER BY created_at ASC, record_id ASC LIMIT $limit START $offset;";
+const LIST_CHANGES_STATEMENT: &str =
+    "SELECT * FROM worktree_change WHERE owner_id = $owner AND worktree_id = $wt \
+     ORDER BY path ASC, record_id ASC LIMIT $limit START $offset;";
+
 fn assign_params(worktree_id: &str, assignee: &str, owner: &str) -> Vec<Param> {
     vec![
         ("id", value(worktree_id.to_owned())),
@@ -350,14 +360,22 @@ impl WorktreeRepository for SurrealWorktreeRepository {
         Ok(rows.into_iter().next().map(Self::row))
     }
 
-    async fn list_worktrees(&self, scope_id: &str) -> Result<Vec<Worktree>> {
+    async fn list_worktrees(
+        &self,
+        scope_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Worktree>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
         let rows: Vec<WorktreeRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM worktree WHERE owner_id = $owner AND scope_id = $scope ORDER BY created_at ASC;",
+                LIST_WORKTREES_STATEMENT,
                 vec![
                     ("owner", value(self.owner_id.clone())),
                     ("scope", value(scope_id.to_owned())),
+                    ("limit", value(limit)),
+                    ("offset", value(offset)),
                 ],
             )
             .await
@@ -365,14 +383,22 @@ impl WorktreeRepository for SurrealWorktreeRepository {
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
-    async fn list_changes(&self, worktree_id: &str) -> Result<Vec<ChangedFile>> {
+    async fn list_changes(
+        &self,
+        worktree_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ChangedFile>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
         let rows: Vec<ChangedFileRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM worktree_change WHERE owner_id = $owner AND worktree_id = $wt ORDER BY path ASC;",
+                LIST_CHANGES_STATEMENT,
                 vec![
                     ("owner", value(self.owner_id.clone())),
                     ("wt", value(worktree_id.to_owned())),
+                    ("limit", value(limit)),
+                    ("offset", value(offset)),
                 ],
             )
             .await
@@ -428,6 +454,110 @@ mod tests {
                     .iter()
                     .any(|(_, bound)| *bound == value(foreign_owner.to_owned())),
                 "caller-supplied data must never supply the owner binding"
+            );
+        }
+    }
+
+    /// Task E2: the list endpoints must be bounded by the datastore, not by
+    /// an in-memory truncation of a full table read. Four rows with a page of
+    /// three must return three rows, and the second page the remaining one.
+    #[tokio::test]
+    async fn list_endpoints_bound_the_datastore_work_not_just_the_response() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        // 0109 overwrites the worktree tables with an empty SCHEMAFULL
+        // definition, and 0016's DDL is a deferred data-backfill group on the
+        // boot-only test store, so the fixture defines the fields the
+        // repository writes need (the same ones as 0016_artifact.surql).
+        engine
+            .execute_with(
+                "DEFINE FIELD IF NOT EXISTS record_id ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS owner_id ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS scope_id ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS base_branch ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS branch ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS path ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS assignee ON TABLE worktree TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS status ON TABLE worktree TYPE string;
+                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE worktree TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS record_id ON TABLE worktree_change TYPE string;
+                 DEFINE FIELD IF NOT EXISTS owner_id ON TABLE worktree_change TYPE string;
+                 DEFINE FIELD IF NOT EXISTS worktree_id ON TABLE worktree_change TYPE string;
+                 DEFINE FIELD IF NOT EXISTS path ON TABLE worktree_change TYPE string;
+                 DEFINE FIELD IF NOT EXISTS change ON TABLE worktree_change TYPE string;
+                 DEFINE FIELD IF NOT EXISTS conflicted ON TABLE worktree_change TYPE bool;",
+                vec![],
+            )
+            .await
+            .unwrap();
+        let repository = SurrealWorktreeRepository::new(engine, "owner-a");
+        let mut worktree_ids = Vec::new();
+        for index in 0..4 {
+            let worktree = repository
+                .provision(
+                    "scope-1",
+                    "main",
+                    &format!("branch-{index}"),
+                    &format!("C:/tmp/worktree-{index}"),
+                    None,
+                )
+                .await
+                .unwrap();
+            worktree_ids.push(worktree.record_id);
+        }
+        for index in 0..4 {
+            repository
+                .record_changes(
+                    &worktree_ids[0],
+                    &[ChangedFileInput {
+                        path: format!("file-{index}.rs"),
+                        change: "modified".into(),
+                        conflicted: false,
+                    }],
+                )
+                .await
+                .unwrap();
+        }
+        let limit = 3;
+        assert_eq!(
+            repository
+                .list_worktrees("scope-1", limit, 0)
+                .await
+                .unwrap()
+                .len(),
+            limit,
+            "list_worktrees must carry the page bound into SQL"
+        );
+        assert_eq!(
+            repository
+                .list_worktrees("scope-1", limit, limit)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "the second page carries the offset into SQL"
+        );
+        assert_eq!(
+            repository
+                .list_changes(&worktree_ids[0], limit, 0)
+                .await
+                .unwrap()
+                .len(),
+            limit,
+            "list_changes must carry the page bound into SQL"
+        );
+        assert_eq!(
+            repository
+                .list_changes(&worktree_ids[0], limit, limit)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "the second page carries the offset into SQL"
+        );
+        for statement in [LIST_WORKTREES_STATEMENT, LIST_CHANGES_STATEMENT] {
+            assert!(
+                statement.contains("LIMIT $limit START $offset"),
+                "the list statement must bound the datastore work: {statement}"
             );
         }
     }

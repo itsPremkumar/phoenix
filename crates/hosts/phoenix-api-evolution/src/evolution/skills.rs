@@ -14,6 +14,10 @@ use phoenix_storage_surrealdb::{
 
 use phoenix_api_kernel::AppState;
 
+/// The skill catalogue routes have no client page size, so every repository
+/// read uses the shared default list page instead of scanning the whole table.
+const SKILL_PAGE: usize = phoenix_storage_surrealdb::DEFAULT_LIST_LIMIT;
+
 /// Central Unavailable -> 501 mapping: a skill operation without a typed
 /// implementation is not a server fault and must not be reported as a 500.
 fn skills_error_response(error: phoenix_core::PhoenixError) -> Response {
@@ -196,19 +200,19 @@ pub struct ProposalsQuery {
 
 async fn list_skills(State(state): State<AppState>) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let usage = match state.skills().list_skill_usage().await {
+    let usage = match state.skills().list_skill_usage(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let pinned = match state.skills().list_pinned_skills().await {
+    let pinned = match state.skills().list_pinned_skills(SKILL_PAGE, 0).await {
         Ok(rows) => rows,
         Err(error) => { return skills_error_response(error) }
     };
@@ -280,11 +284,9 @@ async fn get_skill(State(state): State<AppState>, Path(skill_name): Path<String>
         .flatten();
     let usage = state
         .skills()
-        .list_skill_usage()
+        .get_skill_usage(&skill_name)
         .await
-        .unwrap_or_default()
-        .into_iter()
-        .find(|entry| entry.skill_name == skill_name);
+        .unwrap_or_default();
     let tier = tier
         .map(|entry| entry.tier)
         .unwrap_or_else(|| "observed".into());
@@ -339,11 +341,10 @@ async fn update_skill(
     // the field (which used to reset the toggle on the next reload).
     let mut enabled = false;
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
-        let installed = match state.skills().list_skills().await {
-            Ok(rows) => rows,
+        let is_installed = match state.skills().get_skill(&skill_name).await {
+            Ok(row) => row.is_some(),
             Err(error) => { return skills_error_response(error) }
         };
-        let is_installed = installed.iter().any(|row| row.name == skill_name);
         let result = if requested && !is_installed {
             let path = discovered
                 .iter()
@@ -403,7 +404,7 @@ async fn reload(State(state): State<AppState>, principal: phoenix_security::iden
 }
 
 async fn curator_status(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -421,11 +422,11 @@ async fn curator_status(State(state): State<AppState>) -> Response {
 
 async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let usage = match state.skills().list_skill_usage().await {
+    let usage = match state.skills().list_skill_usage(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -683,11 +684,11 @@ async fn retrieve(
         }
     }
     let discovered = discover(&state);
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(limit, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(limit, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -751,7 +752,7 @@ async fn retrieve(
 }
 
 async fn list_tiers(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -759,7 +760,7 @@ async fn list_tiers(State(state): State<AppState>) -> Response {
 }
 
 async fn quarantined_tiers(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers().await {
+    let tiers = match state.skills().list_skill_tiers(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -806,7 +807,7 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
 }
 
 async fn usage(State(state): State<AppState>) -> Response {
-    let usage = match state.skills().list_skill_usage().await {
+    let usage = match state.skills().list_skill_usage(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -821,7 +822,7 @@ async fn usage(State(state): State<AppState>) -> Response {
 }
 
 async fn list_custom(State(state): State<AppState>) -> Response {
-    let installed = match state.skills().list_skills().await {
+    let installed = match state.skills().list_skills(SKILL_PAGE, 0).await {
             Ok(rows) => rows,
             Err(error) => { return skills_error_response(error) }
         };
@@ -844,11 +845,9 @@ async fn list_custom(State(state): State<AppState>) -> Response {
 async fn get_custom(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     let Some(row) = state
         .skills()
-        .list_skills()
+        .get_skill(&skill_name)
         .await
         .unwrap_or_default()
-        .into_iter()
-        .find(|row| row.name == skill_name)
     else {
         return api_error(StatusCode::NOT_FOUND, "skill not found");
     };

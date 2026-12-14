@@ -93,6 +93,17 @@ pub fn clamp_limit(limit: Option<usize>) -> usize {
     limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT)
 }
 
+/// Clamp a caller page before it becomes SQL bindings: `limit` to the shared
+/// list bounds and `offset` to a non-negative `i64`. Repositories bind the
+/// result to `LIMIT $limit START $offset` so a client can never request an
+/// unbounded read.
+pub fn page_bounds(limit: usize, offset: usize) -> (i64, i64) {
+    (
+        clamp_limit(Some(limit)) as i64,
+        offset.min(i64::MAX as usize) as i64,
+    )
+}
+
 #[async_trait]
 pub trait CapabilityLedger: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn CapabilityLedger>;

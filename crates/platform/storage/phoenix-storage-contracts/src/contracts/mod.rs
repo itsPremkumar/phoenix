@@ -126,8 +126,8 @@ pub use self::bot_roster_repository::BotRosterRepository;
 pub use self::brain::NewBrainProposal;
 pub use self::capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use self::capability_ledger::{
-    clamp_limit, validate_collection, validate_record_id, CapabilityLedger, LedgerEvent,
-    LedgerRecord, RecordWithEvents, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+    clamp_limit, page_bounds, validate_collection, validate_record_id, CapabilityLedger,
+    LedgerEvent, LedgerRecord, RecordWithEvents, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
 
 pub use self::acceptance::{GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity};

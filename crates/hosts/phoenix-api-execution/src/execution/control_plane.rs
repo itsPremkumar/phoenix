@@ -8,9 +8,14 @@ use serde_json::json;
 
 use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::{
-    overnight::RunBudget, overnight::RunControlState, plan_evolution::PlanChangeSet,
+    overnight::RunBudget,
+    overnight::RunControlState,
+    plan_evolution::PlanChangeSet,
     provider_diagnostics::{FailureClass, ProviderDiagnosticEntry},
-    run_recovery::RecoveryStatus, scope::ScopeViolation, worktree::ChangedFileInput,
+    run_recovery::RecoveryStatus,
+    scope::ScopeViolation,
+    worktree::ChangedFileInput,
+    DEFAULT_LIST_LIMIT,
 };
 
 use phoenix_api_kernel::AppState;
@@ -516,7 +521,9 @@ async fn list_worktrees(State(state): State<AppState>, Path(scope_id): Path<Stri
         Some(repo) => repo,
         None => return unavailable(),
     };
-    match repo.list_worktrees(&scope_id).await {
+    // No client page size on this route: bound the read by the shared default
+    // list page instead of returning every worktree of the scope.
+    match repo.list_worktrees(&scope_id, DEFAULT_LIST_LIMIT, 0).await {
         Ok(rows) => Json(json!(rows)).into_response(),
         Err(error) => api_err(error),
     }
