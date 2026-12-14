@@ -156,14 +156,26 @@ fn live_table_identifier(table: &str) -> SurrealResult<&str> {
 }
 
 /// Open one LIVE SELECT and keep its subscription id beside the stream.
+///
+/// `owner_id` narrows the subscription server-side to one owner's rows. The
+/// table is validated as an identifier and the owner is bound as `$owner`,
+/// never interpolated into the statement.
 async fn open_live_query(
     engine: &SurrealEngine,
     table: &str,
+    owner_id: Option<&str>,
 ) -> SurrealResult<(LiveQueryGuard, LiveStream)> {
     let table = live_table_identifier(table)?;
     let db = engine.db().clone();
-    let mut response = db
-        .query(format!("LIVE SELECT * FROM {table};"))
+    let query = match owner_id {
+        Some(owner) => db
+            .query(format!(
+                "LIVE SELECT * FROM {table} WHERE owner_id = $owner;"
+            ))
+            .bind(("owner", owner.to_string())),
+        None => db.query(format!("LIVE SELECT * FROM {table};")),
+    };
+    let mut response = query
         .await
         .map_err(|error| {
             SurrealError::Query(format!("cannot open live select on `{table}`: {error}"))
@@ -173,7 +185,9 @@ async fn open_live_query(
             SurrealError::Query(format!("cannot open live select on `{table}`: {error}"))
         })?;
     let id: surrealdb::types::Value = response.take(0).map_err(|error| {
-        SurrealError::Query(format!("cannot read the live select id on `{table}`: {error}"))
+        SurrealError::Query(format!(
+            "cannot read the live select id on `{table}`: {error}"
+        ))
     })?;
     let uuid = match id {
         surrealdb::types::Value::Uuid(uuid) => uuid,
@@ -186,7 +200,9 @@ async fn open_live_query(
     let stream = response
         .stream::<surrealdb::Notification<SdkValue>>(0)
         .map_err(|error| {
-            SurrealError::Query(format!("cannot stream the live select on `{table}`: {error}"))
+            SurrealError::Query(format!(
+                "cannot stream the live select on `{table}`: {error}"
+            ))
         })?;
     Ok((LiveQueryGuard { db, uuid }, stream))
 }
@@ -345,9 +361,31 @@ async fn forward_shared_events(
 }
 
 impl SharedTableLiveHub {
+    /// Start a hub over every row of `table` (global tables).
     pub async fn start(
         engine: &SurrealEngine,
         table: impl Into<String>,
+        channel_capacity: usize,
+    ) -> SurrealResult<Self> {
+        Self::start_scoped(engine, table, None, channel_capacity).await
+    }
+
+    /// Start a hub whose server-side subscription only streams rows owned by
+    /// `owner_id`. `LiveScopeFilter` stays defense in depth on top of this,
+    /// never the isolation boundary.
+    pub async fn start_for_owner(
+        engine: &SurrealEngine,
+        table: impl Into<String>,
+        owner_id: impl Into<String>,
+        channel_capacity: usize,
+    ) -> SurrealResult<Self> {
+        Self::start_scoped(engine, table, Some(owner_id.into()), channel_capacity).await
+    }
+
+    async fn start_scoped(
+        engine: &SurrealEngine,
+        table: impl Into<String>,
+        owner_id: Option<String>,
         channel_capacity: usize,
     ) -> SurrealResult<Self> {
         let table = table.into();
@@ -368,13 +406,11 @@ impl SharedTableLiveHub {
                 let opened = await_live_open(
                     &table_for_task,
                     Duration::from_millis(tuning.live_open_timeout_ms),
-                    open_live_query(&engine, &table_for_task),
+                    open_live_query(&engine, &table_for_task, owner_id.as_deref()),
                 )
                 .await;
                 let (guard, mut notifications) = match opened {
-                    Ok(opened) => {
-                        opened
-                    }
+                    Ok(opened) => opened,
                     Err(error) => {
                         attempt += 1;
                         if attempt >= tuning.live_reconnect_attempts {
@@ -509,7 +545,7 @@ pub async fn subscribe_table_live(
     let table = table.into();
     let table_for_task = table.clone();
     let tuning = engine.connection_tuning();
-        let engine = engine.clone();
+    let engine = engine.clone();
 
     let (tx, events) = mpsc::channel(buffer.max(16));
     let termination = Arc::new(LiveTermination::new());
@@ -522,7 +558,7 @@ pub async fn subscribe_table_live(
     let (first_guard, mut notifications) = await_live_open(
         &table_for_task,
         Duration::from_millis(tuning.live_open_timeout_ms),
-        open_live_query(&engine, &table_for_task),
+        open_live_query(&engine, &table_for_task, None),
     )
     .await?;
     if let Ok(mut slot) = live_query_id_task.lock() {
@@ -539,7 +575,7 @@ pub async fn subscribe_table_live(
                     let opened = await_live_open(
                         &table_for_task,
                         Duration::from_millis(tuning.live_open_timeout_ms),
-                        open_live_query(&engine, &table_for_task),
+                        open_live_query(&engine, &table_for_task, None),
                     )
                     .await;
                     match opened {
@@ -716,6 +752,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_owner_scoped_hub_never_delivers_another_owners_rows() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let hub = SharedTableLiveHub::start_for_owner(&engine, "project_handoff", "alice", 32)
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while hub.live_query_id().is_none() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the hub never opened its live subscription"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        // Observe the hub's upstream unfiltered: a client-side filter must
+        // not be what hides another owner's row.
+        let mut events = hub.subscribe(LiveScopeFilter::default());
+
+        engine
+            .execute_with(
+                "CREATE project_handoff:h_bob CONTENT { record_id: 'h_bob', owner_id: 'bob', project_id: project:p1, from_agent: 'bot1', to_agent: 'bot2', summary: 'not alice', context: '{}', state: 'offered', created_at: time::now() };",
+                vec![],
+            )
+            .await
+            .unwrap();
+        engine
+            .execute_with(
+                "CREATE project_handoff:h_alice CONTENT { record_id: 'h_alice', owner_id: 'alice', project_id: project:p1, from_agent: 'bot1', to_agent: 'bot2', summary: 'for alice', context: '{}', state: 'offered', created_at: time::now() };",
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .expect("timed out waiting for the owner's live event")
+            .expect("live channel closed");
+        assert_eq!(
+            event
+                .record
+                .get("record_id")
+                .and_then(|value| value.as_str()),
+            Some("h_alice"),
+            "an owner-scoped hub delivered another owner's row: {event:?}"
+        );
+        let stray = tokio::time::timeout(Duration::from_millis(250), events.recv()).await;
+        assert!(
+            stray.is_err(),
+            "an owner-scoped hub delivered another owner's row after the owner's: {stray:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn live_open_timeout_returns_error_instead_of_hanging() {
         let result = await_live_open::<surrealdb::Stream<Vec<SdkValue>>, surrealdb::Error>(
             "project_handoff",
@@ -816,7 +904,10 @@ mod tests {
             .expect("timed out waiting for an event after reconnect")
             .expect("live channel closed");
         assert_eq!(
-            event.record.get("record_id").and_then(|value| value.as_str()),
+            event
+                .record
+                .get("record_id")
+                .and_then(|value| value.as_str()),
             Some("h_after")
         );
     }
