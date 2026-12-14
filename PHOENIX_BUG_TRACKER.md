@@ -18,11 +18,11 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 | F08 | P1 | NOT_STARTED | Aggregate Kanban projection with synthetic IDs. |
 | F09 | P0 | NOT_STARTED | Schedule claim clears next_run_at before durable admission. |
 | F10 | P1 | NOT_STARTED | Orchestrator claim service skeleton; fleet status fixed zeros. |
-| F11 | P0 | NOT_STARTED | Proactive serving mixes repo and in-memory state. |
+| F11 | P0 | FIXED_PENDING_VERIFICATION | Committed `63eb0dbf`: owner/workspace-scoped repository authority for inbox/dedup/approvals/snoozes/outcomes (memory map demoted to cache), plugin-tick signal processing with sweep as reconciliation, typed 503 readiness gating of mutation routes, no fixed default board. Gates: phoenix-proactive 152 unit + 1 real-store integration passed; clippy clean. Open: serve.rs handoff applied but not build-verified; watch_board_ids must be configured for blocked-card harvesting. |
 | F12 | P0 | IMPLEMENTING | Lane active: authenticated reviewer identity, CAS promotion, audit record. |
 | F13 | P0 | FIXED_PENDING_VERIFICATION | Review REQUEST-CHANGES round repaired: in-process atomic claim, ownership-checked claim release, authorized ownerless-room stream fallback, positive-control stream test, one shared ledger key + uuid-v5 reply id, caller extractor. Gates: group_isolation_integration 2 passed (isolated store); messages 3 unit + admission 1 + owner-scoping 1; checks exit 0; clippy exit 0 on touched packages; clippy micro-fixes committed `f6d3c84f`. Open: serve.rs handoff (`reports/F-serve-handoff.txt`) pending lane A ownership. |
 | F14 | P0 | IMPLEMENTING | Lane active: aliases behind authenticated policy, config-admin grant, live coordinator. |
-| F15 | P0 | IMPLEMENTING | Lane active: persisted estop authority, canonical plugin state. |
+| F15 | P0 | FIXED_PENDING_VERIFICATION | Implemented: repository-backed governance e-stop (authenticated engage/release), agent admission blocks global + owner stops, apex estop reads persisted stop, plugin state Surreal-backed everywhere with no silent file fallback. Gates: governance 6/6, plugin-registry 15/15. Open: 5 of 6 estop_authority tests blocked by a pre-existing thread.created_at schema regression (owner fix needed), serve.rs handoff applied but not build-verified; test target not committed while red. |
 | F16 | P1 | NOT_STARTED | Gemini streaming capability mismatch; thread SSE paths. |
 | F17 | P1 | NOT_STARTED | Project collaboration swallows crew/settings failures. |
 | F18 | P0 | VERIFIED | Harness imports repaired; 22 Playwright tests discovered; bun verify green. Full browser run still blocked on verification binary + isolated DB. |
