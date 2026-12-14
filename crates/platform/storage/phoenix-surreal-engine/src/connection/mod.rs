@@ -426,6 +426,7 @@ fn storage_error_kind(error: &SurrealError) -> &'static str {
         SurrealError::Record(_) => "record",
         SurrealError::Health(_) => "health",
         SurrealError::Backup(_) => "backup",
+        SurrealError::RetentionGap { .. } => "retention_gap",
         SurrealError::Other(_) => "other",
     }
 }

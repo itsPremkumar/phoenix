@@ -62,6 +62,16 @@ pub trait WorkflowRepository: Send + Sync {
     async fn get_workflow_trigger(&self, id: &str) -> Result<Option<WorkflowTriggerRow>>;
     async fn set_workflow_trigger_state(&self, id: &str, state: &str) -> Result<bool>;
     async fn mark_workflow_trigger_fired(&self, id: &str, due_at: Option<&str>) -> Result<bool>;
+    /// Atomically admit one trigger occurrence: when the trigger still
+    /// exists, is enabled and armed, create `run` and move the trigger to
+    /// `fired` (stamping `last_fired_at`, clearing `due_at`) in ONE
+    /// transaction. Returns false when the guard refuses; nothing is written
+    /// then, so two concurrent fires can never both admit an occurrence.
+    async fn admit_trigger_occurrence(
+        &self,
+        trigger_id: &str,
+        run: &WorkflowRunRow,
+    ) -> Result<bool>;
     async fn delete_workflow_trigger(&self, id: &str) -> Result<bool>;
     async fn insert_workflow_quarantine(&self, row: &WorkflowQuarantineRow) -> Result<()>;
     async fn list_workflow_quarantine(&self, limit: usize) -> Result<Vec<WorkflowQuarantineRow>>;

@@ -460,6 +460,13 @@ mod tests {
         ) -> Result<bool> {
             unmodelled()
         }
+        async fn admit_trigger_occurrence(
+            &self,
+            _trigger_id: &str,
+            _run: &WorkflowRunRow,
+        ) -> Result<bool> {
+            unmodelled()
+        }
         async fn delete_workflow_trigger(&self, _id: &str) -> Result<bool> {
             unmodelled()
         }

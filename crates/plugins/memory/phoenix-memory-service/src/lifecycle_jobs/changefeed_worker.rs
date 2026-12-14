@@ -20,9 +20,11 @@ impl IncrementalMemoryWorker {
         F: FnOnce(Vec<phoenix_storage_surrealdb::changefeed::ChangefeedBatch>) -> Fut,
         Fut: std::future::Future<Output = SurrealResult<()>>,
     {
-        self.pipeline
+        let outcome = self
+            .pipeline
             .poll_and_advance(&self.consumer_id, "memory_item", batch_limit, on_batch)
-            .await
+            .await?;
+        Ok(outcome.processed)
     }
 }
 
@@ -56,7 +58,8 @@ impl IncrementalGraphCommunityWorker {
                     Ok(())
                 },
             )
-            .await?;
+            .await?
+            .processed;
         total += entity_batches;
 
         let edge_batches = self
@@ -70,7 +73,8 @@ impl IncrementalGraphCommunityWorker {
                     Ok(())
                 },
             )
-            .await?;
+            .await?
+            .processed;
         total += edge_batches;
 
         if total > 0 {

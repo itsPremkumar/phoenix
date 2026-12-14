@@ -18,6 +18,19 @@ pub enum SurrealError {
     Health(String),
     #[error("the backup failed: {0}")]
     Backup(String),
+    /// The consumer's cursor predates the retained changefeed window: entries
+    /// between the cursor and the oldest retained one are gone. The consumer
+    /// must run an authoritative full pass and advance its cursor to head.
+    #[error(
+        "the changefeed for `{table}` no longer retains versionstamp {cursor} \
+         (oldest retained: {oldest_retained:?}); run an authoritative full pass \
+         and reset the cursor to head"
+    )]
+    RetentionGap {
+        table: String,
+        cursor: u64,
+        oldest_retained: Option<u64>,
+    },
     #[error("{0}")]
     Other(String),
 }
@@ -36,6 +49,7 @@ impl SurrealError {
             Self::Record(_) => "record",
             Self::Health(_) => "health",
             Self::Backup(_) => "backup",
+            Self::RetentionGap { .. } => "retention_gap",
             Self::Other(_) => "other",
         }
     }
@@ -81,6 +95,7 @@ impl From<SurrealError> for PhoenixError {
             | SurrealError::Health(message)
             | SurrealError::Backup(message)
             | SurrealError::Other(message) => PhoenixError::Storage(message),
+            gap @ SurrealError::RetentionGap { .. } => PhoenixError::Storage(gap.to_string()),
         }
     }
 }

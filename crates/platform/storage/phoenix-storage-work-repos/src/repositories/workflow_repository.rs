@@ -532,6 +532,115 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_trigger SET payload=$payload,due_at=$due WHERE record_id=$id RETURN AFTER;",vec![("payload",value(env.payload)),("due",crate::engine::optional(r.due_at)),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
         Ok(!rows.is_empty())
     }
+    async fn admit_trigger_occurrence(
+        &self,
+        trigger_id: &str,
+        run: &WorkflowRunRow,
+    ) -> Result<bool> {
+        let trigger_id = trigger_id.to_owned();
+        let run_id = run.id.clone();
+        let fired_at = chrono::Utc::now().to_rfc3339();
+        let run_envelope = Self::envelope(
+            &run.id,
+            run,
+            Some(run.workflow_id.clone()),
+            None,
+            Some(run.created_at.clone()),
+            Some(run.plan_version),
+            None,
+            None,
+            Some(run.state.clone()),
+            None,
+            None,
+            None,
+            None,
+        )?;
+        self.engine
+            .transaction_with_retry(move || {
+                let trigger_id = trigger_id.clone();
+                let run_id = run_id.clone();
+                let fired_at = fired_at.clone();
+                let run_envelope = run_envelope.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        // Read the trigger inside the transaction so the guard
+                        // and the writes below cannot be split by a concurrent
+                        // fire, disarm or delete.
+                        let mut response = transaction
+                            .query(
+                                "SELECT * FROM phoenix_workflow_trigger \
+                                 WHERE record_id = $id LIMIT 1;",
+                            )
+                            .bind(("id", value(trigger_id.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let triggers: Vec<Envelope> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let Some(mut trigger) = triggers.into_iter().next() else {
+                            return Ok(false);
+                        };
+                        if trigger.enabled != Some(true) || trigger.state.as_deref() != Some("armed")
+                        {
+                            return Ok(false);
+                        }
+                        let mut row: WorkflowTriggerRow =
+                            serde_json::from_str(&trigger.payload).map_err(|error| {
+                                crate::SurrealError::Record(format!(
+                                    "cannot decode the workflow trigger: {error}"
+                                ))
+                            })?;
+                        row.last_fired_at = Some(fired_at);
+                        row.due_at = None;
+                        row.state = "fired".into();
+                        trigger.payload = serde_json::to_string(&row).map_err(|error| {
+                            crate::SurrealError::Record(format!(
+                                "cannot encode the workflow trigger: {error}"
+                            ))
+                        })?;
+                        let mut response = transaction
+                            .query(
+                                "CREATE type::record('phoenix_workflow_run', $id) \
+                                 CONTENT $record RETURN AFTER;",
+                            )
+                            .bind(("id", value(run_id)))
+                            .bind(("record", value(run_envelope)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let created: Vec<Envelope> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if created.is_empty() {
+                            return Err(crate::SurrealError::Record(
+                                "the trigger occurrence run was not created".into(),
+                            ));
+                        }
+                        let mut response = transaction
+                            .query(
+                                "UPDATE phoenix_workflow_trigger SET payload = $payload, \
+                                 state = 'fired', due_at = NONE WHERE record_id = $id \
+                                 RETURN AFTER;",
+                            )
+                            .bind(("payload", value(trigger.payload)))
+                            .bind(("id", value(trigger_id)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let updated: Vec<Envelope> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(!updated.is_empty())
+                    })
+                }
+            })
+            .await
+            .map_err(Self::storage)
+    }
     async fn delete_workflow_trigger(&self, id: &str) -> Result<bool> {
         let found = self.get_workflow_trigger(id).await?.is_some();
         if found {
