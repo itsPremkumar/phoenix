@@ -20,7 +20,7 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 | F10 | P1 | NOT_STARTED | Orchestrator claim service skeleton; fleet status fixed zeros. |
 | F11 | P0 | NOT_STARTED | Proactive serving mixes repo and in-memory state. |
 | F12 | P0 | IMPLEMENTING | Lane active: authenticated reviewer identity, CAS promotion, audit record. |
-| F13 | P0 | TESTING | Implemented by lane; independent review in progress. Host compile blocked by unrelated in-flight tree breakage. |
+| F13 | P0 | FIXED_PENDING_VERIFICATION | Review REQUEST-CHANGES round repaired: in-process atomic claim, ownership-checked claim release, authorized ownerless-room stream fallback, positive-control stream test, one shared ledger key + uuid-v5 reply id, caller extractor. Gates: group_isolation_integration 2 passed (isolated store); messages 3 unit + admission 1 + owner-scoping 1; checks exit 0; clippy exit 0 on touched packages; clippy micro-fixes committed `f6d3c84f`. Open: serve.rs handoff (`reports/F-serve-handoff.txt`) pending lane A ownership. |
 | F14 | P0 | IMPLEMENTING | Lane active: aliases behind authenticated policy, config-admin grant, live coordinator. |
 | F15 | P0 | IMPLEMENTING | Lane active: persisted estop authority, canonical plugin state. |
 | F16 | P1 | NOT_STARTED | Gemini streaming capability mismatch; thread SSE paths. |

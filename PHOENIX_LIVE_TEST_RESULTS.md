@@ -14,6 +14,9 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-14 | Storage-live delivery | `Run-IsolatedDbTests.ps1` → `cargo test -p phoenix-storage-live` | exit 0; 20 passed / 0 failed |
 | 2026-12-14 | Company-doc changefeed replay | isolated-store test | exit 0; 1 passed |
 | 2026-12-14 | Clippy touched crates | `cargo clippy -p phoenix-storage-live --all-targets -- -D warnings`; `-p phoenix-surreal-engine --lib` | exit 0; clean |
+| 2026-12-14 | Room isolation stream | `Run-IsolatedDbTests.ps1` → `cargo test -p phoenix-api --test group_isolation_integration` | exit 0; 2 passed / 0 failed (cross-tenant + same-name no-cross-delivery with positive control) |
+| 2026-12-14 | Messages admission/scoping | `Run-IsolatedDbTests.ps1` → `cargo test -p phoenix-messages` | exit 0; 3 unit, bot_reply_admission 1, owner_scoping 1 |
+| 2026-12-14 | Workflow plan pinning | `Run-IsolatedDbTests.ps1` → workflow_plan_pinning_integration T1–T4; kernel workflow_executor; phoenix-api-execution | T1–T4 4 passed / 0 failed; executor 8 passed; execution 13 passed; `cargo check --all-targets` exit 0 |
 
 ## Blocked / unrun (with the exact reason)
 
