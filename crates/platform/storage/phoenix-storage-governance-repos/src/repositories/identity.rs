@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::engine::{value, SurrealEngine};
+use crate::error::SurrealError;
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct UserRecord {
@@ -148,6 +149,66 @@ impl SurrealIdentityRepository {
     }
     fn storage(e: impl std::fmt::Display) -> PhoenixError {
         PhoenixError::Storage(e.to_string())
+    }
+
+    /// Claims every legacy-owned row for `owner` in ONE transaction.
+    ///
+    /// The nine per-resource updates used to run one after another on the bare
+    /// connection, so a failure halfway left the earlier tables claimed by the
+    /// new owner while the caller only saw an error. Sharing one transaction
+    /// makes the claim all-or-nothing, and a concurrent claim that hits a
+    /// write conflict is replayed instead of half-applied. Both
+    /// `IdentityRepository` and `OwnershipRepository` expose this behaviour
+    /// through the same implementation.
+    async fn claim_legacy_rows_transactional(
+        &self,
+        owner: UserId,
+    ) -> Result<Vec<(OwnedResource, usize)>> {
+        let owner = owner.to_string();
+        self.engine
+            .transaction_with_retry(move || {
+                let owner = owner.clone();
+                move |transaction| {
+                    let owner = owner.clone();
+                    Box::pin(async move {
+                        let mut claimed = Vec::new();
+                        for resource in [
+                            OwnedResource::Threads,
+                            OwnedResource::Goals,
+                            OwnedResource::Tasks,
+                            OwnedResource::Bots,
+                            OwnedResource::Swarms,
+                            OwnedResource::Memories,
+                            OwnedResource::Runs,
+                            OwnedResource::Approvals,
+                            OwnedResource::Automations,
+                        ] {
+                            let table = surreal_owner_table(resource);
+                            let statement = format!(
+                                "UPDATE {table} SET owner_id = $owner \
+                                 WHERE owner_id = NONE OR owner_id = $legacy RETURN AFTER"
+                            );
+                            let mut response = transaction
+                                .query(statement)
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("legacy", value(LEGACY_OWNER.to_owned())))
+                                .await
+                                .map_err(|error| SurrealError::Query(error.to_string()))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(error.to_string()))?;
+                            let rows: Vec<OwnerRecord> = response
+                                .take(0)
+                                .map_err(|error| SurrealError::Query(error.to_string()))?;
+                            if !rows.is_empty() {
+                                claimed.push((resource, rows.len()));
+                            }
+                        }
+                        Ok(claimed)
+                    })
+                }
+            })
+            .await
+            .map_err(Self::storage)
     }
 }
 
@@ -458,32 +519,7 @@ impl IdentityRepository for SurrealIdentityRepository {
         Ok(!rows.is_empty())
     }
     async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
-        let tables = [
-            (OwnedResource::Threads, "thread"),
-            (OwnedResource::Goals, "goal"),
-            (OwnedResource::Tasks, "task"),
-            (OwnedResource::Bots, "bot"),
-            (OwnedResource::Swarms, "swarm"),
-            (OwnedResource::Memories, "memory_item"),
-            (OwnedResource::Runs, "run"),
-            (OwnedResource::Approvals, "approval"),
-            (OwnedResource::Automations, "automation"),
-        ];
-        let mut claimed = Vec::new();
-        for (kind, table) in tables {
-            let q = format!(
-                "UPDATE {table} SET owner_id = $owner WHERE owner_id = NONE OR owner_id = '__legacy__' RETURN BEFORE"
-            );
-            let rows: Vec<serde_json::Value> = self
-                .engine
-                .query_with(&q, vec![("owner", value(owner.to_string()))])
-                .await
-                .map_err(Self::storage)?;
-            if !rows.is_empty() {
-                claimed.push((kind, rows.len()));
-            }
-        }
-        Ok(claimed)
+        self.claim_legacy_rows_transactional(owner).await
     }
 }
 
@@ -542,38 +578,7 @@ impl OwnershipRepository for SurrealIdentityRepository {
         Ok(!rows.is_empty())
     }
     async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
-        let mut output = Vec::new();
-        for resource in [
-            OwnedResource::Threads,
-            OwnedResource::Goals,
-            OwnedResource::Tasks,
-            OwnedResource::Bots,
-            OwnedResource::Swarms,
-            OwnedResource::Memories,
-            OwnedResource::Runs,
-            OwnedResource::Approvals,
-            OwnedResource::Automations,
-        ] {
-            let table = surreal_owner_table(resource);
-            let q = format!(
-                "UPDATE {table} SET owner_id = $owner WHERE owner_id = NONE OR owner_id = $legacy RETURN AFTER"
-            );
-            let rows = self
-                .engine
-                .query_with::<OwnerRecord>(
-                    &q,
-                    vec![
-                        ("owner", value(owner.to_string())),
-                        ("legacy", value(LEGACY_OWNER.to_owned())),
-                    ],
-                )
-                .await
-                .map_err(Self::storage)?;
-            if !rows.is_empty() {
-                output.push((resource, rows.len()));
-            }
-        }
-        Ok(output)
+        self.claim_legacy_rows_transactional(owner).await
     }
     async fn count_legacy_rows(&self) -> Result<usize> {
         let mut total = 0;
@@ -724,6 +729,71 @@ mod ownership_check_tests {
                 Ownership::Owned
             );
         }
+    }
+
+    /// Failure atomicity: the claim touches nine tables, so a rejected update on
+    /// one of them must roll back the rows already claimed in the same call.
+    /// `task` is the third table the claim reaches; its owner update is
+    /// rejected by a field assertion, after the `goal` update has run.
+    #[tokio::test]
+    async fn a_failed_legacy_claim_rolls_back_every_table() {
+        let repos = repositories().await;
+        let owner = UserId::new();
+        repos
+            .core
+            .engine()
+            .query::<serde_json::Value>(&format!(
+                "CREATE goal CONTENT {{ record_id: 'goal-claim-rollback', owner_id: '{LEGACY_OWNER}', \
+                 title: 'legacy goal', state: 'active', created_at: time::now(), updated_at: time::now() }};"
+            ))
+            .await
+            .expect("legacy goal");
+        repos
+            .core
+            .engine()
+            .query::<serde_json::Value>(&format!(
+                "CREATE task CONTENT {{ record_id: 'task-claim-rollback', owner_id: '{LEGACY_OWNER}', \
+                 title: 'legacy task', state: 'pending', created_at: time::now(), updated_at: time::now() }};"
+            ))
+            .await
+            .expect("legacy task");
+        repos
+            .core
+            .engine()
+            .query::<serde_json::Value>(&format!(
+                "DEFINE FIELD OVERWRITE owner_id ON TABLE task TYPE string ASSERT $value != '{owner}';"
+            ))
+            .await
+            .expect("claim guard");
+
+        for claimed in [
+            IdentityRepository::claim_legacy_rows(&repos.ownership, owner).await,
+            OwnershipRepository::claim_legacy_rows(&repos.ownership, owner).await,
+        ] {
+            assert!(
+                claimed.is_err(),
+                "the guarded task update must fail the claim: {claimed:?}"
+            );
+        }
+
+        assert_eq!(
+            repos
+                .ownership
+                .resource_owner(OwnedResource::Goals, "goal-claim-rollback")
+                .await
+                .expect("goal owner"),
+            Some(LEGACY_OWNER.to_owned()),
+            "the earlier goal claim must roll back with the failed task claim"
+        );
+        assert_eq!(
+            repos
+                .ownership
+                .resource_owner(OwnedResource::Tasks, "task-claim-rollback")
+                .await
+                .expect("task owner"),
+            Some(LEGACY_OWNER.to_owned()),
+            "the rejected task keeps its legacy owner"
+        );
     }
 
     #[tokio::test]

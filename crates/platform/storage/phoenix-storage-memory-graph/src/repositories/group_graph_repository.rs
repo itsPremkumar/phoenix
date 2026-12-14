@@ -123,6 +123,13 @@ impl<'a> DocumentMeta<'a> {
     }
 }
 
+/// The per-group event sequence counter, stored as one
+/// `phoenix_group_document` row (`domain = event_sequence`, `record_id` = group).
+#[derive(Debug, Clone, SurrealValue)]
+struct EventSequence {
+    order_num: i64,
+}
+
 #[derive(Debug, Clone, SurrealValue)]
 struct MessageDocument {
     id: RecordId,
@@ -155,6 +162,19 @@ pub struct SurrealGroupGraphRepository {
 }
 
 impl SurrealGroupGraphRepository {
+    /// Total transaction chains one group event append may run.
+    ///
+    /// Appends to the same group serialize on that group's sequence record, so
+    /// in a burst of N appends the unluckiest writer can lose a round to each
+    /// competitor. `transaction_with_retry` already replays commit conflicts up
+    /// to the configured `max_conflict_attempts` (four by default); this outer
+    /// bound adds fresh retry chains so the eight-way burst pinned by
+    /// `concurrent_group_events_never_share_a_sequence` converges instead of
+    /// surfacing a conflict. Eight chains of four attempts match the
+    /// 32-attempt bound the durable storage backend uses for its global
+    /// sequence under burst load.
+    const EVENT_SEQUENCE_ATTEMPTS: u32 = 8;
+
     pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
         Self {
             engine,
@@ -346,13 +366,12 @@ impl SurrealGroupGraphRepository {
             .map_err(Self::storage)?;
         let mut moved = 0;
         for row in rows {
-            let message: GroupMessageRow = serde_json::from_str(&row.payload)
-                .map_err(|error| {
-                    PhoenixError::Storage(format!(
-                        "legacy group message `{}` cannot be read: {error}",
-                        row.record_id
-                    ))
-                })?;
+            let message: GroupMessageRow = serde_json::from_str(&row.payload).map_err(|error| {
+                PhoenixError::Storage(format!(
+                    "legacy group message `{}` cannot be read: {error}",
+                    row.record_id
+                ))
+            })?;
             let owner = if message.group_id.is_empty() {
                 crate::LOCAL_OWNER_SCOPE.to_owned()
             } else {
@@ -557,11 +576,7 @@ impl SurrealGroupGraphRepository {
         Ok(rows.into_iter().next().map(Self::message_row))
     }
 
-    async fn update_group_message_content_unscoped(
-        &self,
-        id: &str,
-        content: &str,
-    ) -> Result<bool> {
+    async fn update_group_message_content_unscoped(&self, id: &str, content: &str) -> Result<bool> {
         let rows: Vec<MessageDocument> = self
             .engine
             .query_with(
@@ -938,7 +953,11 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         limit: usize,
     ) -> Result<Vec<GroupMessageRow>> {
         let owner = self.message_owner(group_id).await?;
-        let limit = if limit == usize::MAX { 1_000_000 } else { limit };
+        let limit = if limit == usize::MAX {
+            1_000_000
+        } else {
+            limit
+        };
         let rows: Vec<MessageDocument> = self
             .engine
             .query_with(
@@ -1442,25 +1461,109 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn append_group_event(&self, event: &GroupEventRow) -> Result<i64> {
-        let existing: Vec<GroupDocument> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_document WHERE domain = 'event' AND group_id = $group ORDER BY order_num DESC LIMIT 1;",
-            vec![("group", crate::engine::value(event.group_id.clone()))],
-        ).await.map_err(Self::storage)?;
-        let seq = existing.first().and_then(|row| row.order_num).unwrap_or(0) + 1;
-        let mut row = event.clone();
-        row.seq = seq;
-        let record = Self::document(
-            DocumentMeta {
-                group_id: Some(&row.group_id),
-                key1: Some(&row.kind),
-                key2: row.actor.as_deref(),
-                order_num: Some(seq),
-                ..DocumentMeta::new("event", &row.id, &row.created_at)
-            },
-            &row,
-        )?;
-        self.save(record).await?;
-        Ok(seq)
+        let group_id = event.group_id.clone();
+        let event = event.clone();
+        // The sequence lives in a per-group counter document, not in the event
+        // rows themselves: the previous read-max-then-write let concurrent
+        // appends read the same maximum and persist the same `order_num`.
+        // Every append now increments the same counter inside the same
+        // transaction that stores the event, so two appends cannot both win:
+        // SurrealDB aborts the conflicting transaction and
+        // `transaction_with_retry` replays it against the committed value.
+        let counter = RecordId::new(
+            "phoenix_group_document",
+            format!("event_sequence-{group_id}"),
+        );
+        let mut attempt = 1;
+        loop {
+            let group_id = group_id.clone();
+            let counter = counter.clone();
+            let event = event.clone();
+            let outcome = self
+                .engine
+                .transaction_with_retry(move || {
+                    let group_id = group_id.clone();
+                    let counter = counter.clone();
+                    let event = event.clone();
+                    move |transaction| {
+                        let group_id = group_id.clone();
+                        let counter = counter.clone();
+                        let event = event.clone();
+                        Box::pin(async move {
+                            // `order_num` is read and written by the same
+                            // statement, so the increment is atomic. The first
+                            // allocation continues after the highest legacy event
+                            // instead of colliding with rows written before the
+                            // counter existed.
+                            let mut response = transaction
+                                .query(
+                                    "UPSERT $counter SET domain = 'event_sequence', record_id = $group, group_id = $group, \
+                                     order_num = (IF order_num = NONE THEN (SELECT VALUE order_num FROM phoenix_group_document \
+                                     WHERE domain = 'event' AND group_id = $group ORDER BY order_num DESC LIMIT 1)[0] ?? 0 \
+                                     ELSE order_num END) + 1, \
+                                     created_at = created_at ?? <string>time::now(), payload = payload ?? '{}' RETURN AFTER;",
+                                )
+                                .bind(("counter", crate::engine::value(counter)))
+                                .bind(("group", crate::engine::value(group_id)))
+                                .await
+                                .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                                .check()
+                                .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                            let counters: Vec<EventSequence> = response
+                                .take(0)
+                                .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                            let Some(counter) = counters.first() else {
+                                return Err(crate::SurrealError::Record(
+                                    "the group event sequence was not allocated".into(),
+                                ));
+                            };
+                            let seq = counter.order_num;
+                            let mut stored = event;
+                            stored.seq = seq;
+                            let record = Self::document(
+                                DocumentMeta {
+                                    group_id: Some(&stored.group_id),
+                                    key1: Some(&stored.kind),
+                                    key2: stored.actor.as_deref(),
+                                    order_num: Some(seq),
+                                    ..DocumentMeta::new("event", &stored.id, &stored.created_at)
+                                },
+                                &stored,
+                            )
+                            .map_err(|error| crate::SurrealError::Record(error.to_string()))?;
+                            let mut response = transaction
+                                .query("UPSERT $id CONTENT $record RETURN AFTER;")
+                                .bind(("id", crate::engine::value(record.id.clone())))
+                                .bind(("record", crate::engine::value(record)))
+                                .await
+                                .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                                .check()
+                                .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                            let created: Vec<GroupDocument> = response
+                                .take(0)
+                                .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                            if created.is_empty() {
+                                return Err(crate::SurrealError::Record(
+                                    "the group event write returned no row".into(),
+                                ));
+                            }
+                            Ok(seq)
+                        })
+                    }
+                })
+                .await;
+            match outcome {
+                Ok(seq) => return Ok(seq),
+                Err(crate::SurrealError::Transaction(_))
+                    if attempt < Self::EVENT_SEQUENCE_ATTEMPTS =>
+                {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(u64::from(attempt) * 5))
+                        .await;
+                }
+                Err(error) => return Err(Self::storage(error)),
+            }
+        }
     }
 
     async fn list_group_events(&self, group_id: &str, limit: usize) -> Result<Vec<GroupEventRow>> {
@@ -1709,7 +1812,8 @@ impl GroupGraphAdminRepository for SurrealGroupGraphRepository {
     }
 
     async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
-        self.update_group_message_content_unscoped(id, content).await
+        self.update_group_message_content_unscoped(id, content)
+            .await
     }
 
     async fn update_group_message(
@@ -1817,14 +1921,7 @@ mod tests {
             .await
             .unwrap());
         assert!(!repository
-            .update_group_message_for_owner(
-                "message-1",
-                None,
-                Some(true),
-                None,
-                "owner-b",
-                None,
-            )
+            .update_group_message_for_owner("message-1", None, Some(true), None, "owner-b", None,)
             .await
             .unwrap());
         assert!(!repository
@@ -1844,14 +1941,7 @@ mod tests {
             .await
             .unwrap());
         assert!(repository
-            .update_group_message_for_owner(
-                "message-1",
-                None,
-                Some(true),
-                None,
-                "owner-a",
-                None,
-            )
+            .update_group_message_for_owner("message-1", None, Some(true), None, "owner-a", None,)
             .await
             .unwrap());
         let edited = repository
@@ -1998,6 +2088,75 @@ mod tests {
             .relay_group_message("m1", "p3", "p1", 2)
             .await
             .is_err());
+    }
+
+    /// Race regression: eight appends started together must each get their own
+    /// sequence. The old read-max-then-write path let every task read the same
+    /// maximum and persist the same `order_num`, so the stored events lost
+    /// their total order.
+    #[tokio::test]
+    async fn concurrent_group_events_never_share_a_sequence() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealGroupGraphRepository::new(engine, "owner-a");
+        let event = |id: &str| GroupEventRow {
+            id: id.to_owned(),
+            group_id: "race-group".into(),
+            seq: 0,
+            kind: "race".into(),
+            actor: None,
+            message: None,
+            payload: "{}".into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        // One committed event first, so a lost race collides with an existing
+        // sequence instead of merely starting from zero.
+        assert_eq!(
+            repository
+                .append_group_event(&event("event-seed"))
+                .await
+                .unwrap(),
+            1
+        );
+
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for index in 0..8 {
+            let repository = repository.clone();
+            let barrier = barrier.clone();
+            handles.push(tokio::spawn(async move {
+                barrier.wait().await;
+                repository
+                    .append_group_event(&event(&format!("event-{index}")))
+                    .await
+            }));
+        }
+        let mut sequences = Vec::new();
+        for handle in handles {
+            sequences.push(handle.await.unwrap().unwrap());
+        }
+        sequences.sort_unstable();
+        assert_eq!(
+            sequences,
+            (2..=9).collect::<Vec<_>>(),
+            "every concurrent append must get its own contiguous sequence"
+        );
+
+        let stored: Vec<i64> = repository
+            .list_group_events("race-group", 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.seq)
+            .collect();
+        let mut distinct = stored.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(
+            distinct.len(),
+            stored.len(),
+            "stored events share a sequence"
+        );
+        assert_eq!(distinct, (1..=9).collect::<Vec<_>>());
     }
 
     /// S-08 regression: a group name shared by two owners must resolve to the
