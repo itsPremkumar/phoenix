@@ -36,6 +36,7 @@ impl IntoResponse for ApiError {
             | WorkspaceError::UnknownRule(_) => StatusCode::NOT_FOUND,
             WorkspaceError::DuplicateCompany(_)
             | WorkspaceError::WipLimit { .. }
+            | WorkspaceError::Conflict(_)
             | WorkspaceError::Blocked { .. } => StatusCode::CONFLICT,
             WorkspaceError::ForeignResource { .. } | WorkspaceError::Denied { .. } => {
                 StatusCode::FORBIDDEN

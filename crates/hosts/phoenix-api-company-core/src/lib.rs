@@ -3,7 +3,7 @@
 //! The parent re-exports these under historical `routes::company` paths.
 
 pub use phoenix_api_kernel::{
-    AppState, Principal, api_error, memory_owner_for_principal, phoenix_error,
+    api_error, memory_owner_for_principal, phoenix_error, AppState, Principal,
 };
 
 // Files live in src/company/; declare them at crate root via #[path] so their

@@ -6,12 +6,14 @@ pub mod blueprint;
 pub mod bundle;
 pub mod persistence;
 pub mod policy;
+pub mod work;
 
 pub use analytics::CompanyAnalytics;
 pub use automation::{Action, AutomationRule, AutomationRuleSet, Trigger};
 pub use bundle::CompanyBundle;
 pub use persistence::{KvSnapshotStore, MemorySnapshotStore, SnapshotStore, WorkspaceSnapshot};
 pub use policy::{Capability, CompanyPolicy, Member, Role};
+pub use work::{CompanyWorkBoard, NewWorkItem, WorkItemTransition, WORK_METADATA_KEY};
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -85,6 +87,8 @@ pub enum WorkspaceError {
     UnknownRule(String),
     #[error("invalid request: {0}")]
     Invalid(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
     #[error("storage error: {0}")]
     Storage(String),
 }
@@ -519,7 +523,7 @@ impl CompanyWorkspace {
             if list.iter().any(|p| p.id == row.id || p.name == row.name) {
                 continue;
             }
-            let status = ProjectStatus::parse(&row.state).unwrap_or_else(|| match row.state.as_str() {
+            let status = ProjectStatus::parse(&row.state).unwrap_or(match row.state.as_str() {
                 "completed" | "done" => ProjectStatus::Shipped,
                 _ => ProjectStatus::Active,
             });
@@ -1490,6 +1494,7 @@ impl CompanyWorkspace {
                         status: Some(status.clone()),
                         assignee: request.assignee.clone(),
                         priority: Some(priority),
+                        ..CardDraft::default()
                     },
                     CardScope {
                         project_id: request.project_id.clone(),
@@ -3063,6 +3068,7 @@ async fn run_automation_card_job(pending: PendingAutomationCard) {
                     status: Some(CardStatus::parse(&status)),
                     assignee: None,
                     priority: None,
+                    ..CardDraft::default()
                 },
                 CardScope {
                     project_id: None,
@@ -3768,7 +3774,7 @@ impl CompanyWorkspace {
                 .automation
                 .get(&company_id)
                 .cloned()
-                .unwrap_or_else(|| AutomationRuleSet::shipped()),
+                .unwrap_or_else(AutomationRuleSet::shipped),
         })
     }
 
@@ -3952,9 +3958,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspace_card_is_readable_via_kanban_and_survives_a_restart() {
-        let directory = tempfile::tempdir().unwrap();
         let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace.db")).unwrap();
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
 
         let plugin = WorkspacePlugin::with_store(store.clone(), None);
         let workspace = plugin.workspace();
@@ -4002,10 +4007,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_moved_workspace_card_is_visible_via_the_kanban_service() {
-        let directory = tempfile::tempdir().unwrap();
         let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace-move.db"))
-                .unwrap();
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
         let plugin = WorkspacePlugin::with_store(store, None);
         let workspace = plugin.workspace();
         let company = workspace.provision(provision_request()).await.unwrap();
@@ -4039,10 +4042,8 @@ mod tests {
     /// board, and must survive a workspace restart over the same store.
     #[tokio::test]
     async fn an_automation_card_is_persisted_via_kanban_and_survives_a_restart() {
-        let directory = tempfile::tempdir().unwrap();
         let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace-auto.db"))
-                .unwrap();
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
 
         let plugin = WorkspacePlugin::with_store(store.clone(), None);
         let workspace = plugin.workspace();
@@ -4141,10 +4142,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_projection_refresh_failure_does_not_report_a_written_card_as_failed() {
-        let directory = tempfile::tempdir().unwrap();
         let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("workspace-projection.db"))
-                .unwrap();
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
         let plugin = WorkspacePlugin::with_store(store, None);
         let workspace = plugin.workspace();
         let company = workspace.provision(provision_request()).await.unwrap();

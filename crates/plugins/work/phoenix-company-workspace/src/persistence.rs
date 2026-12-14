@@ -422,24 +422,21 @@ async fn put_with_retry(
     value: &str,
 ) -> Result<(), String> {
     const RETRY_DELAYS_MS: [u64; 3] = [10, 25, 50];
-    let mut last_conflict = String::new();
-    for attempt in 0..=RETRY_DELAYS_MS.len() {
+    let mut delays = RETRY_DELAYS_MS.iter();
+    loop {
         match store.put(key, value).await {
             Ok(()) => return Ok(()),
-            Err(error)
-                if attempt < RETRY_DELAYS_MS.len()
-                    && error.contains("Transaction write conflict") =>
-            {
-                last_conflict = error;
-                tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
-                    .await;
-            }
-            // The final attempt must surface a conflict as an error, never panic
-            // inside an unattended activation/restore path.
+            Err(error) if error.contains("Transaction write conflict") => match delays.next() {
+                Some(delay) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(*delay)).await;
+                }
+                // The final attempt must surface a conflict as an error, never
+                // panic inside an unattended activation/restore path.
+                None => return Err(error),
+            },
             Err(error) => return Err(error),
         }
     }
-    Err(last_conflict)
 }
 
 #[cfg(test)]

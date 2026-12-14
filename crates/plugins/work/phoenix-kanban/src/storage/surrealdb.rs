@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage_surrealdb::{Store, TaskRepository, TaskRow};
+use phoenix_storage_surrealdb::{record_id, value, Store, TaskRecord, TaskRepository, TaskRow};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -35,6 +35,10 @@ struct CardPayload {
     time_spent_seconds: u64,
     #[serde(default)]
     work_sessions: Vec<crate::domain::WorkSession>,
+    /// Payload keys this type does not model. They are preserved verbatim so a
+    /// card save never drops another capability's metadata.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 pub struct SurrealKanbanStore {
@@ -143,10 +147,33 @@ impl SurrealKanbanStore {
                 .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                 .map(|value| value.with_timezone(&chrono::Utc))
                 .unwrap_or(now),
+            acceptance: row.acceptance.clone(),
+            metadata: payload
+                .as_ref()
+                .map(|data| serde_json::Value::Object(data.extra.clone()))
+                .filter(|value| !value.as_object().is_some_and(serde_json::Map::is_empty))
+                .unwrap_or(serde_json::Value::Null),
         }
     }
 
     fn row(board_id: &str, card: &KanbanCard) -> TaskRow {
+        let mut payload = serde_json::json!({
+            "dependencies": card.dependencies,
+            "files": card.files,
+            "tests": card.tests,
+            "history": card.history,
+            "attachments": card.attachments,
+            "estimate_hours": card.estimate_hours,
+            "time_spent_seconds": card.time_spent_seconds,
+            "work_sessions": card.work_sessions,
+        });
+        if let (Some(object), serde_json::Value::Object(extra)) =
+            (payload.as_object_mut(), &card.metadata)
+        {
+            for (key, value) in extra {
+                object.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
         TaskRow {
             id: card.id.clone(),
             goal_id: String::new(),
@@ -156,7 +183,7 @@ impl SurrealKanbanStore {
             role: None,
             state: card.status.to_state().to_string(),
             priority: card.priority.score(),
-            acceptance: None,
+            acceptance: card.acceptance.clone(),
             result: None,
             error: None,
             attempts: 0,
@@ -179,19 +206,7 @@ impl SurrealKanbanStore {
             evidence: card.evidence.clone(),
             deadline: card.deadline.clone(),
             progress: card.progress,
-            payload: Some(
-                serde_json::json!({
-                    "dependencies": card.dependencies,
-                    "files": card.files,
-                    "tests": card.tests,
-                    "history": card.history,
-                    "attachments": card.attachments,
-                    "estimate_hours": card.estimate_hours,
-                    "time_spent_seconds": card.time_spent_seconds,
-                    "work_sessions": card.work_sessions,
-                })
-                .to_string(),
-            ),
+            payload: Some(payload.to_string()),
         }
     }
 
@@ -275,6 +290,52 @@ impl KanbanRepository for SurrealKanbanStore {
         self.migrate_legacy_cards().await?;
         self.tasks.delete_task(card_id).await?;
         Ok(())
+    }
+
+    /// Compare-and-set on the stored card version.
+    ///
+    /// The guard and the write are one SurrealQL statement, so a concurrent
+    /// writer either loses the guard or commits first and makes this statement
+    /// match nothing. Only the fields a move owns are written: the state, the
+    /// company column, the payload (metadata and the activity trail) and the
+    /// version. Goal, dependencies, lease, acceptance and priority of the task
+    /// record stay with their own owners.
+    async fn save_card_if_unchanged(
+        &self,
+        board_id: &str,
+        card: &KanbanCard,
+        expected_updated_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool> {
+        self.migrate_legacy_cards().await?;
+        let row = Self::row(board_id, card);
+        let owner = self.store.owner_id().to_string();
+        let updated_at = row
+            .updated_at
+            .clone()
+            .unwrap_or_else(|| card.updated_at.to_rfc3339());
+        let written: Vec<TaskRecord> = self
+            .store
+            .repositories()
+            .engine
+            .query_with(
+                "UPDATE $record SET \
+                   state = $state, column_id = $column_id, payload = $payload, \
+                   updated_at = type::datetime($updated_at) \
+                 WHERE owner_id = $owner AND updated_at = type::datetime($expected) \
+                 RETURN AFTER;",
+                vec![
+                    ("record", value(record_id("task", row.id.clone()))),
+                    ("owner", value(owner)),
+                    ("expected", value(expected_updated_at.to_rfc3339())),
+                    ("updated_at", value(updated_at)),
+                    ("state", value(row.state)),
+                    ("column_id", value(row.column_id)),
+                    ("payload", value(row.payload)),
+                ],
+            )
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        Ok(!written.is_empty())
     }
 
     async fn wip_limits(
@@ -466,5 +527,58 @@ mod tests {
         assert!(!default.iter().any(|card| card.id == "card-b"));
         assert!(alpha.iter().any(|card| card.id == "card-b"));
         assert!(!alpha.iter().any(|card| card.id == "card-a"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn card_metadata_survives_a_store_round_trip() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+        let mut card = KanbanCard::new("card-meta", "Metadata", CardStatus::Todo);
+        card.acceptance = Some("criterion".into());
+        card.metadata = serde_json::json!({"company_work": {"objective_id": "obj-1"}});
+        repo.save_card("default", &card).await.unwrap();
+
+        let loaded = repo.get_card("card-meta").await.unwrap().unwrap();
+        assert_eq!(loaded.metadata["company_work"]["objective_id"], "obj-1");
+        assert_eq!(loaded.acceptance.as_deref(), Some("criterion"));
+
+        // A later move rewrites the payload and must keep the metadata.
+        let mut moved = loaded;
+        moved.move_to(CardStatus::InProgress, None);
+        repo.save_card("default", &moved).await.unwrap();
+        let reloaded = repo.get_card("card-meta").await.unwrap().unwrap();
+        assert_eq!(reloaded.metadata["company_work"]["objective_id"], "obj-1");
+        assert_eq!(reloaded.status, CardStatus::InProgress);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn compare_and_set_writes_once_and_rejects_a_stale_version() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+        let card = KanbanCard::new("card-cas", "CAS", CardStatus::Todo);
+        repo.save_card("default", &card).await.unwrap();
+        let stored = repo.get_card("card-cas").await.unwrap().unwrap();
+        let first_version = stored.updated_at;
+
+        let mut first = stored.clone();
+        first.move_to(CardStatus::InProgress, None);
+        assert!(
+            repo.save_card_if_unchanged("default", &first, first_version)
+                .await
+                .unwrap(),
+            "the first writer wins"
+        );
+
+        let mut stale = stored;
+        stale.move_to(CardStatus::Done, None);
+        assert!(
+            !repo
+                .save_card_if_unchanged("default", &stale, first_version)
+                .await
+                .unwrap(),
+            "a stale writer must not overwrite the winner"
+        );
+        let persisted = repo.get_card("card-cas").await.unwrap().unwrap();
+        assert_eq!(persisted.status, CardStatus::InProgress);
     }
 }

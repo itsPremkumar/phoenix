@@ -7,12 +7,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 
-use phoenix_core::{GoalId, TaskId, TaskState};
+use phoenix_company_workspace::work::{CompanyWorkBoard, NewWorkItem};
+use phoenix_core::{TaskId, TaskState};
 use phoenix_storage_surrealdb::company_os::{
     basis, new_id, now_ts, state as company_state, tier, ApprovalRequest, CompanyDoc,
     CompanyMetrics, Employment, ProjectLink, TickRecord, WorkItemLink,
 };
-use phoenix_storage_surrealdb::{BotRow, GoalRow, GroupMessageRow, GroupRow, TaskRow};
+use phoenix_storage_surrealdb::{BotRow, GroupMessageRow, GroupRow};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -302,11 +303,41 @@ fn reachable(work: &Value) -> bool {
     work.get("reachable").and_then(Value::as_bool) == Some(true)
 }
 
-fn board_id(doc: &CompanyDoc) -> String {
-    format!("company-{}", doc.company_id)
+/// The company work board over the caller's owner scope.
+///
+/// The workspace capability owns the work-item commands and their projection;
+/// the host only composes it from the shared store.
+fn company_work_board(state: &AppState, owner: &str) -> CompanyWorkBoard {
+    CompanyWorkBoard::from_store(state.store.scoped_to(owner))
+}
+
+/// Refresh `doc.work_items` from the card rows that back them.
+///
+/// The stored links stay when the board cannot be read: a projection failure
+/// degrades to what the document already knew instead of hiding every item.
+async fn project_company_work(state: &AppState, doc: &mut CompanyDoc) {
+    let board = company_work_board(state, &doc.owner_id);
+    match board.project(&doc.company_id, &doc.work_items).await {
+        Ok(items) => doc.work_items = items,
+        Err(error) => tracing::warn!(
+            company = %doc.company_id,
+            %error,
+            "the company work projection could not be refreshed"
+        ),
+    }
 }
 
 pub(crate) async fn load_company(
+    state: &AppState,
+    owner: &str,
+    key: &str,
+) -> Result<CompanyDoc, RouteError> {
+    let mut doc = load_stored_company(state, owner, key).await?;
+    project_company_work(state, &mut doc).await;
+    Ok(doc)
+}
+
+async fn load_stored_company(
     state: &AppState,
     owner: &str,
     key: &str,
@@ -771,58 +802,6 @@ fn normalize_column(raw: &str) -> Option<TaskState> {
         "done" => Some(TaskState::Completed),
         other => TaskState::parse(other),
     }
-}
-
-async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<String, RouteError> {
-    let tasks = state.tasks().ok_or_else(|| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The configured work-board database is unavailable.".to_string(),
-        )
-    })?;
-    if let Some(raw) = doc.board_goal_id.clone() {
-        if let Ok(goal_id) = GoalId::from_str(&raw) {
-            match tasks.scoped_to(&doc.owner_id).get_goal(goal_id).await {
-                Ok(Some(_)) => return Ok(raw),
-                Ok(None) => {}
-                Err(error) => {
-                    return Err(fail(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        format!("The work board could not be read: {error}"),
-                    ));
-                }
-            }
-        }
-    }
-    let goal_id = GoalId::new().to_string();
-    let goal = GoalRow {
-        id: goal_id.clone(),
-        title: format!("Company board: {}", doc.name),
-        description: Some(format!(
-            "Kanban cards owned by company '{}'.",
-            doc.company_id
-        )),
-        state: "active".to_string(),
-        plan: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        completed_at: None,
-        budget: None,
-        result: None,
-    };
-    tasks
-        .scoped_to(&doc.owner_id)
-        .insert_goal(&goal)
-        .await
-        .map_err(|error| {
-            fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("The work board could not be written: {error}"),
-            )
-        })?;
-    doc.board_goal_id = Some(goal_id.clone());
-    save_doc(state, doc).await?;
-    Ok(goal_id)
 }
 
 async fn measure_work(state: &AppState, doc: &mut CompanyDoc) -> Value {
@@ -1739,6 +1718,11 @@ struct CreateWorkItemRequest {
 #[serde(deny_unknown_fields)]
 struct MoveWorkItemRequest {
     column: String,
+    /// RFC3339 version of the card the caller last read. When present and
+    /// stale, the move is refused with a conflict instead of overwriting a
+    /// concurrent change.
+    #[serde(default)]
+    expected_updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2032,6 +2016,32 @@ fn project_status(state: &str) -> &'static str {
     }
 }
 
+/// Map a workspace failure onto the status this route family reports.
+fn work_failure(error: phoenix_company_workspace::WorkspaceError) -> RouteError {
+    use phoenix_company_workspace::WorkspaceError;
+    let status = match &error {
+        WorkspaceError::UnknownCompany(_) | WorkspaceError::UnknownCard(_) => StatusCode::NOT_FOUND,
+        WorkspaceError::Conflict(_) | WorkspaceError::WipLimit { .. } => StatusCode::CONFLICT,
+        WorkspaceError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        WorkspaceError::ForeignResource { .. } | WorkspaceError::Denied { .. } => {
+            StatusCode::FORBIDDEN
+        }
+        WorkspaceError::Storage(_) => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    fail(status, error.to_string())
+}
+
+/// The numeric priorities this endpoint has always returned.
+fn legacy_priority(name: &str) -> i64 {
+    match name {
+        "low" => 1,
+        "high" => 8,
+        "urgent" | "critical" => 10,
+        _ => 5,
+    }
+}
+
 async fn create_work_item(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -2043,152 +2053,46 @@ async fn create_work_item(
         Ok(doc) => doc,
         Err(error) => return respond(error),
     };
-    let title = body.title.trim();
-    if title.is_empty() || title.len() > 500 {
-        return respond(fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "title must contain between 1 and 500 characters.",
-        ));
-    }
-    if body.objective_id.as_deref().is_some_and(|id| {
-        !doc.objectives
-            .iter()
-            .any(|objective| objective.objective_id == id)
-    }) {
-        return respond(fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "objective_id does not belong to this company.",
-        ));
-    }
-    let assignee = body
-        .assignee_agent_handle
-        .as_deref()
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty());
-    if assignee.as_deref().is_some_and(|handle| {
-        !doc.employment(handle)
-            .is_some_and(phoenix_storage_surrealdb::company_os::Employment::is_active)
-    }) {
-        return respond(fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "assignee_agent_handle must name an active company employee.",
-        ));
-    }
-    let priority_name = body
-        .priority
-        .as_deref()
-        .unwrap_or("medium")
-        .trim()
-        .to_ascii_lowercase();
-    let priority = match priority_name.as_str() {
-        "low" => 1,
-        "medium" => 5,
-        "high" => 8,
-        "urgent" | "critical" => 10,
-        _ => {
-            return respond(fail(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "priority must be low, medium, high, or urgent.",
-            ));
-        }
-    };
-    if body.definition_of_done.len() > 32
-        || body
-            .definition_of_done
-            .iter()
-            .any(|item| item.trim().is_empty() || item.len() > 1000)
-    {
-        return respond(fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "definition_of_done must contain at most 32 non-empty entries of at most 1000 characters.",
-        ));
-    }
-    let goal_id = match ensure_board_goal(&state, &mut doc).await {
-        Ok(id) => id,
-        Err(error) => return respond(error),
-    };
-    let Some(tasks) = state.tasks() else {
-        return respond(fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The SurrealDB work-board repository is unavailable.",
-        ));
-    };
-    let task_id = TaskId::new();
-    let task = TaskRow {
-        id: task_id.to_string(),
-        goal_id,
-        parent_id: None,
-        title: title.to_string(),
-        description: (!body.description.trim().is_empty())
-            .then(|| body.description.trim().to_string()),
-        role: None,
-        state: TaskState::Pending.as_str().to_string(),
-        priority,
-        acceptance: (!body.definition_of_done.is_empty())
-            .then(|| body.definition_of_done.join("\n")),
-        result: None,
-        error: None,
-        attempts: 0,
-        max_attempts: 3,
-        model: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        started_at: None,
-        ended_at: None,
-        tokens_in: 0,
-        tokens_out: 0,
-        cost_micros: 0,
-        owner_agent: assignee.clone(),
-        ..Default::default()
-    };
-    if let Err(error) = tasks.scoped_to(&owner).insert_task(&task).await {
-        return respond(fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The work item could not be created: {error}"),
-        ));
-    }
-    doc.work_items.push(WorkItemLink {
-        task_id: task.id.clone(),
-        board_id: board_id(&doc),
-        title: task.title.clone(),
-        assignee_agent_handle: assignee,
-        column: TaskState::Pending.as_str().to_string(),
-        priority: priority_name,
-        objective_id: body.objective_id,
+    let board = company_work_board(&state, &owner);
+    let request = NewWorkItem {
+        title: body.title,
+        description: body.description,
+        priority: body.priority,
+        assignee_agent_handle: body.assignee_agent_handle,
         definition_of_done: body.definition_of_done,
-        cost_usd: None,
-        cost_basis: basis::UNMEASURED.to_string(),
-        evidence_run_ids: Vec::new(),
-    });
-    doc.touch();
-    if let Err(error) = save_doc(&state, &doc).await {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "error": error.1, "task_id": task.id, "created": true, "linked": false })),
-        )
-            .into_response();
+        objective_id: body.objective_id,
+    };
+    match board.create(&doc, request).await {
+        Ok(created) => {
+            // The link is a projection of the card just written; it is added
+            // to the in-memory document for the response only.
+            doc.work_items.push(created.link.clone());
+            let card = created.card;
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "company": company_json(&doc),
+                    "result": {
+                        "ok": true,
+                        "task": {
+                            "id": card.id,
+                            "goal_id": "",
+                            "title": card.title,
+                            "description": card.description,
+                            "state": card.status.to_state(),
+                            "priority": legacy_priority(&created.link.priority),
+                            "acceptance": (!created.link.definition_of_done.is_empty())
+                                .then(|| created.link.definition_of_done.join("\n")),
+                            "owner_agent": card.assignee,
+                            "created_at": card.created_at.to_rfc3339(),
+                        },
+                    },
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => respond(work_failure(error)),
     }
-    (
-        StatusCode::CREATED,
-        Json(json!({
-            "company": company_json(&doc),
-            "result": {
-                "ok": true,
-                "task": {
-                    "id": task.id,
-                    "goal_id": task.goal_id,
-                    "title": task.title,
-                    "description": task.description,
-                    "state": task.state,
-                    "priority": task.priority,
-                    "acceptance": task.acceptance,
-                    "owner_agent": task.owner_agent,
-                    "created_at": task.created_at,
-                },
-            },
-        })),
-    )
-        .into_response()
 }
 
 async fn move_work_item(
@@ -2202,35 +2106,44 @@ async fn move_work_item(
         Ok(doc) => doc,
         Err(error) => return respond(error),
     };
-    let Some(index) = doc
-        .work_items
-        .iter()
-        .position(|item| item.task_id == raw_task_id)
-    else {
-        return respond(fail(StatusCode::NOT_FOUND, "Unknown company work item."));
-    };
     let Some(target) = normalize_column(&body.column) else {
         return respond(fail(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Unknown task column.",
         ));
     };
-    if let (Ok(task_id), Some(tasks)) = (TaskId::from_str(&raw_task_id), state.tasks()) {
-        let scoped = tasks.scoped_to(&owner);
-        if let Ok(Some(task)) = scoped.get_task(task_id).await {
-            if let Some(current) = TaskState::parse(&task.state) {
-                if current != target && current.can_transition_to(target) {
-                    let _ = scoped.update_task_state(task_id, target).await;
-                }
+    let expected = match body.expected_updated_at.as_deref() {
+        Some(raw) => match chrono::DateTime::parse_from_rfc3339(raw) {
+            Ok(value) => Some(value.with_timezone(&chrono::Utc)),
+            Err(_) => {
+                return respond(fail(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "expected_updated_at must be an RFC3339 timestamp.",
+                ));
             }
+        },
+        None => None,
+    };
+    let board = company_work_board(&state, &owner);
+    match board.move_to(&doc, &raw_task_id, target, expected).await {
+        Ok(moved) => {
+            if let Some(entry) = doc
+                .work_items
+                .iter_mut()
+                .find(|item| item.task_id == raw_task_id)
+            {
+                *entry = moved.link;
+            }
+            Json(json!({
+                "ok": true,
+                "task_id": raw_task_id,
+                "column": target.as_str(),
+                "company": company_json(&doc),
+            }))
+            .into_response()
         }
+        Err(error) => respond(work_failure(error)),
     }
-    doc.work_items[index].column = target.as_str().to_string();
-    doc.touch();
-    if let Err(error) = save_doc(&state, &doc).await {
-        return respond(error);
-    }
-    Json(json!({ "ok": true, "task_id": raw_task_id, "column": target.as_str(), "company": company_json(&doc) })).into_response()
 }
 
 async fn loop_history(
@@ -3649,4 +3562,48 @@ async fn review_employee(
         return respond(error);
     }
     Json(json!({ "company": company_json(&doc), "employee": doc.employment(&body.handle), "reviewed": true })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_company_workspace::WorkspaceError;
+
+    #[test]
+    fn work_columns_normalize_to_task_states() {
+        assert_eq!(normalize_column("todo"), Some(TaskState::Ready));
+        assert_eq!(normalize_column("in_progress"), Some(TaskState::Running));
+        assert_eq!(normalize_column("in_review"), Some(TaskState::Verifying));
+        assert_eq!(normalize_column("done"), Some(TaskState::Completed));
+        assert_eq!(normalize_column("nonsense"), None);
+    }
+
+    #[test]
+    fn legacy_priority_names_keep_their_numeric_values() {
+        assert_eq!(legacy_priority("low"), 1);
+        assert_eq!(legacy_priority("medium"), 5);
+        assert_eq!(legacy_priority("high"), 8);
+        assert_eq!(legacy_priority("urgent"), 10);
+        assert_eq!(legacy_priority("critical"), 10);
+    }
+
+    #[test]
+    fn work_failures_map_to_explicit_route_statuses() {
+        assert_eq!(
+            work_failure(WorkspaceError::Invalid("bad".into())).0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            work_failure(WorkspaceError::Conflict("stale".into())).0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            work_failure(WorkspaceError::UnknownCard("card-1".into())).0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            work_failure(WorkspaceError::Storage("down".into())).0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
 }

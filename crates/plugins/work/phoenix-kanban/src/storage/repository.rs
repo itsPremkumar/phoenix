@@ -18,6 +18,24 @@ pub trait KanbanRepository: Send + Sync {
 
     async fn save_card(&self, board_id: &str, card: &KanbanCard) -> Result<()>;
 
+    /// Save a card only if the stored record still carries
+    /// `expected_updated_at`.
+    ///
+    /// Returns `Ok(true)` when the write happened and `Ok(false)` when another
+    /// writer already changed the card (the caller must report a conflict and
+    /// re-read). Stores without compare-and-set support refuse instead of
+    /// silently performing an unchecked write.
+    async fn save_card_if_unchanged(
+        &self,
+        _board_id: &str,
+        _card: &KanbanCard,
+        _expected_updated_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool> {
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "this card store does not support compare-and-set writes".into(),
+        ))
+    }
+
     async fn delete_card(&self, card_id: &str) -> Result<()>;
 
     async fn log_event(&self, event: &BoardEvent) -> Result<()>;

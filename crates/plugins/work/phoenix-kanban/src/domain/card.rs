@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,6 +191,15 @@ pub struct KanbanCard {
     pub company_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Acceptance criteria carried on the task record (Definition of Done).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<String>,
+    /// Extra metadata carried verbatim in the task payload. Domain fields the
+    /// card type does not model (for example a company work link's objective
+    /// and Definition of Done) survive a card round-trip here instead of being
+    /// dropped by the store projection.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub metadata: Value,
 }
 
 impl KanbanCard {
@@ -225,6 +235,8 @@ impl KanbanCard {
             company_id: None,
             created_at: now,
             updated_at: now,
+            acceptance: None,
+            metadata: Value::Null,
         }
     }
 

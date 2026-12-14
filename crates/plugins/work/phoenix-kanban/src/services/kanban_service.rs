@@ -58,10 +58,18 @@ pub struct CardPatch {
 /// The content fields of a new Kanban card.
 #[derive(Debug, Clone, Default)]
 pub struct CardDraft {
+    /// Explicit card identity. A caller that already owns the identity (for
+    /// example a company work item whose id is its task id) supplies it here;
+    /// otherwise the service generates `card-<uuid>`.
+    pub id: Option<String>,
     pub description: Option<String>,
     pub status: Option<CardStatus>,
     pub assignee: Option<String>,
     pub priority: Option<CardPriority>,
+    /// Acceptance criteria stored on the task record.
+    pub acceptance: Option<String>,
+    /// Extra metadata preserved verbatim in the task payload.
+    pub metadata: Value,
 }
 
 /// Optional project/company scope for a new Kanban card.
@@ -284,6 +292,7 @@ impl KanbanService {
                 status,
                 assignee,
                 priority,
+                ..CardDraft::default()
             },
             CardScope::default(),
             actor,
@@ -302,11 +311,17 @@ impl KanbanService {
         scope: CardScope,
         actor: &str,
     ) -> Result<KanbanCard> {
-        let card_id = format!("card-{}", uuid::Uuid::new_v4());
+        let card_id = draft
+            .id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| format!("card-{}", uuid::Uuid::new_v4()));
         let st = draft.status.unwrap_or(CardStatus::Backlog);
         let mut card = KanbanCard::new(&card_id, title, st.clone());
         card.description = draft.description;
         card.assignee = draft.assignee;
+        card.acceptance = draft.acceptance;
+        card.metadata = draft.metadata;
         if let Some(p) = draft.priority {
             card.priority = p;
         }
@@ -361,6 +376,42 @@ impl KanbanService {
         note: Option<String>,
         actor: &str,
     ) -> Result<KanbanCard> {
+        self.move_card_inner(board_id, card_id, new_status, note, actor, None)
+            .await
+    }
+
+    /// Move a card only when the stored card still carries
+    /// `expected_updated_at`. A concurrent move that already changed the card
+    /// is reported as an explicit conflict instead of silently overwriting it.
+    pub async fn move_card_checked(
+        &self,
+        board_id: &str,
+        card_id: &str,
+        new_status: CardStatus,
+        expected_updated_at: chrono::DateTime<chrono::Utc>,
+        note: Option<String>,
+        actor: &str,
+    ) -> Result<KanbanCard> {
+        self.move_card_inner(
+            board_id,
+            card_id,
+            new_status,
+            note,
+            actor,
+            Some(expected_updated_at),
+        )
+        .await
+    }
+
+    async fn move_card_inner(
+        &self,
+        board_id: &str,
+        card_id: &str,
+        new_status: CardStatus,
+        note: Option<String>,
+        actor: &str,
+        expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
         if dependency_blocks(self.policy_hooks.dependency_gate_sets, new_status.as_str()) {
             let mut dependency_done: std::collections::HashMap<String, bool> = Default::default();
@@ -395,7 +446,20 @@ impl KanbanService {
         let old_status = card.status.as_str().to_string();
         card.move_to(new_status.clone(), note.clone());
 
-        self.repository.save_card(board_id, &card).await?;
+        match expected_updated_at {
+            Some(expected) => {
+                if !self
+                    .repository
+                    .save_card_if_unchanged(board_id, &card, expected)
+                    .await?
+                {
+                    return Err(PhoenixError::Conflict(format!(
+                        "card '{card_id}' changed after the expected version; re-read it and retry"
+                    )));
+                }
+            }
+            None => self.repository.save_card(board_id, &card).await?,
+        }
 
         let event = BoardEvent::for_card(
             event_kind("card_moved", self.policy_hooks.event_kind_adapter),
@@ -915,6 +979,21 @@ mod scope_tests {
                 .insert(card.id.clone(), card.clone());
             Ok(())
         }
+        async fn save_card_if_unchanged(
+            &self,
+            _board_id: &str,
+            card: &KanbanCard,
+            expected_updated_at: chrono::DateTime<chrono::Utc>,
+        ) -> Result<bool> {
+            let mut cards = self.cards.lock().unwrap();
+            match cards.get(&card.id) {
+                Some(current) if current.updated_at == expected_updated_at => {
+                    cards.insert(card.id.clone(), card.clone());
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
+        }
         async fn delete_card(&self, card_id: &str) -> Result<()> {
             self.cards.lock().unwrap().remove(card_id);
             Ok(())
@@ -1286,5 +1365,63 @@ mod scope_tests {
                 .is_err(),
             "the opt-in profile enforces the configured WIP limit"
         );
+    }
+
+    #[tokio::test]
+    async fn a_checked_move_has_one_winner_and_an_explicit_conflict() {
+        let (service, _) = service(&[]);
+        let created = service
+            .create_card("default", "Task", None, None, None, None, "operator")
+            .await
+            .unwrap();
+        let version = created.updated_at;
+
+        service
+            .move_card_checked(
+                "default",
+                &created.id,
+                CardStatus::InProgress,
+                version,
+                None,
+                "operator",
+            )
+            .await
+            .expect("the first move wins");
+
+        let conflict = service
+            .move_card_checked(
+                "default",
+                &created.id,
+                CardStatus::Done,
+                version,
+                None,
+                "operator",
+            )
+            .await
+            .expect_err("the second move carries a stale version");
+        assert!(matches!(conflict, PhoenixError::Conflict(_)), "{conflict}");
+
+        let persisted = service.get_card(&created.id).await.unwrap();
+        assert_eq!(persisted.status, CardStatus::InProgress);
+    }
+
+    #[tokio::test]
+    async fn an_explicit_card_id_is_honoured_on_create() {
+        let (service, _) = service(&[]);
+        let card = service
+            .create_card_scoped(
+                "default",
+                "Task",
+                CardDraft {
+                    id: Some("task-owned-id".into()),
+                    ..CardDraft::default()
+                },
+                CardScope::default(),
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(card.id, "task-owned-id");
+        assert_eq!(service.get_card("task-owned-id").await.unwrap().id, card.id);
     }
 }

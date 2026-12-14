@@ -237,6 +237,7 @@ pub async fn create_card(
                 status,
                 assignee: payload.assignee,
                 priority,
+                ..CardDraft::default()
             },
             CardScope {
                 project_id: payload.project_id,
