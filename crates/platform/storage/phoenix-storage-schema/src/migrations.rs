@@ -154,13 +154,16 @@ pub fn data_backfills_enabled() -> bool {
 /// Statement groups that mutate data rather than define schema, as
 /// `(migration version, index into Migration::statements)`.
 ///
-/// Every entry is a reviewed exception from the 2026-12-06 query survey: these
-/// are the only groups in the boot migration set whose top-level statements are
-/// `UPDATE` (backfills of legacy rows). Keeping them out of the unconditional
-/// boot path means a startup never rewrites rows; the per-group
-/// `schema_backfill` ledger records them as pending and `phoenix db migrate`
-/// runs them as an explicit release step. Append-only rule: never renumber or
-/// remove an entry for an applied migration; add a new migration instead.
+/// Boot only runs *reviewed* data groups: every group in the boot migration
+/// set whose first top-level statement is `UPDATE` must be listed here or
+/// recorded as an already-applied exception in `REVIEWED_BOOT_DATA_GROUPS`
+/// (the `every_boot_time_data_group_is_classified_or_reviewed` test enforces
+/// this). Listed groups are kept out of the unconditional boot path: the
+/// per-group `schema_backfill` ledger records them as pending and
+/// `phoenix db migrate` runs them as an explicit release step. New data groups
+/// must be ledgered here rather than silently riding along with boot DDL.
+/// Append-only rule: never renumber or remove an entry for an applied
+/// migration; add a new migration instead.
 pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
     // 0004_core: `UPDATE thread SET history_seq/mode` legacy defaults.
     (4, 1),
@@ -172,6 +175,22 @@ pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
     (101, 0),
     // 0113_memory_item_defaults: fills NONE pillar/category/trust.
     (113, 0),
+];
+
+/// Boot migration groups that mutate data but are already applied, so they
+/// cannot be moved to [`DATA_BACKFILL_GROUPS`]: the backfill ledger only
+/// defers groups that have not run yet. Each entry is
+/// `(migration version, group index, why it stays in the boot path)`.
+/// Mixed DDL+data groups belong here rather than in the backfill list,
+/// because deferring them would also defer their DDL on a fresh database.
+#[cfg(test)]
+const REVIEWED_BOOT_DATA_GROUPS: &[(u32, usize, &str)] = &[
+    (
+        110,
+        0,
+        "mixed DDL+owner backfill, already applied; splitting would violate append-only",
+    ),
+    (111, 1, "search_text recompute, idempotent, already applied"),
 ];
 
 /// One deferred data group: where it lives and the SQL to run.
@@ -1982,6 +2001,84 @@ mod tests {
             assert!(
                 *index < migration.statements.len(),
                 "version {version} has no group {index}"
+            );
+        }
+    }
+
+    /// First SQL keyword of a statement group, after skipping leading
+    /// whitespace and comments. Only the group's first top-level statement is
+    /// classified: UPDATEs nested later inside a DDL group are not data groups
+    /// of their own.
+    fn first_statement_keyword(group: &str) -> Option<&str> {
+        let mut rest = group;
+        loop {
+            rest = rest.trim_start();
+            if rest.starts_with("--") || rest.starts_with("//") {
+                rest = rest.split_once('\n').map_or("", |(_, tail)| tail);
+            } else if let Some(comment) = rest.strip_prefix("/*") {
+                rest = comment.split_once("*/").map_or("", |(_, tail)| tail);
+            } else {
+                break;
+            }
+        }
+        rest.split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .next()
+            .filter(|keyword| !keyword.is_empty())
+    }
+
+    /// Guards migration discipline: every boot group whose first top-level
+    /// statement is `UPDATE` mutates data, so it must be deferred through
+    /// [`DATA_BACKFILL_GROUPS`] or explicitly reviewed in
+    /// [`REVIEWED_BOOT_DATA_GROUPS`]. A new data group cannot slip into the
+    /// unconditional boot path unnoticed.
+    #[test]
+    fn every_boot_time_data_group_is_classified_or_reviewed() {
+        let mut data_groups = Vec::new();
+        for migration in migrations(OwnerConfig::defaults()) {
+            // The generated re-baseline migration only rewrites
+            // `schema_version` checksums, guarded by the old checksum and the
+            // migration name, under the explicit PHOENIX_MIGRATION_REBASELINE
+            // opt-in. It never touches data rows, so it is not a data group.
+            if migration.version == REBASELINE_MIGRATION_VERSION {
+                continue;
+            }
+            for (group_index, statement) in migration.statements.iter().enumerate() {
+                if first_statement_keyword(statement)
+                    .is_some_and(|keyword| keyword.eq_ignore_ascii_case("UPDATE"))
+                {
+                    data_groups.push((migration.version, group_index));
+                }
+            }
+        }
+
+        let unclassified: Vec<(u32, usize)> = data_groups
+            .iter()
+            .copied()
+            .filter(|(version, index)| {
+                !DATA_BACKFILL_GROUPS.contains(&(*version, *index))
+                    && !REVIEWED_BOOT_DATA_GROUPS.iter().any(
+                        |(reviewed_version, reviewed_index, _)| {
+                            (reviewed_version, reviewed_index) == (version, index)
+                        },
+                    )
+            })
+            .collect();
+        assert!(
+            unclassified.is_empty(),
+            "boot-time data groups must be in DATA_BACKFILL_GROUPS or \
+             REVIEWED_BOOT_DATA_GROUPS: {unclassified:?}"
+        );
+
+        // A reviewed entry must stay a real data group with a reason: a stale
+        // or mistyped index would otherwise silently widen the exception list.
+        for (version, index, reason) in REVIEWED_BOOT_DATA_GROUPS {
+            assert!(
+                data_groups.contains(&(*version, *index)),
+                "REVIEWED_BOOT_DATA_GROUPS entry ({version}, {index}) is not a boot-time data group"
+            );
+            assert!(
+                !reason.is_empty(),
+                "REVIEWED_BOOT_DATA_GROUPS entry ({version}, {index}) needs a reason"
             );
         }
     }
