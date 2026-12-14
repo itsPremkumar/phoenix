@@ -20,8 +20,7 @@ impl std::fmt::Debug for Credential {
 
 /// Base cooldown after a rejected credential. The security crate owns the
 /// policy value, so both credential pools cool down for the same duration.
-pub const DEFAULT_COOLDOWN: Duration =
-    phoenix_security::credential_pool::UNAUTHORIZED_COOLDOWN;
+pub const DEFAULT_COOLDOWN: Duration = phoenix_security::credential_pool::UNAUTHORIZED_COOLDOWN;
 
 #[derive(Debug, Default)]
 pub struct CredentialPool {

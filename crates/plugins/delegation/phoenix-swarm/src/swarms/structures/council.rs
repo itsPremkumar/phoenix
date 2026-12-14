@@ -26,15 +26,6 @@ impl CouncilMember {
     }
 }
 
-pub fn default_council() -> Vec<CouncilMember> {
-    vec![
-        CouncilMember::new("GPT-Councilor", "gpt-5.1", 0.7),
-        CouncilMember::new("Gemini-Councilor", "gemini-2.5-flash", 0.7),
-        CouncilMember::new("Claude-Councilor", "claude-sonnet-4-5", 0.0),
-        CouncilMember::new("Grok-Councilor", "grok-4-1-fast-reasoning", 0.8),
-    ]
-}
-
 pub struct LlmCouncil {
     ctx: SwarmContext,
     name: String,

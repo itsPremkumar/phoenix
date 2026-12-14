@@ -57,6 +57,63 @@ pub enum ToolSource {
     Plugin { plugin: String },
 }
 
+/// A behavior a tool can perform, declared by the tool itself.
+///
+/// The set is open: a plugin may declare any capability it needs without a
+/// kernel change, while the well-known capabilities use the constants here so
+/// consumers agree on spelling. Policy code matches on capabilities, never on
+/// tool names.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ToolCapability(String);
+
+impl ToolCapability {
+    /// The tool searches the web.
+    pub const WEB_SEARCH: &'static str = "web_search";
+    /// The tool reads a web page.
+    pub const WEB_READ: &'static str = "web_read";
+    /// The tool runs a process.
+    pub const PROCESS_EXECUTION: &'static str = "process_execution";
+    /// The tool discovers other tools.
+    pub const TOOL_SEARCH: &'static str = "tool_search";
+
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    #[must_use]
+    pub fn web_search() -> Self {
+        Self::new(Self::WEB_SEARCH)
+    }
+
+    #[must_use]
+    pub fn web_read() -> Self {
+        Self::new(Self::WEB_READ)
+    }
+
+    #[must_use]
+    pub fn process_execution() -> Self {
+        Self::new(Self::PROCESS_EXECUTION)
+    }
+
+    #[must_use]
+    pub fn tool_search() -> Self {
+        Self::new(Self::TOOL_SEARCH)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ToolCapability {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
     pub name: String,
@@ -67,6 +124,10 @@ pub struct ToolSpec {
     pub max_output_bytes: usize,
     #[serde(default)]
     pub categories: Vec<String>,
+    /// Capabilities this tool performs. Consumers match on these instead of
+    /// the tool's name; an empty list means the tool declares none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<ToolCapability>,
     pub idempotent: bool,
     pub source: ToolSource,
 }
@@ -86,6 +147,7 @@ impl ToolSpec {
             timeout_ms: 60_000,
             max_output_bytes: 256 * 1024,
             categories: Vec::new(),
+            capabilities: Vec::new(),
             idempotent: false,
             source: ToolSource::Builtin,
         }
@@ -104,6 +166,16 @@ impl ToolSpec {
     pub fn with_categories(mut self, categories: &[&str]) -> Self {
         self.categories = categories.iter().map(|c| c.to_string()).collect();
         self
+    }
+
+    pub fn with_capabilities(mut self, capabilities: &[ToolCapability]) -> Self {
+        self.capabilities = capabilities.to_vec();
+        self
+    }
+
+    #[must_use]
+    pub fn has_capability(&self, capability: &ToolCapability) -> bool {
+        self.capabilities.contains(capability)
     }
 
     pub fn with_source(mut self, source: ToolSource) -> Self {
@@ -301,5 +373,39 @@ mod tests {
         let def = spec.to_function_definition();
         assert_eq!(def["name"], "fs_read");
         assert!(def["parameters"]["type"] == "object");
+    }
+
+    #[test]
+    fn a_new_tool_spec_declares_no_capabilities() {
+        let spec = ToolSpec::new("t", "d", serde_json::json!({}), RiskLevel::ReadOnly);
+        assert!(spec.capabilities.is_empty());
+        assert!(!spec.has_capability(&ToolCapability::web_search()));
+    }
+
+    #[test]
+    fn declared_tool_capabilities_round_trip_through_serde() {
+        let spec = ToolSpec::new("t", "d", serde_json::json!({}), RiskLevel::ReadOnly)
+            .with_capabilities(&[ToolCapability::web_search(), ToolCapability::new("custom")]);
+        assert!(spec.has_capability(&ToolCapability::web_search()));
+        assert!(spec.has_capability(&ToolCapability::new("custom")));
+        let encoded = serde_json::to_string(&spec).unwrap();
+        let decoded: ToolSpec = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, spec);
+    }
+
+    #[test]
+    fn a_tool_spec_written_before_capabilities_existed_still_deserializes() {
+        let legacy = serde_json::json!({
+            "name": "t",
+            "description": "d",
+            "input_schema": {},
+            "risk": "read_only",
+            "timeout_ms": 1000,
+            "max_output_bytes": 10,
+            "idempotent": false,
+            "source": {"type": "builtin"}
+        });
+        let decoded: ToolSpec = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.capabilities.is_empty());
     }
 }

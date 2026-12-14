@@ -398,12 +398,18 @@ fn resolve_reference(raw: &str) -> Result<String, String> {
 }
 
 fn default_namespace() -> String {
-    "phoenix".to_string()
+    DEFAULT_NAMESPACE.to_string()
 }
 
 fn default_database() -> String {
-    "phoenix".to_string()
+    DEFAULT_DATABASE.to_string()
 }
+
+/// Default SurrealDB namespace when none is configured.
+pub const DEFAULT_NAMESPACE: &str = "phoenix";
+
+/// Default SurrealDB database when none is configured.
+pub const DEFAULT_DATABASE: &str = "phoenix";
 
 /// Validate a remote endpoint URL: it must be a WebSocket URL without inline
 /// credentials, query or fragment, and a non-loopback host requires TLS and a
@@ -441,7 +447,7 @@ pub const TEST_SURREAL_ENDPOINT_ENV: &str = "PHOENIX_TEST_SURREAL_ENDPOINT";
 /// Namespace that holds every isolated test database. It is deliberately
 /// distinct from the production namespace so a run can never reach live data
 /// even when both point at the same server.
-const TEST_SURREAL_NAMESPACE: &str = "phoenix_test";
+pub const TEST_SURREAL_NAMESPACE: &str = "phoenix_test";
 
 /// Serializes environment reads/writes in this crate's tests: the process
 /// environment is global while tests run in parallel.

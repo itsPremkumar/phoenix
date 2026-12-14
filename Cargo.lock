@@ -8808,6 +8808,7 @@ dependencies = [
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
+ "phoenix-security",
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
@@ -14206,6 +14207,7 @@ dependencies = [
  "js-sys",
  "md-5 0.10.6",
  "serde_core",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 

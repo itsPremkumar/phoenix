@@ -691,8 +691,8 @@ async fn add_member(
         .await
     {
         Ok(()) => {
-            crate::collaboration::live::publish_room_event(
-                &group.name,
+            crate::collaboration::live::publish_group_event(
+                &group,
                 "members",
                 &body.bot_name,
                 json!({ "added": body.bot_name }),
@@ -719,8 +719,8 @@ async fn remove_member(
         .await
     {
         Ok(true) => {
-            crate::collaboration::live::publish_room_event(
-                &group.name,
+            crate::collaboration::live::publish_group_event(
+                &group,
                 "members",
                 "operator",
                 json!({ "removed": bot_name }),
@@ -966,18 +966,31 @@ async fn post_message(
         .any(|token| content.to_uppercase().contains(token));
     if !silence_requested && (message.from_bot == "operator" || message.from_bot == "user") {
         for bot_target in &next_speakers {
-            let reply_content = format!(
-                "@{} Acknowledged. Inspecting group context in #{} and standing by.",
-                message.from_bot, group.name
-            );
+            // One admission per `(group, source message, bot)`: a replayed
+            // request must not insert a second acknowledgement.
+            let admission_key = bot_reply_admission_key(&group.id, &message.id, bot_target);
+            match state.store.kv_get(&admission_key).await {
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, group = %group.id, "could not read the bot reply admission ledger");
+                    continue;
+                }
+            }
+            let reply_id = bot_reply_message_id(&admission_key);
             let reply = GroupMessageRow {
-                id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
+                id: reply_id.clone(),
                 group_id: group.id.clone(),
-                from_bot: bot_target.clone(),
+                // The acknowledgement is system-authored: no bot identity is
+                // fabricated without a model turn behind it.
+                from_bot: "system".into(),
                 to_bot: Some(message.from_bot.clone()),
-                kind: "discussion".into(),
-                content: reply_content,
-                payload: "{}".into(),
+                kind: "system_ack".into(),
+                content: format!(
+                    "@{} Acknowledged by @{}. Inspecting group context in #{} and standing by.",
+                    message.from_bot, bot_target, group.name
+                ),
+                payload: json!({ "system": true, "acknowledged_by": bot_target }).to_string(),
                 correlation_id: message.correlation_id.clone(),
                 reply_to: Some(message.id.clone()),
                 status: "unread".into(),
@@ -986,8 +999,20 @@ async fn post_message(
                 acked_at: None,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
-            let _ = state.groups().insert_group_message(&reply).await;
-            let _ = state
+            // Claim the key before the insert: a crash between the two steps
+            // loses the acknowledgement (retryable) but never admits a second.
+            if let Err(error) = state.store.kv_set(&admission_key, &reply_id).await {
+                tracing::warn!(%error, group = %group.id, "could not claim the bot reply admission");
+                continue;
+            }
+            if let Err(error) = state.groups().insert_group_message(&reply).await {
+                tracing::warn!(%error, group = %group.id, "could not insert the system acknowledgement");
+                if let Err(release_error) = state.store.kv_del(&admission_key).await {
+                    tracing::warn!(%release_error, group = %group.id, "could not release the bot reply admission");
+                }
+                continue;
+            }
+            if let Err(error) = state
                 .groups()
                 .append_group_event(&GroupEventRow {
                     id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
@@ -999,9 +1024,12 @@ async fn post_message(
                     payload: "{}".into(),
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
-                .await;
-            crate::collaboration::live::publish_room_event(
-                &group.name,
+                .await
+            {
+                tracing::warn!(%error, group = %group.id, "could not append the system acknowledgement event");
+            }
+            crate::collaboration::live::publish_group_event(
+                &group,
                 "message",
                 &reply.from_bot,
                 json!({ "id": reply.id, "content": reply.content, "kind": reply.kind, "reply_to": reply.reply_to }),
@@ -1009,8 +1037,8 @@ async fn post_message(
         }
     }
 
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "message",
         &message.from_bot,
         json!({ "id": message.id, "content": message.content, "kind": message.kind, "reply_to": message.reply_to }),
@@ -1055,6 +1083,22 @@ async fn room_is_broadcast_allowed(state: &AppState, group_id: &str, who: &str) 
     }
 }
 
+/// Ledger key for one bot reply admission.
+///
+/// Keep the `(group, message, bot)` triple and this key scheme in sync with
+/// `phoenix_messages::BotReplyAdmission::ledger_key`.
+fn bot_reply_admission_key(group_id: &str, message_id: &str, bot_target: &str) -> String {
+    format!("plugin.groups.reply_admission.v1:{group_id}:{message_id}:{bot_target}")
+}
+
+/// Deterministic reply id: a replayed admission upserts the same row.
+fn bot_reply_message_id(admission_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(admission_key.as_bytes());
+    let bytes: &[u8] = &digest;
+    format!("gmsg_{}", hex::encode(bytes))
+}
+
 async fn edit_message(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
@@ -1095,8 +1139,8 @@ async fn edit_message(
             .await
         {
             Ok(Some(message)) => {
-                crate::collaboration::live::publish_room_event(
-                    &group.name,
+                crate::collaboration::live::publish_group_event(
+                    &group,
                     "edited",
                     &message.from_bot,
                     json!({ "id": message.id, "content": message.content }),
@@ -1133,8 +1177,8 @@ async fn delete_message(
                 .await
             {
                 Ok(true) => {
-                    crate::collaboration::live::publish_room_event(
-                        &group.name,
+                    crate::collaboration::live::publish_group_event(
+                        &group,
                         "deleted",
                         "operator",
                         json!({ "id": message_id }),
@@ -1181,8 +1225,8 @@ async fn add_reaction(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "reaction",
         &bot_name,
         json!({ "id": message_id, "reaction": body.reaction.trim() }),
@@ -1234,8 +1278,8 @@ async fn set_pinned(
         .await
     {
         Ok(true) => {
-            crate::collaboration::live::publish_room_event(
-                &group.name,
+            crate::collaboration::live::publish_group_event(
+                &group,
                 if pinned { "pinned" } else { "unpinned" },
                 "operator",
                 json!({ "id": message_id }),
@@ -1495,8 +1539,8 @@ async fn set_typing(
     } else {
         indicators.remove(&key);
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "typing",
         bot_name,
         json!({ "is_typing": body.is_typing }),
@@ -2836,8 +2880,8 @@ async fn create_poll(
     if let Err(error) = save_polls(&state, &group.id, &polls).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "poll",
         &poll.created_by,
         json!({ "poll_id": poll.id, "question": poll.question, "options": poll.options }),
@@ -2883,8 +2927,8 @@ async fn vote_poll(
     if let Err(error) = save_polls(&state, &group.id, &polls).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "poll_vote",
         &voter,
         json!({ "poll_id": poll_id, "choice": body.choice }),
@@ -2923,8 +2967,8 @@ async fn close_poll(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
     let actor = body.actor.unwrap_or_else(|| "operator".into());
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "poll_closed",
         &actor,
         json!({ "poll_id": poll_id }),
@@ -2967,8 +3011,8 @@ async fn set_room_mode(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "mode",
         "operator",
         json!({ "mode": body.mode }),
@@ -3092,8 +3136,8 @@ async fn create_from_template(
             added.push(bot);
         }
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "created",
         "operator",
         json!({ "template": key, "members": added }),
@@ -3164,8 +3208,8 @@ async fn escalate_room(
             created_at: chrono::Utc::now().to_rfc3339(),
         })
         .await;
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "escalation",
         &from,
         json!({ "id": message.id, "subject": subject }),
@@ -3219,8 +3263,8 @@ async fn pin_message_link(
     if let Err(error) = state.store.kv_set(&key, &serialized).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    crate::collaboration::live::publish_room_event(
-        &group.name,
+    crate::collaboration::live::publish_group_event(
+        &group,
         "link",
         "operator",
         json!({ "link_id": link["id"], "message_id": message.id }),

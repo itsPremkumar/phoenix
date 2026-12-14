@@ -72,5 +72,14 @@ agent_request_timeout_seconds = 120
 # u64
 memory_recall_budget_ms = 1500
 
+# usize
+goal_loop_max_turns = 32
+
+# usize
+self_heal_max_retries = 3
+
+# usize
+history_message_limit = 500
+
 # u64
 code_timeout_ms = 30000

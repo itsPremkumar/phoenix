@@ -1029,7 +1029,7 @@ async fn run_bot_routine(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    crate::routes::collaboration::live::publish_room_event(
+    crate::routes::collaboration::live::publish_named_event(
         &bot.name,
         "routine",
         "scheduler",
@@ -4266,7 +4266,7 @@ async fn bot_screen_takeover(
         .pause_bot(&bot.id, "human screen takeover", "operator")
         .await
         .ok();
-    crate::routes::collaboration::live::publish_room_event(
+    crate::routes::collaboration::live::publish_named_event(
         &bot.name,
         "screen_takeover",
         "operator",
@@ -4307,7 +4307,7 @@ async fn bot_screen_handback(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     let resumed = state.bots().resume_bot(&bot.id, "operator").await.ok();
-    crate::routes::collaboration::live::publish_room_event(
+    crate::routes::collaboration::live::publish_named_event(
         &bot.name,
         "screen_handback",
         "operator",

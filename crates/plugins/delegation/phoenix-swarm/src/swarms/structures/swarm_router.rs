@@ -444,7 +444,9 @@ pub fn build_structure(
             name,
             agents,
             1,
-            "text-embedding-ada-002",
+            // No embedding model is configured here; whoever wires an
+            // embeddings function supplies the model it belongs to.
+            String::new(),
             None,
             output_type,
         )?),
@@ -553,13 +555,9 @@ impl SwarmRouter {
                     .system_prompt(spec.system_prompt.clone())
                     .max_loops(spec.max_loops)
                     .temperature(spec.temperature)
-                    .model_name(if spec.model_name == "gpt-5.4" {
-                        ctx.default_model.clone()
-                    } else {
-                        spec.model_name.clone()
-                    });
-                if spec.max_tokens != 8192 {
-                    builder = builder.max_tokens(spec.max_tokens);
+                    .model_name(spec.resolved_model(&ctx.default_model));
+                if let Some(max_tokens) = spec.max_tokens {
+                    builder = builder.max_tokens(max_tokens);
                 }
                 if let Some(rules) = &config.rules {
                     builder = builder.rules(rules.clone());
@@ -678,6 +676,25 @@ mod tests {
             name,
             Arc::new(ScriptedLlm::from_texts(vec![text])),
         ))
+    }
+
+    #[test]
+    fn from_config_resolves_each_agents_model() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])))
+            .with_model("context-default");
+        let config: crate::swarms::types::SwarmRouterConfig =
+            serde_json::from_value(serde_json::json!({
+                "name": "cfg-router",
+                "agents": [
+                    {"agent_name": "pinned", "model_name": "gpt-5.4"},
+                    {"agent_name": "unset"}
+                ],
+                "swarm_type": "sequential_workflow"
+            }))
+            .unwrap();
+        let router = SwarmRouter::from_config(ctx, &config).unwrap();
+        assert_eq!(router.agents[0].model_name, "gpt-5.4");
+        assert_eq!(router.agents[1].model_name, "context-default");
     }
 
     #[tokio::test]

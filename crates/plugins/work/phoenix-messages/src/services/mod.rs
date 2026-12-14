@@ -1,3 +1,5 @@
 pub mod messages_service;
 
-pub use messages_service::{MessagesService, PostMessageParams};
+pub use messages_service::{
+    MentionDispatch, MentionHandler, MessagesService, PostMessageParams,
+};

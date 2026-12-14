@@ -864,7 +864,8 @@ impl SwarmAgentBuilder {
             description: String::new(),
             role: "worker".to_owned(),
             system_prompt: None,
-            model_name: "gpt-5.4".to_owned(),
+            // Empty defers the choice to the model router's configured default.
+            model_name: String::new(),
             fallback_models: Vec::new(),
             temperature: None,
             top_p: None,
@@ -1173,6 +1174,13 @@ pub async fn persist_run_finish(
 mod tests {
     use super::*;
     use crate::swarms::llm::ScriptedLlm;
+
+    #[test]
+    fn the_builder_leaves_the_model_choice_to_the_router_by_default() {
+        let agent =
+            SwarmAgent::builder("worker", Arc::new(ScriptedLlm::from_texts(vec![]))).build();
+        assert_eq!(agent.model_name, "");
+    }
 
     #[tokio::test]
     async fn single_loop_run_returns_answer() {

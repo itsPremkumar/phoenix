@@ -893,6 +893,12 @@ max_steps = 6
 # Per-turn budget for assembling memory and cognition context. Retrieval that exceeds
 # it is skipped (with a warning) instead of delaying the turn.
 # memory_recall_budget_ms = 1500
+# Turns the post-turn self-review goal loop may run before it stops.
+# goal_loop_max_turns = 32
+# Self-heal retries allowed per turn when a model response looks stuck.
+# self_heal_max_retries = 3
+# Messages loaded from the thread before compaction runs.
+# history_message_limit = 500
 # Stop the run after this many tool calls in a row return an error. A successful call
 # resets the count; 0 disables the guard.
 # max_consecutive_tool_errors = 3

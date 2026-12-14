@@ -2196,6 +2196,24 @@ impl Config {
                 message: "must be between 0 and 20".into(),
             });
         }
+        if !(1..=128).contains(&self.agent.goal_loop_max_turns) {
+            errs.push(ValidationError {
+                path: "agent.goal_loop_max_turns".into(),
+                message: "must be between 1 and 128".into(),
+            });
+        }
+        if self.agent.self_heal_max_retries > 10 {
+            errs.push(ValidationError {
+                path: "agent.self_heal_max_retries".into(),
+                message: "must be between 0 and 10".into(),
+            });
+        }
+        if !(1..=5_000).contains(&self.agent.history_message_limit) {
+            errs.push(ValidationError {
+                path: "agent.history_message_limit".into(),
+                message: "must be between 1 and 5000".into(),
+            });
+        }
         for provider in &self.providers {
             if provider.retry_base_delay_ms == 0 || provider.retry_base_delay_ms > 300_000 {
                 errs.push(ValidationError {
@@ -5521,6 +5539,15 @@ pub struct AgentConfig {
     pub request_timeout_seconds: u64,
     #[serde(default = "default_memory_recall_budget_ms")]
     pub memory_recall_budget_ms: u64,
+    /// Turns the post-turn self-review goal loop may run before it stops.
+    #[serde(default = "default_goal_loop_max_turns")]
+    pub goal_loop_max_turns: usize,
+    /// Self-heal retries allowed per turn when a model response looks stuck.
+    #[serde(default = "default_self_heal_max_retries")]
+    pub self_heal_max_retries: usize,
+    /// Messages loaded from the thread before compaction runs.
+    #[serde(default = "default_history_message_limit")]
+    pub history_message_limit: usize,
     #[serde(default = "default_max_consecutive_tool_errors")]
     pub max_consecutive_tool_errors: u64,
     #[serde(default)]
@@ -5654,6 +5681,9 @@ impl Default for AgentConfig {
             max_steps: default_max_steps(),
             request_timeout_seconds: default_agent_request_timeout_seconds(),
             memory_recall_budget_ms: default_memory_recall_budget_ms(),
+            goal_loop_max_turns: default_goal_loop_max_turns(),
+            self_heal_max_retries: default_self_heal_max_retries(),
+            history_message_limit: default_history_message_limit(),
             max_consecutive_tool_errors: default_max_consecutive_tool_errors(),
             strict_capabilities: false,
             verifier_enabled: false,
@@ -6722,6 +6752,18 @@ fn default_agent_request_timeout_seconds() -> u64 {
 fn default_memory_recall_budget_ms() -> u64 {
     crate::defaults::configured("defaults.memory_recall_budget_ms", 1_500)
 }
+
+fn default_goal_loop_max_turns() -> usize {
+    crate::defaults::configured("defaults.goal_loop_max_turns", 32)
+}
+
+fn default_self_heal_max_retries() -> usize {
+    crate::defaults::configured("defaults.self_heal_max_retries", 3)
+}
+
+fn default_history_message_limit() -> usize {
+    crate::defaults::configured("defaults.history_message_limit", 500)
+}
 fn default_max_consecutive_tool_errors() -> u64 {
     crate::defaults::configured("defaults.max_consecutive_tool_errors", 3)
 }
@@ -7278,6 +7320,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.agent.memory_recall_budget_ms, 2_500);
+    }
+
+    #[test]
+    fn agent_loop_policy_is_configurable_and_defaults_to_todays_limits() {
+        let defaults = Config::default();
+        assert_eq!(defaults.agent.goal_loop_max_turns, 32);
+        assert_eq!(defaults.agent.self_heal_max_retries, 3);
+        assert_eq!(defaults.agent.history_message_limit, 500);
+
+        let config: Config = toml::from_str(
+            r#"
+            [agent]
+            goal_loop_max_turns = 7
+            self_heal_max_retries = 1
+            history_message_limit = 42
+        "#,
+        )
+        .unwrap();
+        assert_eq!(config.agent.goal_loop_max_turns, 7);
+        assert_eq!(config.agent.self_heal_max_retries, 1);
+        assert_eq!(config.agent.history_message_limit, 42);
+    }
+
+    #[test]
+    fn agent_loop_policy_is_bounded() {
+        let mut config = Config::default();
+        config.agent.goal_loop_max_turns = 0;
+        config.agent.self_heal_max_retries = 11;
+        config.agent.history_message_limit = 0;
+        let errors = config.validate();
+        for path in [
+            "agent.goal_loop_max_turns",
+            "agent.self_heal_max_retries",
+            "agent.history_message_limit",
+        ] {
+            assert!(
+                errors.iter().any(|error| error.path == path),
+                "expected a validation error for {path}, got {errors:?}"
+            );
+        }
     }
 
     #[test]

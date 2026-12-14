@@ -119,7 +119,8 @@ async fn a_second_tenant_cannot_read_or_stream_another_tenants_room() {
 #[tokio::test]
 async fn two_rooms_with_the_same_name_do_not_cross_deliver_stream_events() {
     use futures_util::StreamExt as _;
-    use tokio::time::{timeout, Duration};
+    use std::time::Duration;
+    use tokio::time::timeout;
 
     let app_a = application().await;
     let app_b = application().await;
@@ -134,7 +135,11 @@ async fn two_rooms_with_the_same_name_do_not_cross_deliver_stream_events() {
         None,
     )
     .await;
-    assert!(initialized_a.status().is_success(), "{:?}", initialized_a.status());
+    assert!(
+        initialized_a.status().is_success(),
+        "{:?}",
+        initialized_a.status()
+    );
     let alice = cookie(&app_a, "alice@fixture.test", PASSWORD).await;
     let created_a = request(
         &app_a,
@@ -154,7 +159,11 @@ async fn two_rooms_with_the_same_name_do_not_cross_deliver_stream_events() {
         None,
     )
     .await;
-    assert!(initialized_b.status().is_success(), "{:?}", initialized_b.status());
+    assert!(
+        initialized_b.status().is_success(),
+        "{:?}",
+        initialized_b.status()
+    );
     let bob = cookie(&app_b, "bob@fixture.test", PASSWORD).await;
     let created_b = request(
         &app_b,

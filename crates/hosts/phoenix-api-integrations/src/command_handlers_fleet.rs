@@ -513,7 +513,7 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
         };
         let ran_at = chrono::Utc::now().to_rfc3339();
         let _ = state.bot_config().mark_routine_run(name, &routine.name, &ran_at).await;
-        crate::routes::collaboration::live::publish_room_event(
+        crate::routes::collaboration::live::publish_named_event(
             name,
             "routine",
             "scheduler",
@@ -1160,8 +1160,8 @@ async fn say(state: &AppState, owner: &str, arguments: &str, context: Option<&Va
     };
     match state.groups().insert_group_message(&message).await {
         Ok(()) => {
-            crate::routes::collaboration::live::publish_room_event(
-                &room,
+            crate::routes::collaboration::live::publish_group_event(
+                &group,
                 "message",
                 "operator",
                 json!({ "id": message.id, "content": content }),

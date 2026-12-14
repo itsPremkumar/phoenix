@@ -155,10 +155,10 @@ pub struct AgentSpec {
     pub description: String,
     #[serde(default)]
     pub system_prompt: String,
-    #[serde(default = "default_spec_model")]
-    pub model_name: String,
-    #[serde(default = "default_spec_max_tokens")]
-    pub max_tokens: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
     #[serde(default = "default_spec_temperature")]
     pub temperature: f32,
     #[serde(default = "default_spec_role")]
@@ -171,12 +171,20 @@ pub struct AgentSpec {
     pub tools: Vec<Value>,
 }
 
-fn default_spec_model() -> String {
-    "gpt-5.4".to_string()
+impl AgentSpec {
+    /// The model this agent runs on: its own pin when it names one, otherwise
+    /// the swarm context's configured default. An empty result defers to the
+    /// model router's configured default model.
+    pub fn resolved_model(&self, context_default: &str) -> String {
+        self.model_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or(context_default)
+            .to_owned()
+    }
 }
-fn default_spec_max_tokens() -> u32 {
-    8192
-}
+
 fn default_spec_temperature() -> f32 {
     0.5
 }
@@ -344,4 +352,39 @@ impl SwarmType {
 
 pub fn estimate_tokens(text: &str) -> u64 {
     phoenix_agent_types::usage::estimate_tokens_ceil(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentSpec;
+    use serde_json::json;
+
+    #[test]
+    fn an_agent_spec_pins_no_model_or_token_budget_by_default() {
+        let spec: AgentSpec = serde_json::from_value(json!({"agent_name": "worker"})).unwrap();
+        assert_eq!(spec.model_name, None);
+        assert_eq!(spec.max_tokens, None);
+    }
+
+    #[test]
+    fn an_explicit_spec_model_is_kept_even_when_it_was_the_legacy_sentinel() {
+        let spec: AgentSpec =
+            serde_json::from_value(json!({"agent_name": "worker", "model_name": "gpt-5.4"}))
+                .unwrap();
+        assert_eq!(spec.model_name.as_deref(), Some("gpt-5.4"));
+    }
+
+    #[test]
+    fn an_unset_spec_model_resolves_to_the_context_default() {
+        let spec: AgentSpec = serde_json::from_value(json!({"agent_name": "worker"})).unwrap();
+        assert_eq!(spec.resolved_model("context-default"), "context-default");
+    }
+
+    #[test]
+    fn an_explicit_spec_model_ignores_the_context_default() {
+        let spec: AgentSpec =
+            serde_json::from_value(json!({"agent_name": "worker", "model_name": "explicit"}))
+                .unwrap();
+        assert_eq!(spec.resolved_model("context-default"), "explicit");
+    }
 }

@@ -69,6 +69,7 @@ mod interim;
 pub mod letta;
 pub mod lifecycle;
 mod loop_contract;
+mod loop_policy;
 pub mod micro;
 pub mod middleware;
 pub mod middleware_builtins;

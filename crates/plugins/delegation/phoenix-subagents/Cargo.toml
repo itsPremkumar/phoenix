@@ -25,10 +25,12 @@ tracing.workspace = true
 # Keep SurrealDB optional for the subagent repository adapter as that durable path is added.
 # Inherited from the workspace so the version stays pinned in one place (gate G5).
 surrealdb = { workspace = true, optional = true }
+# The surreal adapter validates and opens its connection through the engine.
+phoenix-surreal-engine = { workspace = true, optional = true }
 
 [features]
 default = []
-surreal = ["dep:surrealdb"]
+surreal = ["dep:surrealdb", "dep:phoenix-surreal-engine"]
 
 [dev-dependencies]
 # DB-backed tests use an isolated database on the external test service

@@ -45,6 +45,8 @@ use std::sync::Arc;
 pub struct SwarmContext {
     pub llm: Arc<dyn SwarmLlm>,
     pub store: Option<Arc<dyn SwarmsStore>>,
+    /// The model agents run on when a spec names none. Empty defers to the
+    /// model router's configured default model.
     pub default_model: String,
     pub max_workers: usize,
     pub verbose: bool,
@@ -56,7 +58,7 @@ impl SwarmContext {
         Self {
             llm,
             store: None,
-            default_model: "gpt-5.4".to_owned(),
+            default_model: String::new(),
             max_workers: std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(4),
@@ -238,14 +240,10 @@ pub fn agent_from_spec(
         .description(spec.description.clone())
         .role(spec.role.clone())
         .system_prompt(spec.system_prompt.clone())
-        .max_loops(spec.max_loops);
-    if spec.model_name != "gpt-5.4" {
-        builder = builder.model_name(spec.model_name.clone());
-    } else {
-        builder = builder.model_name(ctx.default_model.clone());
-    }
-    if spec.max_tokens != 8192 {
-        builder = builder.max_tokens(spec.max_tokens);
+        .max_loops(spec.max_loops)
+        .model_name(spec.resolved_model(&ctx.default_model));
+    if let Some(max_tokens) = spec.max_tokens {
+        builder = builder.max_tokens(max_tokens);
     }
     builder = builder.temperature(spec.temperature);
     Arc::new(builder.build())
@@ -255,6 +253,47 @@ pub fn agent_from_spec(
 mod tests {
     use super::*;
     use crate::swarms::llm::ScriptedLlm;
+
+    fn spec(value: serde_json::Value) -> crate::swarms::types::AgentSpec {
+        serde_json::from_value(value).expect("a valid agent spec")
+    }
+
+    #[test]
+    fn a_new_context_leaves_the_model_choice_to_the_router() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
+        assert_eq!(ctx.default_model, "");
+    }
+
+    #[test]
+    fn agent_from_spec_defers_an_unset_model_to_the_context() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])))
+            .with_model("context-default");
+        let agent = agent_from_spec(&spec(json!({"agent_name": "worker"})), &ctx);
+        assert_eq!(agent.model_name, "context-default");
+    }
+
+    #[test]
+    fn agent_from_spec_keeps_an_explicit_model() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])))
+            .with_model("context-default");
+        let agent = agent_from_spec(
+            &spec(json!({"agent_name": "worker", "model_name": "gpt-5.4"})),
+            &ctx,
+        );
+        assert_eq!(agent.model_name, "gpt-5.4");
+    }
+
+    #[test]
+    fn agent_from_spec_only_pins_an_explicit_token_budget() {
+        let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
+        let unbounded = agent_from_spec(&spec(json!({"agent_name": "worker"})), &ctx);
+        assert_eq!(unbounded.max_tokens, None);
+        let bounded = agent_from_spec(
+            &spec(json!({"agent_name": "worker", "max_tokens": 8192})),
+            &ctx,
+        );
+        assert_eq!(bounded.max_tokens, Some(8192));
+    }
 
     #[tokio::test]
     async fn run_tracking_persists() {
