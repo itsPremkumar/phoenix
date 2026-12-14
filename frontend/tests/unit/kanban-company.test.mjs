@@ -76,17 +76,38 @@ test("the Board reads every active Company OS board and namespaces task IDs", as
     ],
     {
       "co-a": [item("TASK-1", { column: "in_review" })],
-      "co-b": [item("TASK-1", { column: "blocked" })],
+      "co-b": [item("TASK-2", { column: "blocked" })],
       "co-archived": [item("OLD")],
     },
   );
   http.seedLegacy([{ id: "legacy-1", title: "legacy task", status: "todo" }]);
   const tasks = await kanban.listKanbanTasks();
 
-  assert.deepEqual(tasks.map((task) => task.id), ["co-a::TASK-1", "co-b::TASK-1", "legacy-1"]);
+  assert.deepEqual(tasks.map((task) => task.id), ["co-a::TASK-1", "co-b::TASK-2", "legacy-1"]);
   assert.deepEqual(tasks.slice(0, 2).map((task) => task.companyId), ["co-a", "co-b"]);
   assert.deepEqual(tasks.slice(0, 2).map((task) => task.status), ["review", "blocked"]);
   assert.equal(tasks[0].description, "evidence required");
+});
+
+test("the same durable task under two companies renders once", async () => {
+  company.seed(
+    [
+      { company_id: "co-a", state: "active" },
+      { company_id: "co-b", state: "active" },
+    ],
+    {
+      "co-a": [item("TASK-1")],
+      "co-b": [item("TASK-1"), item("TASK-2")],
+    },
+  );
+  http.seedLegacy([{ id: "TASK-1", title: "parity copy", status: "todo" }]);
+  const tasks = await kanban.listKanbanTasks();
+
+  assert.deepEqual(
+    tasks.map((task) => task.id),
+    ["co-a::TASK-1", "co-b::TASK-2"],
+    "a synthetic id must not multiply one durable card",
+  );
 });
 
 test("an active Company OS board read failure propagates instead of falling back to legacy", async () => {

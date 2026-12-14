@@ -55,6 +55,11 @@ pub struct MoveCardRequest {
     pub bot_name: Option<String>,
     pub log_message: Option<String>,
     pub board_id: Option<String>,
+    /// The card version the caller read before deciding to move it (RFC3339,
+    /// the card's `updated_at`). When present the move is a compare-and-set:
+    /// a stale version is refused with 409 instead of overwriting a
+    /// concurrent edit from another view or editor.
+    pub expected_updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,6 +262,22 @@ pub async fn create_card(
     }
 }
 
+/// Parse the optional compare-and-set version of a move request.
+///
+/// Absent or blank means "no version check" (the historical behavior); a
+/// present value must be an RFC3339 timestamp or the request is refused before
+/// any card is read or written.
+fn expected_version(
+    raw: Option<&str>,
+) -> std::result::Result<Option<chrono::DateTime<chrono::Utc>>, String> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|value| Some(value.with_timezone(&chrono::Utc)))
+        .map_err(|_| format!("expected_updated_at must be an RFC3339 timestamp, got '{raw}'"))
+}
+
 pub async fn move_card(
     State(state): State<KanbanApiState>,
     Path(card_id): Path<String>,
@@ -271,13 +292,41 @@ pub async fn move_card(
         .unwrap_or("in_progress");
     let new_status = CardStatus::parse(st_str);
     let actor = payload.bot_name.as_deref().unwrap_or("operator");
+    let expected = match expected_version(payload.expected_updated_at.as_deref()) {
+        Ok(expected) => expected,
+        Err(message) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": message})),
+            )
+                .into_response()
+        }
+    };
+    let note = payload.log_message;
 
-    match state
-        .service
-        .move_card(board_id, &card_id, new_status, payload.log_message, actor)
-        .await
-    {
+    let moved = match expected {
+        Some(version) => {
+            state
+                .service
+                .move_card_checked(board_id, &card_id, new_status, version, note, actor)
+                .await
+        }
+        None => {
+            state
+                .service
+                .move_card(board_id, &card_id, new_status, note, actor)
+                .await
+        }
+    };
+    match moved {
         Ok(card) => Json(card).into_response(),
+        // A versioned move that lost the compare-and-set is an explicit
+        // conflict, not a malformed request: the caller must re-read the card.
+        Err(err @ phoenix_core::PhoenixError::Conflict(_)) => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": err.to_string()})),
@@ -715,5 +764,32 @@ pub async fn instantiate_recurring(
             Json(json!({"error": err.to_string()})),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::expected_version;
+
+    #[test]
+    fn an_absent_or_blank_version_keeps_the_unchecked_move() {
+        assert_eq!(expected_version(None), Ok(None));
+        assert_eq!(expected_version(Some("   ")), Ok(None));
+    }
+
+    #[test]
+    fn an_rfc3339_version_is_normalised_to_utc() {
+        let parsed = expected_version(Some("2026-12-15T10:30:00+02:00")).unwrap();
+        assert_eq!(
+            parsed.map(|value| value.to_rfc3339()),
+            Some("2026-12-15T08:30:00+00:00".to_string())
+        );
+    }
+
+    #[test]
+    fn a_malformed_version_is_refused_before_any_write() {
+        let error = expected_version(Some("yesterday")).unwrap_err();
+        assert!(error.contains("expected_updated_at"), "{error}");
+        assert!(error.contains("yesterday"), "{error}");
     }
 }

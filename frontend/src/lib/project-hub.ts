@@ -22,7 +22,7 @@
 import { fetchBot } from "./bots";
 import { getCompany, listCompanies, ProjectLink } from "./company";
 import { errMsg, get } from "./http";
-import { listKanbanTasks } from "./kanban";
+import { listKanbanTasks, listPluginKanbanCards } from "./kanban";
 import { Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
 
 // ---------------------------------------------------------------- rooms
@@ -223,7 +223,22 @@ export async function loadProjectBoard(projectId: string): Promise<{
   const local =
     typeof hydrateKanbanCards === "function" ? await hydrateKanbanCards() : loadCards();
   try {
-    const merged = mergeServerCards(local, await listKanbanTasks());
+    // The fleet board carries every company card; the project's own board
+    // carries cards created while the Board was scoped to this project. Both
+    // are reads of the same Kanban store, and a card row belongs to exactly
+    // one board, so the id de-duplication can only drop a re-read, never a
+    // distinct card.
+    const [fleet, projectBoard] = await Promise.all([
+      listKanbanTasks(),
+      listPluginKanbanCards(`project:${projectId}`),
+    ]);
+    const seen = new Set<string>();
+    const server = [...projectBoard, ...fleet].filter((row) => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    });
+    const merged = mergeServerCards(local, server);
     return { cards: projectBoardCards(merged, projectId), serverBoardError: null };
   } catch (err) {
     return {

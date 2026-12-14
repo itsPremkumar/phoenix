@@ -727,6 +727,83 @@ mod tests {
         assert_eq!(items[0].column, "ready");
     }
 
+    /// The F08 equivalence receipt: one durable card, read and moved through
+    /// two different views, then read again after a restart.
+    ///
+    /// The Board view is the Kanban service; the Team view is the work
+    /// projection. The Project and Bot views are filters over that same row
+    /// (`project_id`, `assignee`), so proving the row is identical in both
+    /// proves every view renders the same id, version and metadata.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_view_and_a_restart_read_the_same_durable_card() {
+        let store = Store::new(Path::new(":memory:")).expect("the isolated test store opens");
+        let doc = company("co-equivalence");
+        let created = CompanyWorkBoard::from_store(store.clone())
+            .create(&doc, request())
+            .await
+            .expect("the card is written");
+
+        // Board view: the Kanban service reads the card itself.
+        let kanban = KanbanService::new(Arc::new(SurrealKanbanStore::new(store.clone())));
+        let board_view = kanban
+            .get_card(&created.card.id)
+            .await
+            .expect("the card exists");
+        assert_eq!(board_view.id, created.card.id);
+        assert_eq!(board_view.updated_at, created.card.updated_at);
+
+        // Team view: the projection names the same durable card, once.
+        let team = CompanyWorkBoard::from_store(store.clone());
+        let items = team
+            .project(&doc.company_id, &[])
+            .await
+            .expect("the projection reads");
+        assert_eq!(items.len(), 1, "one card, one item");
+        assert_eq!(items[0].task_id, created.card.id);
+
+        // A move through the Board view, guarded by the version it read.
+        kanban
+            .move_card_checked(
+                &company_board(&doc.company_id),
+                &created.card.id,
+                CardStatus::Ready,
+                board_view.updated_at,
+                Some("moved from the board view".into()),
+                crate::SYSTEM,
+            )
+            .await
+            .expect("the first move wins");
+
+        let moved_items = team
+            .project(&doc.company_id, &[])
+            .await
+            .expect("the projection reads");
+        assert_eq!(moved_items.len(), 1);
+        assert_eq!(moved_items[0].task_id, created.card.id);
+        assert_eq!(
+            moved_items[0].column, "ready",
+            "the move is visible in the work view"
+        );
+
+        // Restart: fresh capabilities over the same store.
+        let restarted_board = KanbanService::new(Arc::new(SurrealKanbanStore::new(store.clone())));
+        let restarted_team = CompanyWorkBoard::from_store(store);
+        let restarted_card = restarted_board
+            .get_card(&created.card.id)
+            .await
+            .expect("the card survives the restart");
+        assert_eq!(restarted_card.id, created.card.id);
+        assert_eq!(restarted_card.status, CardStatus::Ready);
+        assert_ne!(restarted_card.updated_at, board_view.updated_at);
+        let restarted_items = restarted_team
+            .project(&doc.company_id, &[])
+            .await
+            .expect("the projection reads");
+        assert_eq!(restarted_items.len(), 1, "no duplicate after the restart");
+        assert_eq!(restarted_items[0].task_id, created.card.id);
+        assert_eq!(restarted_items[0].column, "ready");
+    }
+
     fn doc_with_item(doc: &CompanyDoc, link: &WorkItemLink) -> CompanyDoc {
         let mut doc = doc.clone();
         doc.work_items.push(link.clone());

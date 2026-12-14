@@ -538,11 +538,22 @@ export async function createWorkItem(
   return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/work`, "POST", payload);
 }
 
-export async function moveWorkItem(companyId: string, taskId: string, column: string): Promise<Record<string, unknown>> {
+export async function moveWorkItem(
+  companyId: string,
+  taskId: string,
+  column: string,
+  expectedUpdatedAt: string | null = null,
+): Promise<Record<string, unknown>> {
+  const version = expectedUpdatedAt?.trim();
   return send<Record<string, unknown>>(
     `/companies/${encodeURIComponent(companyId)}/work/${encodeURIComponent(taskId)}/move`,
     "POST",
-    { column },
+    {
+      column,
+      // The card version the caller read. The server refuses a stale one with
+      // an explicit conflict instead of overwriting a concurrent edit.
+      ...(version ? { expected_updated_at: version } : {}),
+    },
   );
 }
 

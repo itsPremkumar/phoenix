@@ -70,6 +70,10 @@ function loadHub(handlers = {}) {
       record("./kanban", "listKanbanTasks", []);
       return handlers.listKanbanTasks ? handlers.listKanbanTasks() : [];
     },
+    async listPluginKanbanCards(boardId) {
+      record("./kanban", "listPluginKanbanCards", [boardId]);
+      return handlers.listPluginKanbanCards ? handlers.listPluginKanbanCards(boardId) : [];
+    },
   };
   const kanbanBoard = {
     loadCards() {
@@ -308,6 +312,23 @@ test("the project board merges the shared board, then narrows to the project", a
   const { cards, serverBoardError } = await hub.loadProjectBoard("p1");
   assert.deepEqual(cards.map((c) => c.id), ["local1", "srv1"]);
   assert.equal(serverBoardError, null);
+});
+
+test("the project board also reads the project's own board scope", async () => {
+  const { hub, calls } = loadHub({
+    loadCards: () => [],
+    listKanbanTasks: () => [card({ id: "company-card", projectId: "p1" })],
+    listPluginKanbanCards: (boardId) =>
+      boardId === "project:p1" ? [card({ id: "project-card", projectId: "p1" })] : [],
+  });
+
+  const { cards, serverBoardError } = await hub.loadProjectBoard("p1");
+  assert.deepEqual(cards.map((c) => c.id), ["project-card", "company-card"]);
+  assert.equal(serverBoardError, null);
+  assert.deepEqual(
+    calls.filter((c) => c.name === "listPluginKanbanCards").map((c) => c.args[0]),
+    ["project:p1"],
+  );
 });
 
 test("a failed server board is reported — 'no cards' must not mean 'no answer'", async () => {

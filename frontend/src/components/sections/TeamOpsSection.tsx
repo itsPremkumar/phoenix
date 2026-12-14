@@ -2544,7 +2544,13 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
     if (!next) return; // no column to move into; the buttons are disabled instead
     setBusyCard(t.id);
     try {
-      await moveKanbanTask(t.id, next, `Moved by UI from ${t.status}`);
+      await moveKanbanTask(t.id, next, `Moved by UI from ${t.status}`, {
+        // The row knows its own owner: the board it was read from, the
+        // durable id behind a namespaced id, and the version it read.
+        boardId: t.boardId ?? null,
+        cardId: t.cardId ?? null,
+        expectedVersion: t.version ?? null,
+      });
       await load();
     } catch (e) {
       props.onError(errMsg(e));

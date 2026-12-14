@@ -82,6 +82,10 @@ export interface Card {
   serverId: string | null;
   /** Company OS owner for server cards backed by /companies/{id}/work. */
   serverCompanyId?: string | null;
+  /** Kanban board the mirror was read from, so a move writes it back to the same board. */
+  serverBoardId?: string | null;
+  /** The mirror's server version (RFC3339 `updated_at`) for compare-and-set moves. */
+  serverVersion?: string | null;
 }
 
 const KEY = "alpha.kanban.v1";
@@ -121,6 +125,8 @@ export function emptyCard(): Card {
     updatedAt: now,
     serverId: null,
     serverCompanyId: null,
+    serverBoardId: null,
+    serverVersion: null,
   };
 }
 
@@ -275,6 +281,8 @@ function serverToCard(t: ServerTask): Card {
     companyId: t.companyId ?? null,
     serverId: t.id,
     serverCompanyId: t.companyId ?? null,
+    serverBoardId: t.boardId ?? null,
+    serverVersion: t.version ?? null,
   };
 }
 
@@ -323,6 +331,8 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         // A local assignee the user chose wins; otherwise adopt the server's.
         agent: existing.agent ?? (t.assignee || null),
         serverCompanyId: t.companyId ?? existing.serverCompanyId ?? null,
+        serverBoardId: t.boardId ?? existing.serverBoardId ?? null,
+        serverVersion: t.version ?? existing.serverVersion ?? null,
         // Scope is stored on the card. A server value (including an explicit
         // null meaning "cleared") wins; older mirrors fall back to local state.
         companyId: t.companyId !== undefined ? t.companyId : (existing.companyId ?? null),
@@ -377,9 +387,12 @@ export async function pushStatus(card: Card, status: CardStatus): Promise<void> 
     if (!("backlog todo in_progress in_review done blocked".split(" ").includes(column))) {
       throw new Error(`The company board has no "${status}" stage.`);
     }
-    const taskId = card.serverId.slice(card.serverId.indexOf("::") + 2);
+    // A canonical id is already the task id. Only the transitional aggregate
+    // namespaces it as `<company>::<task>`; strip that prefix when present.
+    const marker = card.serverId.indexOf("::");
+    const taskId = marker >= 0 ? card.serverId.slice(marker + 2) : card.serverId;
     const { moveWorkItem } = await import("./company");
-    await moveWorkItem(card.serverCompanyId, taskId, column);
+    await moveWorkItem(card.serverCompanyId, taskId, column, card.serverVersion ?? null);
     return;
   }
   if (!SYNCABLE_STAGES.includes(status)) {
@@ -391,6 +404,7 @@ export async function pushStatus(card: Card, status: CardStatus): Promise<void> 
     card.serverId,
     status as "todo" | "in_progress" | "review" | "done",
     `Moved to ${status} from board UI`,
+    { boardId: card.serverBoardId ?? null, expectedVersion: card.serverVersion ?? null },
   );
 }
 

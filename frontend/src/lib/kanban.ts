@@ -83,7 +83,23 @@ export function kanbanStatusLabel(status: string): string | null {
 }
 
 export interface KanbanTask {
+  /**
+   * The id this row is addressed by.
+   *
+   * Canonical rows (read from the Kanban card store) use the durable card id
+   * verbatim. The transitional aggregate namespaces a company work item as
+   * `<company>::<task>` so two companies listing the same task cannot collide;
+   * `cardId` carries the durable id behind such a name.
+   */
   id: string;
+  /** The durable card id, when `id` is a namespaced/legacy spelling. */
+  cardId?: string | null;
+  /** The Kanban board the card is stored on, when the row came from the store. */
+  boardId?: string | null;
+  /** The card's durable version (server `updated_at`, RFC3339) for compare-and-set moves. */
+  version?: string | null;
+  /** `kanban` for the canonical card store; `legacy` for the read-only aggregate. */
+  source?: "kanban" | "legacy";
   title: string;
   /** The server's status, verbatim. Never coerced into a board column. */
   status: string;
@@ -112,6 +128,10 @@ export interface KanbanTask {
   dependencies: string[];
   /** The card's own audit trail, oldest entries first. */
   history: Array<{ at: number | null; text: string }>;
+  /** The card's due time as the server stored it (RFC3339), or null. */
+  deadline?: string | null;
+  /** The task record's acceptance criteria (Definition of Done), or null. */
+  acceptance?: string | null;
 }
 
 function asEpoch(value: unknown): number | null {
@@ -137,8 +157,18 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     }
     return null;
   };
+  const text = (v: unknown): string | null =>
+    typeof v === "string" && v.trim() ? v.trim() : null;
   return {
     id: String(pick(raw, ["id", "card_id", "task_id"], "")),
+    // A canonical row is addressed by its durable card id already.
+    cardId: String(pick(raw, ["id", "card_id", "task_id"], "")),
+    boardId: boardId ?? null,
+    // The server's own `updated_at` is the compare-and-set version a move
+    // sends back. It is kept as the server's exact string, never re-derived
+    // from the rounded epoch second above.
+    version: typeof updatedRaw === "string" && updatedRaw.trim() ? updatedRaw : null,
+    source: "kanban",
     title: String(pick(raw, ["title", "name", "summary"], "")),
     status: String(pick(raw, ["status", "column", "state"], "")),
     assignee: String(pick(raw, ["assignee", "bot_name", "owner"], "")),
@@ -180,6 +210,8 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     history: Array.isArray(raw.history)
       ? (raw.history as Array<{ at?: unknown; text?: unknown }>).map((entry) => historyEntry(entry))
       : [],
+    deadline: text(raw.deadline),
+    acceptance: text(raw.acceptance),
   };
 }
 
@@ -215,7 +247,56 @@ export async function listPluginKanbanCards(boardId = "default"): Promise<Kanban
   return asList(data, ["cards", "tasks", "data"]).map((row) => pluginCardToTask(row, boardId));
 }
 
-export async function listKanbanTasks(): Promise<KanbanTask[]> {
+/**
+ * One row per durable card.
+ *
+ * The transitional aggregate can name the same task twice - once as a company
+ * work item (`company::task`) and once as a parity-board row, or under two
+ * companies that both carry a stale link. Keying on the durable id keeps the
+ * first row and drops the duplicates, so no view renders one card twice.
+ */
+function oneRowPerCard(rows: KanbanTask[]): KanbanTask[] {
+  const seen = new Set<string>();
+  const out: KanbanTask[] = [];
+  for (const row of rows) {
+    const key = (row.cardId ?? row.id).trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+/** Board ids the fleet projection reads: the shared board plus one per active company. */
+async function fleetBoardIds(): Promise<string[]> {
+  const { listCompanies } = await import("./company");
+  const companies = (await listCompanies()).filter((company) => company.state === "active");
+  return ["default", ...companies.map((company) => `company:${company.company_id}`)];
+}
+
+/**
+ * The canonical fleet projection: every card on the shared board and on each
+ * active company's board, read from the one Kanban card store.
+ *
+ * Every row keeps the card's durable id, version and full metadata, so the
+ * Team, Project, Company, Bot and Board views render the same card. Fails when
+ * any board read fails - the caller falls back to the aggregate rather than
+ * showing a partial fleet as complete.
+ */
+export async function listCanonicalKanbanTasks(): Promise<KanbanTask[]> {
+  const boards = await fleetBoardIds();
+  const rows = await Promise.all(boards.map((boardId) => listPluginKanbanCards(boardId)));
+  return oneRowPerCard(rows.flat());
+}
+
+/**
+ * The transitional aggregate: company work links plus the parity board.
+ *
+ * Kept as a read-only fallback for when the Kanban card store cannot be read.
+ * Rows carry `source: "legacy"`; the synthetic company namespace stays on `id`
+ * (with the durable id on `cardId`) so existing consumers keep resolving.
+ */
+export async function listLegacyKanbanTasks(): Promise<KanbanTask[]> {
   const { listCompanies, getCompanyWork } = await import("./company");
   const companies = (await listCompanies()).filter((company) => company.state === "active");
   if (companies.length) {
@@ -223,8 +304,12 @@ export async function listKanbanTasks(): Promise<KanbanTask[]> {
       companyId: company.company_id,
       items: await getCompanyWork(company.company_id),
     })));
-    const companyTasks = boards.flatMap(({ companyId, items }) => items.map((item) => ({
+    const companyTasks: KanbanTask[] = boards.flatMap(({ companyId, items }) => items.map((item) => ({
       id: `${companyId}::${item.task_id}`,
+      cardId: item.task_id,
+      boardId: item.board_id || `company:${companyId}`,
+      version: null,
+      source: "legacy" as const,
       title: item.title,
       status: item.column === "in_review" ? "review" : item.column,
       assignee: item.assignee_agent_handle ?? "",
@@ -241,7 +326,10 @@ export async function listKanbanTasks(): Promise<KanbanTask[]> {
       history: [],
     })));
     try {
-      return [...companyTasks, ...legacyTaskRows(await get<unknown>("/company/kanban/tasks?limit=100"))];
+      return oneRowPerCard([
+        ...companyTasks,
+        ...legacyTaskRows(await get<unknown>("/company/kanban/tasks?limit=100")),
+      ]);
     } catch (error) {
       const status = error && typeof error === "object" && "status" in error
         ? (error as { status?: unknown }).status
@@ -256,9 +344,29 @@ export async function listKanbanTasks(): Promise<KanbanTask[]> {
   return legacyTaskRows(d);
 }
 
+/**
+ * The fleet board every view renders.
+ *
+ * The canonical card store is the owner. The transitional aggregate is only
+ * consulted when that read fails, and its rows say so (`source: "legacy"`).
+ * If both fail, the aggregate's error is the one thrown: it is the error the
+ * existing setup-state handling (a documented no-organization 404) reads.
+ */
+export async function listKanbanTasks(): Promise<KanbanTask[]> {
+  try {
+    return await listCanonicalKanbanTasks();
+  } catch {
+    return listLegacyKanbanTasks();
+  }
+}
+
 function legacyTaskRows(data: unknown): KanbanTask[] {
   return asList(data, ["tasks", "data"]).map((t) => ({
     id: String(pick(t, ["id", "task_id"], "")),
+    cardId: String(pick(t, ["id", "task_id"], "")),
+    boardId: null,
+    version: null,
+    source: "legacy" as const,
     status: String(pick(t, ["status", "state"], "")),
     title: String(pick(t, ["title", "name", "summary"], "")),
     assignee: String(pick(t, ["assignee", "bot_name", "owner"], "")),
@@ -441,17 +549,58 @@ export async function movePluginKanbanCard(
   status: KanbanStatus | string,
   note = "",
   boardId = "default",
+  expectedVersion: string | null = null,
 ): Promise<void> {
+  const version = expectedVersion?.trim();
   await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(taskId)}/move`, "POST", {
     new_status: status,
     bot_name: "ui",
     log_message: note,
     board_id: boardId || "default",
+    // Only a version the caller actually read enables the compare-and-set.
+    // Omitting it keeps the historical last-write-wins move for callers that
+    // have no version (the aggregate fallback, older rows).
+    ...(version ? { expected_updated_at: version } : {}),
   });
 }
 
-export async function moveKanbanTask(taskId: string, status: KanbanStatus, note = ""): Promise<void> {
-  await send(`/company/kanban/tasks/${encodeURIComponent(taskId)}/update`, "POST", {
+/** How a board row reaches its owning write command. */
+export interface KanbanMoveOptions {
+  /** The board the row was read from. Absent means the parity board owns it. */
+  boardId?: string | null;
+  /** The durable card id behind a namespaced id. */
+  cardId?: string | null;
+  /** The card version the caller read; enables the compare-and-set. */
+  expectedVersion?: string | null;
+}
+
+/**
+ * Move one row through its owner.
+ *
+ * A row read from the Kanban store (canonical or company-work fallback) is
+ * moved by the Kanban command with its own board and version. A parity-board
+ * row has no card in that store, so it keeps using the parity board's own
+ * route until the aggregate is retired.
+ */
+export async function moveKanbanTask(
+  taskId: string,
+  status: KanbanStatus,
+  note = "",
+  options: KanbanMoveOptions = {},
+): Promise<void> {
+  const cardId = options.cardId?.trim() || taskId;
+  const boardId = options.boardId?.trim();
+  if (boardId) {
+    await movePluginKanbanCard(
+      cardId,
+      status,
+      note,
+      boardId,
+      options.expectedVersion ?? null,
+    );
+    return;
+  }
+  await send(`/company/kanban/tasks/${encodeURIComponent(cardId)}/update`, "POST", {
     new_status: serverStatusFor(status),
     bot_name: "ui",
     log_message: note,
