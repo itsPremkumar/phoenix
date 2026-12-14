@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use phoenix_core::Result;
+use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::{ProjectRepository, ProjectRow, Store};
 use std::sync::Arc;
 
@@ -35,7 +35,11 @@ impl SurrealProjectStore {
         if owner_id == self.store.owner_id() {
             self.projects.clone()
         } else {
-            self.store.scoped_to(owner_id).repositories().projects.clone()
+            self.store
+                .scoped_to(owner_id)
+                .repositories()
+                .projects
+                .clone()
         }
     }
     pub async fn hydrate(&self) -> Result<()> {
@@ -47,66 +51,93 @@ impl SurrealProjectStore {
         if self.migrated.load(Ordering::Acquire) {
             return Ok(());
         }
-        if self
-            .store
-            .kv_get(Self::MIGRATED_KEY)
-            .await
-            .ok()
-            .flatten()
-            .is_none()
-        {
-            let mut projects: Vec<Project> = Vec::new();
-            if let Ok(Some(raw)) = self.store.kv_get(Self::PROJECTS_KEY).await {
-                if let Ok(parsed) = serde_json::from_str::<Vec<Project>>(&raw) {
-                    projects = parsed;
-                }
-            }
+        if self.store.kv_get(Self::MIGRATED_KEY).await?.is_none() {
+            let projects: Vec<Project> = match self.store.kv_get(Self::PROJECTS_KEY).await? {
+                Some(raw) => Self::decode(Self::PROJECTS_KEY, &raw)?,
+                None => Vec::new(),
+            };
             for project in &projects {
-                let _ = self.projects.upsert_project(&Self::row(project)).await;
+                self.projects.upsert_project(&Self::row(project)).await?;
             }
-            if let Ok(Some(raw)) = self.store.kv_get(Self::MEMBERS_KEY).await {
-                if let Ok(parsed) = serde_json::from_str::<Vec<ProjectMember>>(&raw) {
-                    for member in &parsed {
-                        let _ = self
-                            .projects
-                            .put_domain_row("crew", Self::member_json(member))
-                            .await;
+            if let Some(raw) = self.store.kv_get(Self::MEMBERS_KEY).await? {
+                let members = Self::decode::<Vec<ProjectMember>>(Self::MEMBERS_KEY, &raw)?;
+                for member in &members {
+                    self.projects
+                        .put_domain_row("crew", Self::member_json(member))
+                        .await?;
+                }
+            }
+            if let Some(raw) = self.store.kv_get(Self::DECISIONS_KEY).await? {
+                let decisions = Self::decode::<Vec<ProjectDecision>>(Self::DECISIONS_KEY, &raw)?;
+                for decision in &decisions {
+                    let value = serde_json::to_value(decision)
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    self.projects.put_domain_row("decisions", value).await?;
+                }
+            }
+            if let Some(raw) = self.store.kv_get(Self::EVENTS_KEY).await? {
+                let events = Self::decode::<Vec<ProjectEvent>>(Self::EVENTS_KEY, &raw)?;
+                // Event rows are created (not upserted) with a sequence number,
+                // and the table is unique per (owner, project, record id). A
+                // retry after a partial migration must therefore skip the ids
+                // the failed attempt already wrote instead of re-creating them.
+                let project_ids: std::collections::BTreeSet<&str> = events
+                    .iter()
+                    .map(|event| event.project_id.as_str())
+                    .collect();
+                let mut migrated: std::collections::HashMap<
+                    String,
+                    std::collections::HashSet<String>,
+                > = std::collections::HashMap::new();
+                for project_id in project_ids {
+                    let ids = self
+                        .projects
+                        .list_domain_rows("events", project_id)
+                        .await?
+                        .iter()
+                        .filter_map(|row| {
+                            row.get("id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .collect();
+                    migrated.insert(project_id.to_string(), ids);
+                }
+                for event in events.iter().rev() {
+                    if migrated
+                        .get(&event.project_id)
+                        .is_some_and(|ids| ids.contains(&event.id))
+                    {
+                        continue;
+                    }
+                    let value = serde_json::to_value(event)
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    self.projects.put_domain_row("events", value).await?;
+                    if let Some(ids) = migrated.get_mut(&event.project_id) {
+                        ids.insert(event.id.clone());
                     }
                 }
             }
-            if let Ok(Some(raw)) = self.store.kv_get(Self::DECISIONS_KEY).await {
-                if let Ok(parsed) = serde_json::from_str::<Vec<ProjectDecision>>(&raw) {
-                    for decision in &parsed {
-                        if let Ok(value) = serde_json::to_value(decision) {
-                            let _ = self.projects.put_domain_row("decisions", value).await;
-                        }
-                    }
+            if let Some(raw) = self.store.kv_get(Self::LOCKS_KEY).await? {
+                let locks = Self::decode::<Vec<ProjectLock>>(Self::LOCKS_KEY, &raw)?;
+                for lock in &locks {
+                    let value = serde_json::to_value(lock)
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    self.projects.put_domain_row("locks", value).await?;
                 }
             }
-            if let Ok(Some(raw)) = self.store.kv_get(Self::EVENTS_KEY).await {
-                if let Ok(parsed) = serde_json::from_str::<Vec<ProjectEvent>>(&raw) {
-                    for event in parsed.iter().rev() {
-                        if let Ok(value) = serde_json::to_value(event) {
-                            let _ = self.projects.put_domain_row("events", value).await;
-                        }
-                    }
-                }
-            }
-            if let Ok(Some(raw)) = self.store.kv_get(Self::LOCKS_KEY).await {
-                if let Ok(parsed) = serde_json::from_str::<Vec<ProjectLock>>(&raw) {
-                    for lock in &parsed {
-                        if let Ok(value) = serde_json::to_value(lock) {
-                            let _ = self.projects.put_domain_row("locks", value).await;
-                        }
-                    }
-                }
-            }
-            let _ = self.store.kv_set(Self::MIGRATED_KEY, "1").await;
+            self.store.kv_set(Self::MIGRATED_KEY, "1").await?;
         }
+        // Only a fully migrated store is marked: a failure above leaves the
+        // flag clear so the next hydrate retries the migration.
         self.migrated.store(true, Ordering::Release);
         Ok(())
     }
 
+    fn decode<T: serde::de::DeserializeOwned>(key: &str, raw: &str) -> Result<T> {
+        serde_json::from_str(raw)
+            .map_err(|error| PhoenixError::Storage(format!("{key} could not be decoded: {error}")))
+    }
 
     fn row(project: &Project) -> ProjectRow {
         ProjectRow {
@@ -297,7 +328,10 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn list_decisions(&self, project_id: &str) -> Result<Vec<ProjectDecision>> {
-        let rows = self.projects.list_domain_rows("decisions", project_id).await?;
+        let rows = self
+            .projects
+            .list_domain_rows("decisions", project_id)
+            .await?;
         Ok(rows
             .into_iter()
             .filter_map(|value| serde_json::from_value(value).ok())
@@ -306,15 +340,15 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn save_decision(&self, decision: &ProjectDecision) -> Result<()> {
         self.hydrate().await?;
-        let value =
-            serde_json::to_value(decision).map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
+        let value = serde_json::to_value(decision)
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
         self.projects.put_domain_row("decisions", value).await
     }
 
     async fn log_event(&self, event: &ProjectEvent) -> Result<()> {
         self.hydrate().await?;
-        let value =
-            serde_json::to_value(event).map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
+        let value = serde_json::to_value(event)
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
         self.projects.put_domain_row("events", value).await
     }
 
@@ -347,8 +381,8 @@ impl ProjectPluginRepository for SurrealProjectStore {
                     .await;
             }
         }
-        let value =
-            serde_json::to_value(lock).map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
+        let value = serde_json::to_value(lock)
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
         self.projects.put_domain_row("locks", value).await
     }
 

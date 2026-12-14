@@ -68,6 +68,14 @@ fn ensure_surreal_source_exists(config: &SurrealConfig) -> Result<()> {
     Ok(())
 }
 
+/// The supported restore story for the running server. A restore cannot be
+/// switched into place by the CLI: the external SurrealDB server owns the
+/// datastore, and changing which database Phoenix uses means editing
+/// `[database.surreal] database` and restarting the service.
+const RESTORE_ACTIVATION_GUIDANCE: &str = "restore into a new database name on \
+     the running server, then update [database.surreal] database and restart Phoenix \
+     (`phoenix service restart`)";
+
 pub async fn run_restore(path: String, activate: bool) -> Result<()> {
     let config = load_config()?;
     restore_with_config(&config, Path::new(&path), activate).await
@@ -82,31 +90,14 @@ pub(crate) async fn restore_with_config(
 }
 
 async fn restore_surreal(config: &Config, backup: &Path, activate: bool) -> Result<()> {
+    if activate {
+        return Err(anyhow::anyhow!(
+            "--activate is not supported: {RESTORE_ACTIVATION_GUIDANCE}"
+        ));
+    }
     let surreal = surreal_config(config)?;
     phoenix_storage_surrealdb::backup::verify_backup_for_target(backup, &surreal)
         .map_err(anyhow::Error::from)?;
-    if activate {
-        let active = match &surreal.endpoint {
-            SurrealEndpoint::Local { path } => path.clone(),
-            SurrealEndpoint::Remote { .. } => {
-                return Err(anyhow::anyhow!(
-                    "--activate requires a local [database.surreal] path; restore into a new \
-                     database name and switch configuration manually for a remote target"
-                ));
-            }
-        };
-        let switched = phoenix_storage_surrealdb::backup::restore_backup_and_activate(
-            backup, &surreal, &active,
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
-        println!(
-            "restored and activated SurrealDB from `{}`; old datastore quarantined at `{}`",
-            backup.display(),
-            switched.quarantined.display()
-        );
-        return Ok(());
-    }
     let restored = phoenix_storage_surrealdb::backup::restore_backup(backup, &surreal)
         .await
         .map_err(anyhow::Error::from)?;
@@ -116,10 +107,7 @@ async fn restore_surreal(config: &Config, backup: &Path, activate: bool) -> Resu
         surreal.endpoint.as_url(),
         backup.display()
     );
-    println!(
-        "the restored datastore is NOT active yet: re-run with --activate to switch it atomically, \
-         or point [database.surreal] at the new location and restart the Phoenix service"
-    );
+    println!("the restored datastore is NOT active yet: {RESTORE_ACTIVATION_GUIDANCE}");
     Ok(())
 }
 
@@ -190,6 +178,59 @@ mod tests {
             SCHEMA_REVISION,
             migrations::latest_base_migration_version(),
             "staged files must not bump the manifest revision"
+        );
+    }
+
+    /// The running SurrealDB server owns the datastore, so a restore can never
+    /// be switched into place by the CLI: that would need a config edit and a
+    /// restart. `--activate` must therefore be refused with the supported
+    /// restore story instead of reaching the storage layer, whose activation
+    /// path rejects the very target it was handed ("refusing to restore into
+    /// the active datastore").
+    #[tokio::test]
+    async fn activate_is_refused_with_an_actionable_message_for_local_targets() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let config = config_for_surreal_path(directory.path().join("active-store"));
+        let backup = directory.path().join("backup");
+        std::fs::create_dir(&backup).expect("backup directory");
+        let target = surreal_config(&config).expect("surreal config");
+        // An empty snapshot has a well-known SHA-256, so the fixture verifies
+        // without pulling a hashing dependency into the CLI tests.
+        std::fs::write(
+            backup.join(phoenix_storage_surrealdb::backup::SNAPSHOT_NAME),
+            b"",
+        )
+        .expect("write snapshot");
+        let manifest = phoenix_storage_surrealdb::backup::BackupManifest {
+            version: phoenix_storage_surrealdb::backup::MANIFEST_VERSION,
+            snapshot: phoenix_storage_surrealdb::backup::SNAPSHOT_NAME.to_string(),
+            namespace: target.namespace.clone(),
+            database: target.database.clone(),
+            owner: phoenix_storage_surrealdb::engine::configured_owner(),
+            schema_revision: phoenix_storage_surrealdb::schema::SCHEMA_REVISION,
+            bytes: 0,
+            checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                .to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            row_counts: Default::default(),
+        };
+        std::fs::write(
+            backup.join(phoenix_storage_surrealdb::backup::MANIFEST_NAME),
+            serde_json::to_string(&manifest).expect("serialize manifest"),
+        )
+        .expect("write manifest");
+
+        let error = restore_with_config(&config, &backup, true)
+            .await
+            .expect_err("activation must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("restore into a new database name"),
+            "the refusal must document the supported restore story: {message}"
+        );
+        assert!(
+            !message.contains("refusing to restore into the active datastore"),
+            "the CLI must refuse before reaching the storage activation path: {message}"
         );
     }
 

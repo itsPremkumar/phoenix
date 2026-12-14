@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use surrealdb::types::SurrealValue;
+use surrealdb::types::{Bytes, SurrealValue};
 
 use crate::engine::{record_id, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
@@ -84,13 +84,10 @@ impl SurrealBucketStore {
     pub async fn put_bytes(&self, key: &str, data: &[u8]) -> SurrealResult<String> {
         let clean_key = key.trim_start_matches('/');
         let pointer = format!("{}:/{clean_key}", self.bucket);
-        let stmt = format!(
-            "RETURN file::put(type::file($bucket, $key), $bytes);",
-        );
         let _: Vec<surrealdb::types::Value> = self
             .engine
             .query_with(
-                &stmt,
+                "RETURN file::put(type::file($bucket, $key), $bytes);",
                 vec![
                     ("bucket", value(self.bucket.clone())),
                     ("key", value(format!("/{clean_key}"))),
@@ -104,7 +101,10 @@ impl SurrealBucketStore {
 
     pub async fn get_bytes(&self, key: &str) -> SurrealResult<Option<Vec<u8>>> {
         let clean_key = key.trim_start_matches('/');
-        let rows: Vec<Option<Vec<u8>>> = self
+        // `file::get` returns SurrealDB `bytes`, which only the `Bytes` type
+        // decodes; a `Vec<u8>` would expect an `array<number>` and reject a
+        // stored object.
+        let rows: Vec<Option<Bytes>> = self
             .engine
             .query_with(
                 "RETURN file::get(type::file($bucket, $key));",
@@ -114,7 +114,11 @@ impl SurrealBucketStore {
                 ],
             )
             .await?;
-        Ok(rows.into_iter().flatten().next())
+        Ok(rows
+            .into_iter()
+            .flatten()
+            .next()
+            .map(|bytes| bytes.into_inner().to_vec()))
     }
 
     pub async fn attach_to_thread_artifact(

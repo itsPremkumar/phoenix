@@ -846,7 +846,9 @@ pub struct DatabaseBackupArgs {
 #[derive(Debug, Args)]
 pub struct DatabaseRestoreArgs {
     pub path: String,
-    /// Atomically switch the verified restore into the active local datastore.
+    /// Not supported: the running SurrealDB server owns the datastore.
+    /// Restore into a new database name, then update [database.surreal]
+    /// database and restart Phoenix.
     #[arg(long)]
     pub activate: bool,
 }

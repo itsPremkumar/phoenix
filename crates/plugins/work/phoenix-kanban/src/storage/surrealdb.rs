@@ -195,10 +195,16 @@ impl SurrealKanbanStore {
         }
     }
 
-    async fn flush_events(&self, events: &[BoardEvent]) {
-        if let Ok(serialized) = serde_json::to_string(events) {
-            let _ = self.store.kv_set(Self::EVENTS_KEY, &serialized).await;
-        }
+    async fn flush_events(&self, events: &[BoardEvent]) -> Result<()> {
+        let serialized = serde_json::to_string(events)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        self.store.kv_set(Self::EVENTS_KEY, &serialized).await
+    }
+
+    fn decode_events(raw: &str) -> Result<Vec<BoardEvent>> {
+        serde_json::from_str(raw).map_err(|error| {
+            PhoenixError::Storage(format!("kanban events could not be decoded: {error}"))
+        })
     }
 
     fn wip_key(board_id: &str) -> String {
@@ -360,39 +366,32 @@ impl KanbanRepository for SurrealKanbanStore {
     async fn log_event(&self, event: &BoardEvent) -> Result<()> {
         let mut events = self.in_memory_events.write().await;
         if events.is_empty() {
-            if let Ok(Some(raw)) = self.store.kv_get(Self::EVENTS_KEY).await {
-                if let Ok(persisted) = serde_json::from_str::<Vec<BoardEvent>>(&raw) {
-                    *events = persisted;
-                }
+            if let Some(raw) = self.store.kv_get(Self::EVENTS_KEY).await? {
+                *events = Self::decode_events(&raw)?;
             }
         }
         events.insert(0, event.clone());
         if events.len() > 500 {
             events.truncate(500);
         }
-        self.flush_events(&events).await;
-        Ok(())
+        self.flush_events(&events).await
     }
 
     async fn list_events(&self, limit: usize) -> Result<Vec<BoardEvent>> {
         let loaded = {
             let events = self.in_memory_events.read().await;
-            if !events.is_empty() {
-                Some(events.clone())
-            } else {
+            if events.is_empty() {
                 None
+            } else {
+                Some(events.clone())
             }
         };
         let events = match loaded {
             Some(events) => events,
-            None => self
-                .store
-                .kv_get(Self::EVENTS_KEY)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|raw| serde_json::from_str::<Vec<BoardEvent>>(&raw).ok())
-                .unwrap_or_default(),
+            None => match self.store.kv_get(Self::EVENTS_KEY).await? {
+                Some(raw) => Self::decode_events(&raw)?,
+                None => Vec::new(),
+            },
         };
         Ok(events.into_iter().take(limit).collect())
     }
@@ -432,28 +431,18 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn event_flush_and_list_propagate_datastore_errors() {
-        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
-        let repo = SurrealKanbanStore::new(store.clone());
-        let reader = SurrealKanbanStore::new(store.clone());
-        repo.log_event(&BoardEvent::new("card_moved", "tester", "first event"))
-            .await
-            .expect("the first event persists");
-        store
-            .repositories()
-            .engine
-            .shutdown()
-            .await
-            .expect("test datastore shuts down");
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        store.repositories().engine.shutdown().await.unwrap();
+        let repo = SurrealKanbanStore::new(store);
 
         assert!(
-            repo.log_event(&BoardEvent::new("card_moved", "tester", "second event"))
-                .await
-                .is_err(),
-            "a failed event flush must surface as an error"
+            repo.list_events(10).await.is_err(),
+            "a failed event read must not look like an empty history"
         );
+        let event = BoardEvent::new("card_moved", "tester", "moved");
         assert!(
-            reader.list_events(10).await.is_err(),
-            "a failed event read must surface instead of empty data"
+            repo.log_event(&event).await.is_err(),
+            "a failed event write must not be reported as logged"
         );
     }
 
