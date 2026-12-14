@@ -1726,11 +1726,88 @@ impl SurrealEngine {
         }
         Ok(())
     }
+}
 
+/// A transaction handle that counts each statement issued through it on the
+/// engine's shared statement counter.
+///
+/// The pinned SDK owns `Transaction`, so the count cannot live inside it.
+/// This wrapper intercepts [`query`](CountedTransaction::query) and forwards
+/// every other operation through `Deref`/`DerefMut`, so call sites keep using
+/// the transaction exactly as before while
+/// [`SurrealEngine::statements_executed`] sees the statements a transaction
+/// body issues, not only the ones sent through the engine handle directly.
+#[derive(Debug)]
+pub struct CountedTransaction<'a> {
+    inner: &'a mut surrealdb::method::Transaction<Any>,
+    statements: &'a std::sync::atomic::AtomicU64,
+}
+
+impl CountedTransaction<'_> {
+    /// See [`surrealdb::method::Transaction::query`]; counted once per call
+    /// (one call is one statement round trip, matching `run_statement`).
+    pub fn query<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any> {
+        self.statements
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.query(query)
+    }
+}
+
+impl std::ops::Deref for CountedTransaction<'_> {
+    type Target = surrealdb::method::Transaction<Any>;
+
+    fn deref(&self) -> &Self::Target {
+        self.inner
+    }
+}
+
+impl std::ops::DerefMut for CountedTransaction<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.inner
+    }
+}
+
+/// A handle that issues one SurrealQL statement at a time.
+///
+/// Implemented by a raw [`surrealdb::method::Transaction`] and by
+/// [`CountedTransaction`], so a shared helper can take either: the claim loop
+/// passes the counted handle and every statement lands on
+/// [`SurrealEngine::statements_executed`], while other callers keep the raw
+/// transaction.
+pub trait StatementSource {
+    /// Build a statement exactly like `Transaction::query`.
+    fn statement<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any>;
+}
+
+impl StatementSource for surrealdb::method::Transaction<Any> {
+    fn statement<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any> {
+        self.query(query)
+    }
+}
+
+impl StatementSource for CountedTransaction<'_> {
+    fn statement<'client>(
+        &'client self,
+        query: impl Into<std::borrow::Cow<'client, str>>,
+    ) -> surrealdb::method::Query<'client, Any> {
+        self.query(query)
+    }
+}
+
+impl SurrealEngine {
     pub async fn transaction<F, T>(&self, body: F) -> SurrealResult<T>
     where
         F: for<'a> FnOnce(
-            &'a mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+            &'a mut CountedTransaction<'a>,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
         >,
@@ -1760,7 +1837,12 @@ impl SurrealEngine {
                 }
             }
         };
-        match body(&mut transaction).await {
+        let statements = Arc::clone(&self.statements_executed);
+        let mut counted = CountedTransaction {
+            inner: &mut transaction,
+            statements: &statements,
+        };
+        match body(&mut counted).await {
             Ok(value) => {
                 // Commit consumes the transaction; a conflict cannot be
                 // replayed without re-running `body`, so report it honestly.
@@ -1787,7 +1869,7 @@ impl SurrealEngine {
     where
         F: Fn() -> B,
         B: for<'a> FnOnce(
-                &'a mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+                &'a mut CountedTransaction<'a>,
             ) -> std::pin::Pin<
                 Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
             > + Send,
@@ -1813,7 +1895,12 @@ impl SurrealEngine {
                 }
             };
             let body = make_body();
-            match body(&mut transaction).await {
+            let statements = Arc::clone(&self.statements_executed);
+            let mut counted = CountedTransaction {
+                inner: &mut transaction,
+                statements: &statements,
+            };
+            match body(&mut counted).await {
                 Ok(value) => match transaction.commit().await {
                     Ok(_) => return Ok(value),
                     Err(error) => {

@@ -1060,8 +1060,13 @@ impl SurrealCoreStore {
                     dependency_states = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task dependencies: {error}")))?;
                 }
 
-                for candidate in candidates {
-                    let dispatch = super::task_dispatch::check(transaction, &candidate, &owner_id).await?;
+                // One admission pass for the whole candidate set: the
+                // per-candidate reads inside it are batched before the loop,
+                // so walking many candidates no longer costs many statements.
+                let dispatch_checks =
+                    super::task_dispatch::check_many(transaction, &candidates, &owner_id).await?;
+
+                for (candidate, dispatch) in candidates.into_iter().zip(dispatch_checks) {
                     if !dispatch.blockers.is_empty() { continue; }
                     let mut goal_budget_guard = None;
                     if let Some(goal_id) = candidate.goal_id.clone() {
@@ -1704,10 +1709,7 @@ impl SurrealCoreStore {
         let fork = fork.clone();
         let messages: Vec<MessageRecord> = messages.to_vec();
         let owner_id = owner_id.to_string();
-        let origin = fork
-            .forked_from
-            .as_deref()
-            .map(|id| Self::id("thread", id));
+        let origin = fork.forked_from.as_deref().map(|id| Self::id("thread", id));
         self.engine
             .transaction_with_retry(move || {
                 let fork = fork.clone();
@@ -3262,11 +3264,7 @@ impl SurrealCoreStore {
         ).await
     }
 
-    pub async fn delete_task(
-        &self,
-        owner_id: &str,
-        task_record_id: &str,
-    ) -> SurrealResult<bool> {
+    pub async fn delete_task(&self, owner_id: &str, task_record_id: &str) -> SurrealResult<bool> {
         let deleted: Vec<TaskRecord> = self
             .engine
             .query_with(
@@ -5368,4 +5366,301 @@ struct Claimed {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct KeyValue {
     value: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWNER: &str = "claim-loop-owner";
+    const WORKER: &str = "claim-loop-worker";
+
+    async fn seed_goal(engine: &SurrealEngine, key: &str, budget: Option<&str>) -> RecordId {
+        let id = SurrealCoreStore::id("goal", key);
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = $key, owner_id = $owner, title = $key, \
+                 state = 'active', budget = $budget, created_at = time::now(), \
+                 updated_at = time::now();",
+                vec![
+                    ("id", value(id.clone())),
+                    ("key", value(key.to_string())),
+                    ("owner", value(OWNER.to_string())),
+                    ("budget", optional(budget.map(str::to_string))),
+                ],
+            )
+            .await
+            .expect("seed goal");
+        id
+    }
+
+    async fn seed_bot(engine: &SurrealEngine, key: &str, max_concurrency: i64) -> RecordId {
+        let id = SurrealCoreStore::id("bot", key);
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = $key, owner_id = $owner, name = $key, \
+                 state = 'active', max_concurrency = $max, created_at = time::now(), \
+                 updated_at = time::now();",
+                vec![
+                    ("id", value(id.clone())),
+                    ("key", value(key.to_string())),
+                    ("owner", value(OWNER.to_string())),
+                    ("max", value(max_concurrency)),
+                ],
+            )
+            .await
+            .expect("seed bot");
+        id
+    }
+
+    async fn seed_swarm(
+        engine: &SurrealEngine,
+        key: &str,
+        goal: &RecordId,
+        max_concurrency: i64,
+    ) -> RecordId {
+        let id = SurrealCoreStore::id("swarm", key);
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = $key, owner_id = $owner, goal_id = $goal, \
+                 name = $key, state = 'running', strategy = 'goal_dag', \
+                 max_concurrency = $max, started_at = time::now(), \
+                 created_at = time::now(), updated_at = time::now();",
+                vec![
+                    ("id", value(id.clone())),
+                    ("key", value(key.to_string())),
+                    ("owner", value(OWNER.to_string())),
+                    ("goal", value(goal.clone())),
+                    ("max", value(max_concurrency)),
+                ],
+            )
+            .await
+            .expect("seed swarm");
+        id
+    }
+
+    async fn seed_member(engine: &SurrealEngine, swarm: &RecordId, bot: &RecordId) {
+        engine
+            .execute_with(
+                "RELATE $swarm->swarm_member->$bot SET owner_id = $owner, \
+                 created_at = time::now(), joined_at = time::now();",
+                vec![
+                    ("swarm", value(swarm.clone())),
+                    ("bot", value(bot.clone())),
+                    ("owner", value(OWNER.to_string())),
+                ],
+            )
+            .await
+            .expect("seed swarm member");
+    }
+
+    async fn seed_task(
+        engine: &SurrealEngine,
+        key: &str,
+        goal: &RecordId,
+        bot: &RecordId,
+        swarm: &RecordId,
+        priority: i64,
+    ) -> RecordId {
+        let id = SurrealCoreStore::id("task", key);
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = $key, owner_id = $owner, goal_id = $goal, \
+                 assigned_bot = $bot, title = $key, state = 'ready', priority = $priority, \
+                 created_at = time::now(), updated_at = time::now();",
+                vec![
+                    ("id", value(id.clone())),
+                    ("key", value(key.to_string())),
+                    ("owner", value(OWNER.to_string())),
+                    ("goal", value(goal.clone())),
+                    ("bot", value(bot.clone())),
+                    ("priority", value(priority)),
+                ],
+            )
+            .await
+            .expect("seed task");
+        engine
+            .execute_with(
+                "RELATE $swarm->task_swarm->$task SET owner_id = $owner, \
+                 assigned_at = time::now();",
+                vec![
+                    ("swarm", value(swarm.clone())),
+                    ("task", value(id.clone())),
+                    ("owner", value(OWNER.to_string())),
+                ],
+            )
+            .await
+            .expect("assign task to swarm");
+        id
+    }
+
+    /// A claim call must cost the same statements whether many candidates are
+    /// ready or few: the admission reads are batched before the candidate
+    /// loop instead of running once per candidate. Eight high-priority
+    /// candidates stay blocked by an unfinished dependency, so every call
+    /// walks them before claiming one low-priority task.
+    #[tokio::test]
+    async fn claiming_n_tasks_does_not_issue_per_candidate_reads() {
+        const CANDIDATES: usize = 8;
+        // Pinned from the batched cost (see the E4 report): eight claims,
+        // each one transaction with a constant prefetch, one shared
+        // goal/swarm budget walk and one guarded claim update.
+        const PINNED: u64 = 320;
+
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        let goal = seed_goal(&engine, "goal-claim", None).await;
+        let bot = seed_bot(&engine, "bot-claim", 64).await;
+        let swarm = seed_swarm(&engine, "swarm-claim", &goal, 64).await;
+        seed_member(&engine, &swarm, &bot).await;
+        // The gate stays running (never a candidate) and keeps the eight
+        // high-priority tasks blocked on an unfinished dependency.
+        let gate = SurrealCoreStore::id("task", "task-gate");
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = 'task-gate', owner_id = $owner, \
+                 goal_id = $goal, title = 'gate', state = 'running', attempt = 1, \
+                 max_attempts = 1, lease_expires = time::now() + 1h, \
+                 created_at = time::now(), updated_at = time::now();",
+                vec![
+                    ("id", value(gate.clone())),
+                    ("owner", value(OWNER.to_string())),
+                    ("goal", value(goal.clone())),
+                ],
+            )
+            .await
+            .expect("seed gate task");
+        for index in 0..CANDIDATES {
+            let blocked = seed_task(
+                &engine,
+                &format!("task-blocked-{index}"),
+                &goal,
+                &bot,
+                &swarm,
+                10,
+            )
+            .await;
+            engine
+                .execute_with(
+                    "RELATE $task->task_dep->$gate SET created_at = time::now();",
+                    vec![("task", value(blocked)), ("gate", value(gate.clone()))],
+                )
+                .await
+                .expect("block task on the gate");
+            seed_task(
+                &engine,
+                &format!("task-claim-{index}"),
+                &goal,
+                &bot,
+                &swarm,
+                0,
+            )
+            .await;
+        }
+
+        let mut per_claim = Vec::with_capacity(CANDIDATES);
+        for _ in 0..CANDIDATES {
+            let before = engine.statements_executed();
+            let claimed = store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("claim a ready task");
+            per_claim.push(engine.statements_executed() - before);
+            assert!(claimed.is_some(), "a ready task must be claimable");
+        }
+        let total: u64 = per_claim.iter().sum();
+        println!("claim statements per call: {per_claim:?} (total {total})");
+        assert!(
+            total <= PINNED,
+            "claiming {CANDIDATES} tasks with blocked candidates issued {total} statements: {per_claim:?}"
+        );
+    }
+
+    /// The admission limits still gate the claim: one running task fills a
+    /// one-slot bot (and a one-slot swarm), and raising the slot lets the next
+    /// claim through.
+    #[tokio::test]
+    async fn claim_respects_bot_and_swarm_limits() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        let goal = seed_goal(&engine, "goal-limits", None).await;
+
+        let bot = seed_bot(&engine, "bot-limits", 1).await;
+        let swarm = seed_swarm(&engine, "swarm-limits", &goal, 10).await;
+        seed_member(&engine, &swarm, &bot).await;
+        seed_task(&engine, "task-bot-0", &goal, &bot, &swarm, 0).await;
+        seed_task(&engine, "task-bot-1", &goal, &bot, &swarm, 0).await;
+
+        assert!(
+            store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("first claim")
+                .is_some(),
+            "the first task fits the one-slot bot"
+        );
+        assert!(
+            store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("capped claim")
+                .is_none(),
+            "a one-slot bot must reject the second running task"
+        );
+        engine
+            .execute_with(
+                "UPDATE $id SET max_concurrency = 2;",
+                vec![("id", value(bot.clone()))],
+            )
+            .await
+            .expect("raise the bot limit");
+        assert!(
+            store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("claim after raising the bot limit")
+                .is_some(),
+            "the second task fits once the bot has two slots"
+        );
+
+        // Swarm cap: a fresh goal/bot/swarm whose swarm holds one slot.
+        let goal = seed_goal(&engine, "goal-swarm-limits", None).await;
+        let bot = seed_bot(&engine, "bot-swarm-limits", 10).await;
+        let swarm = seed_swarm(&engine, "swarm-one-slot", &goal, 1).await;
+        seed_member(&engine, &swarm, &bot).await;
+        seed_task(&engine, "task-swarm-0", &goal, &bot, &swarm, 0).await;
+        seed_task(&engine, "task-swarm-1", &goal, &bot, &swarm, 0).await;
+
+        assert!(
+            store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("first swarm claim")
+                .is_some(),
+            "the first task fits the one-slot swarm"
+        );
+        assert!(
+            store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("swarm-capped claim")
+                .is_none(),
+            "a one-slot swarm must reject the second running task"
+        );
+        engine
+            .execute_with(
+                "UPDATE $id SET max_concurrency = 2;",
+                vec![("id", value(swarm.clone()))],
+            )
+            .await
+            .expect("raise the swarm limit");
+        assert!(
+            store
+                .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+                .await
+                .expect("claim after raising the swarm limit")
+                .is_some(),
+            "the second task fits once the swarm has two slots"
+        );
+    }
 }
