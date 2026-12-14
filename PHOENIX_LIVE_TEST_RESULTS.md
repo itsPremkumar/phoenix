@@ -27,6 +27,7 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | Interrupted migration resume | kill during migration 2, then `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` + resume on the same isolated DB | ledger 1 row after kill; validate refused startup (exit 1, 42 pending); resume reached 43 rows / 116; repeat boots identical fingerprints; crash-window backfill drill: memory_item 30000 -> 30000 rows (no duplicates) |
 | 2026-12-15 | Restart with in-flight run and client stream | owned gateway restart; run `run_01a276d4-e537-704f-8199-16e8c4c01b8a`; client reconnect with `Last-Event-ID: 4` | run running -> paused with `run.recovered` (seq 5); reconnect received the missed event; 6 events, seq 0-5 unique, no duplicates |
 | 2026-12-15 | BLOCKED: resume exactly once | root chat resume routes | interrupted run is recovered as resumable but both resume routes return 503 (typed repository does not expose `is_resumable_root_chat` / `is_resumable_subagent`) - recorded as defect N-03, not passed |
+| 2026-12-15 | Work projection equivalence | isolated store workspace work 10/10; phoenix-kanban 41 pass / 1 pre-existing fail; frontend `bun run verify` typecheck clean, unit 3986/3987 (same pre-existing failure) | exit 0; no duplicate synthetic cards across views |
 
 ## Blocked / unrun (with the exact reason)
 
