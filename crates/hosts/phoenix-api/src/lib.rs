@@ -1498,7 +1498,7 @@ async fn authenticate(
                                 Err(error) => {
                                     return api_error(
                                         StatusCode::INTERNAL_SERVER_ERROR,
-                                        &format!(
+                                        format!(
                                             "group authorization is unavailable: {}",
                                             error.public_message()
                                         ),

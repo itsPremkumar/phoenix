@@ -80,7 +80,7 @@ pub async fn room_stream(
             None => return api_error(StatusCode::NOT_FOUND, "group not found"),
         },
         Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     };
     let room_id = group.id;

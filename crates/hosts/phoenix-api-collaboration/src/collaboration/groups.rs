@@ -1599,7 +1599,7 @@ async fn set_typing(
     };
     let now = chrono::Utc::now();
     indicators.retain(|_, seen| (now - *seen).num_seconds() < TYPING_TTL_SECONDS);
-    let key = (group.id, bot_name.to_owned());
+    let key = (group.id.clone(), bot_name.to_owned());
     if body.is_typing {
         indicators.insert(key, now);
     } else {
