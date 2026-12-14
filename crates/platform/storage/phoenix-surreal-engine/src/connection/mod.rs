@@ -350,6 +350,10 @@ pub struct SurrealEngine {
     /// clones so a test (or metric) can prove a batched path opens one
     /// transaction instead of one per row.
     transactions_started: Arc<std::sync::atomic::AtomicU64>,
+    /// Statements executed through this handle. Shared by clones so a test
+    /// can prove a batched path issues a constant number of statements for a
+    /// whole page instead of one per row.
+    statements_executed: Arc<std::sync::atomic::AtomicU64>,
     tuning: crate::config::ConnectionTuning,
     query_latency: Arc<std::sync::Mutex<std::collections::BTreeMap<String, QueryLatencyStats>>>,
 }
@@ -646,6 +650,7 @@ impl SurrealEngine {
             username: config.username.clone(),
             password: config.password.clone(),
             transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            statements_executed: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             tuning: config.tuning,
             query_latency: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
         })
@@ -670,6 +675,14 @@ impl SurrealEngine {
     /// N rows instead of N transactions.
     pub fn transactions_started(&self) -> u64 {
         self.transactions_started
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Statements executed through this handle (shared by clones). Used by
+    /// tests to prove a batched path issues a constant number of statements
+    /// for a whole page instead of one per row.
+    pub fn statements_executed(&self) -> u64 {
+        self.statements_executed
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -739,6 +752,7 @@ impl SurrealEngine {
                     username: config.username.clone(),
                     password: config.password.clone(),
                     transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    statements_executed: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     tuning: config.tuning,
                     query_latency: Arc::new(std::sync::Mutex::new(
                         std::collections::BTreeMap::new(),
@@ -1641,6 +1655,8 @@ impl SurrealEngine {
     ) -> SurrealResult<T> {
         use tracing::Instrument;
 
+        self.statements_executed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let kind = statement_kind(statement);
         let fingerprint = statement_fingerprint(statement);
         let span = tracing::info_span!(

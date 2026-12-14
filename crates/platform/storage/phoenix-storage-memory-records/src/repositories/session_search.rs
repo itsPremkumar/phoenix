@@ -7,6 +7,7 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
@@ -22,9 +23,23 @@ struct SearchRow {
     score: Option<f64>,
 }
 
+/// The thread columns a summary needs. The row is keyed by the record id, the
+/// same key the hits carry.
 #[derive(Debug, Deserialize, SurrealValue)]
-struct MessageCountRow {
+struct ThreadSummaryRow {
+    id: RecordId,
+    title: Option<String>,
+    workspace: Option<String>,
+    updated_at: Datetime,
+}
+
+/// One grouped message row: the message count and the newest message time for
+/// the thread, both aggregated by the datastore.
+#[derive(Debug, Deserialize, SurrealValue)]
+struct ThreadMessageStatsRow {
+    thread_id: RecordId,
     count: i64,
+    latest: Option<Datetime>,
 }
 
 #[derive(Clone)]
@@ -48,57 +63,94 @@ impl SurrealSessionSearchRepository {
     }
 
     async fn thread_summary(&self, thread_id: &str) -> Result<Option<SessionSummary>> {
-        let Some(thread) = self
-            .core
-            .get_thread_for_owner(thread_id, &self.owner_id)
+        let thread_ids = [thread_id.to_string()];
+        Ok(self.thread_summaries(&thread_ids).await?.into_iter().next())
+    }
+
+    /// Summaries for a page of thread ids, in first-seen order, costing one
+    /// statement per table for the whole page instead of one set per thread:
+    /// the thread rows, then one grouped message statement carrying both the
+    /// message count and the latest message timestamp (`time::max` is the
+    /// aggregate form of the old `ORDER BY created_at DESC LIMIT 1`).
+    ///
+    /// A thread that does not exist for this owner is skipped, exactly like
+    /// the per-thread lookup this replaces.
+    async fn thread_summaries(&self, thread_ids: &[String]) -> Result<Vec<SessionSummary>> {
+        let mut unique: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for thread_id in thread_ids {
+            if seen.insert(thread_id.as_str()) {
+                unique.push(thread_id.clone());
+            }
+        }
+        if unique.is_empty() {
+            return Ok(Vec::new());
+        }
+        let records: Vec<RecordId> = unique
+            .iter()
+            .map(|thread_id| RecordId::new("thread", thread_id.as_str()))
+            .collect();
+        let threads: Vec<ThreadSummaryRow> = self
+            .engine
+            .query_with(
+                "SELECT id, title, workspace, updated_at FROM thread WHERE owner_id = $owner AND id IN $ids;",
+                vec![
+                    ("owner", Value::from_t(self.owner_id.clone())),
+                    ("ids", Value::from_t(records.clone())),
+                ],
+            )
             .await
-            .map_err(Self::storage_error)?
-        else {
-            return Ok(None);
-        };
-        let thread_record = RecordId::new("thread", thread_id);
-        let count: Vec<MessageCountRow> = self.engine.query_with(
-            "SELECT count() AS count FROM message WHERE owner_id = $owner AND thread_id = $thread GROUP ALL;",
-            vec![("owner", Value::from_t(self.owner_id.clone())), ("thread", Value::from_t(thread_record.clone()))],
-        ).await.map_err(Self::storage_error)?;
-        let latest: Vec<SearchRow> = self.engine.query_with(
-            "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message WHERE owner_id = $owner AND thread_id = $thread ORDER BY created_at DESC LIMIT 1;",
-            vec![("owner", Value::from_t(self.owner_id.clone())), ("thread", Value::from_t(thread_record))],
-        ).await.map_err(Self::storage_error)?;
-        let last_message_at = latest
-            .first()
-            .map(|message| message.created_at.to_string())
-            .unwrap_or_else(|| thread.updated_at.to_string());
-        let workspace = thread.workspace.clone();
-        let demoted = workspace
-            .as_deref()
-            .is_some_and(|value| DEMOTED_SOURCES.contains(&value));
-        Ok(Some(SessionSummary {
-            thread_id: thread_id.to_string(),
-            title: thread.title,
-            workspace,
-            message_count: count
-                .first()
-                .map(|row| row.count.max(0) as u64)
-                .unwrap_or_default(),
-            last_message_at,
-            demoted,
-        }))
+            .map_err(Self::storage_error)?;
+        let stats: Vec<ThreadMessageStatsRow> = self
+            .engine
+            .query_with(
+                "SELECT thread_id, count() AS count, time::max(created_at) AS latest FROM message WHERE owner_id = $owner AND thread_id IN $ids GROUP BY thread_id;",
+                vec![
+                    ("owner", Value::from_t(self.owner_id.clone())),
+                    ("ids", Value::from_t(records)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        let mut threads: HashMap<String, ThreadSummaryRow> = threads
+            .into_iter()
+            .map(|thread| (record_key(thread.id.key.clone()), thread))
+            .collect();
+        let mut stats: HashMap<String, ThreadMessageStatsRow> = stats
+            .into_iter()
+            .map(|row| (record_key(row.thread_id.key.clone()), row))
+            .collect();
+        Ok(unique
+            .into_iter()
+            .filter_map(|thread_id| {
+                let thread = threads.remove(&thread_id)?;
+                let stats = stats.remove(&thread_id);
+                let workspace = thread.workspace;
+                let demoted = workspace
+                    .as_deref()
+                    .is_some_and(|value| DEMOTED_SOURCES.contains(&value));
+                let message_count = stats.as_ref().map_or(0, |stats| {
+                    u64::try_from(stats.count.max(0)).unwrap_or_default()
+                });
+                let last_message_at = stats.and_then(|stats| stats.latest).map_or_else(
+                    || thread.updated_at.to_string(),
+                    |latest| latest.to_string(),
+                );
+                Some(SessionSummary {
+                    thread_id,
+                    title: thread.title,
+                    workspace,
+                    message_count,
+                    last_message_at,
+                    demoted,
+                })
+            })
+            .collect())
     }
 
     async fn summaries(&self, hits: &[SearchHit]) -> Result<Vec<SessionSummary>> {
-        let mut summaries = Vec::new();
-        for hit in hits {
-            if let Some(summary) = self.thread_summary(&hit.thread_id).await? {
-                if !summaries
-                    .iter()
-                    .any(|existing: &SessionSummary| existing.thread_id == summary.thread_id)
-                {
-                    summaries.push(summary);
-                }
-            }
-        }
-        Ok(summaries)
+        let thread_ids: Vec<String> = hits.iter().map(|hit| hit.thread_id.clone()).collect();
+        self.thread_summaries(&thread_ids).await
     }
 
     async fn search_rows(
@@ -372,4 +424,145 @@ fn empty(strategy: &str) -> SearchResults {
 
 fn record_key(key: RecordIdKey) -> String {
     crate::repositories::common::record_key_from_key_ref(&key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MessageRecord, ThreadRecord};
+    use phoenix_core::ThreadId;
+
+    const OWNER: &str = "owner-a";
+
+    fn thread_record(id: &ThreadId, updated_at: Datetime) -> ThreadRecord {
+        ThreadRecord {
+            id: RecordId::new("thread", id.to_string()),
+            record_id: id.to_string(),
+            owner_id: OWNER.to_string(),
+            title: Some(format!("thread {id}")),
+            workspace: Some("workspace".to_string()),
+            mode: "default".to_string(),
+            session_name: None,
+            forked_from: None,
+            forked_at_message_id: None,
+            created_at: updated_at,
+            updated_at,
+            history_seq: 0,
+        }
+    }
+
+    fn message_record(thread: &ThreadId, index: usize, created_at: Datetime) -> MessageRecord {
+        let record_id = format!("{thread}-m{index}");
+        MessageRecord {
+            id: RecordId::new("message", record_id.clone()),
+            record_id,
+            owner_id: OWNER.to_string(),
+            thread_id: RecordId::new("thread", thread.to_string()),
+            run_id: None,
+            role: "user".to_string(),
+            parts: format!("{{\"text\":\"message {index}\"}}"),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            created_at,
+        }
+    }
+
+    fn hit(thread: &ThreadId) -> SearchHit {
+        SearchHit {
+            message_id: format!("{thread}-hit"),
+            thread_id: thread.to_string(),
+            role: "user".to_string(),
+            content: "hit".to_string(),
+            created_at: Datetime::now().to_string(),
+            score: 1.0,
+            truncated: false,
+        }
+    }
+
+    /// A page of hits must cost a constant number of statements: one for the
+    /// thread rows and one grouped statement for the message counts and the
+    /// latest message timestamp, no matter how many hits the page holds. The
+    /// old per-hit summary issued ~3 statements per hit (~600 for this page).
+    #[tokio::test]
+    async fn a_page_of_hits_costs_a_constant_number_of_queries() {
+        const PAGE: usize = 200;
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        // Pre-existing schema gap, unrelated to this task: 0004's thread DDL
+        // group is a deferred data-backfill group ((4, 1) in
+        // `DATA_BACKFILL_GROUPS`), so a boot-only store never defines the
+        // thread fields and a fresh database cannot store a thread. The
+        // fixture restores the 0004 definitions (the same workaround as the
+        // E1/E2 tests).
+        engine
+            .execute_with(
+                "DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread TYPE string;
+                 DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
+                 DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS forked_from ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS forked_at_message_id ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;",
+                vec![],
+            )
+            .await
+            .unwrap();
+        let core = SurrealCoreStore::new(engine.clone());
+        let mut threads = Vec::with_capacity(PAGE);
+        let mut latest = Vec::with_capacity(PAGE);
+        for _ in 0..PAGE {
+            let thread = ThreadId::new();
+            core.create_thread(&thread_record(&thread, Datetime::now()))
+                .await
+                .unwrap();
+            for index in 0..2 {
+                let created_at = Datetime::now();
+                core.append_message(&message_record(&thread, index, created_at))
+                    .await
+                    .unwrap();
+                latest.push(created_at);
+            }
+            threads.push(thread);
+        }
+        let hits: Vec<SearchHit> = threads.iter().map(hit).collect();
+        let repository = SurrealSessionSearchRepository::new(engine.clone(), OWNER);
+
+        let before = engine.statements_executed();
+        let summaries = repository.summaries(&hits).await.unwrap();
+        let executed = engine.statements_executed() - before;
+
+        assert_eq!(summaries.len(), PAGE);
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|summary| summary.thread_id.clone())
+                .collect::<Vec<_>>(),
+            threads.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "summaries keep the first-seen hit order"
+        );
+        for (summary, expected_latest) in summaries.iter().zip(latest.chunks(2)) {
+            assert_eq!(summary.message_count, 2, "both messages are counted");
+            assert_eq!(
+                summary.last_message_at,
+                expected_latest[1].to_string(),
+                "the latest message timestamp is the newest one"
+            );
+        }
+        assert!(
+            executed <= 3,
+            "a {PAGE}-hit page must cost a constant number of statements, executed {executed}"
+        );
+
+        // The single-thread path browse and discovery still use returns the
+        // same summary through the same batch.
+        let single = repository
+            .thread_summary(&threads[0].to_string())
+            .await
+            .unwrap()
+            .expect("the seeded thread has a summary");
+        assert_eq!(single, summaries[0]);
+    }
 }
