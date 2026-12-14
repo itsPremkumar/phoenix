@@ -434,7 +434,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE memory_item:cf1 CONTENT { record_id: 'cf1', owner_id: 'alice', scope: 'global', memory_type: 'fact', content: 'changefeed test', created_at: time::now(), updated_at: time::now() };",
+                "CREATE memory_item:cf1 CONTENT { record_id: 'cf1', owner_id: 'alice', scope: 'global', memory_type: 'semantic', content: 'changefeed test', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await
@@ -470,7 +470,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE memory_item:since1 CONTENT { record_id: 'since1', owner_id: 'alice', scope: 'global', memory_type: 'fact', content: 'since test', created_at: time::now(), updated_at: time::now() };",
+                "CREATE memory_item:since1 CONTENT { record_id: 'since1', owner_id: 'alice', scope: 'global', memory_type: 'semantic', content: 'since test', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await
@@ -541,7 +541,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE memory_item:poison CONTENT { record_id: 'poison', owner_id: 'alice', scope: 'global', memory_type: 'fact', content: 'poison test', created_at: time::now(), updated_at: time::now() };",
+                "CREATE memory_item:poison CONTENT { record_id: 'poison', owner_id: 'alice', scope: 'global', memory_type: 'semantic', content: 'poison test', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await
@@ -602,7 +602,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE memory_item:replay CONTENT { record_id: 'replay', owner_id: 'alice', scope: 'global', memory_type: 'fact', content: 'replay test', created_at: time::now(), updated_at: time::now() };",
+                "CREATE memory_item:replay CONTENT { record_id: 'replay', owner_id: 'alice', scope: 'global', memory_type: 'semantic', content: 'replay test', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await
@@ -665,7 +665,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE memory_item:gap CONTENT { record_id: 'gap', owner_id: 'alice', scope: 'global', memory_type: 'fact', content: 'gap test', created_at: time::now(), updated_at: time::now() };",
+                "CREATE memory_item:gap CONTENT { record_id: 'gap', owner_id: 'alice', scope: 'global', memory_type: 'semantic', content: 'gap test', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await

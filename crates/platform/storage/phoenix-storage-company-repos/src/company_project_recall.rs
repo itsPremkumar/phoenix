@@ -5,6 +5,16 @@ use crate::engine::{record_id, value, SurrealEngine};
 use crate::error::SurrealResult;
 use crate::schema::EMBEDDING_DIMENSION;
 
+/// Record key of a changed `phoenix_company_document` row, taken from the
+/// changefeed payload's `id` field (`table:key`; the key itself may contain
+/// `:` so only the table prefix is stripped).
+fn company_document_key(change: &serde_json::Value) -> Option<&str> {
+    change
+        .get("id")
+        .and_then(|value| value.as_str())
+        .and_then(|id| id.strip_prefix("phoenix_company_document:"))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct CompanyProjectHit {
     pub id: String,
@@ -39,26 +49,44 @@ impl CompanyProjectGraphStore {
         Self { engine }
     }
 
+    /// Index one company document by its own record key.
+    ///
+    /// Keyed by the changed record's id, never by `(owner, company)`: a
+    /// changefeed replay must touch exactly the document that changed instead
+    /// of overwriting every document of that company with one payload.
     pub async fn index_company_document(
         &self,
+        document_key: &str,
         owner_id: &str,
-        company_id: &str,
         search_text: &str,
         embedding: &[f32],
     ) -> SurrealResult<()> {
         let mut vec_arg = embedding.to_vec();
         vec_arg.resize(EMBEDDING_DIMENSION, 0.0);
+        let id = record_id("phoenix_company_document", document_key);
         self.engine
             .execute_with(
-                "UPDATE phoenix_company_document \
-                 SET search_text = $text, embedding = $emb \
-                 WHERE owner_id = $owner AND company_id = $company;",
+                "UPDATE $id SET search_text = $text, embedding = $emb \
+                 WHERE owner_id = $owner;",
                 vec![
+                    ("id", value(id)),
                     ("owner", value(owner_id.to_string())),
-                    ("company", value(company_id.to_string())),
                     ("text", value(search_text.to_string())),
                     ("emb", value(vec_arg)),
                 ],
+            )
+            .await
+    }
+
+    /// Drop the searchable index fields of a deleted company document. A
+    /// hard-deleted row is already gone (the update matches nothing); a
+    /// soft-deleted one stops matching recall immediately.
+    pub async fn clear_company_document_index(&self, document_key: &str) -> SurrealResult<()> {
+        let id = record_id("phoenix_company_document", document_key);
+        self.engine
+            .execute_with(
+                "UPDATE $id SET search_text = NONE, embedding = NONE;",
+                vec![("id", value(id))],
             )
             .await
     }
@@ -403,7 +431,7 @@ impl CompanyProjectGraphStore {
     {
         let pipeline = crate::changefeed::ChangefeedPipeline::new(self.engine.clone());
         let engine = self.engine.clone();
-        pipeline
+        let outcome = pipeline
             .poll_and_advance(
                 consumer_id,
                 "phoenix_company_document",
@@ -412,30 +440,60 @@ impl CompanyProjectGraphStore {
                     let engine = engine.clone();
                     let store = CompanyProjectGraphStore::new(engine);
                     let mut updates = Vec::new();
+                    let mut deletes = Vec::new();
+                    let mut malformed: Option<String> = None;
                     for batch in batches {
                         for change in batch.changes {
-                            if let Some(doc) = change.get("update").or_else(|| change.get("create")) {
-                                let owner = doc.get("owner_id").and_then(|v| v.as_str()).map(str::to_string);
-                                let company = doc.get("company_id").and_then(|v| v.as_str()).map(str::to_string);
-                                let payload = doc.get("payload").and_then(|v| v.as_str()).map(str::to_string);
-                                if let (Some(owner), Some(company), Some(payload)) = (owner, company, payload) {
-                                    let emb = embed_fn(&payload);
-                                    updates.push((owner, company, payload, emb));
+                            if let Some(doc) =
+                                change.get("update").or_else(|| change.get("create"))
+                            {
+                                let key = company_document_key(doc);
+                                let owner =
+                                    doc.get("owner_id").and_then(|v| v.as_str());
+                                let payload = doc.get("payload").and_then(|v| v.as_str());
+                                match (key, owner, payload) {
+                                    (Some(key), Some(owner), Some(payload)) => {
+                                        let emb = embed_fn(payload);
+                                        updates.push((
+                                            key.to_string(),
+                                            owner.to_string(),
+                                            payload.to_string(),
+                                            emb,
+                                        ));
+                                    }
+                                    _ => {
+                                        malformed = Some(
+                                            "a company document change is missing its record id, \
+                                             owner or payload"
+                                                .to_string(),
+                                        );
+                                    }
+                                }
+                            } else if let Some(deleted) = change.get("delete") {
+                                if let Some(key) = company_document_key(deleted) {
+                                    deletes.push(key.to_string());
                                 }
                             }
                         }
                     }
                     async move {
-                        for (owner, company, payload, emb) in updates {
+                        if let Some(reason) = malformed {
+                            return Err(crate::error::SurrealError::Query(reason));
+                        }
+                        for (key, owner, payload, emb) in updates {
                             store
-                                .index_company_document(&owner, &company, &payload, &emb)
+                                .index_company_document(&key, &owner, &payload, &emb)
                                 .await?;
+                        }
+                        for key in deletes {
+                            store.clear_company_document_index(&key).await?;
                         }
                         Ok(())
                     }
                 },
             )
-            .await
+            .await?;
+        Ok(outcome.processed)
     }
 
     pub async fn search_graph_communities_global(
@@ -1049,5 +1107,95 @@ mod tests {
             )
             .await;
         assert!(cyclic.is_err());
+    }
+
+    #[tokio::test]
+    async fn company_doc_changefeed_indexes_by_record_id_and_replays_safely() {
+        fn embed(text: &str) -> Vec<f32> {
+            let mut vector = vec![0.0_f32; EMBEDDING_DIMENSION];
+            vector[0] = text.len() as f32;
+            vector
+        }
+
+        // A fresh isolated database per open: the changefeed history starts
+        // clean, so the replay below is exactly this test's history.
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let store = CompanyProjectGraphStore::new(engine.clone());
+
+        // The schema keeps one document per (owner, company) with a unique
+        // index, so the id-keyed write is exercised across two companies and
+        // through an update, a delete and a replay.
+        engine
+            .execute_with(
+                "UPSERT phoenix_company_document:doc1 CONTENT { owner_id: 'alice', company_id: 'acme', revision: 1, updated_at: 'r1', payload: 'alpha payload' }; \
+                 UPSERT phoenix_company_document:doc2 CONTENT { owner_id: 'alice', company_id: 'globex', revision: 1, updated_at: 'r1', payload: 'beta payload' };",
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        let processed = store
+            .sync_company_doc_changefeed("company_doc_test", 100, embed)
+            .await
+            .unwrap();
+        assert!(processed >= 2, "both documents were consumed: {processed}");
+
+        let rows: Vec<serde_json::Value> = engine
+            .query(
+                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["search_text"], serde_json::json!("alpha payload"));
+        assert_eq!(rows[1]["search_text"], serde_json::json!("beta payload"));
+
+        engine
+            .execute_with(
+                "UPDATE phoenix_company_document:doc1 SET payload = 'alpha revised', revision = 2, updated_at = 'r2';",
+                vec![],
+            )
+            .await
+            .unwrap();
+        store
+            .sync_company_doc_changefeed("company_doc_test", 100, embed)
+            .await
+            .unwrap();
+        let rows: Vec<serde_json::Value> = engine
+            .query(
+                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows[0]["search_text"], serde_json::json!("alpha revised"));
+        assert_eq!(
+            rows[1]["search_text"],
+            serde_json::json!("beta payload"),
+            "an update of one document must not touch its company sibling"
+        );
+
+        engine
+            .execute_with("DELETE phoenix_company_document:doc2;", vec![])
+            .await
+            .unwrap();
+        store
+            .sync_company_doc_changefeed("company_doc_test", 100, embed)
+            .await
+            .unwrap();
+
+        // A second consumer replays the whole history: every effect is an
+        // upsert by source id, so the outcome is identical, not duplicated.
+        store
+            .sync_company_doc_changefeed("company_doc_test_replay", 100, embed)
+            .await
+            .unwrap();
+        let rows: Vec<serde_json::Value> = engine
+            .query(
+                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "the deleted document must not reappear");
+        assert_eq!(rows[0]["search_text"], serde_json::json!("alpha revised"));
     }
 }
