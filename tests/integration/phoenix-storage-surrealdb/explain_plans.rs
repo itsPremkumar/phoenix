@@ -338,6 +338,117 @@ async fn case_graph_lookup(engine: &SurrealEngine) {
     assert_no_table_scan(&plan);
 }
 
+/// Point reads: the record-key shape (`WHERE id = $id`, bound with a
+/// `RecordId`) returns the same row as the legacy `record_id` filter, keeps the
+/// owner fence and the missing-key contract, and the planner addresses it by
+/// record key instead of a secondary index.
+async fn point_reads_by_record_key_return_the_same_row_as_record_id_filters(
+    engine: &SurrealEngine,
+) {
+    // The boot-only store defers 0004 group 1 (the thread DDL) to the release
+    // step, so `thread` has only the fields 0110 re-adds. `record_id` is what
+    // every repository write stores; define it (optional, because earlier
+    // cases seed owner-only rows) so both shapes address the same row here.
+    seed(
+        engine,
+        "DEFINE FIELD IF NOT EXISTS record_id ON thread TYPE option<string>;",
+        vec![],
+    )
+    .await;
+    seed(
+        engine,
+        "CREATE thread:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner };
+         CREATE run:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, state: 'completed', created_at: time::now(), started_at: time::now() };
+         CREATE memory_item:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, memory_type: 'semantic', scope: 'global', content: 'ferrous magnetic alloy', state: 'active', created_at: time::now(), updated_at: time::now() };
+         CREATE memory_vector:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, scope: 'global', embedding: array::repeat(0.1, 384), embedding_dim: 384, embedding_model: 'm', updated_at: time::now() };",
+        vec![("owner", value(OWNER))],
+    )
+    .await;
+
+    for table in ["thread", "run", "memory_item", "memory_vector"] {
+        let key = surrealdb::types::RecordId::new(table, "explain_point");
+        let by_record_id: Vec<surrealdb::types::RecordId> = engine
+            .query_with(
+                &format!(
+                    "SELECT VALUE id FROM {table} WHERE record_id = $id AND owner_id = $owner LIMIT 1;"
+                ),
+                vec![("id", value("explain_point")), ("owner", value(OWNER))],
+            )
+            .await
+            .expect("the legacy point read answers");
+        let by_record_key: Vec<surrealdb::types::RecordId> = engine
+            .query_with(
+                &format!(
+                    "SELECT VALUE id FROM {table} WHERE id = $id AND owner_id = $owner LIMIT 1;"
+                ),
+                vec![("id", value(key.clone())), ("owner", value(OWNER))],
+            )
+            .await
+            .expect("the record-key point read answers");
+        assert_eq!(
+            by_record_id, by_record_key,
+            "{table}: both point-read shapes must return the same row"
+        );
+        assert_eq!(
+            by_record_key,
+            vec![key.clone()],
+            "{table}: the seeded row is found by its record key"
+        );
+
+        let foreign_owner: Vec<surrealdb::types::RecordId> = engine
+            .query_with(
+                &format!(
+                    "SELECT VALUE id FROM {table} WHERE id = $id AND owner_id = $owner LIMIT 1;"
+                ),
+                vec![("id", value(key.clone())), ("owner", value(OTHER_OWNER))],
+            )
+            .await
+            .expect("the owner-fenced point read answers");
+        assert!(
+            foreign_owner.is_empty(),
+            "{table}: the owner fence still applies to the record-key shape"
+        );
+
+        let missing: Vec<surrealdb::types::RecordId> = engine
+            .query_with(
+                &format!(
+                    "SELECT VALUE id FROM {table} WHERE id = $id AND owner_id = $owner LIMIT 1;"
+                ),
+                vec![
+                    (
+                        "id",
+                        value(surrealdb::types::RecordId::new(table, "explain_missing")),
+                    ),
+                    ("owner", value(OWNER)),
+                ],
+            )
+            .await
+            .expect("a missing key is not an error");
+        assert!(
+            missing.is_empty(),
+            "{table}: a missing key reads as none, not an error"
+        );
+
+        let plan: String = engine
+            .query_with(
+                &format!(
+                    "EXPLAIN SELECT * FROM {table} WHERE id = $id AND owner_id = $owner LIMIT 1;"
+                ),
+                vec![("id", value(key)), ("owner", value(OWNER))],
+            )
+            .await
+            .expect("EXPLAIN answers")
+            .into_iter()
+            .next()
+            .expect("EXPLAIN returns one plan");
+        assert_no_table_scan(&plan);
+        assert!(
+            plan.contains("RecordIdScan"),
+            "{table}: the point read must address the record key, got: {plan}"
+        );
+    }
+}
+
 /// The ten hottest query shapes from the query-pattern audit, all against one
 /// isolated store. A case that starts scanning fails with the plan text.
 #[tokio::test]
@@ -357,4 +468,5 @@ async fn hot_queries_are_planned_as_index_scans() {
     case_proactive_inbox(engine).await;
     case_agent_message_inbox(engine).await;
     case_graph_lookup(engine).await;
+    point_reads_by_record_key_return_the_same_row_as_record_id_filters(engine).await;
 }

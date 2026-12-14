@@ -1792,8 +1792,11 @@ impl SurrealCoreStore {
         owner_id: &str,
     ) -> SurrealResult<Option<ThreadRecord>> {
         self.fetch(
-            "SELECT * FROM thread WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
-            vec![("id", value(record_id)), ("owner", value(owner_id))],
+            "SELECT * FROM thread WHERE id = $id AND owner_id = $owner LIMIT 1;",
+            vec![
+                ("id", value(Self::id("thread", record_id))),
+                ("owner", value(owner_id)),
+            ],
         )
         .await
     }
@@ -2166,8 +2169,11 @@ impl SurrealCoreStore {
         owner_id: &str,
     ) -> SurrealResult<Option<RunRecord>> {
         self.fetch(
-            "SELECT * FROM run WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
-            vec![("id", value(record_id)), ("owner", value(owner_id))],
+            "SELECT * FROM run WHERE id = $id AND owner_id = $owner LIMIT 1;",
+            vec![
+                ("id", value(Self::id("run", record_id))),
+                ("owner", value(owner_id)),
+            ],
         )
         .await
     }
