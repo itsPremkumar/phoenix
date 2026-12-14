@@ -47,6 +47,13 @@ pub struct MessageRecord {
     pub created_at: Datetime,
 }
 
+/// Columns every message-list caller reads. `message.search_text` is a
+/// schema-computed copy of `parts` (`VALUE parts`) kept only for the BM25
+/// index, so `SELECT *` would ship every message body twice; single-message
+/// reads keep `SELECT *`.
+pub const MESSAGE_LIST_FIELDS: &str = "id, record_id, owner_id, thread_id, \
+     run_id, role, parts, name, tool_call_id, tool_calls, created_at";
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RunRecord {
     pub id: RecordId,
@@ -1942,10 +1949,13 @@ impl SurrealCoreStore {
         thread_id: &str,
         limit: usize,
     ) -> SurrealResult<Vec<MessageRecord>> {
+        let statement = format!(
+            "SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE thread_id = $thread \
+             ORDER BY created_at ASC LIMIT $limit;"
+        );
         self.engine
             .query_with(
-                "SELECT * FROM message WHERE thread_id = $thread \
-                 ORDER BY created_at ASC LIMIT $limit;",
+                &statement,
                 vec![
                     ("thread", value(Self::id("thread", thread_id))),
                     ("limit", value(limit as i64)),
@@ -1960,12 +1970,15 @@ impl SurrealCoreStore {
         owner_id: &str,
         limit: usize,
     ) -> SurrealResult<Vec<MessageRecord>> {
+        let statement = format!(
+            "SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE thread_id = $thread AND owner_id = $owner \
+             AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id \
+                               AND owner_id = $owner) \
+             ORDER BY created_at ASC LIMIT $limit;"
+        );
         self.engine
             .query_with(
-                "SELECT * FROM message WHERE thread_id = $thread AND owner_id = $owner \
-                 AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id \
-                                   AND owner_id = $owner) \
-                 ORDER BY created_at ASC LIMIT $limit;",
+                &statement,
                 vec![
                     ("thread", value(Self::id("thread", thread_id))),
                     ("thread_id", value(thread_id)),
@@ -1982,15 +1995,20 @@ impl SurrealCoreStore {
         owner_id: &str,
         limit: usize,
     ) -> SurrealResult<Vec<MessageRecord>> {
-        self.engine.query_with(
-            "SELECT * FROM (SELECT * FROM message WHERE thread_id = $thread AND owner_id = $owner AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) ORDER BY created_at DESC, record_id DESC LIMIT $limit) ORDER BY created_at ASC, record_id ASC;",
-            vec![
-                ("thread", value(Self::id("thread", thread_id))),
-                ("thread_id", value(thread_id)),
-                ("owner", value(owner_id)),
-                ("limit", value(limit.clamp(1, 5000) as i64)),
-            ],
-        ).await
+        let statement = format!(
+            "SELECT {MESSAGE_LIST_FIELDS} FROM (SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE thread_id = $thread AND owner_id = $owner AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) ORDER BY created_at DESC, record_id DESC LIMIT $limit) ORDER BY created_at ASC, record_id ASC;"
+        );
+        self.engine
+            .query_with(
+                &statement,
+                vec![
+                    ("thread", value(Self::id("thread", thread_id))),
+                    ("thread_id", value(thread_id)),
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit.clamp(1, 5000) as i64)),
+                ],
+            )
+            .await
     }
 
     pub async fn list_run_messages_for_owner(
@@ -1999,12 +2017,15 @@ impl SurrealCoreStore {
         owner_id: &str,
         limit: usize,
     ) -> SurrealResult<Vec<MessageRecord>> {
+        let statement = format!(
+            "SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE run_id = $run AND owner_id = $owner \
+             AND thread_id IN (SELECT VALUE thread_id FROM run \
+                              WHERE record_id = $run_id AND owner_id = $owner) \
+             ORDER BY created_at ASC LIMIT $limit;"
+        );
         self.engine
             .query_with(
-                "SELECT * FROM message WHERE run_id = $run AND owner_id = $owner \
-                 AND thread_id IN (SELECT VALUE thread_id FROM run \
-                                  WHERE record_id = $run_id AND owner_id = $owner) \
-                 ORDER BY created_at ASC LIMIT $limit;",
+                &statement,
                 vec![
                     ("run", value(Self::id("run", run_id))),
                     ("run_id", value(run_id)),

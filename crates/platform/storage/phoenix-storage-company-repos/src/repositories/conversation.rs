@@ -6,9 +6,9 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::{str::FromStr, sync::Arc};
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, Value};
 
-use crate::{MessageRecord, SurrealCoreStore, ThreadRecord};
+use crate::{MessageRecord, SurrealCoreStore, ThreadRecord, MESSAGE_LIST_FIELDS};
 
 #[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
 struct ThreadBotRecord {
@@ -531,13 +531,19 @@ impl ConversationRepository for SurrealConversationRepository {
             return Ok(false);
         };
 
+        let statement = format!(
+            "SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC, id ASC;"
+        );
         let mut messages: Vec<MessageRecord> = self
             .core
             .engine()
             .query_with(
-                "SELECT * FROM message WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC, id ASC;",
+                &statement,
                 vec![
-                    ("thread", crate::engine::value(RecordId::new("thread", source.to_string()))),
+                    (
+                        "thread",
+                        crate::engine::value(RecordId::new("thread", source.to_string())),
+                    ),
                     ("owner", crate::engine::value(self.owner_id.clone())),
                 ],
             )
@@ -1331,6 +1337,29 @@ mod tests {
         }
     }
 
+    /// The boot-time schema defers the core `thread` DDL group (it mixes DDL
+    /// with backfill `UPDATE`s), so a fresh isolated store has the table
+    /// without its fields. Define what thread writes need, the same defensive
+    /// shape `session_search` uses at runtime.
+    async fn define_thread_fields(engine: &SurrealEngine) {
+        engine
+            .execute_with(
+                "DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
+                 DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS forked_from ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS forked_at_message_id ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;",
+                vec![],
+            )
+            .await
+            .expect("define thread fields");
+    }
+
     /// Task 11: forking a 100-message thread used to open one transaction (and
     /// re-read the same thread) per message. The counter is shared by engine
     /// clones, so a delta of one proves the fork is a single transaction.
@@ -1341,6 +1370,7 @@ mod tests {
         let repository = SurrealConversationRepository::new(core, "owner-a");
         let source = ThreadId::new();
         let fork = ThreadId::new();
+        define_thread_fields(&engine).await;
         repository
             .create_thread(source, Some("origin"), None)
             .await

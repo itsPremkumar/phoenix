@@ -911,7 +911,7 @@ impl RunRepository for SurrealRunRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SurrealEngine, ThreadRecord};
+    use crate::{SurrealEngine, ThreadRecord, MESSAGE_LIST_FIELDS};
 
     /// The boot-time schema applies the core `thread` DDL in a deferred group,
     /// so an isolated store has the table without its fields. Define what the
@@ -1034,5 +1034,85 @@ mod tests {
             .expect("the seeded thread exists");
         assert_eq!(detail.session_name.as_deref(), Some("session-a"));
         assert_eq!(detail.forked_from.as_deref(), Some("origin-thread"));
+    }
+
+    /// Task E5 fix round: `message.search_text` is a schema-computed copy of
+    /// `parts` (`VALUE parts`) kept only for the BM25 index. `SELECT *` ships
+    /// the message body twice; the list projection must not carry it.
+    #[tokio::test]
+    async fn message_lists_do_not_fetch_the_search_text_duplicate() {
+        #[derive(Debug, surrealdb::types::SurrealValue)]
+        struct MessageWithSearchText {
+            id: RecordId,
+            record_id: String,
+            owner_id: String,
+            thread_id: RecordId,
+            run_id: Option<RecordId>,
+            role: String,
+            parts: String,
+            name: Option<String>,
+            tool_call_id: Option<String>,
+            tool_calls: Option<String>,
+            created_at: Datetime,
+            search_text: Option<String>,
+        }
+
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let core = SurrealCoreStore::new(engine.clone());
+        let thread = seed_thread(&core, "owner-a").await;
+        let thread_record = RecordId::new("thread", thread.record_id.clone());
+        let parts = "{\"text\":\"hello\"}";
+        core.append_message(&crate::MessageRecord {
+            id: RecordId::new("message", "message-1"),
+            record_id: "message-1".to_string(),
+            owner_id: "owner-a".to_string(),
+            thread_id: thread_record.clone(),
+            run_id: None,
+            role: "user".to_string(),
+            parts: parts.to_string(),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            created_at: Datetime::now(),
+        })
+        .await
+        .expect("seed message");
+
+        let full: Vec<MessageWithSearchText> = engine
+            .query_with(
+                "SELECT * FROM message WHERE thread_id = $thread;",
+                vec![("thread", value(thread_record.clone()))],
+            )
+            .await
+            .expect("read full message rows");
+        assert_eq!(
+            full[0].search_text.as_deref(),
+            Some(parts),
+            "fixture: SELECT * carries search_text, the duplicate of parts"
+        );
+
+        let projected: Vec<MessageWithSearchText> = engine
+            .query_with(
+                &format!("SELECT {MESSAGE_LIST_FIELDS} FROM message WHERE thread_id = $thread;"),
+                vec![("thread", value(thread_record))],
+            )
+            .await
+            .expect("read projected message rows");
+        assert_eq!(projected.len(), 1);
+        assert_eq!(
+            projected[0].parts, parts,
+            "the projection keeps the message body"
+        );
+        assert!(
+            projected[0].search_text.is_none(),
+            "message lists must not fetch the search_text duplicate"
+        );
+
+        let listed = core
+            .list_messages_for_owner(&thread.record_id, "owner-a", 10)
+            .await
+            .expect("list messages");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].parts, parts);
     }
 }
