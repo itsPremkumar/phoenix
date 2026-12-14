@@ -1,0 +1,60 @@
+# Phoenix bug tracker
+
+Living record of defects and plan findings. Severity: S1 blocks correctness/data, S2 materially
+misleads or degrades, S3 hygiene. Statuses: NOT_STARTED, ANALYZING, IMPLEMENTING, TESTING, FAILED,
+BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
+
+## Plan findings (PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md)
+
+| ID | Prio | Status | Evidence / disposition |
+|---|---|---|---|
+| F01 | P0 | NOT_STARTED | Runner parity inventory done (20 sites; 12 bug candidates). Implementation pending Phase 1. |
+| F02 | P0 | ANALYZING | Trace confirmed: executor ignores admitted `plan_version`; trigger path hard-codes 1 and skips dispatch. Brief staged. |
+| F03 | P0 | IMPLEMENTING | Lane active: typed revision-bound approval, separate persistence, fenced completion. |
+| F04 | P0 | NOT_STARTED | Live-hub lag + changefeed cursor ordering. |
+| F05 | P1 | NOT_STARTED | Broad direct route groups; API plugin health unconditional success. |
+| F06 | P1 | FIXED_PENDING_VERIFICATION | README 4.0.1 -> 4.1.0 corrected at :9, :159, :253. |
+| F07 | P0 | NOT_STARTED | Company create/move non-atomic. |
+| F08 | P1 | NOT_STARTED | Aggregate Kanban projection with synthetic IDs. |
+| F09 | P0 | NOT_STARTED | Schedule claim clears next_run_at before durable admission. |
+| F10 | P1 | NOT_STARTED | Orchestrator claim service skeleton; fleet status fixed zeros. |
+| F11 | P0 | NOT_STARTED | Proactive serving mixes repo and in-memory state. |
+| F12 | P0 | IMPLEMENTING | Lane active: authenticated reviewer identity, CAS promotion, audit record. |
+| F13 | P0 | TESTING | Implemented by lane; independent review in progress. Host compile blocked by unrelated in-flight tree breakage. |
+| F14 | P0 | IMPLEMENTING | Lane active: aliases behind authenticated policy, config-admin grant, live coordinator. |
+| F15 | P0 | IMPLEMENTING | Lane active: persisted estop authority, canonical plugin state. |
+| F16 | P1 | NOT_STARTED | Gemini streaming capability mismatch; thread SSE paths. |
+| F17 | P1 | NOT_STARTED | Project collaboration swallows crew/settings failures. |
+| F18 | P0 | VERIFIED | Harness imports repaired; 22 Playwright tests discovered; bun verify green. Full browser run still blocked on verification binary + isolated DB. |
+| F19 | P1 | NOT_STARTED | Tauri readiness probe identity check. |
+| F20 | P1 | NOT_STARTED | capabilities --deep mutating + unauthenticated HTTP; model reload CLI local fallback. |
+
+## Inventory defects (from the Phase 0 refresh)
+
+| ID | Sev | Status | Defect |
+|---|---|---|---|
+| D-01 | S2 | OPEN | Checked-in endpoint manifest stale (1578 vs 1592 at HEAD). Regenerate after lanes integrate. |
+| D-02 | - | TRIAGED | Duplicate GET /api/live key is test-only (matches DUP-31). |
+| D-03 | S2 | OPEN | Six machine QA reports predate HEAD; needs built verification binary + gateway + DB. |
+| D-04 | S3 | FIXED | docs/STATUS.md regenerated at `3268f55b`. |
+| D-05 | S3 | FIXED_PENDING_VERIFICATION | README SurrealDB pin (same as F06). |
+| D-06 | S3 | ACCEPTED | 12 plugin registration sites under time-boxed waivers (expire 2027-06-30). |
+| D-07 | S3 | ACCEPTED | 4 statically unresolvable endpoint registrations. |
+| D-08 | S2 | OPEN (backlog) | 10 mirrored test files are dead code; triage recorded. |
+| D-09 | S3 | ACCEPTED | Plugin identity ambiguous by id alone; use definition site. |
+| D-10 | S3 | ACCEPTED | Generated artifacts name the legacy root shim path (documented). |
+
+## Real-bug candidates from the F01 parity inventory (to verify before fixing)
+
+1. Automation job model/tools/owner persisted but never applied at execution.
+2. Cron worker passes `job.owner_id` as thread cwd; ignores model; cancellation token unused.
+3. Missing usage recording in CLI automation, harness and evolution evaluation.
+4. ACP cancellation is a no-op; permission_request never called.
+5. App-server dynamic tools registered but never exposed; interrupt bypasses runner cancellation.
+6. `run_admission` is per-runner, not host-wide, and `execute_turn_stream` does not acquire it.
+7. Bot specialization forked in the subagent worker instead of `specialize_for_bot`.
+8. Workflow tool nodes bypass the agent gate stack; agent nodes run unscoped.
+9. Channel turns are unscoped and bot-blind.
+10. Autopilot ignores goal ownership; background paths keep `Origin::LoopRun`.
+11. `AgentLoop` boundary not reachable from the API host; unscoped turn request lacks owner/bot/model fields.
+12. Superagent acceptance checks execute outside the loop.

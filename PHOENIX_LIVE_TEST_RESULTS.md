@@ -1,0 +1,26 @@
+# Phoenix live test results
+
+Only commands that actually ran are listed. A declaration is not a result. Counts are exact.
+
+## Executed and passing
+
+| Date | Gate | Command | Result |
+|---|---|---|---|
+| 2026-12-13 | Frontend typecheck + unit | `bun run verify` (from `frontend`) | exit 0; typecheck clean; unit counts 3966 + 46 + 5 + 36, 0 failures |
+| 2026-12-13 | Browser discovery | `bun run test:e2e --list` | exit 0; 22 tests in 3 files (runtime 11, five-systems 6, ui-surfaces 5). Discovery only - no browser executed |
+| 2026-12-13 | Messages reply admission | `cargo test -p phoenix-messages` (isolated SurrealDB) | exit 0; 2 unit tests + 1 isolated-DB admission test passed |
+| 2026-12-13 | Inventory | `node scripts/inventory/production-inventory.mjs --no-cargo` | exit 0; docs/STATUS.md + qa/status.json regenerated at `3268f55b` |
+| 2026-12-13 | Endpoint manifest check | `node scripts/api/endpoint-manifest.mjs --check` | exit 1 before regeneration (stale); fresh generation 1592 endpoints at HEAD |
+
+## Blocked / unrun (with the exact reason)
+
+| Gate | Status | Reason |
+|---|---|---|
+| Full browser E2E (`bun run test:e2e`) | BLOCKED | Needs `phoenix-verification` binary (Cargo) + fresh Vite verification artifact + external SurrealDB fixture |
+| Workspace Rust gates (check/rustc/clippy/doc) | BLOCKED | Cargo slot saturated by parallel lanes; cold `-j 1` builds |
+| Isolated DB workspace tests | BLOCKED | Same Cargo slot; isolated store wrapper available |
+| Live gateway smoke (chat/bot/board/workflow/proactive/evolution) | BLOCKED | No fresh `phoenix.exe` until the shared target dir finishes rebuilding |
+| Real provider turns | BLOCKED | Gateway not running yet; provider key present in `.env` |
+| Performance measurements | NOT RUN | Requires a running gateway and fixtures; see PHOENIX_PERFORMANCE_BASELINE.md |
+
+Rule: a zero-test or skipped result is never a pass. Unavailable integrations are BLOCKED or UNRUN, never PASSED.
