@@ -23,6 +23,7 @@ use crate::ids;
 use crate::mandate::Capabilities;
 use crate::policy::{revalidate, Revalidation, RevocationReason};
 use crate::prompts::{PromptAssembler, PromptRole};
+use crate::realtime::RealtimeHubs;
 use crate::receipts::{Outbox, OutboxReceipt, ReceiptStatus};
 use crate::slots::{MAX_WORKERS_CEILING, MIN_WORKERS};
 use crate::storage::repository::TicketApproval;
@@ -149,6 +150,7 @@ pub struct SuperagentCoordinator {
     max_workers: usize,
     eval_timeout_ms: i64,
     delegation: crate::delegation::DelegationHandles,
+    realtime_hubs: RealtimeHubs,
     realtime_live: Arc<AtomicBool>,
     push_pass_in_flight: Arc<AtomicBool>,
 }
@@ -164,6 +166,7 @@ impl SuperagentCoordinator {
         let slots = Arc::new(SlotManager::default());
         let worktree = Arc::new(WorktreeManager::new(repo_root, worktree_base));
         let watchdog = Arc::new(WatchdogSupervisor::new());
+        let realtime_hubs = RealtimeHubs::new(repo.engine().clone(), repo.scope().owner_id.clone());
 
         Self {
             repo,
@@ -187,6 +190,7 @@ impl SuperagentCoordinator {
             max_workers: crate::config::DEFAULT_MAX_WORKERS,
             eval_timeout_ms: crate::config::DEFAULT_EVAL_TIMEOUT_MS,
             delegation: crate::delegation::DelegationHandles::new(),
+            realtime_hubs,
             realtime_live: Arc::new(AtomicBool::new(false)),
             push_pass_in_flight: Arc::new(AtomicBool::new(false)),
         }
@@ -2162,6 +2166,13 @@ impl SuperagentCoordinator {
 
     pub fn realtime_live_flag(&self) -> Arc<AtomicBool> {
         self.realtime_live.clone()
+    }
+
+    /// The instance's shared live hubs. The pass-loop watcher and every SSE
+    /// ticket stream consume the same hubs, so each table has one upstream
+    /// LIVE SELECT per owner instead of one per consumer.
+    pub fn realtime_hubs(&self) -> RealtimeHubs {
+        self.realtime_hubs.clone()
     }
 
     pub fn request_pass(&self) {

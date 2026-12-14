@@ -3,15 +3,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
+use phoenix_storage_live::live_hub::{
+    LiveAction, LiveRecordEvent, LiveScopeFilter, SharedTableLiveHub,
+};
+use phoenix_storage_surrealdb::{SurrealEngine, SurrealResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use surrealdb::types::Action;
+use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
-
-use surrealdb::engine::any::Any;
-use surrealdb::types::{Action, Value as SdkValue};
-use surrealdb::{Notification, Result as SdkResult, Surreal};
 
 use crate::durable_store::EFFECT_TABLE;
 
@@ -20,6 +22,12 @@ pub const TICKET_TABLE: &str = "superagent_ticket";
 const RESUBSCRIBE_DELAY: Duration = Duration::from_secs(1);
 
 const MAX_SETUP_ATTEMPTS: u32 = 3;
+
+/// Broadcast capacity of the shared live hubs. Ticket and effect changes are
+/// low-volume wakeups, so 64 leaves ample room for a slow consumer; a lagged
+/// subscriber skips ahead instead of stalling the upstream, and every consumer
+/// re-reads state from the store when it wakes.
+const LIVE_HUB_CAPACITY: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TicketEvent {
@@ -80,6 +88,97 @@ fn record_matches_workspace(record: &Json, wanted_workspace: Option<&str>) -> bo
     actual == wanted
 }
 
+/// The plugin instance's shared live subscriptions.
+///
+/// One [`SharedTableLiveHub`] per table is opened lazily and then reused by
+/// every consumer in the instance - the pass-loop watcher and each SSE
+/// connection - so the datastore holds a single upstream LIVE SELECT per table
+/// instead of one per consumer. Both superagent tables carry `owner_id`, so
+/// each hub is scoped to this instance's owner server-side; subscriber-side
+/// [`LiveScopeFilter`]s remain defense in depth, never the isolation boundary.
+#[derive(Clone)]
+pub struct RealtimeHubs {
+    engine: Arc<SurrealEngine>,
+    owner_id: String,
+    tickets: Arc<OnceCell<Arc<SharedTableLiveHub>>>,
+    effects: Arc<OnceCell<Arc<SharedTableLiveHub>>>,
+}
+
+impl RealtimeHubs {
+    pub fn new(engine: Arc<SurrealEngine>, owner_id: impl Into<String>) -> Self {
+        Self {
+            engine,
+            owner_id: owner_id.into(),
+            tickets: Arc::new(OnceCell::new()),
+            effects: Arc::new(OnceCell::new()),
+        }
+    }
+
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+
+    /// The shared hub over `superagent_ticket`, opened on first use.
+    pub async fn tickets(&self) -> SurrealResult<Arc<SharedTableLiveHub>> {
+        self.hub(TICKET_TABLE, &self.tickets).await
+    }
+
+    /// The shared hub over `superagent_effect`, opened on first use.
+    pub async fn effects(&self) -> SurrealResult<Arc<SharedTableLiveHub>> {
+        self.hub(EFFECT_TABLE, &self.effects).await
+    }
+
+    async fn hub(
+        &self,
+        table: &str,
+        cell: &OnceCell<Arc<SharedTableLiveHub>>,
+    ) -> SurrealResult<Arc<SharedTableLiveHub>> {
+        cell.get_or_try_init(|| async {
+            SharedTableLiveHub::start_for_owner(
+                &self.engine,
+                table,
+                &self.owner_id,
+                LIVE_HUB_CAPACITY,
+            )
+            .await
+            .map(Arc::new)
+        })
+        .await
+        .map(Arc::clone)
+    }
+}
+
+/// Refuse to wait on a hub whose upstream already terminated: its subscribers
+/// would be released immediately and the caller should count a setup failure
+/// (bounded by `MAX_SETUP_ATTEMPTS`) instead of re-subscribing forever.
+fn ensure_hub_open(table: &str, hub: &SharedTableLiveHub) -> Result<(), String> {
+    if !hub.is_terminated() {
+        return Ok(());
+    }
+    let reason = hub
+        .terminal_error()
+        .unwrap_or_else(|| "unknown cause".to_string());
+    Err(format!("{table} live subscription terminated: {reason}"))
+}
+
+const HUB_READY_POLL: Duration = Duration::from_millis(20);
+
+/// Wait until a hub has its upstream LIVE SELECT registered.
+///
+/// `start_for_owner` returns before the subscription is open, so a consumer
+/// that acted immediately could miss the first events. The wait is bounded by
+/// the hub's own retry policy: it either opens, or records termination and
+/// releases us with an error.
+async fn await_hub_open(table: &str, hub: &SharedTableLiveHub) -> Result<(), String> {
+    loop {
+        ensure_hub_open(table, hub)?;
+        if hub.live_query_id().is_some() {
+            return Ok(());
+        }
+        tokio::time::sleep(HUB_READY_POLL).await;
+    }
+}
+
 enum WatchOutcome {
     Cancelled,
     SetupFailed(String),
@@ -88,16 +187,16 @@ enum WatchOutcome {
 
 #[derive(Clone)]
 pub struct RealtimeWatcher {
-    db: Surreal<Any>,
+    hubs: RealtimeHubs,
     workspace: Option<String>,
     callback: Option<Arc<dyn Fn() + Send + Sync>>,
     live: Arc<AtomicBool>,
 }
 
 impl RealtimeWatcher {
-    pub fn new(db: Surreal<Any>) -> Self {
+    pub fn new(hubs: RealtimeHubs) -> Self {
         Self {
-            db,
+            hubs,
             workspace: None,
             callback: None,
             live: Arc::new(AtomicBool::new(false)),
@@ -173,35 +272,48 @@ impl RealtimeWatcher {
     }
 
     async fn serve_once(&self, cancel: &CancellationToken) -> WatchOutcome {
-        let mut tickets = match self.db.select(TICKET_TABLE).live().await {
-            Ok(stream) => stream,
+        let tickets = match self.hubs.tickets().await {
+            Ok(hub) => hub,
             Err(error) => {
                 return WatchOutcome::SetupFailed(format!(
                     "ticket live subscription failed: {error}"
                 ))
             }
         };
-        let mut effects = match self.db.select(EFFECT_TABLE).live().await {
-            Ok(stream) => stream,
+        let effects = match self.hubs.effects().await {
+            Ok(hub) => hub,
             Err(error) => {
                 return WatchOutcome::SetupFailed(format!(
                     "effect live subscription failed: {error}"
                 ))
             }
         };
+        let ready = tokio::select! {
+            _ = cancel.cancelled() => return WatchOutcome::Cancelled,
+            ready = async {
+                await_hub_open(TICKET_TABLE, &tickets).await?;
+                await_hub_open(EFFECT_TABLE, &effects).await
+            } => ready,
+        };
+        if let Err(reason) = ready {
+            return WatchOutcome::SetupFailed(reason);
+        }
+        let filter = LiveScopeFilter::for_owner(self.hubs.owner_id());
+        let mut tickets = tickets.subscribe(filter.clone());
+        let mut effects = effects.subscribe(filter);
         self.live.store(true, Ordering::Relaxed);
         info!(
-            "superagent realtime watcher live: LIVE SELECT push on {TICKET_TABLE} and {EFFECT_TABLE}"
+            "superagent realtime watcher live: shared LIVE SELECT push on {TICKET_TABLE} and {EFFECT_TABLE}"
         );
         let outcome = loop {
             tokio::select! {
                 _ = cancel.cancelled() => break WatchOutcome::Cancelled,
-                notification = tickets.next() => match notification {
-                    Some(result) => self.handle_notification(TICKET_TABLE, result),
+                event = tickets.recv() => match event {
+                    Some(event) => self.handle_event(event),
                     None => break WatchOutcome::Ended(format!("{TICKET_TABLE} live subscription ended")),
                 },
-                notification = effects.next() => match notification {
-                    Some(result) => self.handle_notification(EFFECT_TABLE, result),
+                event = effects.recv() => match event {
+                    Some(event) => self.handle_event(event),
                     None => break WatchOutcome::Ended(format!("{EFFECT_TABLE} live subscription ended")),
                 },
             }
@@ -210,57 +322,61 @@ impl RealtimeWatcher {
         outcome
     }
 
-    fn handle_notification(&self, table: &str, result: SdkResult<Notification<SdkValue>>) {
-        match result {
-            Ok(notification) => {
-                if matches!(notification.action, Action::Killed) {
-                    return;
-                }
-                let record = notification.data.into_json_value();
-                if !record_matches_workspace(&record, self.workspace.as_deref()) {
-                    return;
-                }
-                debug!(table, action = %notification.action, "superagent realtime change");
-                if let Some(callback) = &self.callback {
-                    callback();
-                }
-            }
-            Err(error) => warn!(table, %error, "superagent realtime stream error"),
+    fn handle_event(&self, event: LiveRecordEvent) {
+        if !record_matches_workspace(&event.record, self.workspace.as_deref()) {
+            return;
+        }
+        debug!(
+            table = %event.table,
+            action = ?event.action,
+            "superagent realtime change"
+        );
+        if let Some(callback) = &self.callback {
+            callback();
         }
     }
 }
 
+/// The compact ticket event stream of one SSE consumer.
+///
+/// Every consumer subscribes to the instance's shared ticket hub, so N SSE
+/// connections cost one upstream LIVE SELECT, not N. The hub reconnects on its
+/// own; this stream only ends when the hub terminates or the consumer drops it.
 pub async fn ticket_event_stream(
-    db: Surreal<Any>,
+    hubs: &RealtimeHubs,
     workspace: Option<String>,
-) -> SdkResult<impl Stream<Item = TicketEvent>> {
-    let notifications: surrealdb::Stream<Vec<SdkValue>> = db.select(TICKET_TABLE).live().await?;
+) -> SurrealResult<impl Stream<Item = TicketEvent>> {
+    let hub = hubs.tickets().await?;
+    let notifications = hub.subscribe(LiveScopeFilter::for_owner(hubs.owner_id()));
     let wanted_workspace = workspace;
     Ok(futures_util::stream::unfold(
         (notifications, wanted_workspace),
         |(mut notifications, wanted_workspace)| async move {
             loop {
-                match notifications.next().await {
-                    Some(Ok(notification)) => {
-                        if matches!(notification.action, Action::Killed) {
-                            return None;
-                        }
-                        let record = notification.data.into_json_value();
-                        if !record_matches_workspace(&record, wanted_workspace.as_deref()) {
+                match notifications.recv().await {
+                    Some(event) => {
+                        if !record_matches_workspace(&event.record, wanted_workspace.as_deref()) {
                             continue;
                         }
-                        if let Some(event) = ticket_event_from_record(notification.action, record) {
+                        if let Some(event) =
+                            ticket_event_from_record(ticket_action(event.action), event.record)
+                        {
                             return Some((event, (notifications, wanted_workspace)));
                         }
-                    }
-                    Some(Err(error)) => {
-                        warn!(%error, "superagent ticket event stream error");
                     }
                     None => return None,
                 }
             }
         },
     ))
+}
+
+fn ticket_action(action: LiveAction) -> Action {
+    match action {
+        LiveAction::Create => Action::Create,
+        LiveAction::Update => Action::Update,
+        LiveAction::Delete => Action::Delete,
+    }
 }
 
 pub fn ticket_sse_event(event: TicketEvent) -> Result<axum::response::sse::Event, Infallible> {
@@ -277,55 +393,35 @@ pub fn ticket_sse_event(event: TicketEvent) -> Result<axum::response::sse::Event
 mod tests {
     use super::*;
     use crate::engine::coordinator::SuperagentCoordinator;
+    use futures_util::StreamExt;
     use std::sync::atomic::AtomicUsize;
+    use surrealdb::types::Value as SdkValue;
+    use surrealdb::Notification;
 
-    async fn test_db() -> (Surreal<Any>, String) {
-        let endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| {
-                std::env::current_dir().ok().and_then(|cwd| {
-                    cwd.ancestors().find_map(|directory| {
-                        let path = directory.join("config/endpoints.json");
-                        let raw = std::fs::read_to_string(path).ok()?;
-                        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-                        let host = value.get("host")?.as_str()?;
-                        let port = value.get("surreal")?.as_u64()?;
-                        Some(format!("ws://{host}:{port}"))
-                    })
-                })
-            })
-            .expect("configure PHOENIX_SURREAL_ENDPOINT or config/endpoints.json");
-        let database = format!("phoenix_test_{}", uuid::Uuid::new_v4().simple());
-        let db = surrealdb::engine::any::connect(endpoint)
+    async fn test_engine() -> Arc<SurrealEngine> {
+        let engine = Arc::new(
+            SurrealEngine::open_isolated()
+                .await
+                .expect("external SurrealDB test service"),
+        );
+        engine
+            .execute(
+                "DEFINE TABLE IF NOT EXISTS superagent_ticket; \
+                 DEFINE FIELD IF NOT EXISTS owner_id ON superagent_ticket TYPE string DEFAULT 'local'; \
+                 DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket TYPE string DEFAULT 'local'; \
+                 DEFINE FIELD IF NOT EXISTS title ON superagent_ticket TYPE option<string>; \
+                 DEFINE FIELD IF NOT EXISTS stage ON superagent_ticket TYPE option<string>; \
+                 DEFINE TABLE IF NOT EXISTS superagent_effect; \
+                 DEFINE FIELD IF NOT EXISTS owner_id ON superagent_effect TYPE string DEFAULT 'local'; \
+                 DEFINE FIELD IF NOT EXISTS workspace ON superagent_effect TYPE string DEFAULT 'local';",
+            )
             .await
-            .expect("external SurrealDB service");
-        db.use_ns("phoenix_test")
-            .use_db(&database)
-            .await
-            .expect("isolated namespace/database");
-        db.query(
-            "DEFINE TABLE IF NOT EXISTS superagent_ticket; \
-             DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket TYPE string DEFAULT 'local'; \
-             DEFINE FIELD IF NOT EXISTS title ON superagent_ticket TYPE option<string>; \
-             DEFINE FIELD IF NOT EXISTS stage ON superagent_ticket TYPE option<string>; \
-             DEFINE TABLE IF NOT EXISTS superagent_effect; \
-             DEFINE FIELD IF NOT EXISTS workspace ON superagent_effect TYPE string DEFAULT 'local';",
-        )
-        .await
-        .expect("realtime test schema")
-        .check()
-        .expect("realtime test schema check");
-        (db, database)
+            .expect("realtime test schema");
+        engine
     }
 
-    async fn remove_test_database(db: &Surreal<Any>, database: &str) {
-        assert!(database.starts_with("phoenix_test_"));
-        db.query(format!("REMOVE DATABASE {database};"))
-            .await
-            .expect("remove isolated realtime test database")
-            .check()
-            .expect("realtime test database removal succeeds");
+    fn test_hubs(engine: &Arc<SurrealEngine>) -> RealtimeHubs {
+        RealtimeHubs::new(engine.clone(), "local")
     }
 
     fn counter() -> Arc<AtomicUsize> {
@@ -352,19 +448,32 @@ mod tests {
         .expect("callback fired within 2s");
     }
 
+    async fn wait_for_live_id(hub: &SharedTableLiveHub) -> surrealdb::types::Uuid {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(id) = hub.live_query_id() {
+                    return id;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the shared hub opened its live subscription within 5s")
+    }
+
     #[tokio::test]
     async fn probe_live_select_pushes_on_external_surrealdb() {
-        let (db, database) = test_db().await;
+        let engine = test_engine().await;
+        let db = engine.db().clone();
         let mut stream = db
             .select(TICKET_TABLE)
             .live()
             .await
             .expect("live subscription");
-        db.query("CREATE superagent_ticket:one SET title = 'probe';")
+        engine
+            .execute("CREATE superagent_ticket:one SET title = 'probe';")
             .await
-            .expect("probe create")
-            .check()
-            .expect("probe create check");
+            .expect("probe create");
         let notification: Notification<SdkValue> =
             tokio::time::timeout(Duration::from_secs(5), stream.next())
                 .await
@@ -373,38 +482,35 @@ mod tests {
                 .expect("no stream error");
         assert_eq!(notification.action, Action::Create);
         drop(stream);
-        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn ticket_insert_triggers_callback_within_2s() {
-        let (db, database) = test_db().await;
+        let engine = test_engine().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
-        let watcher = RealtimeWatcher::new(db.clone()).on_change(Arc::new(move || {
+        let watcher = RealtimeWatcher::new(test_hubs(&engine)).on_change(Arc::new(move || {
             watcher_hits.fetch_add(1, Ordering::SeqCst);
         }));
         let flag = watcher.live_flag();
         let cancel = CancellationToken::new();
         let task = tokio::spawn(watcher.run_until(cancel.clone()));
         wait_until_live(&flag).await;
-        db.query("CREATE superagent_ticket:t1 SET title = 'wake';")
+        engine
+            .execute("CREATE superagent_ticket:t1 SET title = 'wake';")
             .await
-            .expect("insert")
-            .check()
-            .expect("insert check");
+            .expect("insert");
         wait_for_hits(&hits, 1).await;
         cancel.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
-        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn watcher_filters_out_other_workspaces() {
-        let (db, database) = test_db().await;
+        let engine = test_engine().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
-        let watcher = RealtimeWatcher::new(db.clone())
+        let watcher = RealtimeWatcher::new(test_hubs(&engine))
             .in_workspace("ws-a")
             .on_change(Arc::new(move || {
                 watcher_hits.fetch_add(1, Ordering::SeqCst);
@@ -413,23 +519,20 @@ mod tests {
         let cancel = CancellationToken::new();
         let task = tokio::spawn(watcher.run_until(cancel.clone()));
         wait_until_live(&flag).await;
-        db.query("CREATE superagent_ticket:other SET workspace = 'ws-b', title = 'not mine';")
+        engine
+            .execute("CREATE superagent_ticket:other SET workspace = 'ws-b', title = 'not mine';")
             .await
-            .expect("cross workspace insert")
-            .check()
-            .expect("cross workspace insert check");
-        db.query("CREATE superagent_ticket:mine SET workspace = 'ws-a', title = 'mine';")
+            .expect("cross workspace insert");
+        engine
+            .execute("CREATE superagent_ticket:mine SET workspace = 'ws-a', title = 'mine';")
             .await
-            .expect("own workspace insert")
-            .check()
-            .expect("own workspace insert check");
+            .expect("own workspace insert");
         wait_for_hits(&hits, 1).await;
         let frozen = hits.load(Ordering::SeqCst);
-        db.query("UPDATE superagent_ticket:other SET title = 'still not mine';")
+        engine
+            .execute("UPDATE superagent_ticket:other SET title = 'still not mine';")
             .await
-            .expect("cross workspace update")
-            .check()
-            .expect("cross workspace update check");
+            .expect("cross workspace update");
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(
             hits.load(Ordering::SeqCst),
@@ -438,15 +541,14 @@ mod tests {
         );
         cancel.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
-        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn cancellation_stops_watcher_and_clears_liveness() {
-        let (db, database) = test_db().await;
+        let engine = test_engine().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
-        let watcher = RealtimeWatcher::new(db.clone()).on_change(Arc::new(move || {
+        let watcher = RealtimeWatcher::new(test_hubs(&engine)).on_change(Arc::new(move || {
             watcher_hits.fetch_add(1, Ordering::SeqCst);
         }));
         let flag = watcher.live_flag();
@@ -467,58 +569,56 @@ mod tests {
             "liveness flag must be down after cancellation"
         );
         let before = hits.load(Ordering::SeqCst);
-        db.query("CREATE superagent_ticket:after SET title = 'too late';")
+        engine
+            .execute("CREATE superagent_ticket:after SET title = 'too late';")
             .await
-            .expect("post-cancellation insert")
-            .check()
-            .expect("post-cancellation insert check");
+            .expect("post-cancellation insert");
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(
             hits.load(Ordering::SeqCst),
             before,
             "a cancelled watcher must not fire"
         );
-        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn effect_insert_triggers_callback() {
-        let (db, database) = test_db().await;
+        let engine = test_engine().await;
         let hits = counter();
         let watcher_hits = Arc::clone(&hits);
-        let watcher = RealtimeWatcher::new(db.clone()).on_change(Arc::new(move || {
+        let watcher = RealtimeWatcher::new(test_hubs(&engine)).on_change(Arc::new(move || {
             watcher_hits.fetch_add(1, Ordering::SeqCst);
         }));
         let flag = watcher.live_flag();
         let cancel = CancellationToken::new();
         let task = tokio::spawn(watcher.run_until(cancel.clone()));
         wait_until_live(&flag).await;
-        db.query("CREATE superagent_effect:e1 SET kind = 'launch', key = 'k', state = 'pending';")
+        engine
+            .execute(
+                "CREATE superagent_effect:e1 SET kind = 'launch', key = 'k', state = 'pending';",
+            )
             .await
-            .expect("effect insert")
-            .check()
-            .expect("effect insert check");
+            .expect("effect insert");
         wait_for_hits(&hits, 1).await;
         cancel.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
-        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn ticket_event_stream_emits_compact_event_on_change() {
-        let (db, database) = test_db().await;
-        let stream = ticket_event_stream(db.clone(), Some("ws-a".into()))
+        let engine = test_engine().await;
+        let hubs = test_hubs(&engine);
+        let stream = ticket_event_stream(&hubs, Some("ws-a".into()))
             .await
             .expect("event stream");
         let mut stream = std::pin::pin!(stream);
-        db.query(
-            "CREATE superagent_ticket:mine SET workspace = 'ws-a', logical_id = 'ticket-1', \
-             title = 'Render me', stage = 'queued', active_attention = { prompt: 'why?' };",
-        )
-        .await
-        .expect("ticket insert")
-        .check()
-        .expect("ticket insert check");
+        engine
+            .execute(
+                "CREATE superagent_ticket:mine SET workspace = 'ws-a', logical_id = 'ticket-1', \
+                 title = 'Render me', stage = 'queued', active_attention = { prompt: 'why?' };",
+            )
+            .await
+            .expect("ticket insert");
         let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
             .await
             .expect("event within 2s")
@@ -529,59 +629,106 @@ mod tests {
         assert_eq!(event.title.as_deref(), Some("Render me"));
         let attention = event.attention.expect("attention passes through");
         assert_eq!(attention["prompt"], serde_json::json!("why?"));
-        db.query("CREATE superagent_ticket:notmine SET workspace = 'ws-b', logical_id = 'ticket-2', title = 'x', stage = 'queued';")
+        engine
+            .execute(
+                "CREATE superagent_ticket:notmine SET workspace = 'ws-b', logical_id = 'ticket-2', \
+                 title = 'x', stage = 'queued';",
+            )
             .await
-            .expect("cross insert")
-            .check()
-            .expect("cross insert check");
+            .expect("cross insert");
         tokio::time::sleep(Duration::from_millis(300)).await;
-        db.query("CREATE superagent_ticket:mine2 SET workspace = 'ws-a', logical_id = 'ticket-3', title = 'second', stage = 'queued';")
+        engine
+            .execute(
+                "CREATE superagent_ticket:mine2 SET workspace = 'ws-a', logical_id = 'ticket-3', \
+                 title = 'second', stage = 'queued';",
+            )
             .await
-            .expect("second own insert")
-            .check()
-            .expect("second own insert check");
+            .expect("second own insert");
         let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
             .await
             .expect("second event within 2s")
             .expect("stream alive");
         assert_eq!(event.id, "ticket-3");
         drop(stream);
-        remove_test_database(&db, &database).await;
     }
 
     #[tokio::test]
     async fn dropping_event_stream_ends_subscription_cleanly() {
-        let (db, database) = test_db().await;
-        let stream = ticket_event_stream(db.clone(), None)
+        let engine = test_engine().await;
+        let hubs = test_hubs(&engine);
+        let stream = ticket_event_stream(&hubs, None)
             .await
             .expect("event stream");
         let mut stream = std::pin::pin!(stream);
-        db.query("CREATE superagent_ticket:before SET title = 'x';")
+        engine
+            .execute("CREATE superagent_ticket:before SET title = 'x';")
             .await
-            .expect("pre-drop insert")
-            .check()
-            .expect("pre-drop insert check");
+            .expect("pre-drop insert");
         let _event = tokio::time::timeout(Duration::from_secs(2), stream.next())
             .await
             .expect("event within 2s")
             .expect("stream alive");
         drop(stream);
-        let stream2 = ticket_event_stream(db.clone(), None)
+        let stream2 = ticket_event_stream(&hubs, None)
             .await
             .expect("second event stream after drop");
         let mut stream2 = std::pin::pin!(stream2);
-        db.query("CREATE superagent_ticket:after SET title = 'y';")
+        engine
+            .execute("CREATE superagent_ticket:after SET title = 'y';")
             .await
-            .expect("post-drop insert")
-            .check()
-            .expect("post-drop insert check");
+            .expect("post-drop insert");
         let event = tokio::time::timeout(Duration::from_secs(2), stream2.next())
             .await
             .expect("second stream still delivers within 2s")
             .expect("second stream alive");
         assert_eq!(event.id, "after");
         drop(stream2);
-        remove_test_database(&db, &database).await;
+    }
+
+    #[tokio::test]
+    async fn two_sse_consumers_share_one_upstream_live_subscription() {
+        let engine = test_engine().await;
+        let hubs = test_hubs(&engine);
+        let first = ticket_event_stream(&hubs, None)
+            .await
+            .expect("first event stream");
+        let mut first = std::pin::pin!(first);
+        let second = ticket_event_stream(&hubs, None)
+            .await
+            .expect("second event stream");
+        let mut second = std::pin::pin!(second);
+
+        let first_hub = hubs.tickets().await.expect("ticket hub");
+        let second_hub = hubs.tickets().await.expect("ticket hub");
+        assert!(
+            Arc::ptr_eq(&first_hub, &second_hub),
+            "two SSE consumers must share one upstream live hub"
+        );
+        let live_id = wait_for_live_id(&first_hub).await;
+
+        engine
+            .execute(
+                "CREATE superagent_ticket:shared SET logical_id = 'shared-ticket', \
+                 title = 'one upstream';",
+            )
+            .await
+            .expect("shared ticket insert");
+
+        let one = tokio::time::timeout(Duration::from_secs(2), first.next())
+            .await
+            .expect("first consumer received the event within 2s")
+            .expect("first stream alive");
+        let two = tokio::time::timeout(Duration::from_secs(2), second.next())
+            .await
+            .expect("second consumer received the event within 2s")
+            .expect("second stream alive");
+        assert_eq!(one.id, "shared-ticket");
+        assert_eq!(one, two, "both consumers must receive the same event");
+        assert_eq!(
+            first_hub.live_query_id(),
+            Some(live_id),
+            "the shared hub keeps one upstream live id"
+        );
     }
 
     #[tokio::test]
@@ -634,7 +781,7 @@ mod tests {
             crate::engine::coordinator::PASS_INTERVAL_FALLBACK_SECS,
             "default behavior is unchanged without a watcher"
         );
-        let watcher = RealtimeWatcher::new(coordinator.engine().db().clone())
+        let watcher = RealtimeWatcher::new(coordinator.realtime_hubs())
             .with_live_flag(coordinator.realtime_live_flag());
         assert_eq!(
             coordinator.pass_interval_secs(),

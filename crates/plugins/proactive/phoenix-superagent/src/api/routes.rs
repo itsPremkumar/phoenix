@@ -639,8 +639,8 @@ pub fn realtime_router(api: Arc<SuperagentPanelApi>) -> Router {
 
 async fn get_realtime_tickets(State(api): State<Arc<SuperagentPanelApi>>) -> Response {
     let workspace = api.scope().workspace.clone();
-    let db = api.coordinator.engine().db().clone();
-    match crate::realtime::ticket_event_stream(db, Some(workspace)).await {
+    let hubs = api.coordinator.realtime_hubs();
+    match crate::realtime::ticket_event_stream(&hubs, Some(workspace)).await {
         Ok(stream) => {
             let mut response = Sse::new(stream.map(crate::realtime::ticket_sse_event))
                 .keep_alive(KeepAlive::default())

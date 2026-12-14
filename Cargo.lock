@@ -9425,6 +9425,7 @@ dependencies = [
  "phoenix-orchestrator",
  "phoenix-plugin-sdk",
  "phoenix-plugins",
+ "phoenix-storage-live",
  "phoenix-storage-surrealdb",
  "phoenix-subagents",
  "phoenix-superagent-core",
