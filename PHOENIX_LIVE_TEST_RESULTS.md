@@ -21,6 +21,7 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | Schema migration on external store | gateway startup against `ws://127.0.0.1:8000` | preflight database_latest=101 binary_latest=116 pending=15; migrations 102–116 applied with per-migration finish logs; repositories opened ok |
 | 2026-12-15 | Gateway health | existing supervised instance (`C:\ProgramData\phoenix\bin\phoenix.exe`, PID 3352) on 127.0.0.1:8181; own launch exited 10048 (port in use) after migrations | `GET /health` → 200 `{"status":"ok","version":"0.1.0","autopilot_suppressed":false}` |
 | 2026-12-15 | Real agent turn (scripted-output prompt) | `phoenix exec --json "Reply with exactly PHOENIX-READY. Do not use tools."` | exit 0; streamed `PH` → `PHOENIX` → `PHOENIX-READY`; `turn.completed` usage input 12122 / output 48 (reasoning 39); thread `thr_01a27654-0418-7427-9b61-e2c82a93e967` |
+| 2026-12-15 | Scheduler automation durability | isolated store: work-repos automation 6/6; automations service 35/35; full phoenix-scheduler 127/127; `cargo check` exit 0 | exit 0; 0 failed |
 
 ## Blocked / unrun (with the exact reason)
 

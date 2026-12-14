@@ -16,7 +16,7 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 | F06 | P1 | FIXED_PENDING_VERIFICATION | README 4.0.1 -> 4.1.0 corrected at :9, :159, :253. |
 | F07 | P0 | NOT_STARTED | Company create/move non-atomic. |
 | F08 | P1 | NOT_STARTED | Aggregate Kanban projection with synthetic IDs. |
-| F09 | P0 | NOT_STARTED | Schedule claim clears next_run_at before durable admission. |
+| F09 | P0 | FIXED_PENDING_VERIFICATION | Committed `3fcc5e53`: one durable occurrence claim (receipt + deterministic run id + run row), lease renew/recover, terminal outcome separate from delivery. Gates (isolated store): work-repos automation 6/6, automations service 35/35, scheduler 127/127, `cargo check` 0. Open: dedicated lease schema migration (lead decision), separate attempt history, delivery transport seam, legacy receipt primitives, facade automation.rs held with F02. |
 | F10 | P1 | NOT_STARTED | Orchestrator claim service skeleton; fleet status fixed zeros. |
 | F11 | P0 | FIXED_PENDING_VERIFICATION | Committed `63eb0dbf`: owner/workspace-scoped repository authority for inbox/dedup/approvals/snoozes/outcomes (memory map demoted to cache), plugin-tick signal processing with sweep as reconciliation, typed 503 readiness gating of mutation routes, no fixed default board. Gates: phoenix-proactive 152 unit + 1 real-store integration passed; clippy clean. Open: serve.rs handoff applied but not build-verified; watch_board_ids must be configured for blocked-card harvesting. |
 | F12 | P0 | IMPLEMENTING | Lane active: authenticated reviewer identity, CAS promotion, audit record. |
