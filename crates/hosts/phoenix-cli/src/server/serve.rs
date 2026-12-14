@@ -571,33 +571,30 @@ async fn run_startup(
             .with_roster(repos.bot_roster()),
     );
     let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
-    let msg_repo_for_mentions = messages_repo.clone();
     let bot_service_for_mentions = bot_service.clone();
     let models_for_mentions = models.clone();
     let mention_admission = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_MENTION_REPLIES));
     let mention_timeout = Duration::from_secs(config.agent.request_timeout_seconds.max(1));
-    let mention_handler: Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> = Arc::new(
-        move |room, sender, bot, content| {
-            let repo = msg_repo_for_mentions.clone();
+    let mention_handler: phoenix_messages::MentionHandler = Arc::new(
+        move |dispatch: phoenix_messages::MentionDispatch| {
             let bots = bot_service_for_mentions.clone();
             let router = models_for_mentions.clone();
             let admission = mention_admission.clone();
-            let r = room.to_string();
-            let s = sender.to_string();
-            let b = bot.to_string();
-            let c = content.to_string();
             tokio::spawn(async move {
-                use phoenix_messages::MessagesPluginRepository;
-                let bot_profile = bots.get_bot(&b).await.ok().flatten();
+                let room = dispatch.room;
+                let sender = dispatch.sender;
+                let bot = dispatch.bot;
+                let content = dispatch.content;
+                let bot_profile = bots.get_bot(&bot).await.ok().flatten();
                 let persona = bot_profile
                     .as_ref()
                     .map(|p| format!("{} ({})", p.name, p.role))
-                    .unwrap_or_else(|| b.clone());
+                    .unwrap_or_else(|| bot.clone());
                 let model_id = router.default_model().unwrap_or_default().to_string();
                 let mut reply_text = String::new();
                 if !model_id.is_empty() {
                     let prompt = format!(
-                        "You are specialist bot {persona} in room #{r}. {s} mentioned you with:\n\"{c}\"\n\nWrite a concise, helpful response (under 100 words)."
+                        "You are specialist bot {persona} in room #{room}. {sender} mentioned you with:\n\"{content}\"\n\nWrite a concise, helpful response (under 100 words)."
                     );
                     let req = phoenix_models::ChatRequest::new(
                         model_id.clone(),
@@ -615,19 +612,38 @@ async fn run_startup(
                     }
                 }
                 if reply_text.is_empty() {
-                    reply_text =
-                        format!("@{s} Acknowledged by {persona}: processing \"{c}\" in #{r}.");
+                    reply_text = format!(
+                        "@{sender} Acknowledged by {persona}: processing \"{content}\" in #{room}."
+                    );
                 }
-                let id = format!("msg-{}", uuid::Uuid::new_v4());
-                let msg = phoenix_messages::ChatMessage::new(&id, &b, &reply_text, "bot_reply")
-                    .in_room(&r);
-                let _ = repo.save_message(&msg).await;
-                tracing::info!(
-                    room = %r,
-                    sender = %s,
-                    bot = %b,
-                    "bot mentioned in messages room; posted autonomous bot reply"
-                );
+                let msg = phoenix_messages::ChatMessage::new("pending", &bot, &reply_text, "bot_reply")
+                    .in_room(&room);
+                use phoenix_messages::MessagesPluginRepository;
+                match dispatch
+                    .repository
+                    .admit_room_bot_reply(&room, &dispatch.message_id, &bot, msg)
+                    .await
+                {
+                    Ok(Some(reply)) => tracing::info!(
+                        room = %room,
+                        sender = %sender,
+                        bot = %bot,
+                        reply = %reply.id,
+                        "bot mentioned in messages room; posted autonomous bot reply"
+                    ),
+                    Ok(None) => tracing::debug!(
+                        room = %room,
+                        bot = %bot,
+                        source = %dispatch.message_id,
+                        "duplicate bot reply admission ignored"
+                    ),
+                    Err(error) => tracing::warn!(
+                        %error,
+                        room = %room,
+                        bot = %bot,
+                        "failed to persist the autonomous bot reply"
+                    ),
+                }
             });
         },
     );
@@ -717,13 +733,21 @@ async fn run_startup(
             Ok(record.map(|r| r.payload))
         })
     });
-    let proactive_plugin = Arc::new(
-        phoenix_proactive::ProactivePlugin::new()
-            .with_dispatcher(kanban_dispatcher)
-            .with_model_call(proactive_model_call.clone())
-            .with_state_persistence(proactive_state_store, proactive_state_loader),
-    );
-    let governance_plugin = Arc::new(phoenix_governance::GovernancePlugin::new());
+    let proactive_owner = phoenix_storage_surrealdb::configured_owner();
+    let proactive_workspace = config.memory.scope_name();
+    let proactive_repository = repos.proactive_candidate_repository();
+    let mut proactive_builder = phoenix_proactive::ProactivePlugin::new()
+        .with_dispatcher(kanban_dispatcher)
+        .with_model_call(proactive_model_call.clone())
+        .with_state_persistence(proactive_state_store, proactive_state_loader)
+        .with_owner_scope(proactive_owner.clone(), proactive_workspace);
+    if let Some(repository) = proactive_repository.clone() {
+        proactive_builder = proactive_builder.with_candidate_repository(repository);
+    }
+    let proactive_plugin = Arc::new(proactive_builder);
+    let governance_plugin = Arc::new(phoenix_governance::GovernancePlugin::new(match &repos {
+        EngineRepos::Surreal(repositories) => repositories.estops.clone(),
+    }));
     let workforce_plugin = Arc::new(
         phoenix_workforce::WorkforcePlugin::new()
             .with_routing_repository(repos.routing())
@@ -982,14 +1006,6 @@ async fn run_startup(
         "plugin tooling composed",
         "workers spawned and router built"
     );
-    // Cross-tenant guard: this host serves one configured owner, so the
-    // proactive engine must reject signals explicitly labeled for others.
-    // Set after the plugin host is built, before any signal worker ticks.
-    if let Some(proactive_engine) = proactive_plugin.engine().await {
-        proactive_engine
-            .set_owner(phoenix_storage_surrealdb::configured_owner())
-            .await;
-    }
     let graph = if config.graph.enabled {
         let service = plugin_host.service::<phoenix_graph_engine::GraphEngine>(
             phoenix_graph_engine::GraphPlugin::SERVICE,
@@ -1253,11 +1269,26 @@ async fn run_startup(
         }
     }
     if let Some(repository) = repos.proactive_candidate_repository() {
-        let engine_for_signals = proactive_plugin.engine().await;
+        let watch_board_ids = config
+            .plugins
+            .get(phoenix_proactive::ProactivePlugin::ID)
+            .and_then(|activation| activation.settings.get("watch_board_ids"))
+            .and_then(serde_json::Value::as_array)
+            .map(|boards| {
+                boards
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|board| !board.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         spawn_proactive_signal_worker(
             repository,
-            engine_for_signals,
             kanban_service.clone(),
+            watch_board_ids,
+            proactive_owner.clone(),
             cancellation.clone(),
         );
     }
@@ -2932,23 +2963,24 @@ fn spawn_memory_lifecycle(
 
 fn spawn_proactive_signal_worker(
     repository: Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>,
-    proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
     kanban_service: Arc<phoenix_kanban::KanbanService>,
+    watch_board_ids: Vec<String>,
+    owner_id: String,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
+    if watch_board_ids.is_empty() {
+        tracing::warn!(
+            plugin = phoenix_proactive::ProactivePlugin::ID,
+            "watch_board_ids is empty, so no Kanban board is watched; blocked-card harvesting stays idle instead of assuming a default board"
+        );
+    }
     spawn_supervised("proactive-signal-inbox", shutdown.clone(), move || {
         let repository = repository.clone();
-        let engine = proactive_engine.clone();
         let kanban = kanban_service.clone();
+        let watch_board_ids = watch_board_ids.clone();
+        let owner_id = owner_id.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
-            // Dedup set for harvested signals. BOUNDED: over a months-long run
-            // an unbounded set grows forever (every blocked card, run failure,
-            // anomaly adds one signature that is never removed). When the cap
-            // is hit, half is dropped — old signatures describe old events
-            // that will not repeat, so dedup quality barely notices.
-            const SEEN_SIGNATURES_CAP: usize = 20_000;
-            let mut seen_signatures = std::collections::HashSet::<String>::new();
             let mut ticker = tokio::time::interval(Duration::from_secs(30));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
@@ -2956,49 +2988,62 @@ fn spawn_proactive_signal_worker(
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
+                        // The sweep is reconciliation only: queued signals are
+                        // processed inside the proactive plugin, and every
+                        // deduplication below is owned by the repository.
                         match repository.reconcile_candidates().await {
                             Ok(report) if report.expired > 0 || report.unsnoozed > 0 => tracing::info!(expired=report.expired, unsnoozed=report.unsnoozed, "reconciled proactive candidates"),
                             Ok(_) => {},
                             Err(error) => tracing::warn!(%error, "proactive candidate reconciliation failed"),
                         }
-                        match repository.process_pending_signals(20).await {
-                            Ok(0) => {},
-                            Ok(count) => tracing::info!(count, "processed proactive signals"),
-                            Err(error) => tracing::warn!(%error, "proactive signal inbox pass failed"),
-                        }
-                        if let Some(eng) = engine.as_ref() {
-                            if let Ok(blocked_cards) = kanban.list_cards("default", Some("blocked"), None).await {
-                                let mut harvested = Vec::new();
-                                for card in blocked_cards {
-                                    let sig = format!("blocked-card:{}", card.id);
-                                    if seen_signatures.len() >= SEEN_SIGNATURES_CAP {
-                                        // Drop an arbitrary half; see the cap note above.
-                                        let keep: Vec<String> = seen_signatures
-                                            .iter()
-                                            .skip(SEEN_SIGNATURES_CAP / 2)
-                                            .cloned()
-                                            .collect();
-                                        seen_signatures = keep.into_iter().collect();
-                                    }
-                                    if seen_signatures.insert(sig.clone()) {
-                                        harvested.push(
-                                            phoenix_proactive::Signal::new(
-                                                phoenix_proactive::SignalKind::StalledRun,
-                                                sig,
-                                                format!("Blocked Kanban card: {}", card.title),
-                                            )
-                                            .with_severity(phoenix_proactive::Severity::Notable)
-                                            .with_detail(
-                                                card.description.unwrap_or_else(|| {
-                                                    "Card is blocked and requires review".into()
-                                                }),
-                                            )
-                                            .with_source_id("kanban"),
-                                        );
-                                    }
+                        for board_id in &watch_board_ids {
+                            let cards = match kanban.list_cards(board_id, Some("blocked"), None).await {
+                                Ok(cards) => cards,
+                                Err(error) => {
+                                    tracing::warn!(%error, board = %board_id, "blocked Kanban cards could not be listed");
+                                    continue;
                                 }
-                                if !harvested.is_empty() {
-                                    let _ = eng.tick(harvested).await;
+                            };
+                            for card in cards {
+                                let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
+                                    owner_id: owner_id.clone(),
+                                    dedup_key: format!("kanban:blocked:{}", card.id),
+                                    source: "phoenix_kanban".into(),
+                                    source_event_id: Some(format!("blocked-card:{}", card.id)),
+                                    title: phoenix_memory::truncate_utf8(
+                                        if card.title.trim().is_empty() {
+                                            "Blocked Kanban card"
+                                        } else {
+                                            card.title.trim()
+                                        },
+                                        240,
+                                    )
+                                    .to_string(),
+                                    summary: phoenix_memory::truncate_utf8(
+                                        &card
+                                            .description
+                                            .clone()
+                                            .unwrap_or_else(|| "Card is blocked and requires review".into()),
+                                        4000,
+                                    )
+                                    .to_string(),
+                                    evidence: serde_json::json!([{
+                                        "kind": "blocked_kanban_card",
+                                        "trust": "untrusted_evidence",
+                                        "card_id": card.id.clone(),
+                                        "board_id": board_id,
+                                        "project_id": card.project_id.clone(),
+                                        "blocked_reason": card.blocked_reason.clone(),
+                                    }]),
+                                    confidence: 0.85,
+                                    urgency: 0.6,
+                                    impact: 0.5,
+                                    risk: 0.1,
+                                    goal_id: None,
+                                    expires_at: None,
+                                };
+                                if let Err(error) = repository.enqueue_signal(&input).await {
+                                    tracing::warn!(%error, card = %card.id, board = %board_id, "blocked Kanban card could not be enqueued as a proactive signal");
                                 }
                             }
                         }
