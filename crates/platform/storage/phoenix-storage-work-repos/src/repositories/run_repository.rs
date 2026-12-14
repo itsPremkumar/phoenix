@@ -2,10 +2,18 @@ use crate::{ChildRunActivity, EventRow, RunRecoverySummary, RunRepository, RunRo
 use async_trait::async_trait;
 use phoenix_core::{EventId, PhoenixError, Result, RunId, ThreadId};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey};
 
 use crate::engine::value;
 use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
+
+/// The run-row columns list queries project: every field `RunRow` carries
+/// except the large `input`/`output` blobs, which only the lists whose callers
+/// read them add back. Single-run detail reads (`get_run`) keep `SELECT *`.
+const RUN_LIST_FIELDS: &str = "id, record_id, owner_id, thread_id, goal_id, \
+     parent_run_id, agent_id, state, error, failure_class, model, created_at, \
+     started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, \
+     cancel_requested, checkpoint";
 
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 struct RunOutcomeCount {
@@ -197,11 +205,15 @@ impl RunRepository for SurrealRunRepository {
     }
 
     async fn list_runs(&self, limit: usize) -> Result<Vec<RunRow>> {
+        let statement = format!(
+            "SELECT {RUN_LIST_FIELDS} FROM run WHERE owner_id = $owner \
+             ORDER BY created_at DESC LIMIT $limit;"
+        );
         let rows: Vec<RunRecord> = self
             .core
             .engine()
             .query_with(
-                "SELECT * FROM run WHERE owner_id = $owner ORDER BY created_at DESC LIMIT $limit;",
+                &statement,
                 vec![
                     ("owner", value(self.owner_id.clone())),
                     ("limit", value(limit.clamp(1, 10_000) as i64)),
@@ -227,13 +239,22 @@ impl RunRepository for SurrealRunRepository {
             });
         }
 
+        let statement = format!(
+            // The thread-runs API response includes the run output, so this
+            // list keeps `output` (but not `input`).
+            "SELECT {RUN_LIST_FIELDS}, output FROM run WHERE thread_id = $thread \
+             AND owner_id = $owner ORDER BY created_at DESC LIMIT $limit;"
+        );
         let rows: Vec<RunRecord> = self
             .core
             .engine()
             .query_with(
-                "SELECT * FROM run WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at DESC LIMIT $limit;",
+                &statement,
                 vec![
-                    ("thread", value(RecordId::new("thread", thread_id.to_string()))),
+                    (
+                        "thread",
+                        value(RecordId::new("thread", thread_id.to_string())),
+                    ),
                     ("owner", value(self.owner_id.clone())),
                     ("limit", value(limit.clamp(1, 500) as i64)),
                 ],
@@ -244,13 +265,15 @@ impl RunRepository for SurrealRunRepository {
     }
 
     async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
+        let statement = format!(
+            "SELECT {RUN_LIST_FIELDS} FROM run WHERE owner_id = $owner \
+             AND state NOT IN ['completed','failed','cancelled'] \
+             ORDER BY created_at DESC;"
+        );
         let rows: Vec<RunRecord> = self
             .core
             .engine()
-            .query_with(
-                "SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled'] ORDER BY created_at DESC;",
-                vec![("owner", value(self.owner_id.clone()))],
-            )
+            .query_with(&statement, vec![("owner", value(self.owner_id.clone()))])
             .await
             .map_err(Self::storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
@@ -426,6 +449,8 @@ impl RunRepository for SurrealRunRepository {
             });
         }
         let children: Vec<RunRecord> = self.core.engine().query_with(
+            // Child-run DTOs surface `input`/`output` to the runs API, so this
+            // list keeps `SELECT *`.
             "SELECT * FROM run WHERE parent_run_id = $parent AND owner_id = $owner ORDER BY created_at ASC LIMIT $limit;",
             vec![
                 ("parent", surrealdb::types::Value::from_t(surrealdb::types::RecordId::new("run", id.to_string()))),
@@ -474,6 +499,8 @@ impl RunRepository for SurrealRunRepository {
             })
             .transpose()?;
         let mut children: Vec<RunRecord> = self.core.engine().query_with(
+            // Same as `list_child_run_activity`: the child-run DTO carries
+            // `input`/`output`.
             "SELECT * FROM run WHERE parent_run_id = $parent AND owner_id = $owner AND ($has_cursor = false OR created_at > $cursor_created OR (created_at = $cursor_created AND record_id > $cursor_id)) ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
             vec![
                 ("parent", surrealdb::types::Value::from_t(surrealdb::types::RecordId::new("run", id.to_string()))),
@@ -878,5 +905,134 @@ impl RunRepository for SurrealRunRepository {
             .await
             .map_err(Self::storage_error)?;
         Ok(rows.into_iter().map(Self::recipe_run_row).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SurrealEngine, ThreadRecord};
+
+    /// The boot-time schema applies the core `thread` DDL in a deferred group,
+    /// so an isolated store has the table without its fields. Define what the
+    /// run path reads, then write a full thread row (the same defensive shape
+    /// `session_search` uses at runtime).
+    async fn seed_thread(core: &SurrealCoreStore, owner_id: &str) -> ThreadRecord {
+        let id = ThreadId::new();
+        let now = Datetime::now();
+        core.engine()
+            .execute_with(
+                "DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
+                 DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS forked_from ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS forked_at_message_id ON TABLE thread TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
+                 DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;",
+                vec![],
+            )
+            .await
+            .expect("define thread fields");
+        let thread = ThreadRecord {
+            id: RecordId::new("thread", id.to_string()),
+            record_id: id.to_string(),
+            owner_id: owner_id.to_string(),
+            title: Some("projection thread".to_string()),
+            workspace: Some("workspace-a".to_string()),
+            mode: "default".to_string(),
+            session_name: Some("session-a".to_string()),
+            forked_from: Some("origin-thread".to_string()),
+            forked_at_message_id: Some("origin-message".to_string()),
+            created_at: now,
+            updated_at: now,
+            history_seq: 0,
+        };
+        core.create_thread(&thread).await.expect("seed thread");
+        thread
+    }
+
+    /// Task E5: list reads must not transfer the large run blobs. A run is
+    /// seeded with a 1 MiB `input`; every list method decodes the row without
+    /// it (the row DTO maps a missing input to the empty string) while the
+    /// single-run detail read still returns the full value.
+    #[tokio::test]
+    async fn list_queries_do_not_fetch_large_blobs() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let core = SurrealCoreStore::new(engine);
+        let repository = SurrealRunRepository::new(core.clone(), "owner-a");
+        let thread = seed_thread(&core, "owner-a").await;
+        let thread_id: ThreadId = thread.record_id.parse().expect("thread id");
+        let run_id = RunId::new();
+        let input = "x".repeat(1024 * 1024);
+        repository
+            .create_run_with_parent(run_id, thread_id, &input, None)
+            .await
+            .expect("seed run");
+
+        let listed = [
+            (
+                "list_runs",
+                repository.list_runs(10).await.expect("list runs"),
+            ),
+            (
+                "list_active_runs",
+                repository
+                    .list_active_runs()
+                    .await
+                    .expect("list active runs"),
+            ),
+            (
+                "list_runs_for_thread",
+                repository
+                    .list_runs_for_thread(thread_id, 10)
+                    .await
+                    .expect("list thread runs"),
+            ),
+        ];
+        for (method, rows) in listed {
+            assert_eq!(rows.len(), 1, "{method} returns the seeded run");
+            assert!(
+                rows[0].input.is_empty(),
+                "{method} must not fetch the 1 MiB run input"
+            );
+        }
+
+        let detail = repository
+            .get_run(run_id)
+            .await
+            .expect("get run")
+            .expect("the seeded run exists");
+        assert_eq!(detail.input, input, "single-run detail reads keep SELECT *");
+    }
+
+    /// Task E5: thread lists carry only the fields their callers read; the
+    /// single-thread detail read keeps `SELECT *`, so the session name and fork
+    /// lineage survive there.
+    #[tokio::test]
+    async fn thread_lists_do_not_fetch_detail_only_fields() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let core = SurrealCoreStore::new(engine);
+        let thread = seed_thread(&core, "owner-a").await;
+
+        let listed = core
+            .list_threads("owner-a", 10)
+            .await
+            .expect("list threads");
+        assert_eq!(listed.len(), 1, "the seeded thread is listed");
+        assert!(
+            listed[0].session_name.is_none() && listed[0].forked_from.is_none(),
+            "thread lists must not fetch detail-only fields"
+        );
+
+        let detail = core
+            .get_thread_for_owner(&thread.record_id, "owner-a")
+            .await
+            .expect("get thread")
+            .expect("the seeded thread exists");
+        assert_eq!(detail.session_name.as_deref(), Some("session-a"));
+        assert_eq!(detail.forked_from.as_deref(), Some("origin-thread"));
     }
 }

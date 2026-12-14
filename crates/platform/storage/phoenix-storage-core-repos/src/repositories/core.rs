@@ -25,6 +25,13 @@ pub struct ThreadRecord {
     pub history_seq: i64,
 }
 
+/// The thread-row columns list queries project: every field `ThreadRecord`
+/// needs to decode except `session_name`, `forked_from` and
+/// `forked_at_message_id`, which only the single-thread detail reads
+/// (`get_thread*`, `SELECT *`) return.
+const THREAD_LIST_FIELDS: &str = "id, record_id, owner_id, title, workspace, mode, \
+     created_at, updated_at, history_seq";
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MessageRecord {
     pub id: RecordId,
@@ -1808,10 +1815,13 @@ impl SurrealCoreStore {
         owner_id: &str,
         limit: usize,
     ) -> SurrealResult<Vec<ThreadRecord>> {
+        let statement = format!(
+            "SELECT {THREAD_LIST_FIELDS} FROM thread WHERE owner_id = $owner \
+             ORDER BY created_at DESC, id DESC LIMIT $limit;"
+        );
         self.engine
             .query_with(
-                "SELECT * FROM thread WHERE owner_id = $owner \
-                 ORDER BY created_at DESC, id DESC LIMIT $limit;",
+                &statement,
                 vec![("owner", value(owner_id)), ("limit", value(limit as i64))],
             )
             .await
@@ -1823,9 +1833,13 @@ impl SurrealCoreStore {
         offset: usize,
         limit: usize,
     ) -> SurrealResult<Vec<ThreadRecord>> {
+        let statement = format!(
+            "SELECT {THREAD_LIST_FIELDS} FROM thread WHERE owner_id = $owner \
+             ORDER BY created_at DESC, id DESC LIMIT $limit START $offset;"
+        );
         self.engine
             .query_with(
-                "SELECT * FROM thread WHERE owner_id = $owner ORDER BY created_at DESC, id DESC LIMIT $limit START $offset;",
+                &statement,
                 vec![
                     ("owner", value(owner_id)),
                     ("limit", value(limit.clamp(1, 500) as i64)),
@@ -2228,7 +2242,7 @@ impl SurrealCoreStore {
             .transaction(move |transaction| {
                 Box::pin(async move {
                     let mut response = transaction
-                        .query("SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;")
+                        .query("SELECT id, record_id, state, cancel_requested, parent_run_id, goal_id, agent_id, thread_id FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;")
                         .bind(("owner", value(owner.clone())))
                         .await
                         .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?
@@ -5662,5 +5676,55 @@ mod tests {
                 .is_some(),
             "the second task fits once the swarm has two slots"
         );
+    }
+
+    /// Task E5: the interrupted-run recovery list projects exactly the fields
+    /// it decodes, and recovery still runs from that projection.
+    #[tokio::test]
+    async fn interrupted_run_recovery_works_from_the_projected_list() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine);
+        let now = Datetime::now();
+        store
+            .start_run(&RunRecord {
+                id: SurrealCoreStore::id("run", "run-recover"),
+                record_id: "run-recover".to_string(),
+                owner_id: OWNER.to_string(),
+                thread_id: None,
+                goal_id: None,
+                parent_run_id: None,
+                agent_id: None,
+                state: "running".to_string(),
+                input: Some("prompt".to_string()),
+                output: None,
+                error: None,
+                failure_class: None,
+                model: None,
+                created_at: now,
+                updated_at: None,
+                started_at: now,
+                ended_at: None,
+                finished_at: None,
+                steps: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                cancel_requested: false,
+                checkpoint: None,
+            })
+            .await
+            .expect("seed interrupted run");
+
+        let summary = store
+            .recover_in_flight_runs_for_owner(OWNER)
+            .await
+            .expect("recover interrupted runs");
+        assert_eq!(summary.failed, 1, "the interrupted run is recovered");
+        let recovered = store
+            .get_run("run-recover")
+            .await
+            .expect("read recovered run")
+            .expect("the run still exists");
+        assert_eq!(recovered.state, "failed");
     }
 }
