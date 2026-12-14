@@ -2,7 +2,7 @@ use crate::{ChildRunActivity, EventRow, RunRecoverySummary, RunRepository, RunRo
 use async_trait::async_trait;
 use phoenix_core::{EventId, PhoenixError, Result, RunId, ThreadId};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey};
 
 use crate::engine::value;
 use crate::{RunEventRecord, RunRecord, SurrealCoreStore};

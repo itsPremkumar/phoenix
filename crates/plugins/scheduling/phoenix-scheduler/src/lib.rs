@@ -383,11 +383,17 @@ fn uuid_like() -> String {
 mod tests {
     use super::*;
 
-    async fn scheduler() -> (tempfile::TempDir, Scheduler) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let scheduler = Scheduler::new(store, SchedulerConfig::default());
-        (dir, scheduler)
+    async fn scheduler() -> Scheduler {
+        // One isolated database on the external SurrealDB test service; the
+        // pinned client has no embedded engine.
+        let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
+            .await
+            .unwrap();
+        Scheduler::new(
+            repositories.store_for_owner(owner),
+            SchedulerConfig::default(),
+        )
     }
 
     fn request(schedule: &str) -> JobRequest {
@@ -444,7 +450,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_is_created_with_a_parsed_schedule() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 2h"), None)
             .await
@@ -456,7 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unrecognised_schedule_is_refused_at_creation() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         assert!(scheduler
             .create_job(&request("whenever"), None)
             .await
@@ -465,7 +471,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_without_a_prompt_is_refused() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let mut request = request("every 2h");
         request.prompt = "  ".into();
         assert!(scheduler.create_job(&request, None).await.is_err());
@@ -473,7 +479,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_due_job_is_claimed_once() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -490,7 +496,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_paused_job_is_not_due() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -502,7 +508,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_can_be_paused_and_resumed() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -521,7 +527,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_removed_job_is_gone() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -532,7 +538,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_chained_job_quotes_the_previous_output_as_untrusted_data() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let first = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -564,7 +570,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_without_a_predecessor_uses_its_own_prompt() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -574,7 +580,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_late_tick_does_not_shift_an_interval_jobs_phase() {
-        let (_dir, scheduler) = scheduler().await;
+        let scheduler = scheduler().await;
         let job = scheduler
             .create_job(&request("every 1m"), None)
             .await
@@ -594,8 +600,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_backlog_is_claimed_up_to_the_configured_parallelism() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix-parallel.db")).unwrap();
+        let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
+            .await
+            .unwrap();
+        let store = repositories.store_for_owner(owner);
         let config = SchedulerConfig {
             max_parallel_jobs: 2,
             catch_up_missed: false,

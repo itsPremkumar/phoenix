@@ -9,14 +9,19 @@ use serde_json::{json, Value};
 
 pub struct AutomationManageTool {
     service: AutomationService,
+    /// The store owner every automation created by this tool belongs to;
+    /// owner-scoped updates and removals would never match an unowned row.
+    owner_id: String,
 }
 
 impl AutomationManageTool {
     pub const ID: &'static str = "phoenix.tools.automations";
 
     pub fn new(store: phoenix_storage_surrealdb::Store) -> Self {
+        let owner_id = store.owner_id().to_string();
         Self {
             service: AutomationService::new(Arc::new(store)),
+            owner_id,
         }
     }
 }
@@ -207,7 +212,7 @@ impl AutomationManageTool {
                     .get("keep_after_run")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
-                owner_id: None,
+                owner_id: Some(self.owner_id.clone()),
                 spec: None,
             })
             .await
@@ -457,18 +462,20 @@ pub async fn register(
 mod tests {
     use super::*;
     use serde_json::json;
-    use tempfile::tempdir;
 
-    fn tool(dir: &tempfile::TempDir) -> AutomationManageTool {
-        let store =
-            phoenix_storage_surrealdb::Store::new(&dir.path().join("automations.db")).unwrap();
-        AutomationManageTool::new(store)
+    async fn tool() -> AutomationManageTool {
+        // One isolated database on the external SurrealDB test service; the
+        // pinned client has no embedded engine.
+        let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
+            .await
+            .unwrap();
+        AutomationManageTool::new(repositories.store_for_owner(owner))
     }
 
     #[tokio::test]
     async fn the_tool_creates_lists_and_removes_an_automation() {
-        let dir = tempdir().unwrap();
-        let tool = tool(&dir);
+        let tool = tool().await;
         let created = tool
             .execute(&json!({
                 "action": "create",
@@ -516,8 +523,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_tool_refuses_an_invalid_schedule() {
-        let dir = tempdir().unwrap();
-        let tool = tool(&dir);
+        let tool = tool().await;
         let result = tool
             .execute(&json!({
                 "action": "create",
@@ -533,8 +539,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_tool_refuses_an_unknown_action() {
-        let dir = tempdir().unwrap();
-        let tool = tool(&dir);
+        let tool = tool().await;
         let result = tool.execute(&json!({"action": "explode"})).await;
         assert!(result.is_error);
     }

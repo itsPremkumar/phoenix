@@ -301,10 +301,7 @@ impl Outcome {
 
     /// Whether this outcome represents a non-failing run.
     pub fn is_success(&self) -> bool {
-        matches!(
-            self,
-            Self::Completed { .. } | Self::NothingToReport { .. }
-        )
+        matches!(self, Self::Completed { .. } | Self::NothingToReport { .. })
     }
 }
 

@@ -44,8 +44,13 @@ fn default_version() -> u32 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpecError {
-    UnsupportedVersion { found: u32, expected: u32 },
-    Empty { field: &'static str },
+    UnsupportedVersion {
+        found: u32,
+        expected: u32,
+    },
+    Empty {
+        field: &'static str,
+    },
     TooLarge {
         field: &'static str,
         size: usize,
@@ -56,8 +61,12 @@ pub enum SpecError {
         count: usize,
         limit: usize,
     },
-    CapabilityNotAllowed { capability: String },
-    SkillNotRequired { skill: String },
+    CapabilityNotAllowed {
+        capability: String,
+    },
+    SkillNotRequired {
+        skill: String,
+    },
 }
 
 impl std::fmt::Display for SpecError {

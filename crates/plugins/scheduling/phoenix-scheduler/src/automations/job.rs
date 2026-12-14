@@ -19,9 +19,7 @@ pub const MAX_TOOL_ALLOWLIST: usize = 64;
 pub enum SessionTarget {
     Main,
     Isolated,
-    Custom {
-        name: String,
-    },
+    Custom { name: String },
 }
 
 impl SessionTarget {
@@ -132,6 +130,8 @@ impl PacingBounds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
+    /// The durable run record is reserved but the attempt has not reported.
+    Running,
     Ok,
     Error,
     Skipped,
@@ -140,6 +140,7 @@ pub enum RunStatus {
 impl RunStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
+            RunStatus::Running => "running",
             RunStatus::Ok => "ok",
             RunStatus::Error => "error",
             RunStatus::Skipped => "skipped",
@@ -148,6 +149,7 @@ impl RunStatus {
 
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
+            "running" => RunStatus::Running,
             "ok" => RunStatus::Ok,
             "error" => RunStatus::Error,
             "skipped" => RunStatus::Skipped,

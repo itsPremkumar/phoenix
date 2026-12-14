@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use phoenix_core::{AutomationId, PhoenixError, ThreadId};
-use phoenix_storage_surrealdb::{AutomationRepository, AutomationRow, AutomationRunRow};
+use phoenix_storage_surrealdb::{
+    AutomationClaim, AutomationClaimRequest, AutomationRepository, AutomationRow,
+    AutomationRunCompletion, AutomationRunRow, ClaimedAutomationOccurrence,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::automations::job::{
@@ -26,6 +29,17 @@ pub const MAX_FAILURE_BACKOFF_SECONDS: i64 = 3600;
 /// failures: a 30-second job at a 30-second cadence used to accumulate ten
 /// skips during a brief blip and auto-disable itself.
 pub const PROVIDER_UNAVAILABLE_DISABLE_SECONDS: i64 = 30 * 60;
+
+/// How long a reserved occurrence stays owned without a heartbeat renewal.
+/// A crashed worker's claim becomes reclaimable after this, and a living
+/// worker keeps it renewed while it executes.
+pub const AUTOMATION_CLAIM_LEASE_SECONDS: i64 = 600;
+
+/// Heartbeat cadence while an occurrence executes; well inside the lease.
+pub const AUTOMATION_LEASE_RENEW_SECONDS: u64 = 60;
+
+/// Bound on abandoned occurrences recovered per scheduler tick.
+pub const AUTOMATION_RECOVERY_LIMIT: usize = 32;
 
 /// The outage clock lives inside `state_json` so it survives restarts without
 /// changing the persisted `AutomationRow` schema.
@@ -86,6 +100,9 @@ pub struct ExecutionOutcome {
     pub output: Option<String>,
     pub error: Option<String>,
     pub silent: bool,
+    /// A notification/receipt failure after the execution itself succeeded.
+    /// It is recorded on the successful run and never turns it into a failure.
+    pub delivery_error: Option<String>,
 }
 
 impl ExecutionOutcome {
@@ -95,6 +112,7 @@ impl ExecutionOutcome {
             output: Some(output.into()),
             error: None,
             silent: false,
+            delivery_error: None,
         }
     }
 
@@ -104,6 +122,7 @@ impl ExecutionOutcome {
             output: None,
             error: None,
             silent: true,
+            delivery_error: None,
         }
     }
 
@@ -114,6 +133,7 @@ impl ExecutionOutcome {
             output: None,
             error: Some(message),
             silent: false,
+            delivery_error: None,
         }
     }
 
@@ -123,7 +143,14 @@ impl ExecutionOutcome {
             output: None,
             error: Some(reason.into()),
             silent: false,
+            delivery_error: None,
         }
+    }
+
+    /// Attach a delivery failure without changing the execution status.
+    pub fn with_delivery_error(mut self, message: impl Into<String>) -> Self {
+        self.delivery_error = Some(message.into());
+        self
     }
 }
 
@@ -413,45 +440,60 @@ impl AutomationService {
     }
 
     pub async fn run_due(&self, now: DateTime<Utc>) -> Result<Vec<AutomationJob>> {
-        let rows = self
+        let now_text = now.to_rfc3339();
+        let cutoff = (now - Duration::seconds(AUTOMATION_CLAIM_LEASE_SECONDS)).to_rfc3339();
+        // Recover abandoned reservations first: an occurrence whose worker
+        // crashed is executed exactly once more, never silently lost.
+        let mut reserved = self
             .store
-            .claim_due_automations(&now.to_rfc3339(), 32)
+            .recover_automation_occurrences(&now_text, &cutoff, AUTOMATION_RECOVERY_LIMIT)
             .await?;
-        let mut jobs = Vec::with_capacity(rows.len());
-        for row in rows {
-            let job = row_to_job(&row)?;
-            let occurrence = job
-                .state
-                .next_run_at
-                .clone()
-                .unwrap_or_else(|| now.to_rfc3339());
-            let receipt = self
-                .store
-                .take_automation_receipt(&job.id, &occurrence)
-                .await?;
-            if receipt.status == "completed" {
-                self.finish_consumed_occurrence(&job).await?;
-                continue;
-            }
-            jobs.push((job, receipt.id));
+        if !reserved.is_empty() {
+            tracing::info!(
+                count = reserved.len(),
+                "recovered abandoned automation occurrences"
+            );
         }
-        if jobs.is_empty() {
+        let due = self.store.list_due_automations(&now_text, 32).await?;
+        for row in due {
+            let job = row_to_job(&row)?;
+            let next = self.next_occurrence_after(&job, now);
+            let next_text = next.map(|at| at.to_rfc3339());
+            match self
+                .store
+                .claim_automation_occurrence(AutomationClaimRequest {
+                    job_id: &job.id,
+                    now: &now_text,
+                    next_run_at: next_text.as_deref(),
+                    trigger: "scheduled",
+                    lease_seconds: AUTOMATION_CLAIM_LEASE_SECONDS,
+                    due_only: true,
+                })
+                .await?
+            {
+                Some(AutomationClaim::Reserved(claim)) => reserved.push(claim),
+                Some(AutomationClaim::Consumed { job, .. }) => {
+                    self.finish_consumed_occurrence(&row_to_job(&job)?).await?;
+                }
+                Some(AutomationClaim::InFlight(_)) | None => {}
+            }
+        }
+        if reserved.is_empty() {
             return Ok(Vec::new());
         }
         let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RUNS));
         let mut running = tokio::task::JoinSet::new();
-        let claimed = jobs.len();
-        for (job, receipt_id) in jobs {
+        for claim in reserved {
+            let job = row_to_job(&claim.job)?;
             let service = self.clone();
             let permit = permits.clone();
             running.spawn(async move {
                 let _permit = permit.acquire_owned().await.ok();
-                let result = service.run_job(&job, "scheduled").await;
-                let _ = service.store.complete_automation_receipt(&receipt_id).await;
+                let result = service.execute_claim(&claim).await;
                 (job, result)
             });
         }
-        let mut ran = Vec::with_capacity(claimed);
+        let mut ran = Vec::new();
         while let Some(joined) = running.join_next().await {
             match joined {
                 Ok((job, Ok(_))) => ran.push(job),
@@ -464,6 +506,28 @@ impl AutomationService {
         Ok(ran)
     }
 
+    /// The occurrence to arm after claiming `job`'s current one: the successor
+    /// of `max(occurrence, now)`. Downtime therefore skips the backlog (the
+    /// declared no-catch-up semantics), a manual claim of a future occurrence
+    /// never rewinds, and a one-shot occurrence has no successor.
+    fn next_occurrence_after(
+        &self,
+        job: &AutomationJob,
+        now: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        if matches!(job.schedule, Schedule::At { .. }) {
+            return None;
+        }
+        let occurrence = job
+            .state
+            .next_run_at
+            .as_deref()
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&Utc))
+            .unwrap_or(now);
+        self.next_occurrence(job, occurrence.max(now))
+    }
+
     async fn finish_consumed_occurrence(&self, job: &AutomationJob) -> Result<()> {
         tracing::info!(
             job = %job.id,
@@ -471,15 +535,7 @@ impl AutomationService {
         );
         if matches!(job.schedule, Schedule::At { .. }) && !job.keep_after_run {
             self.store.delete_automation(&job.id).await?;
-            return Ok(());
         }
-        let mut updated = job.clone();
-        updated.state.next_run_at = self
-            .next_occurrence(&updated, Utc::now())
-            .map(|next| next.to_rfc3339());
-        updated.updated_at = Utc::now().to_rfc3339();
-        let row = job_to_row(&updated)?;
-        self.store.update_automation(&row).await?;
         Ok(())
     }
 
@@ -487,22 +543,145 @@ impl AutomationService {
         let Some(job) = self.get(id).await? else {
             return Ok(None);
         };
-        Ok(Some(self.run_job(&job, "manual").await?))
+        let now = Utc::now();
+        let now_text = now.to_rfc3339();
+        let next_text = self
+            .next_occurrence_after(&job, now)
+            .map(|at| at.to_rfc3339());
+        match self
+            .store
+            .claim_automation_occurrence(AutomationClaimRequest {
+                job_id: &job.id,
+                now: &now_text,
+                next_run_at: next_text.as_deref(),
+                trigger: "manual",
+                lease_seconds: AUTOMATION_CLAIM_LEASE_SECONDS,
+                due_only: false,
+            })
+            .await?
+        {
+            Some(AutomationClaim::Reserved(claim)) => Ok(Some(self.execute_claim(&claim).await?)),
+            // Replaying a claimed occurrence returns the same run instead of
+            // executing a duplicate.
+            Some(AutomationClaim::Consumed { run, .. }) => Ok(run.map(|row| run_row_to_run(&row))),
+            Some(AutomationClaim::InFlight(run)) => Ok(Some(run_row_to_run(&run))),
+            None => Ok(self
+                .store
+                .find_in_flight_automation_run(&job.id)
+                .await?
+                .map(|row| run_row_to_run(&row))),
+        }
     }
 
-    pub async fn run_job(&self, job: &AutomationJob, trigger: &str) -> Result<AutomationRun> {
+    /// Execute a reserved occurrence and record its outcome under the fence.
+    async fn execute_claim(&self, claim: &ClaimedAutomationOccurrence) -> Result<AutomationRun> {
+        let mut job = row_to_job(&claim.job)?;
+        job.state.next_run_at = claim.next_run_at.clone();
         let started_at = Utc::now();
-        let run_id = format!("run_{}", uuid_like());
+        let outcome = self.execute_with_heartbeat(&job, claim).await;
+        let finished_at = Utc::now();
+        let duration_ms = (finished_at - started_at).num_milliseconds().max(0);
+        let output = outcome.output.as_deref().map(truncated_output);
+        // A delivery failure is recorded on the successful run; it never
+        // changes the run's terminal status.
+        let error = outcome.error.clone().or_else(|| {
+            outcome
+                .delivery_error
+                .as_deref()
+                .map(|message| format!("delivery failed: {message}"))
+        });
+        let finished_text = finished_at.to_rfc3339();
+        let run = AutomationRun {
+            id: claim.run.id.clone(),
+            job_id: job.id.clone(),
+            status: outcome.status,
+            trigger: claim.run.trigger.clone(),
+            started_at: claim.run.started_at.clone(),
+            finished_at: Some(finished_text.clone()),
+            duration_ms: Some(duration_ms),
+            output,
+            error,
+            silent: outcome.silent,
+        };
+        let recorded = self
+            .store
+            .complete_automation_occurrence(&AutomationRunCompletion {
+                run_id: run.id.clone(),
+                receipt_id: claim.receipt_id.clone(),
+                fence: claim.run.started_at.clone(),
+                status: run.status.as_str().to_string(),
+                finished_at: finished_text,
+                duration_ms,
+                output: run.output.clone(),
+                error: run.error.clone(),
+                silent: run.silent,
+            })
+            .await?;
+        if recorded {
+            self.apply_outcome(&job, &run).await?;
+        } else {
+            tracing::warn!(
+                job = %job.id,
+                run = %run.id,
+                "a superseded automation attempt did not record its outcome"
+            );
+        }
+        Ok(run)
+    }
+
+    /// Execute with periodic lease renewal so a long run is not mistaken for a
+    /// crashed one. A lost lease is reported but cannot be un-executed; the
+    /// fenced completion then refuses to record the stale attempt.
+    async fn execute_with_heartbeat(
+        &self,
+        job: &AutomationJob,
+        claim: &ClaimedAutomationOccurrence,
+    ) -> ExecutionOutcome {
+        let execution = self.execute_payload(job);
+        tokio::pin!(execution);
+        let mut renew = tokio::time::interval(std::time::Duration::from_secs(
+            AUTOMATION_LEASE_RENEW_SECONDS,
+        ));
+        renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        renew.tick().await;
+        loop {
+            tokio::select! {
+                outcome = &mut execution => return outcome,
+                _ = renew.tick() => {
+                    match self.store
+                        .renew_automation_occurrence(
+                            &claim.run.id,
+                            &claim.receipt_id,
+                            &claim.run.started_at,
+                            &Utc::now().to_rfc3339(),
+                        )
+                        .await
+                    {
+                        Ok(true) => {}
+                        Ok(false) => tracing::warn!(
+                            job = %job.id,
+                            run = %claim.run.id,
+                            "the automation occurrence lease was lost while running"
+                        ),
+                        Err(error) => tracing::warn!(
+                            job = %job.id,
+                            %error,
+                            "the automation occurrence lease could not be renewed"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
+    async fn execute_payload(&self, job: &AutomationJob) -> ExecutionOutcome {
         let needs_model = matches!(job.payload, Payload::AgentMessage { .. });
-        let model = job.model.as_deref().or_else(|| match &job.payload {
+        let model = job.model.as_deref().or(match &job.payload {
             Payload::AgentMessage { model, .. } => model.as_deref(),
             _ => None,
         });
         let preflight = if needs_model {
-            match self.preflight.check_for_model(model).await {
-                Ok(()) => None,
-                Err(reason) => Some(reason),
-            }
+            self.preflight.check_for_model(model).await.err()
         } else {
             None
         };
@@ -511,51 +690,13 @@ impl AutomationService {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let outcome = match preflight {
+        match preflight {
             Some(reason) => ExecutionOutcome::skipped(reason),
             None => match executor {
                 Some(executor) => executor.execute(job).await,
                 None => ExecutionOutcome::skipped("no automation executor is attached"),
             },
-        };
-        let finished_at = Utc::now();
-        let duration_ms = (finished_at - started_at).num_milliseconds().max(0);
-        let output = outcome.output.as_deref().map(|value| {
-            let mut value = value.to_string();
-            if value.len() > MAX_OUTPUT_BYTES {
-                value.truncate(MAX_OUTPUT_BYTES);
-                value.push_str("\n[truncated]");
-            }
-            value
-        });
-        let run = AutomationRun {
-            id: run_id.clone(),
-            job_id: job.id.clone(),
-            status: outcome.status,
-            trigger: trigger.to_string(),
-            started_at: started_at.to_rfc3339(),
-            finished_at: Some(finished_at.to_rfc3339()),
-            duration_ms: Some(duration_ms),
-            output,
-            error: outcome.error,
-            silent: outcome.silent,
-        };
-        self.store
-            .insert_automation_run(&AutomationRunRow {
-                id: run.id.clone(),
-                job_id: run.job_id.clone(),
-                status: run.status.as_str().to_string(),
-                trigger: run.trigger.clone(),
-                started_at: run.started_at.clone(),
-                finished_at: run.finished_at.clone(),
-                duration_ms: run.duration_ms,
-                output: run.output.clone(),
-                error: run.error.clone(),
-                silent: run.silent,
-            })
-            .await?;
-        self.apply_outcome(job, &run).await?;
-        Ok(run)
+        }
     }
 
     async fn apply_outcome(&self, job: &AutomationJob, run: &AutomationRun) -> Result<()> {
@@ -581,6 +722,8 @@ impl AutomationService {
                 updated.state.consecutive_skipped =
                     updated.state.consecutive_skipped.saturating_add(1);
             }
+            // A reserved run has no outcome yet; nothing is applied.
+            RunStatus::Running => {}
         }
 
         let is_one_shot = matches!(job.schedule, Schedule::At { .. });
@@ -677,9 +820,25 @@ impl AutomationService {
                 }
                 None => {
                     updated.state.paced_next_run_at = None;
-                    updated.state.next_run_at = self
-                        .next_occurrence(&updated, Utc::now())
-                        .map(|next| next.to_rfc3339());
+                    if run.status == RunStatus::Error {
+                        // Retry policy: the existing exponential backoff curve,
+                        // applied from the attempt's finish time.
+                        let finished = run
+                            .finished_at
+                            .as_deref()
+                            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                            .map(|at| at.with_timezone(&Utc))
+                            .unwrap_or_else(Utc::now);
+                        let retry =
+                            finished + self.failure_backoff(updated.state.consecutive_errors);
+                        updated.state.next_run_at = Some(retry.to_rfc3339());
+                    } else if updated.state.next_run_at.is_none() && !is_one_shot {
+                        // Safety net for a recovered legacy occurrence whose
+                        // schedule was already cleared: re-arm from the schedule.
+                        updated.state.next_run_at = self
+                            .next_occurrence(&updated, Utc::now())
+                            .map(|next| next.to_rfc3339());
+                    }
                 }
             }
         }
@@ -1051,32 +1210,43 @@ pub fn automation_id(job: &AutomationJob) -> Option<AutomationId> {
     job.id.parse().ok()
 }
 
-fn uuid_like() -> String {
-    uuid::Uuid::new_v4().to_string()
+/// Bound a run output to the persisted maximum.
+fn truncated_output(value: &str) -> String {
+    let mut value = value.to_string();
+    if value.len() > MAX_OUTPUT_BYTES {
+        value.truncate(MAX_OUTPUT_BYTES);
+        value.push_str("\n[truncated]");
+    }
+    value
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage_surrealdb::Store;
     use std::sync::Mutex;
-    use tempfile::tempdir;
 
     struct RecordingExecutor {
         outcome: Mutex<Vec<ExecutionOutcome>>,
+        calls: std::sync::atomic::AtomicUsize,
     }
 
     impl RecordingExecutor {
         fn new(outcome: ExecutionOutcome) -> Arc<Self> {
             Arc::new(Self {
                 outcome: Mutex::new(vec![outcome]),
+                calls: std::sync::atomic::AtomicUsize::new(0),
             })
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
         }
     }
 
     #[async_trait::async_trait]
     impl AutomationExecutor for RecordingExecutor {
         async fn execute(&self, _job: &AutomationJob) -> ExecutionOutcome {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let mut guard = self.outcome.lock().unwrap();
             if guard.len() > 1 {
                 guard.remove(0)
@@ -1105,28 +1275,32 @@ mod tests {
         }
     }
 
-    fn service(
-        dir: &tempfile::TempDir,
-        executor: Option<Arc<dyn AutomationExecutor>>,
-    ) -> AutomationService {
-        let store = Store::new(&dir.path().join("automations.db")).unwrap();
-        let service = AutomationService::new(Arc::new(store));
+    /// The isolated external SurrealDB store, opened through the wrapper's
+    /// endpoint: one isolated database on that service, never an embedded
+    /// engine. It is owner-scoped like the production store.
+    async fn service(executor: Option<Arc<dyn AutomationExecutor>>) -> AutomationService {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("owner-1")
+            .await
+            .expect("the isolated test store opens");
+        let service = AutomationService::new(Arc::new(repositories.store_for_owner("owner-1")));
         match executor {
             Some(executor) => service.with_executor(executor),
             None => service,
         }
     }
 
-    async fn make_due(service: &AutomationService, job: &AutomationJob) {
+    /// Arm the job one minute in the past and return the due occurrence.
+    async fn make_due(service: &AutomationService, job: &AutomationJob) -> String {
+        let occurrence = (Utc::now() - Duration::minutes(1)).to_rfc3339();
         let mut row = job_to_row(job).unwrap();
-        row.next_run_at = Some((Utc::now() - Duration::minutes(1)).to_rfc3339());
+        row.next_run_at = Some(occurrence.clone());
         service.store().update_automation(&row).await.unwrap();
+        occurrence
     }
 
     #[tokio::test]
     async fn a_created_job_is_armed_with_a_next_run() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let job = service
             .create(request(
                 "hourly",
@@ -1141,8 +1315,7 @@ mod tests {
 
     #[tokio::test]
     async fn executor_attached_after_composition_is_shared_by_service_clones() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let scheduler_handle = service.clone();
         let job = service
             .create(request(
@@ -1161,8 +1334,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_invalid_payload_is_refused() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let mut request = request("bad", Schedule::cron("0 7 * * *"));
         request.payload = Payload::SystemEvent { text: "   ".into() };
         assert!(matches!(
@@ -1173,8 +1345,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_webhook_delivery_needs_an_https_url() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let mut request = request("hook", Schedule::cron("0 7 * * *"));
         request.delivery = DeliveryMode::Webhook;
         request.delivery_url = Some("http://example.invalid/hook".into());
@@ -1186,9 +1357,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_one_shot_job_deletes_itself_after_a_successful_run() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "once",
@@ -1203,8 +1373,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_with_a_broken_contract_is_never_armed() {
-        let dir = tempfile::tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let mut spec = crate::automations::spec::ExecutionSpec::new("Report the open commitments");
         spec.allowed_capabilities = vec!["shell_exec".to_string()];
         let mut request = request(
@@ -1224,8 +1393,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_with_a_valid_contract_is_created_and_keeps_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let mut spec = crate::automations::spec::ExecutionSpec::new("Report the open commitments");
         spec.no_result_text = Some("No open commitments.".to_string());
         let mut request = request(
@@ -1249,9 +1417,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_one_shot_job_survives_for_inspection() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::error("boom"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "once",
@@ -1267,9 +1434,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_recurring_job_is_auto_disabled_after_ten_consecutive_failures() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::error("boom"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "recurring",
@@ -1291,9 +1457,8 @@ mod tests {
 
     #[tokio::test]
     async fn enabling_a_job_clears_the_failure_streak() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::error("boom"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "recurring",
@@ -1309,9 +1474,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_disabled_job_is_never_claimed() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "recurring",
@@ -1327,9 +1491,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_due_job_runs_and_is_recorded() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("the output"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "recurring",
@@ -1348,9 +1511,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_enabled_due_job_is_claimed_and_re_armed() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "recurring",
@@ -1369,9 +1531,8 @@ mod tests {
 
     #[tokio::test]
     async fn every_due_job_runs_in_one_tick() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let mut jobs = Vec::new();
         for name in ["first", "second", "third"] {
             let job = service
@@ -1394,8 +1555,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_top_of_hour_schedule_is_staggered_and_a_fixed_one_is_not() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         let top_of_hour = service
             .create(request("staggered", Schedule::cron("0 * * * *")))
             .await
@@ -1436,9 +1596,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_paced_job_clamps_its_next_check() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let mut job = service
             .create(request(
                 "paced",
@@ -1472,9 +1631,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_consumed_occurrence_is_not_replayed() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "consumed",
@@ -1498,9 +1656,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_silent_run_is_recorded_as_silent() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::silent());
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let job = service
             .create(request(
                 "quiet",
@@ -1516,9 +1673,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_against_an_unreachable_local_provider_is_skipped() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let service = service.with_preflight(vec![crate::automations::service::LocalEndpoint {
             provider: "ollama".into(),
             base_url: "http://127.0.0.1:1".into(),
@@ -1640,9 +1796,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_prolonged_skip_streak_auto_disables_the_job_with_a_reason() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor)).with_preflight(vec![
+        let service = service(Some(executor)).await.with_preflight(vec![
             crate::automations::service::LocalEndpoint {
                 provider: "ollama".into(),
                 base_url: "http://127.0.0.1:1".into(),
@@ -1686,9 +1841,8 @@ mod tests {
 
     #[tokio::test]
     async fn ten_fast_preflight_skips_do_not_disable_a_fast_job() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor)).with_preflight(vec![
+        let service = service(Some(executor)).await.with_preflight(vec![
             crate::automations::service::LocalEndpoint {
                 provider: "ollama".into(),
                 base_url: "http://127.0.0.1:1".into(),
@@ -1731,9 +1885,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_run_is_not_preflighted() {
-        let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
-        let service = service(&dir, Some(executor));
+        let service = service(Some(executor)).await;
         let service = service.with_preflight(vec![crate::automations::service::LocalEndpoint {
             provider: "ollama".into(),
             base_url: "http://127.0.0.1:1".into(),
@@ -1755,8 +1908,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_backoff_grows_and_is_capped() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         assert_eq!(service.failure_backoff(1).num_seconds(), 60);
         assert_eq!(service.failure_backoff(2).num_seconds(), 120);
         assert_eq!(
@@ -1767,8 +1919,7 @@ mod tests {
 
     #[tokio::test]
     async fn equiv_facade_failure_backoff_matches_b1() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         // The facade and kernel caps must be the same number.
         assert_eq!(
             MAX_FAILURE_BACKOFF_SECONDS,
@@ -1807,8 +1958,7 @@ mod tests {
 
     #[tokio::test]
     async fn jobs_are_listed_per_owner() {
-        let dir = tempdir().unwrap();
-        let service = service(&dir, None);
+        let service = service(None).await;
         service
             .create(request("mine", Schedule::cron("0 7 * * *")))
             .await
@@ -1818,5 +1968,217 @@ mod tests {
         service.create(other).await.unwrap();
         assert_eq!(service.list(Some("owner-1"), false).await.unwrap().len(), 1);
         assert_eq!(service.list(None, false).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn two_concurrent_ticks_claim_one_occurrence_and_run_it_once() {
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(Some(executor)).await;
+        let job = service
+            .create(request(
+                "duplicate-ticks",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        make_due(&service, &job).await;
+
+        let now = Utc::now();
+        let (first, second) = tokio::join!(service.run_due(now), service.run_due(now));
+        first.unwrap();
+        second.unwrap();
+
+        let runs = service.runs(&job.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1, "one occurrence must produce exactly one run");
+        assert_eq!(runs[0].status, RunStatus::Ok);
+    }
+
+    #[tokio::test]
+    async fn downtime_runs_the_missed_occurrence_once_and_rearms_the_future() {
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(Some(executor)).await;
+        let job = service
+            .create(request(
+                "downtime",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        // The process was down for an hour: the occurrence is far overdue.
+        let mut row = job_to_row(&job).unwrap();
+        row.next_run_at = Some((Utc::now() - Duration::hours(1)).to_rfc3339());
+        service.store().update_automation(&row).await.unwrap();
+
+        let ran = service.run_due(Utc::now()).await.unwrap();
+        assert_eq!(ran.len(), 1, "the missed occurrence must not be lost");
+        let stored = service.get(&job.id).await.unwrap().unwrap();
+        let next = stored.state.next_run_at.expect("the job is re-armed");
+        let next_at = DateTime::parse_from_rfc3339(&next)
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(
+            next_at > Utc::now(),
+            "the backlog is skipped, not replayed: {next}"
+        );
+        assert!(service.run_due(Utc::now()).await.unwrap().is_empty());
+        assert_eq!(service.runs(&job.id, 10).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_crash_between_claim_and_execution_is_recovered_exactly_once() {
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(Some(executor.clone())).await;
+        let job = service
+            .create(request(
+                "crash",
+                Schedule::every(Duration::hours(1), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        make_due(&service, &job).await;
+
+        // A worker claims the occurrence and dies before executing it.
+        let claim_now = Utc::now();
+        let next_text = service
+            .next_occurrence_after(&job, claim_now)
+            .map(|at| at.to_rfc3339());
+        let reserved = match service
+            .store()
+            .claim_automation_occurrence(AutomationClaimRequest {
+                job_id: &job.id,
+                now: &claim_now.to_rfc3339(),
+                next_run_at: next_text.as_deref(),
+                trigger: "scheduled",
+                lease_seconds: AUTOMATION_CLAIM_LEASE_SECONDS,
+                due_only: true,
+            })
+            .await
+            .unwrap()
+        {
+            Some(AutomationClaim::Reserved(reserved)) => reserved,
+            other => panic!("expected a reservation, got {other:?}"),
+        };
+        assert_eq!(executor.calls(), 0);
+
+        // The lease expires and the next tick recovers the same occurrence.
+        let later = claim_now + Duration::seconds(AUTOMATION_CLAIM_LEASE_SECONDS + 1);
+        let ran = service.run_due(later).await.unwrap();
+        assert_eq!(ran.len(), 1, "the abandoned occurrence is recovered");
+        assert_eq!(executor.calls(), 1, "it is recovered exactly once");
+        let runs = service.runs(&job.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].id, reserved.run.id, "the same run record resumes");
+        assert_eq!(runs[0].status, RunStatus::Ok);
+
+        assert!(service
+            .run_due(later + Duration::minutes(1))
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(executor.calls(), 1, "nothing is replayed after recovery");
+    }
+
+    #[tokio::test]
+    async fn an_error_is_never_marked_complete_and_is_retried_with_backoff() {
+        let executor = RecordingExecutor::new(ExecutionOutcome::error("boom"));
+        let service = service(Some(executor)).await;
+        let job = service
+            .create(request(
+                "failing",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        let occurrence = make_due(&service, &job).await;
+        service.run_due(Utc::now()).await.unwrap();
+
+        let receipt = service
+            .store()
+            .get_automation_receipt(&job.id, &occurrence)
+            .await
+            .unwrap()
+            .expect("the occurrence has a receipt");
+        assert_ne!(
+            receipt.status, "completed",
+            "a failed execution must not be marked complete"
+        );
+        assert_eq!(receipt.status, "failed");
+        let stored = service.get(&job.id).await.unwrap().unwrap();
+        let retry = stored.state.next_run_at.expect("the failure is retried");
+        let retry_at = DateTime::parse_from_rfc3339(&retry)
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(retry_at > Utc::now());
+
+        let ran = service
+            .run_due(retry_at + Duration::seconds(1))
+            .await
+            .unwrap();
+        assert_eq!(ran.len(), 1, "the policy retry executes");
+        assert_eq!(service.runs(&job.id, 10).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_delivery_failure_leaves_the_run_successful() {
+        let executor = RecordingExecutor::new(
+            ExecutionOutcome::ok("done").with_delivery_error("webhook returned 500"),
+        );
+        let service = service(Some(executor)).await;
+        let job = service
+            .create(request(
+                "delivery",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        let occurrence = make_due(&service, &job).await;
+        service.run_due(Utc::now()).await.unwrap();
+
+        let runs = service.runs(&job.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, RunStatus::Ok, "delivery is not execution");
+        assert!(runs[0]
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("delivery failed"));
+        let receipt = service
+            .store()
+            .get_automation_receipt(&job.id, &occurrence)
+            .await
+            .unwrap()
+            .expect("the occurrence has a receipt");
+        assert_eq!(receipt.status, "completed");
+        let stored = service.get(&job.id).await.unwrap().unwrap();
+        assert_eq!(stored.state.consecutive_errors, 0);
+    }
+
+    #[tokio::test]
+    async fn a_manual_replay_returns_the_same_run_without_a_duplicate() {
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(Some(executor)).await;
+        let job = service
+            .create(request(
+                "replay",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        let occurrence = make_due(&service, &job).await;
+        service.run_due(Utc::now()).await.unwrap();
+        let first = service.runs(&job.id, 10).await.unwrap();
+        assert_eq!(first.len(), 1);
+
+        // Replaying the consumed occurrence must not execute it again.
+        let mut row = job_to_row(&job).unwrap();
+        row.next_run_at = Some(occurrence);
+        service.store().update_automation(&row).await.unwrap();
+        let replay = service
+            .run_now(&job.id)
+            .await
+            .unwrap()
+            .expect("the existing run is returned");
+        assert_eq!(replay.id, first[0].id);
+        assert_eq!(service.runs(&job.id, 10).await.unwrap().len(), 1);
     }
 }

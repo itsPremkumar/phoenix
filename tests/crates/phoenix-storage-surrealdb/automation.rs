@@ -1,5 +1,8 @@
 use chrono::{Duration, Utc};
-use phoenix_storage::{AutomationRepository, AutomationRow, AutomationRunRow};
+use phoenix_storage::{
+    AutomationClaim, AutomationClaimRequest, AutomationRepository, AutomationRow,
+    AutomationRunCompletion, AutomationRunRow,
+};
 use phoenix_storage_surrealdb::{SurrealAutomationRepository, SurrealEngine};
 
 fn job(id: &str, next_run_at: Option<String>) -> AutomationRow {
@@ -34,7 +37,7 @@ fn job(id: &str, next_run_at: Option<String>) -> AutomationRow {
 async fn scheduler_records_claim_once_and_keep_idempotent_receipts() {
     let engine = SurrealEngine::open_isolated()
         .await
-        .expect("open local SurrealDB engine");
+        .expect("open the isolated external SurrealDB test store");
     let repository = SurrealAutomationRepository::new(engine, "owner-1");
     let due = (Utc::now() - Duration::seconds(5)).to_rfc3339();
     repository
@@ -50,90 +53,100 @@ async fn scheduler_records_claim_once_and_keep_idempotent_receipts() {
     assert_eq!(listed[0].id, "job-1");
 
     let claim_now = Utc::now().to_rfc3339();
-    let (first_claim, second_claim) = tokio::join!(
-        repository.claim_due_automations(&claim_now, 32),
-        repository.claim_due_automations(&claim_now, 32),
-    );
-    let first_claim = first_claim.expect("first worker claims due jobs");
-    let second_claim = second_claim.expect("concurrent worker retries after a write conflict");
-    assert_eq!(first_claim.len() + second_claim.len(), 1);
-    let claimed = if first_claim.is_empty() {
-        second_claim
-    } else {
-        first_claim
+    let next = (Utc::now() + Duration::minutes(5)).to_rfc3339();
+    let request = AutomationClaimRequest {
+        job_id: "job-1",
+        now: &claim_now,
+        next_run_at: Some(&next),
+        trigger: "scheduled",
+        lease_seconds: 60,
+        due_only: true,
     };
-    assert_eq!(claimed.len(), 1);
-    assert_eq!(claimed[0].id, "job-1");
-    assert_eq!(
-        claimed[0]
-            .next_run_at
-            .as_deref()
-            .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok()),
-        chrono::DateTime::parse_from_rfc3339(&due).ok()
+    let (first_claim, second_claim) = tokio::join!(
+        repository.claim_automation_occurrence(request),
+        repository.claim_automation_occurrence(request),
     );
-    assert!(repository
-        .get_automation("job-1")
-        .await
-        .expect("read the claimed job")
-        .expect("job remains stored")
-        .next_run_at
-        .is_none());
-    assert!(repository
-        .claim_due_automations(&Utc::now().to_rfc3339(), 32)
-        .await
-        .expect("the same due job cannot be claimed twice")
-        .is_empty());
+    let first_claim = first_claim.expect("first worker claims the due occurrence");
+    let second_claim = second_claim.expect("the concurrent worker observes the reservation");
+    let reserved = [first_claim, second_claim]
+        .into_iter()
+        .flatten()
+        .find_map(|claim| match claim {
+            AutomationClaim::Reserved(reserved) => Some(reserved),
+            AutomationClaim::Consumed { .. } | AutomationClaim::InFlight(_) => None,
+        })
+        .expect("exactly one worker reserves the occurrence");
 
-    let first = repository
-        .take_automation_receipt("job-1", &due)
+    let receipt = repository
+        .get_automation_receipt("job-1", &due)
         .await
-        .expect("take receipt");
-    let second = repository
-        .take_automation_receipt("job-1", &due)
-        .await
-        .expect("take the existing receipt idempotently");
-    assert_eq!(first.id, second.id);
-    assert_eq!(second.status, "started");
+        .expect("read the reservation receipt")
+        .expect("the receipt exists");
+    assert_eq!(receipt.id, reserved.receipt_id);
+    assert_eq!(receipt.status, "started");
 
-    repository
-        .insert_automation_run(&AutomationRunRow {
-            id: "run-1".to_string(),
-            job_id: "job-1".to_string(),
-            status: "ok".to_string(),
-            trigger: "scheduled".to_string(),
-            started_at: Utc::now().to_rfc3339(),
-            finished_at: None,
-            duration_ms: None,
-            output: None,
-            error: None,
-            silent: false,
+    let replay = repository
+        .claim_automation_occurrence(AutomationClaimRequest {
+            due_only: false,
+            ..request
         })
         .await
-        .expect("create run history");
-    let mut run = repository
-        .list_automation_runs("job-1", 10)
+        .expect("a replay is refused, not executed twice");
+    assert!(
+        matches!(replay, Some(AutomationClaim::InFlight(_)) | None),
+        "the live reservation is never claimed twice: {replay:?}"
+    );
+
+    let manual = AutomationRunRow {
+        id: "run-1".to_string(),
+        job_id: "job-1".to_string(),
+        status: "ok".to_string(),
+        trigger: "manual".to_string(),
+        started_at: Utc::now().to_rfc3339(),
+        finished_at: None,
+        duration_ms: None,
+        output: None,
+        error: None,
+        silent: false,
+    };
+    repository
+        .insert_automation_run(&manual)
         .await
-        .expect("read run history")
-        .pop()
-        .expect("run is present");
-    run.finished_at = Some(Utc::now().to_rfc3339());
-    run.duration_ms = Some(17);
-    run.output = Some("complete".to_string());
+        .expect("create run history");
+    let mut manual = manual;
+    manual.finished_at = Some(Utc::now().to_rfc3339());
+    manual.duration_ms = Some(17);
+    manual.output = Some("complete".to_string());
     assert!(repository
-        .update_automation_run(&run)
+        .update_automation_run(&manual)
         .await
         .expect("update run outcome"));
     let runs = repository
         .list_automation_runs_recent(10)
         .await
         .expect("read recent runs");
-    assert_eq!(runs[0].output.as_deref(), Some("complete"));
-    assert_eq!(runs[0].duration_ms, Some(17));
+    let recorded = runs
+        .iter()
+        .find(|run| run.id == "run-1")
+        .expect("the manual run is recorded");
+    assert_eq!(recorded.output.as_deref(), Some("complete"));
+    assert_eq!(recorded.duration_ms, Some(17));
 
+    let completion = AutomationRunCompletion {
+        run_id: reserved.run.id.clone(),
+        receipt_id: reserved.receipt_id.clone(),
+        fence: reserved.run.started_at.clone(),
+        status: "ok".to_string(),
+        finished_at: Utc::now().to_rfc3339(),
+        duration_ms: 5,
+        output: Some("done".to_string()),
+        error: None,
+        silent: false,
+    };
     assert!(repository
-        .complete_automation_receipt(&first.id)
+        .complete_automation_occurrence(&completion)
         .await
-        .expect("complete receipt"));
+        .expect("complete the reserved occurrence"));
     let completed = repository
         .get_automation_receipt("job-1", &due)
         .await

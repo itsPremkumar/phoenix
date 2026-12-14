@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, TaskId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey};
 
 use crate::{engine::value, SurrealCoreStore, TaskEventRecord, TaskRecord};
 

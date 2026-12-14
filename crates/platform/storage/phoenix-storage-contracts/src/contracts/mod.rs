@@ -116,7 +116,8 @@ pub use self::assistant_repository::AssistantRepository;
 pub use self::audit::AuditRow;
 pub use self::audit_repository::AuditReadRepository;
 pub use self::automations::{
-    AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
+    AutomationClaim, AutomationClaimRequest, AutomationReceiptRow, AutomationRepository,
+    AutomationRow, AutomationRunCompletion, AutomationRunRow, ClaimedAutomationOccurrence,
 };
 pub use self::board::BoardMessage;
 pub use self::bot_config_repository::BotConfigRepository;
