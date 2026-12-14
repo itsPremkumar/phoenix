@@ -7,11 +7,11 @@ use futures_util::Stream;
 use phoenix_storage_live::live_hub::{
     LiveAction, LiveRecordEvent, LiveScopeFilter, SharedTableLiveHub,
 };
-use phoenix_storage_surrealdb::{SurrealEngine, SurrealResult};
+use phoenix_storage_surrealdb::{SurrealEngine, SurrealError, SurrealResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use surrealdb::types::Action;
-use tokio::sync::OnceCell;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -93,15 +93,17 @@ fn record_matches_workspace(record: &Json, wanted_workspace: Option<&str>) -> bo
 /// One [`SharedTableLiveHub`] per table is opened lazily and then reused by
 /// every consumer in the instance - the pass-loop watcher and each SSE
 /// connection - so the datastore holds a single upstream LIVE SELECT per table
-/// instead of one per consumer. Both superagent tables carry `owner_id`, so
-/// each hub is scoped to this instance's owner server-side; subscriber-side
-/// [`LiveScopeFilter`]s remain defense in depth, never the isolation boundary.
+/// instead of one per consumer. A hub that terminated (its reconnect budget was
+/// exhausted) is replaced on the next request instead of being cached forever.
+/// Both superagent tables carry `owner_id`, so each hub is scoped to this
+/// instance's owner server-side; subscriber-side [`LiveScopeFilter`]s remain
+/// defense in depth, never the isolation boundary.
 #[derive(Clone)]
 pub struct RealtimeHubs {
     engine: Arc<SurrealEngine>,
     owner_id: String,
-    tickets: Arc<OnceCell<Arc<SharedTableLiveHub>>>,
-    effects: Arc<OnceCell<Arc<SharedTableLiveHub>>>,
+    tickets: Arc<Mutex<Option<Arc<SharedTableLiveHub>>>>,
+    effects: Arc<Mutex<Option<Arc<SharedTableLiveHub>>>>,
 }
 
 impl RealtimeHubs {
@@ -109,8 +111,8 @@ impl RealtimeHubs {
         Self {
             engine,
             owner_id: owner_id.into(),
-            tickets: Arc::new(OnceCell::new()),
-            effects: Arc::new(OnceCell::new()),
+            tickets: Arc::new(Mutex::new(None)),
+            effects: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -131,20 +133,30 @@ impl RealtimeHubs {
     async fn hub(
         &self,
         table: &str,
-        cell: &OnceCell<Arc<SharedTableLiveHub>>,
+        cell: &Mutex<Option<Arc<SharedTableLiveHub>>>,
     ) -> SurrealResult<Arc<SharedTableLiveHub>> {
-        cell.get_or_try_init(|| async {
+        let mut slot = cell.lock().await;
+        if let Some(hub) = slot.as_ref() {
+            if !hub.is_terminated() {
+                return Ok(Arc::clone(hub));
+            }
+            warn!(
+                table,
+                reason = %hub.terminal_error().unwrap_or_else(|| "unknown cause".to_string()),
+                "shared live hub terminated; opening a replacement"
+            );
+        }
+        let hub = Arc::new(
             SharedTableLiveHub::start_for_owner(
                 &self.engine,
                 table,
                 &self.owner_id,
                 LIVE_HUB_CAPACITY,
             )
-            .await
-            .map(Arc::new)
-        })
-        .await
-        .map(Arc::clone)
+            .await?,
+        );
+        *slot = Some(Arc::clone(&hub));
+        Ok(hub)
     }
 }
 
@@ -340,13 +352,19 @@ impl RealtimeWatcher {
 /// The compact ticket event stream of one SSE consumer.
 ///
 /// Every consumer subscribes to the instance's shared ticket hub, so N SSE
-/// connections cost one upstream LIVE SELECT, not N. The hub reconnects on its
-/// own; this stream only ends when the hub terminates or the consumer drops it.
+/// connections cost one upstream LIVE SELECT, not N. The stream is only handed
+/// out once the upstream LIVE SELECT is registered (as the raw `.live()` call
+/// used to guarantee), so events written right after subscription are not
+/// missed. The hub reconnects on its own; this stream only ends when the hub
+/// terminates or the consumer drops it.
 pub async fn ticket_event_stream(
     hubs: &RealtimeHubs,
     workspace: Option<String>,
 ) -> SurrealResult<impl Stream<Item = TicketEvent>> {
     let hub = hubs.tickets().await?;
+    await_hub_open(TICKET_TABLE, &hub)
+        .await
+        .map_err(SurrealError::Query)?;
     let notifications = hub.subscribe(LiveScopeFilter::for_owner(hubs.owner_id()));
     let wanted_workspace = workspace;
     Ok(futures_util::stream::unfold(
@@ -394,13 +412,14 @@ mod tests {
     use super::*;
     use crate::engine::coordinator::SuperagentCoordinator;
     use futures_util::StreamExt;
+    use phoenix_storage_surrealdb::config::SurrealConfig;
     use std::sync::atomic::AtomicUsize;
     use surrealdb::types::Value as SdkValue;
     use surrealdb::Notification;
 
-    async fn test_engine() -> Arc<SurrealEngine> {
+    async fn open_test_engine(config: SurrealConfig) -> Arc<SurrealEngine> {
         let engine = Arc::new(
-            SurrealEngine::open_isolated()
+            SurrealEngine::open(&config)
                 .await
                 .expect("external SurrealDB test service"),
         );
@@ -418,6 +437,13 @@ mod tests {
             .await
             .expect("realtime test schema");
         engine
+    }
+
+    async fn test_engine() -> Arc<SurrealEngine> {
+        open_test_engine(
+            SurrealConfig::isolated_for_tests().expect("external SurrealDB test service"),
+        )
+        .await
     }
 
     fn test_hubs(engine: &Arc<SurrealEngine>) -> RealtimeHubs {
@@ -459,6 +485,16 @@ mod tests {
         })
         .await
         .expect("the shared hub opened its live subscription within 5s")
+    }
+
+    async fn wait_for_termination(hub: &SharedTableLiveHub) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !hub.is_terminated() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the shared hub terminated within 10s");
     }
 
     #[tokio::test]
@@ -729,6 +765,67 @@ mod tests {
             Some(live_id),
             "the shared hub keeps one upstream live id"
         );
+    }
+
+    #[tokio::test]
+    async fn ticket_event_stream_registers_the_upstream_before_returning() {
+        let engine = test_engine().await;
+        let hubs = test_hubs(&engine);
+        let _stream = ticket_event_stream(&hubs, None)
+            .await
+            .expect("event stream");
+        let hub = hubs.tickets().await.expect("ticket hub");
+        assert!(
+            hub.live_query_id().is_some(),
+            "ticket_event_stream returned before its LIVE SELECT was registered"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_terminated_hub_is_replaced_instead_of_poisoning_realtime() {
+        let mut config =
+            SurrealConfig::isolated_for_tests().expect("external SurrealDB test service");
+        // One reconnect attempt turns a killed upstream into a permanently
+        // terminated hub instead of a several-second reconnect dance.
+        config.tuning.live_reconnect_attempts = 1;
+        let engine = open_test_engine(config).await;
+        let hubs = test_hubs(&engine);
+
+        let first = hubs.tickets().await.expect("ticket hub");
+        let first_id = wait_for_live_id(&first).await;
+        engine
+            .execute_with(
+                "KILL $uuid;",
+                vec![("uuid", surrealdb::types::Value::Uuid(first_id))],
+            )
+            .await
+            .expect("the test kills the hub's live query");
+        wait_for_termination(&first).await;
+
+        let second = hubs.tickets().await.expect("ticket hub after termination");
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "a terminated hub was cached forever and poisoned realtime"
+        );
+        let second_id = wait_for_live_id(&second).await;
+        assert_ne!(
+            second_id, first_id,
+            "the replacement opens a new live query"
+        );
+
+        let stream = ticket_event_stream(&hubs, None)
+            .await
+            .expect("event stream after hub replacement");
+        let mut stream = std::pin::pin!(stream);
+        engine
+            .execute("CREATE superagent_ticket:post_outage SET logical_id = 'post-outage';")
+            .await
+            .expect("post-outage insert");
+        let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("post-outage event within 2s")
+            .expect("post-outage stream alive");
+        assert_eq!(event.id, "post-outage");
     }
 
     #[tokio::test]
