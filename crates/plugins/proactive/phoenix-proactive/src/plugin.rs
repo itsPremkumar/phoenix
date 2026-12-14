@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
 use crate::attention::AttentionState;
+use crate::authority::{ProactiveReadiness, ProactiveScope};
 use crate::dispatch::CardDispatcher;
 use crate::engine::{ProactiveEngine, TickInput};
 use crate::feedback::{FeedbackDecision, SensitivityModel};
@@ -18,6 +19,7 @@ use crate::judgment::ModelCall;
 use crate::mandate::AutonomyLevel;
 use crate::policy::ProactiveConfig;
 use crate::signal::SignalKind;
+use phoenix_storage_surrealdb::ProactiveCandidateRepository;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -29,6 +31,19 @@ pub struct ProactivePluginSettings {
     /// decisions. Without it an unattended install never reaches `Act`.
     #[serde(default)]
     pub bootstrap_autonomy: Option<AutonomyLevel>,
+    /// Bounded batch of queued signals the plugin drains into candidates on
+    /// each tick. The repository owns the queue; this only sizes one pass.
+    #[serde(default = "default_signal_batch_limit")]
+    pub signal_batch_limit: usize,
+    /// Kanban boards whose blocked cards are harvested as proactive signals.
+    /// Empty means no board is watched: a fixed default board is exactly the
+    /// unscoped behavior this setting replaces.
+    #[serde(default)]
+    pub watch_board_ids: Vec<String>,
+}
+
+fn default_signal_batch_limit() -> usize {
+    20
 }
 
 impl Default for ProactivePluginSettings {
@@ -38,6 +53,8 @@ impl Default for ProactivePluginSettings {
             tick_seconds: 20,
             attention_budget: 12,
             bootstrap_autonomy: None,
+            signal_batch_limit: default_signal_batch_limit(),
+            watch_board_ids: Vec::new(),
         }
     }
 }
@@ -46,6 +63,7 @@ struct ActiveProactive {
     engine: Arc<ProactiveEngine>,
     inbox: Arc<SuggestionInbox>,
     config: Arc<RwLock<ProactiveConfig>>,
+    readiness: ProactiveReadiness,
 }
 
 pub struct ProactivePlugin {
@@ -55,6 +73,9 @@ pub struct ProactivePlugin {
     model_call: Option<ModelCall>,
     state_store: Option<crate::persistence::StateStore>,
     state_loader: Option<crate::persistence::StateLoader>,
+    candidate_repository: Option<Arc<dyn ProactiveCandidateRepository>>,
+    owner_scope: Option<String>,
+    workspace_scope: Option<String>,
 }
 
 impl Default for ProactivePlugin {
@@ -76,7 +97,32 @@ impl ProactivePlugin {
             model_call: None,
             state_store: None,
             state_loader: None,
+            candidate_repository: None,
+            owner_scope: None,
+            workspace_scope: None,
         }
+    }
+
+    /// Attach the owner-scoped proactive repository. It becomes the authority
+    /// for inbox entries, deduplication fingerprints, approvals and outcomes;
+    /// the in-memory inbox remains a cache.
+    pub fn with_candidate_repository(
+        mut self,
+        repository: Arc<dyn ProactiveCandidateRepository>,
+    ) -> Self {
+        self.candidate_repository = Some(repository);
+        self
+    }
+
+    /// Bind every proactive action to an explicit owner and workspace.
+    pub fn with_owner_scope(
+        mut self,
+        owner_id: impl Into<String>,
+        workspace_id: impl Into<String>,
+    ) -> Self {
+        self.owner_scope = Some(owner_id.into());
+        self.workspace_scope = Some(workspace_id.into());
+        self
     }
 
     pub fn with_dispatcher(mut self, dispatcher: Arc<dyn CardDispatcher>) -> Self {
@@ -116,6 +162,15 @@ impl ProactivePlugin {
             .map(|a| Arc::clone(&a.inbox))
     }
 
+    /// Which proactive controls are enforceable in this activation.
+    pub async fn readiness(&self) -> Option<ProactiveReadiness> {
+        self.active
+            .read()
+            .await
+            .as_ref()
+            .map(|active| active.readiness.clone())
+    }
+
     pub fn validate(settings: &Value) -> Result<ProactivePluginSettings, String> {
         let settings: ProactivePluginSettings = serde_json::from_value(settings.clone())
             .map_err(|error| format!("invalid proactive plugin settings: {error}"))?;
@@ -130,6 +185,17 @@ impl ProactivePlugin {
                 "attention_budget must be at most 1000, got {}",
                 settings.attention_budget
             ));
+        }
+        if settings.signal_batch_limit == 0 || settings.signal_batch_limit > 200 {
+            return Err(format!(
+                "signal_batch_limit must be 1..=200, got {}",
+                settings.signal_batch_limit
+            ));
+        }
+        for board in &settings.watch_board_ids {
+            if board.trim().is_empty() {
+                return Err("watch_board_ids entries must not be blank".into());
+            }
         }
         Ok(settings)
     }
@@ -183,6 +249,41 @@ impl PhoenixPlugin for ProactivePlugin {
             Arc::clone(&sensitivity),
         ));
         engine.set_attention_budget(settings.attention_budget).await;
+
+        // Every proactive action is bound to one explicit owner/workspace.
+        // The repository is the durable authority; when either half of the
+        // scope is unresolved the routes report a typed degraded state.
+        let owner_scope = self
+            .owner_scope
+            .clone()
+            .unwrap_or_else(phoenix_storage_surrealdb::configured_owner);
+        let workspace_scope = self
+            .workspace_scope
+            .clone()
+            // Matches the engine's existing default workspace label so
+            // standalone activations keep emitting the same envelope scope.
+            .unwrap_or_else(|| "local".to_string());
+        let readiness = ProactiveReadiness::evaluate(
+            self.candidate_repository.as_ref(),
+            Some(&owner_scope),
+            Some(&workspace_scope),
+        );
+        if let (Some(repository), true) = (
+            self.candidate_repository.clone(),
+            readiness.mutation_allowed(),
+        ) {
+            inbox
+                .attach_durable(
+                    repository,
+                    ProactiveScope::new(owner_scope.clone(), workspace_scope.clone()),
+                )
+                .await
+                .map_err(|error| {
+                    format!("proactive durable authority could not be attached: {error}")
+                })?;
+        }
+        engine.set_owner(owner_scope.clone()).await;
+        engine.set_workspace_id(workspace_scope.clone()).await;
         if let Some(dispatcher) = &self.dispatcher {
             engine.set_dispatcher(Some(Arc::clone(dispatcher))).await;
         }
@@ -200,9 +301,10 @@ impl PhoenixPlugin for ProactivePlugin {
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
-                crate::router::create_router_with_engine(
+                crate::router::create_router_with_engine_and_readiness(
                     Arc::clone(&inbox),
                     Some(Arc::clone(&engine)),
+                    readiness.clone(),
                 ),
             )
             .map_err(|error| error.to_string())?;
@@ -233,6 +335,8 @@ impl PhoenixPlugin for ProactivePlugin {
         }
 
         let loop_engine = Arc::clone(&engine);
+        let loop_repository = self.candidate_repository.clone();
+        let signal_batch_limit = settings.signal_batch_limit.clamp(1, 200);
         let cancellation = context.cancellation();
         let tick_seconds = settings.tick_seconds.clamp(1, 3600);
         context
@@ -250,6 +354,15 @@ impl PhoenixPlugin for ProactivePlugin {
                             let enabled = loop_engine.config_handle().read().await.enabled;
                             if !enabled || !loop_engine.is_running() {
                                 continue;
+                            }
+                            // Signal processing lives here, in the plugin, so
+                            // the periodic host sweep is reconciliation only.
+                            if let Some(repository) = loop_repository.as_ref() {
+                                match repository.process_pending_signals(signal_batch_limit).await {
+                                    Ok(0) => {}
+                                    Ok(count) => tracing::info!(count, "processed proactive signals"),
+                                    Err(error) => tracing::warn!(%error, "proactive signal processing failed"),
+                                }
                             }
                             let _report = loop_engine.tick_full(TickInput::default()).await;
                         }
@@ -269,6 +382,7 @@ impl PhoenixPlugin for ProactivePlugin {
             engine,
             inbox,
             config,
+            readiness,
         });
         self.stopping
             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -537,6 +651,10 @@ mod tests {
         assert!(ProactivePlugin::validate(&json!({"tick_seconds": 0})).is_err());
         assert!(ProactivePlugin::validate(&json!({"tick_seconds": 7200})).is_err());
         assert!(ProactivePlugin::validate(&json!({"attention_budget": 5000})).is_err());
+        assert!(ProactivePlugin::validate(&json!({"signal_batch_limit": 0})).is_err());
+        assert!(ProactivePlugin::validate(&json!({"signal_batch_limit": 201})).is_err());
+        assert!(ProactivePlugin::validate(&json!({"watch_board_ids": [""]})).is_err());
+        assert!(ProactivePlugin::validate(&json!({"watch_board_ids": ["ops"]})).is_ok());
         assert!(ProactivePlugin::validate(&json!({"unknown_field": true})).is_err());
         let bootstrapped =
             ProactivePlugin::validate(&json!({"bootstrap_autonomy": "L4BoundedExecute"}))

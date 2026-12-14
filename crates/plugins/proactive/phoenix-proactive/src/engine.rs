@@ -688,7 +688,29 @@ impl ProactiveEngine {
                 &cfg,
             );
             card.shadow = shadow;
-            self.inbox.push(card.clone()).await;
+            match self.inbox.push(card.clone()).await {
+                Ok(crate::inbox::PushOutcome::Stored {
+                    card: stored,
+                    deduplicated,
+                }) => {
+                    if deduplicated {
+                        // The durable authority already holds this signal; a
+                        // second dispatch would interrupt the operator twice.
+                        continue;
+                    }
+                    card = *stored;
+                }
+                Ok(crate::inbox::PushOutcome::Suppressed) => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        card_id = %card.id,
+                        signature = %candidate.signal.signature,
+                        %error,
+                        "proactive card could not be stored durably; not dispatching it"
+                    );
+                    continue;
+                }
+            }
             if shadow {
                 shadow_this_tick += 1;
             } else if let Some(dispatcher) = dispatcher.as_ref() {
@@ -739,24 +761,37 @@ impl ProactiveEngine {
         if cfg.batching_enabled && !output.batched.is_empty() {
             let digest_items = output.batched.len().min(cfg.digest_max_items as usize);
             let card = self.digest_card(&output.batched, digest_items, now_utc, &cfg);
-            self.inbox.push(card).await;
-            self.ledger.write().await.record_interruption(now_utc);
-            *self.last_delivered_at.write().await = Some(now_utc);
-            self.bump_daily_card().await;
-            batched = output.batched.len();
-            for (candidate, _) in output.batched.iter().skip(digest_items) {
-                deferred_to_brief.push((
-                    candidate.signal.kind.as_str().to_string(),
-                    candidate.signal.signature.clone(),
-                    candidate.judgment.title.clone(),
-                ));
+            match self.inbox.push(card).await {
+                Ok(crate::inbox::PushOutcome::Stored {
+                    deduplicated: false,
+                    ..
+                }) => {
+                    self.ledger.write().await.record_interruption(now_utc);
+                    *self.last_delivered_at.write().await = Some(now_utc);
+                    self.bump_daily_card().await;
+                    batched = output.batched.len();
+                    for (candidate, _) in output.batched.iter().skip(digest_items) {
+                        deferred_to_brief.push((
+                            candidate.signal.kind.as_str().to_string(),
+                            candidate.signal.signature.clone(),
+                            candidate.judgment.title.clone(),
+                        ));
+                    }
+                    self.emit_event(
+                        "proactive.card.batched",
+                        serde_json::json!({ "items": batched }),
+                        format!("batch:{}", now_utc),
+                    )
+                    .await;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        "proactive digest card could not be stored durably; not delivering it"
+                    );
+                }
             }
-            self.emit_event(
-                "proactive.card.batched",
-                serde_json::json!({ "items": batched }),
-                format!("batch:{}", now_utc),
-            )
-            .await;
         } else {
             for (candidate, _) in &output.batched {
                 deferred_to_brief.push((
@@ -1307,10 +1342,6 @@ impl ProactiveEngine {
         counters.1 = counters.1.saturating_add(1);
     }
 
-    async fn triggers_read(&self) -> tokio::sync::RwLockReadGuard<'_, TriggerRegistry> {
-        self.triggers.read().await
-    }
-
     async fn emit_event(
         &self,
         event_type: &str,
@@ -1627,7 +1658,7 @@ mod tests {
             .unwrap();
         let signal = failed_run("run-failed:ci");
         let cfg = ProactiveConfig::default();
-        let triggers = engine.triggers_read().await;
+        let triggers = engine.triggers.read().await;
         let trust = engine.trust.read().await;
         let mut judgment = HeuristicJudge::judge(&signal, &SensitivityModel::default(), 3);
         assert!(judgment
@@ -1665,6 +1696,20 @@ mod tests {
         assert_eq!(first.len(), 1);
         let second = engine.evaluate_watches(&hot, Utc::now()).await;
         assert!(second.is_empty(), "cooldown must hold");
+    }
+
+    #[tokio::test]
+    async fn a_disabled_watch_rule_never_fires() {
+        let engine = engine();
+        let mut rule =
+            phoenix_storage_surrealdb::records::proactive::system_watches(Utc::now())[0].clone();
+        rule.enabled = false;
+        engine.set_watches(vec![rule]).await;
+        let hot = MetricSnapshot {
+            pending_approvals: 5,
+            ..Default::default()
+        };
+        assert!(engine.evaluate_watches(&hot, Utc::now()).await.is_empty());
     }
 
     #[tokio::test]

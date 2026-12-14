@@ -78,7 +78,8 @@ impl ProactiveGoal {
 pub enum GoalCheck {
     Satisfied,
     InGrace,
-    Discrepancy(Signal),
+    /// Boxed so a rare discrepancy does not size every check result.
+    Discrepancy(Box<Signal>),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -172,7 +173,7 @@ impl GoalTracker {
             "subject": goal.subject,
             "desired": goal.desired,
         });
-        Some(GoalCheck::Discrepancy(signal))
+        Some(GoalCheck::Discrepancy(Box::new(signal)))
     }
 
     pub fn check_all(
@@ -186,7 +187,7 @@ impl GoalTracker {
             if let Some(GoalCheck::Discrepancy(signal)) =
                 self.check(&goal.id, observed, observed_state.as_deref(), age, now)
             {
-                signals.push(signal);
+                signals.push(*signal);
             }
         }
         signals

@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::attention::AttentionState;
+use crate::authority::ProactiveReadiness;
 use crate::engine::{EngineStatus, MetricSnapshot, ProactiveEngine, TickInput};
 use crate::evals::{self, ReplayCase, ReplayReport};
 use crate::feedback::FeedbackDecision;
@@ -25,6 +26,7 @@ use crate::trust::TrustLadder;
 pub struct ProactiveApiState {
     pub inbox: Arc<SuggestionInbox>,
     pub engine: Option<Arc<ProactiveEngine>>,
+    pub readiness: ProactiveReadiness,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +84,22 @@ pub fn create_router_with_engine(
     inbox: Arc<SuggestionInbox>,
     engine: Option<Arc<ProactiveEngine>>,
 ) -> Router {
-    let state = ProactiveApiState { inbox, engine };
+    // Without an explicit readiness report no durable control is known to be
+    // enforced, so the mutation routes stay gated instead of assuming one.
+    let readiness = ProactiveReadiness::evaluate(None, None, None);
+    create_router_with_engine_and_readiness(inbox, engine, readiness)
+}
+
+pub fn create_router_with_engine_and_readiness(
+    inbox: Arc<SuggestionInbox>,
+    engine: Option<Arc<ProactiveEngine>>,
+    readiness: ProactiveReadiness,
+) -> Router {
+    let state = ProactiveApiState {
+        inbox,
+        engine,
+        readiness,
+    };
 
     Router::new()
         .route("/inbox", get(list_inbox).post(create_suggestion))
@@ -122,6 +139,26 @@ fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, Engi
     state.engine.clone().ok_or(EngineUnavailable)
 }
 
+/// A proactive route that cannot enforce approval, deduplication and quiet
+/// hours must not act. It reports a typed degraded state instead, so the UI
+/// can distinguish "nothing to do" from "this install cannot do it safely".
+fn controls_gate(state: &ProactiveApiState) -> Result<(), Box<Response>> {
+    if state.readiness.mutation_allowed() {
+        return Ok(());
+    }
+    Err(Box::new(
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "the proactive route cannot enforce its required controls",
+                "code": "proactive_controls_unavailable",
+                "readiness": state.readiness.to_json(),
+            })),
+        )
+            .into_response(),
+    ))
+}
+
 async fn list_inbox(State(state): State<ProactiveApiState>) -> Response {
     let cards = state.inbox.list_pending().await;
     Json(json!(cards)).into_response()
@@ -131,14 +168,36 @@ async fn create_suggestion(
     State(state): State<ProactiveApiState>,
     Json(card): Json<crate::inbox::SuggestionCard>,
 ) -> Response {
-    state.inbox.push(card).await;
-    Json(json!({ "status": "created" })).into_response()
+    if let Err(response) = controls_gate(&state) {
+        return *response;
+    }
+    match state.inbox.push(card).await {
+        Ok(crate::inbox::PushOutcome::Stored { card, deduplicated }) => Json(json!({
+            "status": "created",
+            "deduplicated": deduplicated,
+            "card": card,
+        }))
+        .into_response(),
+        Ok(crate::inbox::PushOutcome::Suppressed) => Json(json!({
+            "status": "suppressed",
+            "reason": "the owner previously dismissed this signal",
+        }))
+        .into_response(),
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": error, "code": "proactive_store_failed" })),
+        )
+            .into_response(),
+    }
 }
 
 async fn approve_suggestion(
     State(state): State<ProactiveApiState>,
     Path(id): Path<String>,
 ) -> Response {
+    if let Err(response) = controls_gate(&state) {
+        return *response;
+    }
     match state.inbox.approve(&id).await {
         Ok(card) => {
             record_card_decision(&state, &card, FeedbackDecision::Accept).await;
@@ -152,15 +211,18 @@ async fn reject_suggestion(
     State(state): State<ProactiveApiState>,
     Path(id): Path<String>,
 ) -> Response {
+    if let Err(response) = controls_gate(&state) {
+        return *response;
+    }
+    let card = state
+        .inbox
+        .list_all()
+        .await
+        .into_iter()
+        .find(|card| card.id == id);
     match state.inbox.reject(&id).await {
         Ok(()) => {
-            if let Some(card) = state
-                .inbox
-                .list_all()
-                .await
-                .into_iter()
-                .find(|card| card.id == id)
-            {
+            if let Some(card) = card {
                 record_card_decision(&state, &card, FeedbackDecision::Reject).await;
             }
             Json(json!({ "status": "rejected" })).into_response()
@@ -173,6 +235,9 @@ async fn ignore_suggestion(
     State(state): State<ProactiveApiState>,
     Path(id): Path<String>,
 ) -> Response {
+    if let Err(response) = controls_gate(&state) {
+        return *response;
+    }
     match state
         .inbox
         .decide(&id, crate::inbox::SuggestionStatus::Ignored)
@@ -192,16 +257,19 @@ async fn snooze_suggestion(
     Path(id): Path<String>,
     Json(req): Json<SnoozeRequest>,
 ) -> Response {
+    if let Err(response) = controls_gate(&state) {
+        return *response;
+    }
     let until = Utc::now() + Duration::minutes(req.minutes.max(1));
+    let card = state
+        .inbox
+        .list_all()
+        .await
+        .into_iter()
+        .find(|card| card.id == id);
     match state.inbox.snooze(&id, until).await {
         Ok(()) => {
-            if let Some(card) = state
-                .inbox
-                .list_all()
-                .await
-                .into_iter()
-                .find(|card| card.id == id)
-            {
+            if let Some(card) = card {
                 record_card_decision(&state, &card, FeedbackDecision::Snooze).await;
             }
             Json(json!({ "snoozed_until": until })).into_response()
@@ -466,6 +534,9 @@ async fn post_tick(
     State(state): State<ProactiveApiState>,
     Json(req): Json<ApiTickRequest>,
 ) -> Response {
+    if let Err(response) = controls_gate(&state) {
+        return *response;
+    }
     match engine_or_503(&state) {
         Ok(engine) => {
             let report = engine
@@ -478,5 +549,36 @@ async fn post_tick(
             Json(json!(report)).into_response()
         }
         Err(response) => response.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(readiness: ProactiveReadiness) -> ProactiveApiState {
+        ProactiveApiState {
+            inbox: Arc::new(SuggestionInbox::new()),
+            engine: None,
+            readiness,
+        }
+    }
+
+    #[test]
+    fn mutation_routes_are_gated_when_controls_are_missing() {
+        let state = state(ProactiveReadiness::evaluate(None, None, None));
+        let response = controls_gate(&state).expect_err("gate must deny without a repository");
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn reads_are_not_gated_but_an_unresolved_scope_still_blocks_mutations() {
+        let state = state(ProactiveReadiness::evaluate(
+            None,
+            Some("owner-a"),
+            Some("workspace-a"),
+        ));
+        assert!(controls_gate(&state).is_err());
+        assert_eq!(state.readiness.state(), "unavailable");
     }
 }

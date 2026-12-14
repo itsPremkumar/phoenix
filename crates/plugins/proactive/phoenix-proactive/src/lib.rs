@@ -3,6 +3,7 @@
 pub mod anomaly;
 pub mod arbitration;
 pub mod attention;
+pub mod authority;
 pub mod brief;
 pub mod changefeed;
 pub mod dispatch;
@@ -28,9 +29,13 @@ pub mod trigger;
 pub mod trust;
 pub mod watch;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use anomaly::{AnomalyDetector, AnomalyReport};
 pub use arbitration::{arbitrate, ArbitrationOutput, Candidate, Scored, SCORE_VERSION};
 pub use attention::{AttentionContext, AttentionLedger, AttentionState};
+pub use authority::{ProactiveReadiness, ProactiveScope, ReadinessReason};
 pub use brief::{Brief, BriefInputs, BriefKind};
 pub use changefeed::ChangefeedConsumer;
 pub use dispatch::{CardDispatcher, DispatchContext, RecordingDispatcher};
@@ -43,7 +48,7 @@ pub use evals::{classify, replay, Action, Label, Outcome, ReplayCase, ReplayRepo
 pub use evidence::{EvidenceItem, EvidenceTrail};
 pub use feedback::{FeedbackDecision, SensitivityModel};
 pub use goals::{DesiredState, GoalCheck, GoalTracker, ProactiveGoal};
-pub use inbox::{SuggestionCard, SuggestionInbox, SuggestionStatus};
+pub use inbox::{PushOutcome, SuggestionCard, SuggestionInbox, SuggestionStatus};
 pub use insight::{Insight, InsightKind, InsightStore};
 pub use item::{ItemStatus, ProactiveItem, Proposal, ProposalKind, Proposals, ReversibilityTier};
 pub use judgment::{Judge, Judgment, ModelCall, Verdict};
