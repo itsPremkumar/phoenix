@@ -23,6 +23,10 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | Real agent turn (scripted-output prompt) | `phoenix exec --json "Reply with exactly PHOENIX-READY. Do not use tools."` | exit 0; streamed `PH` → `PHOENIX` → `PHOENIX-READY`; `turn.completed` usage input 12122 / output 48 (reasoning 39); thread `thr_01a27654-0418-7427-9b61-e2c82a93e967` |
 | 2026-12-15 | Scheduler automation durability | isolated store: work-repos automation 6/6; automations service 35/35; full phoenix-scheduler 127/127; `cargo check` exit 0 | exit 0; 0 failed |
 | 2026-12-15 | Company-work atomicity | isolated store: company-work capability 9/9; host unit 3/3; phoenix-kanban 38/39 | exit 0; 1 pre-existing failure in untouched policy_hooks.rs |
+| 2026-12-15 | Empty isolated serve boot | `phoenix serve` on a unique isolated namespace/DB | 43 migrations applied; ledger max 116; 5 data-backfill groups pending; staged 0026-0029 = 0 rows; preflight 0 -> 43 |
+| 2026-12-15 | Interrupted migration resume | kill during migration 2, then `PHOENIX_SCHEMA_MIGRATE_ON_START=validate` + resume on the same isolated DB | ledger 1 row after kill; validate refused startup (exit 1, 42 pending); resume reached 43 rows / 116; repeat boots identical fingerprints; crash-window backfill drill: memory_item 30000 -> 30000 rows (no duplicates) |
+| 2026-12-15 | Restart with in-flight run and client stream | owned gateway restart; run `run_01a276d4-e537-704f-8199-16e8c4c01b8a`; client reconnect with `Last-Event-ID: 4` | run running -> paused with `run.recovered` (seq 5); reconnect received the missed event; 6 events, seq 0-5 unique, no duplicates |
+| 2026-12-15 | BLOCKED: resume exactly once | root chat resume routes | interrupted run is recovered as resumable but both resume routes return 503 (typed repository does not expose `is_resumable_root_chat` / `is_resumable_subagent`) - recorded as defect N-03, not passed |
 
 ## Blocked / unrun (with the exact reason)
 

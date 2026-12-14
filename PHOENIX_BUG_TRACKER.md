@@ -44,6 +44,14 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 | D-09 | S3 | ACCEPTED | Plugin identity ambiguous by id alone; use definition site. |
 | D-10 | S3 | ACCEPTED | Generated artifacts name the legacy root shim path (documented). |
 
+## New defects from Phase 0 verification (migration/restart drill)
+
+| ID | Sev | Status | Defect |
+|---|---|---|---|
+| N-01 | S1 | OPEN | A fresh boot leaves the `thread` schema incomplete: `0004_core` group 1 mixes thread DDL with data updates and is gated as a backfill, so `POST /api/threads` returns 500 until `db migrate` runs. This blocks F15's 5 estop tests. |
+| N-02 | S2 | OPEN | `phoenix db status` and `db migrate` fail on a brand-new empty database (`schema_version` does not exist, exit 1); only `serve` bootstraps the ledger. |
+| N-03 | S1 | OPEN | An interrupted root chat run is recovered as resumable, but both resume routes return 503 because the typed repository does not expose `is_resumable_root_chat` / `is_resumable_subagent`. "Resumes exactly once" is unproven. |
+
 ## Real-bug candidates from the F01 parity inventory (to verify before fixing)
 
 1. Automation job model/tools/owner persisted but never applied at execution.
