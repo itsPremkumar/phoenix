@@ -13,7 +13,7 @@ use phoenix_config::Config;
 use phoenix_core::{
     AgentId, ApprovalId, BotState, Budget, BudgetSnapshot, ContentPart, EventId, EventKind,
     Message, MessageId, PhoenixError, Result, RiskLevel, Role, RunId, RunState, Severity, TaskId,
-    ThreadId, ToolCall, ToolDecision, ToolOutput, ToolSpec,
+    ThreadId, ToolCall, ToolCapability, ToolDecision, ToolOutput, ToolSpec,
 };
 use phoenix_memory::{
     ContextAssembler, HybridRetriever, MemoryService, MemoryServiceBinding, MemoryType,
@@ -21,7 +21,9 @@ use phoenix_memory::{
 };
 use phoenix_models::{ChatChunk, ChatRequest, ModelRouter};
 use phoenix_runtime::turn_diff::TurnDiffTracker;
-use phoenix_storage_surrealdb::{BotRow, EventRow, MessageRow, RunRow, Store, TaskClaim};
+use phoenix_storage_surrealdb::{
+    BotRow, EstopRepository, EventRow, MessageRow, RunRow, Store, TaskClaim,
+};
 use phoenix_tools::{ApprovalState, ToolCallResult, ToolInvocation, ToolOutcome, ToolRegistry};
 use serde_json::json;
 use sha2::Digest as _;
@@ -44,11 +46,12 @@ impl AuditWriteExt for std::result::Result<i64, PhoenixError> {
         }
     }
 }
-use selfheal::{SelfHealAction, SelfHealContext};
+use loop_policy::AgentLoopPolicy;
 use phoenix_storage_surrealdb::memory_substrate::{
     DEFAULT_CONFIDENCE as HEURISTIC_CONFIDENCE, DEFAULT_SALIENCE as HEURISTIC_SALIENCE,
     DEFAULT_TRUST as HEURISTIC_TRUST,
 };
+use selfheal::{SelfHealAction, SelfHealContext};
 
 /// Auto-captured memories have no judge or measurement behind their scores.
 /// The storage contract requires concrete f64 values, so we use its canonical
@@ -328,7 +331,6 @@ const MAX_DELEGATION_INPUT_BYTES: usize = 8 * 1024;
 const DELEGATE_TASK_TOOL: &str = "delegate_task";
 const MAX_OUTPUT_SCHEMA_BYTES: usize = 16 * 1024;
 const MAX_DELEGATION_BATCH: usize = 16;
-const MAX_GOAL_LOOP_TURNS: usize = 32;
 const MAX_DELEGATION_OUTPUT_BYTES: usize = 16 * 1024;
 const SWITCH_MODE_TOOL: &str = "switch_mode";
 
@@ -3012,7 +3014,11 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        let messages = self.conversations().list_messages(thread_id, 500).await?;
+        let history_limit = AgentLoopPolicy::from_config(&self.config.agent).history_message_limit;
+        let messages = self
+            .conversations()
+            .list_messages(thread_id, history_limit)
+            .await?;
         let configured_secrets: Vec<&str> = self
             .config
             .providers
@@ -4935,7 +4941,9 @@ impl AgentRunner {
             })?;
         let mut content = content.to_string();
         let mut last: Option<MessageRow> = None;
-        for _ in 0..MAX_GOAL_LOOP_TURNS {
+        let goal_loop_max_turns =
+            AgentLoopPolicy::from_config(&self.config.agent).goal_loop_max_turns;
+        for _ in 0..goal_loop_max_turns {
             let answer = self
                 .execute_turn_with_task_link(thread_id, &content, None, CancellationToken::new())
                 .await?;
@@ -5570,7 +5578,11 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        let rows = self.conversations().list_messages(thread_id, 500).await?;
+        let history_limit = AgentLoopPolicy::from_config(&self.config.agent).history_message_limit;
+        let rows = self
+            .conversations()
+            .list_messages(thread_id, history_limit)
+            .await?;
         let run_rows = rows
             .iter()
             .filter(|row| row.run_id.as_deref() == Some(run_id.to_string().as_str()))
@@ -6034,9 +6046,10 @@ impl AgentRunner {
         self.conversations()
             .insert_message(&message_row(thread_id, Some(run_id), &result)?)
             .await?;
+        let history_limit = AgentLoopPolicy::from_config(&self.config.agent).history_message_limit;
         let history = self
             .conversations()
-            .list_messages(thread_id, 500)
+            .list_messages(thread_id, history_limit)
             .await?
             .into_iter()
             .filter_map(stored_message)
@@ -6564,9 +6577,28 @@ impl AgentRunner {
                 id: thread_id.to_string(),
             });
         }
+        // Turn admission reads the persisted emergency stop, never a
+        // process-local flag. Both scopes block: a global stop holds every
+        // turn, and an owner-scoped stop is the coarser operator sentinel and
+        // fails closed too. Engaging the stop does not cancel a run already in
+        // flight; it only refuses new turns (operators cancel explicitly).
         let estop = match self.estop_repository.as_ref() {
-            Some(repository) => repository.global_estop().await?,
-            None => self.store.global_estop().await?,
+            Some(repository) => match repository.global_estop().await? {
+                Some(estop) => Some(estop),
+                None => {
+                    repository
+                        .active_estop(phoenix_storage_surrealdb::estop::SCOPE_OWNER)
+                        .await?
+                }
+            },
+            None => match self.store.global_estop().await? {
+                Some(estop) => Some(estop),
+                None => {
+                    self.store
+                        .active_estop(phoenix_storage_surrealdb::estop::SCOPE_OWNER)
+                        .await?
+                }
+            },
         };
         if let Some(estop) = estop {
             return Err(PhoenixError::Unavailable(format!(
@@ -6896,7 +6928,11 @@ impl AgentRunner {
                 return Err(PhoenixError::Cancelled);
             }
         }
-        let rows = self.conversations().list_messages(thread_id, 500).await?;
+        let history_limit = AgentLoopPolicy::from_config(&self.config.agent).history_message_limit;
+        let rows = self
+            .conversations()
+            .list_messages(thread_id, history_limit)
+            .await?;
         let mut history = rows
             .into_iter()
             .filter_map(stored_message)
@@ -7323,14 +7359,15 @@ impl AgentRunner {
                 .with_idempotent(true),
             );
         }
-        let step_limit = self.config.agent.max_steps.clamp(1, 200) as usize;
+        let loop_policy = AgentLoopPolicy::from_config(&self.config.agent);
+        let step_limit = loop_policy.max_steps;
+        let max_selfheal_retries = loop_policy.self_heal_max_retries;
         let max_consecutive_tool_errors = self.config.agent.max_consecutive_tool_errors as usize;
         let mut consecutive_tool_errors = 0usize;
         let mut interim_retried = false;
         // AUTO-04: self-heal detectors run on every model response. Retries are
         // bounded so a model stuck repeating itself cannot spin to the step cap.
         let detectors = selfheal::default_detectors();
-        const MAX_SELFHEAL_RETRIES: usize = 3;
         let mut selfheal_retries = 0usize;
         let mut previous_tool_keys: Vec<String> = Vec::new();
         let budget = Arc::new(initial_budget.map_or_else(
@@ -7542,7 +7579,11 @@ impl AgentRunner {
                 .iter()
                 .map(|tool| tool.name.clone())
                 .collect::<Vec<_>>();
-            let tool_capabilities = runtime_tool_capabilities(&requested_tool_names);
+            let requested_specs = tool_specs
+                .iter()
+                .filter(|spec| requested_tool_names.iter().any(|name| name == &spec.name))
+                .collect::<Vec<_>>();
+            let tool_capabilities = runtime_tool_capabilities(&requested_specs);
             tracing::debug!(
                 run_id = %run_id,
                 thread_id = %thread_id,
@@ -7692,7 +7733,7 @@ impl AgentRunner {
                     SelfHealAction::Retry {
                         reason, inject, ..
                     } => {
-                        if selfheal_retries < MAX_SELFHEAL_RETRIES {
+                        if selfheal_retries < max_selfheal_retries {
                             selfheal_retries += 1;
                             record_model_event(
                                 self.runs(),
@@ -9282,11 +9323,15 @@ impl AgentRunner {
     }
 
     fn runtime_tool_guidance(tools: &[ToolSpec]) -> String {
-        let has = |name: &str| tools.iter().any(|tool| tool.name == name);
-        let can_search_web = has("web_search") || has("deep_research");
-        let can_read_web = has("web_extract") || has("web_browse") || has("browser_navigate");
-        let can_run_process = has("shell_exec") || has("exec_command");
-        let can_discover = has("tool_search");
+        let has = |capability: &ToolCapability| {
+            tools
+                .iter()
+                .any(|tool| tool.has_capability(capability))
+        };
+        let can_search_web = has(&ToolCapability::web_search());
+        let can_read_web = has(&ToolCapability::web_read());
+        let can_run_process = has(&ToolCapability::process_execution());
+        let can_discover = has(&ToolCapability::tool_search());
 
         let mut guidance = String::from(
             "Capability and action accuracy: use the tools supplied with this model request to do requested research or actions. Do not make a platform-wide claim such as ‘I have no internet access’ or ‘I cannot download or clone repositories’ based only on uncertainty. For web research, search first and use the available page-reading tool for a supplied URL; base claims on the returned evidence. For repository cloning, use an available process tool only when its path, approval, and execution policy permit the requested destination. Never claim an action succeeded without confirming tool output. If the needed tool is absent or the host denies it, state that it is unavailable in this session and identify the relevant limit; do not tell the user it is impossible for Phoenix generally.",
@@ -9652,13 +9697,17 @@ fn audit_outcome_for(kind: &EventKind) -> phoenix_core::AuditOutcome {
     }
 }
 
-fn runtime_tool_capabilities(tool_names: &[String]) -> serde_json::Value {
-    let has = |name: &str| tool_names.iter().any(|tool| tool == name);
+fn runtime_tool_capabilities(tools: &[&ToolSpec]) -> serde_json::Value {
+    let has = |capability: &ToolCapability| {
+        tools
+            .iter()
+            .any(|tool| tool.has_capability(capability))
+    };
     json!({
-        "web_search": has("web_search") || has("deep_research"),
-        "web_read": has("web_extract") || has("web_browse") || has("browser_navigate"),
-        "process_execution": has("shell_exec") || has("exec_command"),
-        "tool_search": has("tool_search"),
+        "web_search": has(&ToolCapability::web_search()),
+        "web_read": has(&ToolCapability::web_read()),
+        "process_execution": has(&ToolCapability::process_execution()),
+        "tool_search": has(&ToolCapability::tool_search()),
     })
 }
 
@@ -9951,7 +10000,9 @@ mod tests {
     use async_trait::async_trait;
     use phoenix_apply_patch::AppliedChange;
     use phoenix_config::Config;
-    use phoenix_core::{FinishReason, GoalId, GoalState, ProviderKind, TaskState, Usage};
+    use phoenix_core::{
+        FinishReason, GoalId, GoalState, ProviderKind, TaskState, ToolCapability, Usage,
+    };
     use phoenix_models::{
         build_router, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
         UpstreamModel,
@@ -16666,5 +16717,33 @@ mod tests {
         assert!(system.contains("window 1"), "{system}");
         assert!(system.contains("the first window's summary"), "{system}");
         assert!(system.contains("window 2"), "{system}");
+    }
+
+    #[test]
+    fn tool_capabilities_come_from_tool_metadata_not_tool_names() {
+        let declaring = ToolSpec::new(
+            "a_tool_with_an_unrelated_name",
+            "",
+            json!({}),
+            RiskLevel::ReadOnly,
+        )
+        .with_capabilities(&[ToolCapability::web_search()]);
+        let same_name_without_metadata =
+            ToolSpec::new("web_search", "", json!({}), RiskLevel::ReadOnly);
+        let summary = runtime_tool_capabilities(&[&declaring, &same_name_without_metadata]);
+        assert_eq!(summary["web_search"], json!(true));
+        assert_eq!(summary["process_execution"], json!(false));
+    }
+
+    #[test]
+    fn tool_guidance_comes_from_tool_metadata_not_tool_names() {
+        let search = ToolSpec::new("search_anything", "", json!({}), RiskLevel::ReadOnly)
+            .with_capabilities(&[ToolCapability::web_search()]);
+        let guidance = AgentRunner::runtime_tool_guidance(&[search]);
+        assert!(guidance.contains("web search is available"), "{guidance}");
+        assert!(
+            guidance.contains("no process execution tool is enabled"),
+            "{guidance}"
+        );
     }
 }

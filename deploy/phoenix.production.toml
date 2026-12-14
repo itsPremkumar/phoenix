@@ -48,7 +48,7 @@ secure_cookies = false
 engine = "surreal"
 
 [database.surreal]
-path = "state/phoenix.surrealdb"
+# Use the external server from config/endpoints.json or PHOENIX_SURREAL_ENDPOINT.
 namespace = "phoenix"
 database = "phoenix"
 

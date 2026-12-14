@@ -2,7 +2,7 @@ use crate::{
     archive, providers, search, CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode,
     SearchOptions, WebOptions,
 };
-use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+use phoenix_core::{RiskLevel, ToolCapability, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,6 +77,7 @@ pub fn search_spec() -> ToolSpec {
     .with_timeout_ms(45_000)
     .with_max_output_bytes(24 * 1024)
     .with_categories(&["web", "network", "research"])
+    .with_capabilities(&[ToolCapability::web_search()])
     .with_idempotent(true)
 }
 
@@ -100,6 +101,7 @@ pub fn extract_spec() -> ToolSpec {
     .with_timeout_ms(90_000)
     .with_max_output_bytes(48 * 1024)
     .with_categories(&["web", "network", "research"])
+    .with_capabilities(&[ToolCapability::web_read()])
     .with_idempotent(true)
 }
 
@@ -185,6 +187,7 @@ pub fn browse_spec() -> ToolSpec {
     .with_timeout_ms(90_000)
     .with_max_output_bytes(48 * 1024)
     .with_categories(&["web", "network"])
+    .with_capabilities(&[ToolCapability::web_read()])
 }
 
 pub fn live_web(options: &WebOptions) -> Result<LiveWeb, String> {

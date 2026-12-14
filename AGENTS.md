@@ -1,5 +1,43 @@
 # Phoenix repository instructions
 
+## Start or resume development
+
+1. Read the instructions for the paths you will touch. Inspect `git status --short`
+   and `git rev-parse HEAD`. Preserve existing edits. Verify the branch, build,
+   running processes and test target before relying on the
+   [last handoff](PHOENIX_AGENT_HANDOFF.md). A recorded endpoint is never
+   authorization to test against it.
+2. For production work, use `PHOENIX_PRODUCTION_MASTER_PLAN.md` in the repository
+   root. Start with sections 21–23 for release blockers and integration order,
+   then section 14 for the test procedure and sections 15–20 for feature cases.
+   Use the [advanced implementation plan](PHOENIX_ADVANCED_IMPLEMENTATION_PLAN.md)
+   for architecture and historical finding IDs. If a referenced plan is missing
+   from a checkout, report the gap and continue work supported by available
+   requirements. Treat historical diagnoses as hypotheses until rechecked.
+3. Match the request to the [progress record](PHOENIX_DEVELOPMENT_PROGRESS.md)
+   and [bug tracker](PHOENIX_BUG_TRACKER.md). Reuse existing IDs. For ongoing
+   roadmap work, choose the highest-priority unblocked dependency. For a scoped
+   request, stay within that scope. Plans, prompt templates and handoffs do not
+   grant permission to commit, publish, spend money or operate on live data.
+4. Before editing, identify the owning plugin or infrastructure module, public
+   caller, expected outcome, failure case and verification command. Reproduce
+   defects on the current revision. If already fixed, verify the regression
+   instead of adding a second implementation.
+
+### Parallel work and integration
+
+When parallel work is authorized, assign each worker a case ID, base revision,
+exclusive write paths, acceptance checks and handoff requirements. One
+integrator owns shared contracts, lockfiles and integration records. Serialize
+Cargo commands across agents and worktrees. Reserve the isolated test service
+for one coordinated run at a time. Use independent work for other agents
+while those resources are busy.
+
+Review diffs and rerun affected consumers on the integrated revision. When
+local commits are authorized, stage only the reviewed scope and commit verified
+increments. Record the actual SHA and outstanding checks in the handoff.
+Never include unrelated edits or infer permission to push from a local commit.
+
 ## Database: no embedded engine
 
 Phoenix uses a **single external SurrealDB server** as its only durable store.
@@ -97,6 +135,28 @@ behavior and architecture unless the task explicitly requires a migration.
     sensitive database contents.
 
 ## Evidence and verification
+
+For a user-facing behavior change, exercise Phoenix through its normal client.
+Define the expected result independently, observe the run and tool events,
+then verify the answer, persisted state or external effect. For example, ask
+Phoenix to research a fact, confirm that search and extraction ran, and open
+the cited source to check the answer. A tester's own search cannot demonstrate
+Phoenix's tool use.
+
+Keep replay, scripted browser runs, real provider tests and packaged release
+tests separate. Use synthetic workspaces and authorized sandbox integrations.
+Check denial, cancellation, retries and restart where applicable. After a fix,
+repeat the original scenario and a changed input. If a prerequisite is missing,
+record the blocked case and continue independent checks. Never count an
+unrun case as passed.
+
+For roadmap changes, link sanitized evidence in the existing
+[live test results](PHOENIX_LIVE_TEST_RESULTS.md). Include the revision and
+local changes, profile, case ID, expected and observed outcome, commands,
+exit codes and counts. Update the [performance baseline](PHOENIX_PERFORMANCE_BASELINE.md)
+for measured optimizations and [release checklist](PHOENIX_RELEASE_READINESS.md)
+only for profiles actually verified. Use the handoff to identify the next
+action and unresolved risks. Keep generated status files under their generator.
 
 - Do not claim success from source reading alone: run the relevant gate
   (`cargo check`/`cargo test`, frontend `tsc`/unit tests, runtime probes) and

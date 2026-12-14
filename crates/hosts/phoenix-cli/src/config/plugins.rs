@@ -15,13 +15,13 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
     match command {
         PluginsSubcommand::List(list) => list_linked(list.json).await,
         PluginsSubcommand::Packages { json } => {
-            list_packages(&Registry::new(registry_root()), None, json)
+            list_packages(&open_registry().await?, None, json)
         }
         PluginsSubcommand::Search { query, json } => {
-            list_packages(&Registry::new(registry_root()), Some(&query), json)
+            list_packages(&open_registry().await?, Some(&query), json)
         }
         PluginsSubcommand::Install { path } => {
-            let registry = Registry::new(registry_root());
+            let registry = open_registry().await?;
             let package = registry
                 .install(&path)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -38,11 +38,11 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
         PluginsSubcommand::Verify { id, root, catalog } => {
             verify_external_plugin(&id, root.as_deref(), catalog.as_deref())
         }
-        PluginsSubcommand::Enable { id } => set_enabled(&id, true),
-        PluginsSubcommand::Disable { id } => set_enabled(&id, false),
-        PluginsSubcommand::Upgrade { id, path } => upgrade(&id, &path),
+        PluginsSubcommand::Enable { id } => set_enabled(&open_registry().await?, &id, true),
+        PluginsSubcommand::Disable { id } => set_enabled(&open_registry().await?, &id, false),
+        PluginsSubcommand::Upgrade { id, path } => upgrade(&open_registry().await?, &id, &path),
         PluginsSubcommand::Remove { id } => {
-            let registry = Registry::new(registry_root());
+            let registry = open_registry().await?;
             registry
                 .remove(&id)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -50,6 +50,24 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Open the registry over the canonical SurrealDB plugin state.
+///
+/// Package artifacts stay on disk under `<registry_root>/packages/<id>`; only
+/// the activation and grant state is stored in the database, so a standalone
+/// command and the running server see the same enabled set.
+pub(crate) async fn open_registry() -> Result<Registry> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _cleanup) = crate::exec::open_store(&config, false).await?;
+    let state_store = std::sync::Arc::new(
+        phoenix_storage_surrealdb::SurrealPluginStateStore::new(
+            store.repositories().unification.clone(),
+            phoenix_config::local_owner_scope(),
+            tokio::runtime::Handle::current(),
+        ),
+    );
+    Ok(Registry::new(registry_root(), state_store))
 }
 
 fn verify_external_plugin(
@@ -75,8 +93,7 @@ fn verify_external_plugin(
     Ok(())
 }
 
-fn upgrade(id: &str, path: &std::path::Path) -> Result<()> {
-    let registry = Registry::new(registry_root());
+fn upgrade(registry: &Registry, id: &str, path: &std::path::Path) -> Result<()> {
     let report = registry
         .upgrade(id, path)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -114,8 +131,7 @@ fn upgrade(id: &str, path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-fn set_enabled(id: &str, enabled: bool) -> Result<()> {
-    let registry = Registry::new(registry_root());
+fn set_enabled(registry: &Registry, id: &str, enabled: bool) -> Result<()> {
     let package = registry
         .set_enabled(id, enabled)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;

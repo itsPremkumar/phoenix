@@ -6,7 +6,7 @@ use crate::{
     ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source, SourceContent,
 };
 use async_trait::async_trait;
-use phoenix_core::{RiskLevel, ToolSpec};
+use phoenix_core::{RiskLevel, ToolCapability, ToolSpec};
 use phoenix_web::web_search::{self, SearchBackend};
 use serde_json::{json, Value};
 
@@ -31,6 +31,7 @@ pub fn deep_research_spec() -> ToolSpec {
     .with_timeout_ms(180_000)
     .with_max_output_bytes(64 * 1024)
     .with_categories(&["research", "network"])
+    .with_capabilities(&[ToolCapability::web_search()])
 }
 
 pub struct WebSearcher {

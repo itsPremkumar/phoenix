@@ -334,16 +334,6 @@ impl PluginStateStore for FilePluginStateStore {
     }
 }
 
-static DEFAULT_STATE_STORE: std::sync::OnceLock<std::sync::Arc<dyn PluginStateStore>> =
-    std::sync::OnceLock::new();
-
-/// Override the process-wide state store. Call this before the first
-/// [`Registry::new`] if an operator-supplied store is required; otherwise the
-/// registry uses [`FilePluginStateStore`] rooted at its own directory.
-pub fn set_default_plugin_state_store(store: std::sync::Arc<dyn PluginStateStore>) {
-    let _ = DEFAULT_STATE_STORE.set(store);
-}
-
 #[derive(Debug, Clone)]
 pub struct Registry {
     root: PathBuf,
@@ -351,21 +341,18 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        let root = root.into();
-        // Persist by default. Every entry point that builds a Registry (CLI
-        // plugin commands, host startup, tests) now reads the same on-disk
-        // activation/grant state instead of a fresh in-memory map (PA-02).
-        let state_store = DEFAULT_STATE_STORE
-            .get()
-            .cloned()
-            .unwrap_or_else(|| std::sync::Arc::new(FilePluginStateStore::new(root.clone())));
-        Self { root, state_store }
-    }
-
-    pub fn with_state_store(mut self, store: std::sync::Arc<dyn PluginStateStore>) -> Self {
-        self.state_store = store;
-        self
+    /// Build a registry over `root` with an explicit state store.
+    ///
+    /// There is deliberately no default store: a caller that forgets one would
+    /// silently split the canonical state (the server writes SurrealDB while a
+    /// standalone command writes a file). Entry points pass
+    /// [`crate::FilePluginStateStore`] only for tests and throwaway registries,
+    /// and the Surreal-backed store everywhere real state lives.
+    pub fn new(root: impl Into<PathBuf>, state_store: std::sync::Arc<dyn PluginStateStore>) -> Self {
+        Self {
+            root: root.into(),
+            state_store,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -646,6 +633,10 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn registry(root: &Path) -> Registry {
+        Registry::new(root, std::sync::Arc::new(FilePluginStateStore::new(root)))
+    }
+
     fn manifest(id: &str) -> PackageManifest {
         PackageManifest {
             id: id.into(),
@@ -713,7 +704,7 @@ mod tests {
         let root = tempdir().unwrap();
         let source = tempdir().unwrap();
         write_package(source.path(), &manifest("acme.status"));
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
 
         let installed = registry.install(source.path()).unwrap();
         assert_eq!(installed.manifest.id, "acme.status");
@@ -748,7 +739,7 @@ mod tests {
         next.version = "1.1.0".into();
         write_package(newer.path(), &next);
 
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         registry.install(source.path()).unwrap();
         registry.set_enabled("acme.status", true).unwrap();
 
@@ -774,7 +765,7 @@ mod tests {
         next.requested_permissions = vec!["tools.register".into(), "net.fetch".into()];
         write_package(newer.path(), &next);
 
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         registry.install(source.path()).unwrap();
         registry.set_enabled("acme.status", true).unwrap();
 
@@ -796,7 +787,7 @@ mod tests {
         next.version = "0.9.0".into();
         write_package(older.path(), &next);
 
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         registry.install(source.path()).unwrap();
         assert!(matches!(
             registry.upgrade("acme.status", older.path()).unwrap_err(),
@@ -814,7 +805,7 @@ mod tests {
         next.version = "2.0.0".into();
         write_package(other.path(), &next);
 
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         registry.install(source.path()).unwrap();
         assert!(matches!(
             registry.upgrade("acme.status", other.path()).unwrap_err(),
@@ -827,7 +818,7 @@ mod tests {
         let root = tempdir().unwrap();
         let source = tempdir().unwrap();
         write_package(source.path(), &manifest("acme.status"));
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         registry.install(source.path()).unwrap();
         assert!(matches!(
             registry.install(source.path()).unwrap_err(),
@@ -842,7 +833,7 @@ mod tests {
         let mut invalid = manifest("acme.status");
         invalid.api_version = 99;
         write_package(source.path(), &invalid);
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         assert!(registry.install(source.path()).is_err());
         assert!(registry.packages().unwrap().is_empty());
     }
@@ -852,7 +843,7 @@ mod tests {
         let root = tempdir().unwrap();
         let source = tempdir().unwrap();
         write_package(source.path(), &manifest("acme.status"));
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         registry.install(source.path()).unwrap();
         registry.set_enabled("acme.status", true).unwrap();
         let disabled = registry.set_enabled("acme.status", false).unwrap();
@@ -863,7 +854,7 @@ mod tests {
     #[test]
     fn enabling_an_unknown_package_is_refused() {
         let root = tempdir().unwrap();
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         assert!(matches!(
             registry.set_enabled("nope", true).unwrap_err(),
             RegistryError::NotInstalled(_)
@@ -876,14 +867,14 @@ mod tests {
         let source = tempdir().unwrap();
         write_package(source.path(), &manifest("acme.status"));
 
-        Registry::new(root.path()).install(source.path()).unwrap();
-        Registry::new(root.path())
+        registry(root.path()).install(source.path()).unwrap();
+        registry(root.path())
             .set_enabled("acme.status", true)
             .unwrap();
 
         // A fresh Registry instance models a process restart: it must read the
         // same activation and grants from the JSON state file.
-        let restarted = Registry::new(root.path());
+        let restarted = registry(root.path());
         let activation = restarted.activation("acme.status").unwrap().unwrap();
         assert!(activation.enabled);
         assert_eq!(
@@ -898,7 +889,7 @@ mod tests {
     fn a_corrupt_state_file_is_reported_instead_of_reset() {
         let root = tempdir().unwrap();
         std::fs::write(root.path().join(STATE_FILE), "not json").unwrap();
-        let registry = Registry::new(root.path());
+        let registry = registry(root.path());
         assert!(matches!(registry.state(), Err(RegistryError::Corrupt(_))));
     }
 }

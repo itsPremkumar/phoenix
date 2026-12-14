@@ -374,6 +374,36 @@ function upstreamOf(payloads) {
   });
 }
 
+test("the relay reads CRLF frames even across individual UTF-8 bytes", async () => {
+  const body = [
+    { type: "started", run_id: "run-1" },
+    { type: "text_delta", run_id: "run-1", text: "🌍" },
+    { type: "completed", run_id: "run-1", message_id: "msg-1" },
+  ].map((payload) => `data: ${JSON.stringify(payload)}\r\n\r\n`).join("");
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const byte of new TextEncoder().encode(body)) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    },
+  });
+  const frames = await framesOf(translateRunStream(stream, "thread-1"));
+  assert.deepEqual(frames.map((frame) => frame.event), ["metadata", "messages/partial", "end"]);
+  assert.equal(frames[1].data.content, "🌍");
+  assert.equal(frames[2].data.message_id, "msg-1");
+});
+
+test("late deltas and duplicate outcomes cannot reopen a terminal run", async () => {
+  for (const type of ["completed", "error"]) {
+    const frames = await framesOf(translateRunStream(upstreamOf([
+      { type: "started", run_id: "run-1" },
+      { type, run_id: "run-1" },
+      { type: "text_delta", run_id: "run-1", text: "late" },
+      { type: "completed", run_id: "run-1" },
+    ]), "thread-1"));
+    assert.deepEqual(frames.map((frame) => frame.event), ["metadata", type === "error" ? "error" : "end"]);
+  }
+});
+
 test("the run announces itself before it says anything", async () => {
   const frames = await framesOf(
     translateRunStream(

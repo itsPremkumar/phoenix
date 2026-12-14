@@ -96,6 +96,8 @@ pub use runtime::SurrealRepositories;
 
 pub use phoenix_storage_facade::compat;
 pub mod contracts_cron_repository;
+pub mod plugin_state;
+pub use plugin_state::SurrealPluginStateStore;
 
 pub mod contracts {
     pub use phoenix_storage_contracts::contracts::*;

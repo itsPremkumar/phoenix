@@ -397,15 +397,24 @@ pub(crate) fn merge_network_hosts(
     (allowed, denied)
 }
 
-fn load_registry_packages() -> Vec<(
+fn load_registry_packages(
+    store: &Store,
+) -> Vec<(
     String,
     phoenix_plugins::PackageManifest,
     phoenix_plugins::PluginActivation,
 )> {
-    // Registry::new now installs a file-backed PluginStateStore rooted at the
-    // registry directory, so activations and grants survive a host restart
-    // (PA-02). No explicit set_default_plugin_state_store() call is needed.
-    let registry = phoenix_plugins::Registry::new(registry_root());
+    // Plugin activations and grants are canonical SurrealDB state shared with
+    // the server, the standalone CLI and the tests; package artifacts stay on
+    // disk under `<registry_root>/packages/<id>`.
+    let state_store = std::sync::Arc::new(
+        phoenix_storage_surrealdb::SurrealPluginStateStore::new(
+            store.repositories().unification.clone(),
+            phoenix_config::local_owner_scope(),
+            tokio::runtime::Handle::current(),
+        ),
+    );
+    let registry = phoenix_plugins::Registry::new(registry_root(), state_store);
     let Ok(packages) = registry.packages() else {
         return Vec::new();
     };
@@ -1060,7 +1069,7 @@ async fn build_tooling_with_inner(
             ))
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     }
-    for (id, manifest, activation) in load_registry_packages() {
+    for (id, manifest, activation) in load_registry_packages(&store) {
         if linked_plugins.contains(&id) {
             tracing::warn!(plugin = %id, "a linked plugin shadows the registry package");
             continue;

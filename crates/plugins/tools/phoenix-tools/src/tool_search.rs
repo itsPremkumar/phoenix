@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use phoenix_core::tool::{RiskLevel, ToolSpec};
+use phoenix_core::tool::{RiskLevel, ToolCapability, ToolSpec};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,6 +113,7 @@ pub fn tool_search_spec() -> ToolSpec {
     .with_timeout_ms(5_000)
     .with_max_output_bytes(16 * 1024)
     .with_categories(&["meta"])
+    .with_capabilities(&[ToolCapability::tool_search()])
     .with_idempotent(true)
 }
 

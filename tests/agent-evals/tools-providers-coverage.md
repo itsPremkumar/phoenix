@@ -1,6 +1,6 @@
 # Tools and provider replay coverage
 
-Generated from source inventories (tools: 193 names; providers/formats: 61 identifiers). Every source-derived name is either mapped to a case below or listed as an explicit GAP. A GAP is **not** coverage.
+Generated from source inventories (tools: 196 names; providers/formats: 60 identifiers). Every source-derived name is either mapped to a case below or listed as an explicit GAP. A GAP is **not** coverage.
 
 ## Tools (handlers.rs + registries)
 
@@ -55,6 +55,10 @@ These names were found by the inventory scan but are test fixtures, policy/telem
 - GAP: `smuggled` — test-only fixture, not a production builtin tool; source: crates/plugins/agents/phoenix-agent/src/middleware.rs, crates/plugins/learning/phoenix-learning/src/learn.rs, crates/plugins/scheduling/phoenix-workflow/src/fleet_exact.rs. Do not count as implemented coverage.
 - GAP: `trusted` — policy-rule example in security code, not a registered tool; source: crates/contracts/phoenix-provider-contracts/src/cost.rs, crates/hosts/phoenix-api-company-enterprise/src/enterprise_releases.rs, crates/hosts/phoenix-api-company-workforce/src/workforce.rs. Do not count as implemented coverage.
 - GAP: `write_marker` — test-only fixture, not a production builtin tool; source: crates/platform/storage/phoenix-storage-backup/src/backup/mod.rs, crates/platform/storage/phoenix-surreal-engine/src/connection/mod.rs, crates/plugins/agents/phoenix-agent/src/lib.rs. Do not count as implemented coverage.
+
+- GAP: `a_tool_with_an_unrelated_name` — ToolSpec test fixture in crates/plugins/agents/phoenix-agent/src/lib.rs. No production coverage.
+- GAP: `search_anything` — ToolSpec test fixture in crates/plugins/agents/phoenix-agent/src/lib.rs. No production coverage.
+- GAP: `t` — ToolSpec test fixture in crates/kernel/phoenix-core/src/tool.rs. No production coverage.
 
 ## Verification
 

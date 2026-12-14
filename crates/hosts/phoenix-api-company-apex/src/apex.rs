@@ -14,6 +14,7 @@ use phoenix_orchestrator::apex::{
 };
 use phoenix_orchestrator::enterprise;
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::estop::{SCOPE_GLOBAL, SCOPE_OWNER};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -166,6 +167,24 @@ struct ApexStatusQuery {
     include_invariants: Option<bool>,
 }
 
+/// Whether the persisted emergency stop is holding.
+///
+/// The APEX control plane reads the stored authority shared with the API
+/// governance routes and agent admission; the in-memory control-plane flag is
+/// never consulted for admission.
+async fn emergency_stop_holding(state: &AppState) -> Result<bool, Response> {
+    let repository = state.estop_repository();
+    let estop = match repository.global_estop().await {
+        Ok(Some(estop)) => Some(estop),
+        Ok(None) => match repository.active_estop(SCOPE_OWNER).await {
+            Ok(estop) => estop,
+            Err(error) => return Err(crate::routes::parity::map_error(error)),
+        },
+        Err(error) => return Err(crate::routes::parity::map_error(error)),
+    };
+    Ok(estop.is_some())
+}
+
 async fn status(
     State(state): State<AppState>,
     principal: Principal,
@@ -223,7 +242,12 @@ async fn status(
             needs_attention += 1;
         }
     }
-    let plane_status = PLANE.lock().unwrap().status();
+    let emergency_stopped = match emergency_stop_holding(&state).await {
+        Ok(stopped) => stopped,
+        Err(response) => return response,
+    };
+    let mut plane_status = PLANE.lock().unwrap().status();
+    plane_status.emergency_stopped = emergency_stopped;
     let mode_enabled = mode
         .as_ref()
         .and_then(|r| r.body.get("enabled"))
@@ -278,7 +302,7 @@ struct ApexPolicyQuery {
     profile: Option<String>,
 }
 
-async fn apex_policy(Query(query): Query<ApexPolicyQuery>) -> Response {
+async fn apex_policy(State(state): State<AppState>, Query(query): Query<ApexPolicyQuery>) -> Response {
     let profile = query.profile.as_deref().unwrap_or("off");
     if !matches!(profile, "off" | "assist" | "autonomous" | "apex_max") {
         return crate::api_error(
@@ -286,13 +310,17 @@ async fn apex_policy(Query(query): Query<ApexPolicyQuery>) -> Response {
             "profile must be off, assist, autonomous, or apex_max",
         );
     }
+    let emergency_stopped = match emergency_stop_holding(&state).await {
+        Ok(stopped) => stopped,
+        Err(response) => return response,
+    };
     Json(json!({
         "profile": profile, "enabled": false, "digest": apex_mode_digest(profile),
         "budget": {"max_active_agents": Value::Null, "max_parallel_tasks": Value::Null,
             "max_delegation_depth": Value::Null, "max_replans": Value::Null,
             "max_retries_per_failure_class": Value::Null, "max_runtime_minutes": Value::Null,
             "max_tool_calls": Value::Null, "max_total_tokens": Value::Null},
-        "emergency_stop": PLANE.lock().unwrap().status().emergency_stopped,
+        "emergency_stop": emergency_stopped,
         "authority_granted": [], "protected_actions": {},
         "policy_sites": {
             "executive_cycle": "wired: the session cycle enforces the frozen contract digest, profile autonomy, and max_tool_calls/max_replans budgets",
@@ -305,16 +333,55 @@ async fn apex_policy(Query(query): Query<ApexPolicyQuery>) -> Response {
     })).into_response()
 }
 
-async fn engage() -> Response {
+async fn engage(State(state): State<AppState>, principal: Principal) -> Response {
+    if let Err(error) = state
+        .estop_repository()
+        .raise_estop(
+            SCOPE_GLOBAL,
+            "the APEX fleet was stopped by an operator",
+            &principal.id.to_string(),
+        )
+        .await
+    {
+        return crate::routes::parity::map_error(error);
+    }
+    // The in-memory plane still owns its lock bookkeeping; the persisted
+    // repository is the stop authority every admission path reads.
     let mut plane = PLANE.lock().unwrap();
     plane.engage_emergency_stop();
-    Json(json!({ "data": plane.status(), "stopped": true })).into_response()
+    let mut status = plane.status();
+    status.emergency_stopped = true;
+    Json(json!({ "data": status, "stopped": true })).into_response()
 }
 
-async fn release() -> Response {
+async fn release(State(state): State<AppState>, principal: Principal) -> Response {
+    let repository = state.estop_repository();
+    let id = match repository.global_estop().await {
+        Ok(Some(estop)) => estop.id,
+        Ok(None) => match repository.active_estop(SCOPE_OWNER).await {
+            Ok(Some(estop)) => estop.id,
+            Ok(None) => {
+                return crate::api_error(StatusCode::NOT_FOUND, "no emergency stop is holding")
+            }
+            Err(error) => return crate::routes::parity::map_error(error),
+        },
+        Err(error) => return crate::routes::parity::map_error(error),
+    };
+    if let Err(error) = repository
+        .clear_estop(
+            &id,
+            &principal.id.to_string(),
+            Some("released through the APEX control plane"),
+        )
+        .await
+    {
+        return crate::routes::parity::map_error(error);
+    }
     let mut plane = PLANE.lock().unwrap();
     plane.release_emergency_stop();
-    Json(json!({ "data": plane.status(), "stopped": false })).into_response()
+    let mut status = plane.status();
+    status.emergency_stopped = false;
+    Json(json!({ "data": status, "stopped": false })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,9 +392,19 @@ pub struct CycleRequest {
     pub candidates: Vec<DecisionCandidate>,
 }
 
-async fn run_cycle(Json(body): Json<CycleRequest>) -> Response {
+async fn run_cycle(State(state): State<AppState>, Json(body): Json<CycleRequest>) -> Response {
+    let emergency_stopped = match emergency_stop_holding(&state).await {
+        Ok(stopped) => stopped,
+        Err(response) => return response,
+    };
     let mut plane = PLANE.lock().unwrap();
-    let cycle = plane.run_cycle(&body.subjects, &body.candidates);
+    let cycle = phoenix_orchestrator::apex::decide(
+        &plane.contract,
+        emergency_stopped,
+        &body.subjects,
+        &body.candidates,
+    );
+    plane.record_cycle(&cycle);
     Json(json!({ "data": cycle })).into_response()
 }
 
@@ -1599,16 +1676,16 @@ pub struct SpawnAgentRequest {
     pub isolated_workspace: bool,
 }
 
-async fn spawn_agent(Json(body): Json<SpawnAgentRequest>) -> Response {
+async fn spawn_agent(State(state): State<AppState>, Json(body): Json<SpawnAgentRequest>) -> Response {
     let Some(role) = phoenix_orchestrator::apex::ApexAgentRole::parse(body.role.trim()) else {
         return crate::api_error(
             StatusCode::BAD_REQUEST,
             "unknown APEX role; the roles are executive, planner, worker, reviewer and observer",
         );
     };
-    let stopped = {
-        let plane = PLANE.lock().unwrap();
-        plane.status().emergency_stopped
+    let stopped = match emergency_stop_holding(&state).await {
+        Ok(stopped) => stopped,
+        Err(response) => return response,
     };
     let request = phoenix_orchestrator::apex::AgentSpawnRequest {
         role,
@@ -3264,7 +3341,10 @@ async fn dispatch_session(
             .flatten()
             .and_then(|record| record.body.get("enabled").and_then(Value::as_bool))
             .unwrap_or(false);
-        let emergency_stopped = PLANE.lock().unwrap().status().emergency_stopped;
+        let emergency_stopped = match emergency_stop_holding(&state).await {
+            Ok(stopped) => stopped,
+            Err(response) => return response,
+        };
         if !mode_enabled || emergency_stopped {
             return crate::api_error(
                 StatusCode::FORBIDDEN,
@@ -3719,6 +3799,7 @@ async fn apex_executive_cycle(
         .unwrap_or("idle")
         .to_string();
     let is_terminal = matches!(record.state.as_str(), "completed" | "failed" | "cancelled");
+    let emergency_stopped = emergency_stop_holding(state).await?;
     let decision = if profile == "off" {
         make_decision("none", "profile_off", 1.0, false, json!({}))
     } else if is_terminal {
@@ -3749,7 +3830,7 @@ async fn apex_executive_cycle(
             true,
             json!({"note": "parked; POST /api/apex/approvals/{id}/approve, /replan or /stop moves it"}),
         )
-    } else if PLANE.lock().unwrap().status().emergency_stopped {
+    } else if emergency_stopped {
         make_decision(
             "none",
             "fleet_stopped",

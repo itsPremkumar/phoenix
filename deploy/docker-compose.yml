@@ -31,6 +31,9 @@ services:
         max-size: "10m"
         max-file: "3"
     environment:
+      - PHOENIX_SURREAL_ENDPOINT
+      - PHOENIX_SURREAL_USERNAME
+      - PHOENIX_SURREAL_PASSWORD
       - PHOENIX_API_KEY=${PHOENIX_API_KEY:?Set PHOENIX_API_KEY for the configured provider}
       - RUST_LOG=${RUST_LOG:-phoenix=info}
     volumes:

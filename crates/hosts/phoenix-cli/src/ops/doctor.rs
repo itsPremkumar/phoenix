@@ -107,7 +107,7 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
         check_server(config),
         check_identity(config, cwd).await,
         check_automations(config, cwd).await,
-        check_plugin_registry(),
+        check_plugin_registry(config).await,
         check_credentials(),
         check_service(config),
     ];
@@ -804,8 +804,39 @@ fn automation_check_result(
     check
 }
 
-fn check_plugin_registry() -> DoctorCheck {
-    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+async fn check_plugin_registry(config: Option<&Config>) -> DoctorCheck {
+    let Some(config) = config else {
+        return DoctorCheck::new(
+            "plugins.registry",
+            "plugins",
+            CheckStatus::Warning,
+            "the plugin registry cannot be read without a configuration",
+        )
+        .remediation("Fix the configuration, then rerun `phoenix doctor`.");
+    };
+    // Activations and grants are canonical SurrealDB state; package artifacts
+    // stay on disk under `<registry_root>/packages/<id>`.
+    let (store, _cleanup) = match crate::exec::open_store(config, false).await {
+        Ok(opened) => opened,
+        Err(error) => {
+            return DoctorCheck::new(
+                "plugins.registry",
+                "plugins",
+                CheckStatus::Warning,
+                "the plugin registry state is not reachable",
+            )
+            .detail(error.to_string())
+            .remediation("Start the shared SurrealDB service, then rerun `phoenix doctor`.");
+        }
+    };
+    let state_store = std::sync::Arc::new(
+        phoenix_storage_surrealdb::SurrealPluginStateStore::new(
+            store.repositories().unification.clone(),
+            phoenix_config::local_owner_scope(),
+            tokio::runtime::Handle::current(),
+        ),
+    );
+    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root(), state_store);
     let mut check = DoctorCheck::new("plugins.registry", "plugins", CheckStatus::Ok, "")
         .detail(format!("registry: {}", registry.root().display()));
     let packages = match registry.packages() {
@@ -818,7 +849,7 @@ fn check_plugin_registry() -> DoctorCheck {
                 "the plugin registry could not be read",
             )
             .detail(error.to_string())
-            .remediation("Check that the registry directory and its state file are readable.");
+            .remediation("Check that the plugin state in SurrealDB is readable.");
         }
     };
     let enabled = packages.iter().filter(|package| package.enabled).count();

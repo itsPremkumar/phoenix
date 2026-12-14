@@ -317,7 +317,13 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
                 workspace = answer.to_string();
             }
         }
-        let packages = detect_plugin_packages();
+        let packages = match crate::plugins::open_registry().await {
+            Ok(registry) => detect_plugin_packages(&registry),
+            Err(error) => {
+                println!("\nInstalled plugin packages were not listed: {error}");
+                Vec::new()
+            }
+        };
         if !packages.is_empty() {
             println!("\nInstalled plugin packages:");
             for package in &packages {
@@ -352,20 +358,26 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         chosen.model
     );
     if !consent.is_empty() {
-        for id in &consent {
-            let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
-            match registry.set_enabled(id, true) {
-                Ok(package) => println!(
-                    "  enabled the plugin package {} (granted: {})",
-                    id,
-                    if package.granted_permissions.is_empty() {
-                        "none".to_string()
-                    } else {
-                        package.granted_permissions.join(", ")
+        // Opened after the configuration was written so the enablement goes to
+        // the same store the server will read on its next start.
+        match crate::plugins::open_registry().await {
+            Ok(registry) => {
+                for id in &consent {
+                    match registry.set_enabled(id, true) {
+                        Ok(package) => println!(
+                            "  enabled the plugin package {} (granted: {})",
+                            id,
+                            if package.granted_permissions.is_empty() {
+                                "none".to_string()
+                            } else {
+                                package.granted_permissions.join(", ")
+                            }
+                        ),
+                        Err(error) => println!("  could not enable the plugin package {id}: {error}"),
                     }
-                ),
-                Err(error) => println!("  could not enable the plugin package {id}: {error}"),
+                }
             }
+            Err(error) => println!("  could not enable plugin packages: {error}"),
         }
     }
     println!("Next: `phoenix doctor` to check the installation, then `phoenix` to start it.");
@@ -377,8 +389,7 @@ struct DetectedPackage {
     description: String,
 }
 
-fn detect_plugin_packages() -> Vec<DetectedPackage> {
-    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+fn detect_plugin_packages(registry: &phoenix_plugins::Registry) -> Vec<DetectedPackage> {
     let Ok(packages) = registry.packages() else {
         return Vec::new();
     };

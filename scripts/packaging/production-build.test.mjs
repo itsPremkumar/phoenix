@@ -145,6 +145,10 @@ test("local compose preserves loopback without pretending bridge publishing can 
   assert.match(profile, /allow_registration = false/);
   assert.match(profile, /bind = "127\.0\.0\.1"/);
   assert.match(profile, /engine = "surreal"/);
+  assert.doesNotMatch(profile, /^\s*path\s*=/m);
+  for (const key of ["ENDPOINT", "USERNAME", "PASSWORD"]) {
+    assert.ok(compose.split(/\r?\n/).some(line => line.trim() === `- PHOENIX_SURREAL_${key}`));
+  }
   assert.match(profile, /read_only = true/);
   assert.match(profile, /api_key = "env:PHOENIX_API_KEY"/);
 });

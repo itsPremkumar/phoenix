@@ -97,7 +97,9 @@ use std::{
 };
 
 use phoenix_apply_patch::{AppliedChange, AppliedPatch, PatchFs};
-use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
+use phoenix_core::{
+    ProcessSandboxMode, RiskLevel, ToolCapability, ToolDecision, ToolOutput, ToolSpec,
+};
 use phoenix_plugins::{
     PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginContext, PluginManifest,
 };
@@ -1515,7 +1517,8 @@ impl ToolRegistry {
                 )
                 .with_timeout_ms(SHELL_TIMEOUT_MS)
                 .with_max_output_bytes(SHELL_OUTPUT_BYTES)
-                .with_categories(&["shell", "process"]),
+                .with_categories(&["shell", "process"])
+                .with_capabilities(&[ToolCapability::process_execution()]),
             );
             specs.push(
                 ToolSpec::new(
@@ -1540,7 +1543,8 @@ impl ToolRegistry {
                 )
                 .with_timeout_ms(EXEC_COMMAND_TIMEOUT_MS)
                 .with_max_output_bytes(UNIFIED_EXEC_OUTPUT_BYTES)
-                .with_categories(&["shell", "process"]),
+                .with_categories(&["shell", "process"])
+                .with_capabilities(&[ToolCapability::process_execution()]),
             );
             specs.push(
                 ToolSpec::new(

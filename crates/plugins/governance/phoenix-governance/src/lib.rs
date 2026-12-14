@@ -12,6 +12,7 @@ pub mod router;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use phoenix_storage_surrealdb::EstopRepository;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -21,23 +22,22 @@ pub use estop::{EstopController, EstopStatus};
 pub use repair::{DiagnosisReport, FailureClass, RepairDiagnostician};
 pub use router::{create_router, GovernanceApiState};
 
+/// The governance plugin.
+///
+/// It holds no stop authority of its own: the emergency stop is the persisted
+/// [`EstopRepository`] injected by the host, shared with the API governance
+/// routes, the CLI and agent turn admission.
 pub struct GovernancePlugin {
     estop: Arc<EstopController>,
-}
-
-impl Default for GovernancePlugin {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl GovernancePlugin {
     pub const ID: &'static str = "phoenix.governance.core";
     pub const SERVICE: &'static str = "phoenix.governance.estop";
 
-    pub fn new() -> Self {
+    pub fn new(estop_repository: Arc<dyn EstopRepository>) -> Self {
         Self {
-            estop: Arc::new(EstopController::new()),
+            estop: Arc::new(EstopController::new(estop_repository)),
         }
     }
 
@@ -73,9 +73,17 @@ impl PhoenixTool for GovernanceEstopTool {
     }
 
     async fn execute(&self, _arguments: &Value) -> ToolOutput {
-        let status = self.estop.status();
-        ToolOutput::ok(format!("E-stop engaged: {}", status.engaged))
-            .with_structured(serde_json::to_value(status).unwrap_or_default())
+        match self.estop.status().await {
+            Ok(status) => {
+                let content = format!("E-stop engaged: {}", status.engaged);
+                let structured = serde_json::to_value(&status).unwrap_or(Value::Null);
+                ToolOutput::ok(content).with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(format!(
+                "cannot read the emergency stop: {}",
+                error.public_message()
+            )),
+        }
     }
 }
 
@@ -100,10 +108,14 @@ impl PhoenixPlugin for GovernancePlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        let _ = context.register_service(Self::SERVICE, self.estop.clone());
-        let _ = context.register_tool(Arc::new(GovernanceEstopTool {
-            estop: self.estop.clone(),
-        }));
+        context
+            .register_service(Self::SERVICE, self.estop.clone())
+            .map_err(|error| error.to_string())?;
+        context
+            .register_tool(Arc::new(GovernanceEstopTool {
+                estop: self.estop.clone(),
+            }))
+            .map_err(|error| error.to_string())?;
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
@@ -120,10 +132,13 @@ impl PhoenixPlugin for GovernancePlugin {
     }
 
     async fn health_check(&self) -> Result<(), String> {
-        if self.estop.is_engaged() {
-            Err("Emergency stop active".into())
-        } else {
-            Ok(())
+        match self.estop.is_engaged().await {
+            Ok(true) => Err("Emergency stop active".into()),
+            Ok(false) => Ok(()),
+            Err(error) => Err(format!(
+                "cannot read the emergency stop: {}",
+                error.public_message()
+            )),
         }
     }
 }

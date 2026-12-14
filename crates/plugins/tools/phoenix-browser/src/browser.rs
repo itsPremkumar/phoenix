@@ -8,7 +8,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
-use phoenix_core::{RiskLevel, ToolSpec};
+use phoenix_core::{RiskLevel, ToolCapability, ToolSpec};
 
 pub const NAVIGATE_TOOL: &str = "browser_navigate";
 pub const CLICK_TOOL: &str = "browser_click";
@@ -118,7 +118,8 @@ pub fn specs() -> Vec<ToolSpec> {
         )
         .with_timeout_ms(60_000)
         .with_max_output_bytes(MAX_PAGE_BYTES)
-        .with_categories(&["web", "network", "browser"]),
+        .with_categories(&["web", "network", "browser"])
+        .with_capabilities(&[ToolCapability::web_read()]),
         ToolSpec::new(
             CLICK_TOOL,
             "Click the first element that matches a CSS selector in the open page.",

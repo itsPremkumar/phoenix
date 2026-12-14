@@ -121,7 +121,7 @@ export function translateRunStream(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         pending += decoder.decode(chunk, { stream: true });
-        const complete = pending.split("\n\n");
+        const complete = pending.split(/\r?\n\r?\n/);
         pending = complete.pop() ?? "";
         for (const block of complete) {
           for (const frame of decodeUpstreamFrames(block)) {
@@ -185,6 +185,7 @@ function decodeUpstreamFrames(block: string): UpstreamFrame[] {
 
 /** The reducer's frames for one runtime frame. */
 function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string): GatewayFrame[] {
+  if (state.ended) return [];
   const payload = frame.data;
   const unreadable = frame.malformed
     ? frame.reason ?? "Malformed runtime frame."
@@ -195,7 +196,7 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
     // A terminal run has already reported its outcome; a trailing bad frame
     // cannot reopen it, but it is still logged by the disclosure frame when
     // the run was in flight.
-    if (state.ended || state.gapEmitted) return [];
+    if (state.gapEmitted) return [];
     state.gapEmitted = true;
     return [{
       event: "gap",

@@ -561,75 +561,6 @@ async fn put_lane_state(
     }
 }
 
-#[derive(Debug)]
-pub struct SurrealPluginStateStore {
-    unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
-    owner_id: String,
-    handle: tokio::runtime::Handle,
-}
-
-impl SurrealPluginStateStore {
-    pub fn new(
-        unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
-        owner_id: impl Into<String>,
-        handle: tokio::runtime::Handle,
-    ) -> Self {
-        Self {
-            unification,
-            owner_id: owner_id.into(),
-            handle,
-        }
-    }
-}
-
-impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
-    fn load(
-        &self,
-    ) -> std::result::Result<phoenix_plugins::RegistryState, phoenix_plugins::RegistryError> {
-        let repo = self.unification.clone();
-        let owner = self.owner_id.clone();
-        let rows =
-            tokio::task::block_in_place(|| self.handle.block_on(repo.list_plugin_states(&owner)))
-                .map_err(|e| phoenix_plugins::RegistryError::Io(e.to_string()))?;
-        let mut state = phoenix_plugins::RegistryState::default();
-        for row in rows {
-            if let Some(cfg) = row.config_json {
-                if let Ok(parsed) = serde_json::from_str(&cfg) {
-                    state.plugins.insert(row.plugin_id, parsed);
-                }
-            }
-        }
-        Ok(state)
-    }
-
-    fn save(
-        &self,
-        state: &phoenix_plugins::RegistryState,
-    ) -> std::result::Result<(), phoenix_plugins::RegistryError> {
-        let repo = self.unification.clone();
-        let owner = self.owner_id.clone();
-        let entries: Vec<(String, bool, String)> = state
-            .plugins
-            .iter()
-            .filter_map(|(id, pkg)| {
-                serde_json::to_string(pkg)
-                    .ok()
-                    .map(|json| (id.clone(), pkg.enabled, json))
-            })
-            .collect();
-        tokio::task::block_in_place(|| {
-            self.handle.block_on(async move {
-                for (id, enabled, json) in entries {
-                    let _ = repo
-                        .upsert_plugin_state(&owner, &id, enabled, Some(&json))
-                        .await;
-                }
-            })
-        });
-        Ok(())
-    }
-}
-
 /// S-07: the audit feed is tenant-scoped by the authenticated principal; a
 /// caller must never see another owner's unification audit rows.
 async fn list_audit_events(State(state): State<AppState>, principal: Principal) -> Response {
@@ -815,9 +746,6 @@ pub async fn wire_surreal_adapters(
     owner_id: &str,
 ) {
     let handle = tokio::runtime::Handle::current();
-    phoenix_plugins::registry::set_default_plugin_state_store(std::sync::Arc::new(
-        SurrealPluginStateStore::new(unification.clone(), owner_id, handle.clone()),
-    ));
     phoenix_recipes::loader::set_recipe_store_backend(std::sync::Arc::new(
         SurrealRecipeStoreBackend::new(unification.clone(), owner_id, handle.clone()),
     ));
