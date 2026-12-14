@@ -17,8 +17,12 @@ use crate::domain::{
 
 pub struct SurrealMessagesStore {
     store: Store,
-    migrated: AtomicBool,
-    migration_lock: tokio::sync::Mutex<()>,
+    /// Install-scope handle used only by the one-time legacy KV migration.
+    /// The old KV payload predates owner scoping, so it must never be
+    /// migrated under whichever tenant happens to trigger the migration.
+    migration_store: Store,
+    migrated: Arc<AtomicBool>,
+    migration_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SurrealMessagesStore {
@@ -31,9 +35,10 @@ impl SurrealMessagesStore {
 
     pub fn new(store: Store) -> Self {
         Self {
+            migration_store: store.clone(),
             store,
-            migrated: AtomicBool::new(false),
-            migration_lock: tokio::sync::Mutex::new(()),
+            migrated: Arc::new(AtomicBool::new(false)),
+            migration_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -45,69 +50,81 @@ impl SurrealMessagesStore {
         if self.migrated.load(Ordering::Acquire) {
             return Ok(());
         }
-        if self.store.kv_get(Self::MIGRATED_KEY).await?.is_some() {
+        let store = &self.migration_store;
+        if store.kv_get(Self::MIGRATED_KEY).await?.is_some() {
             self.migrated.store(true, Ordering::Release);
             return Ok(());
         }
-        if let Some(raw) = self.store.kv_get(Self::ROOMS_KEY).await? {
+        if let Some(raw) = store.kv_get(Self::ROOMS_KEY).await? {
             if let Ok(rooms) = serde_json::from_str::<Vec<GroupRoom>>(&raw) {
                 for room in rooms {
-                    self.write_room(&room).await?;
+                    self.write_room_in(store, &room).await?;
                 }
             }
         }
-        if let Some(raw) = self.store.kv_get(Self::MESSAGES_KEY).await? {
+        if let Some(raw) = store.kv_get(Self::MESSAGES_KEY).await? {
             if let Ok(messages) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
                 for message in messages {
-                    self.write_message(&message).await?;
+                    self.write_message_in(store, &message).await?;
                 }
             }
         }
-        if let Some(raw) = self.store.kv_get(Self::DM_KEY).await? {
+        if let Some(raw) = store.kv_get(Self::DM_KEY).await? {
             if let Ok(messages) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
                 for message in messages {
-                    self.write_message(&message).await?;
+                    self.write_message_in(store, &message).await?;
                 }
             }
         }
-        if let Some(raw) = self.store.kv_get(Self::ACTIVITY_KEY).await? {
+        if let Some(raw) = store.kv_get(Self::ACTIVITY_KEY).await? {
             if let Ok(activities) = serde_json::from_str::<Vec<RoomActivity>>(&raw) {
                 for activity in activities {
-                    self.write_activity(&activity).await?;
+                    self.write_activity_in(store, &activity).await?;
                 }
             }
         }
-        self.store.kv_set(Self::MIGRATED_KEY, "1").await?;
+        store.kv_set(Self::MIGRATED_KEY, "1").await?;
         self.migrated.store(true, Ordering::Release);
         Ok(())
     }
 
-    async fn room_group(&self, name: &str) -> Result<Option<GroupRow>> {
-        if let Some(group) = self
-            .store
-            .get_group_by_name_for_owner(name, self.store.owner_id())
+    async fn room_group_in(store: &Store, name: &str) -> Result<Option<GroupRow>> {
+        if let Some(group) = store
+            .get_group_by_name_for_owner(name, store.owner_id())
             .await?
         {
             return Ok(Some(group));
         }
-        Ok(self.store.get_group_by_name(name).await?)
+        store.get_group_by_name(name).await
     }
 
-    fn room_owner(&self, group: &GroupRow) -> String {
+    async fn room_group(&self, name: &str) -> Result<Option<GroupRow>> {
+        Self::room_group_in(&self.store, name).await
+    }
+
+    fn room_owner_in(store: &Store, group: &GroupRow) -> String {
         group
             .owner_id
             .clone()
-            .unwrap_or_else(|| self.store.owner_id().to_owned())
+            .unwrap_or_else(|| store.owner_id().to_owned())
+    }
+
+    fn room_owner(&self, group: &GroupRow) -> String {
+        Self::room_owner_in(&self.store, group)
+    }
+
+    async fn room_scope_in(store: &Store, name: &str) -> Result<(String, Store)> {
+        match Self::room_group_in(store, name).await? {
+            Some(group) => {
+                let owner = Self::room_owner_in(store, &group);
+                Ok((group.id.clone(), store.scoped_to(&owner)))
+            }
+            None => Ok((name.to_owned(), store.clone())),
+        }
     }
 
     async fn room_scope(&self, name: &str) -> Result<(String, Store)> {
-        match self.room_group(name).await? {
-            Some(group) => {
-                let owner = self.room_owner(&group);
-                Ok((group.id.clone(), self.store.scoped_to(&owner)))
-            }
-            None => Ok((name.to_owned(), self.store.clone())),
-        }
+        Self::room_scope_in(&self.store, name).await
     }
 
     fn policy_value(raw: &str) -> serde_json::Value {
@@ -182,17 +199,16 @@ impl SurrealMessagesStore {
         })
     }
 
-    async fn write_room(&self, room: &GroupRoom) -> Result<GroupRow> {
-        let owner = self.store.owner_id();
-        let existing = self.room_group(&room.name).await?;
+    async fn write_room_in(&self, store: &Store, room: &GroupRoom) -> Result<GroupRow> {
+        let owner = store.owner_id();
+        let existing = Self::room_group_in(store, &room.name).await?;
         let policy = Self::policy_document(
             room.mode.clone(),
             room.category.as_deref(),
             existing.as_ref().map(|group| group.policy.as_str()),
         );
         let parent_id = match room.parent_room.as_deref() {
-            Some(name) if name != room.name => self
-                .room_group(name)
+            Some(name) if name != room.name => Self::room_group_in(store, name)
                 .await?
                 .map(|parent| parent.id),
             _ => existing.as_ref().and_then(|group| group.parent_id.clone()),
@@ -201,8 +217,8 @@ impl SurrealMessagesStore {
             Some(mut group) => {
                 // The room's own owner, not the ambient store owner: the
                 // scoped handle makes the repository refuse a foreign group.
-                let group_owner = self.room_owner(&group);
-                self.store
+                let group_owner = Self::room_owner_in(store, &group);
+                store
                     .scoped_to(&group_owner)
                     .update_group(
                         &group.id,
@@ -233,30 +249,24 @@ impl SurrealMessagesStore {
                     updated_at: Some(room.updated_at.to_rfc3339()),
                     archived_at: None,
                 };
-                self.store.insert_group(&group).await?;
+                store.insert_group(&group).await?;
                 group
             }
         };
         if group.parent_id != parent_id {
-            self.store
-                .move_group(&group.id, parent_id.as_deref())
-                .await?;
+            store.move_group(&group.id, parent_id.as_deref()).await?;
             group.parent_id = parent_id;
         }
 
-        let current = self.store.list_group_members(&group.id).await?;
+        let current = store.list_group_members(&group.id).await?;
         for member in &room.members {
             if !current.iter().any(|row| &row.bot_name == member) {
-                self.store
-                    .add_group_member(&group.id, member, None)
-                    .await?;
+                store.add_group_member(&group.id, member, None).await?;
             }
         }
         for member in current {
             if !room.members.contains(&member.bot_name) {
-                self.store
-                    .remove_group_member(&group.id, &member.bot_name)
-                    .await?;
+                store.remove_group_member(&group.id, &member.bot_name).await?;
             }
         }
         Ok(group)
@@ -323,13 +333,13 @@ impl SurrealMessagesStore {
         }
     }
 
-    async fn write_message(&self, message: &ChatMessage) -> Result<()> {
+    async fn write_message_in(&self, store: &Store, message: &ChatMessage) -> Result<()> {
         let (group_id, store) = match message.room_name.as_deref() {
             Some(room) => {
-                let (group_id, store) = self.room_scope(room).await?;
+                let (group_id, store) = Self::room_scope_in(store, room).await?;
                 (Some(group_id), store)
             }
-            None => (None, self.store.clone()),
+            None => (None, store.clone()),
         };
         store
             .insert_owner_message(&Self::message_row(message, group_id.as_deref()))
@@ -337,8 +347,8 @@ impl SurrealMessagesStore {
         Ok(())
     }
 
-    async fn write_activity(&self, activity: &RoomActivity) -> Result<()> {
-        let (group_id, store) = self.room_scope(&activity.room_name).await?;
+    async fn write_activity_in(&self, store: &Store, activity: &RoomActivity) -> Result<()> {
+        let (group_id, store) = Self::room_scope_in(store, &activity.room_name).await?;
         let row = GroupActivityRow {
             id: activity.id.clone(),
             group_id,
@@ -351,16 +361,81 @@ impl SurrealMessagesStore {
         store.insert_group_activity(&row).await
     }
 
+    /// Owner-scoped handle for one caller. The migration state is shared with
+    /// the install-scope store so the legacy KV payload is migrated exactly
+    /// once, under the install scope.
+    fn scoped_store(&self, owner_id: &str) -> Self {
+        Self {
+            store: self.store.scoped_to(owner_id),
+            migration_store: self.migration_store.clone(),
+            migrated: self.migrated.clone(),
+            migration_lock: self.migration_lock.clone(),
+        }
+    }
+
+    /// Writes the one reply admitted for `admission`, if the ledger has not
+    /// already admitted it. The caller holds the in-process claim for
+    /// `ledger_key`.
+    async fn admit_claimed_reply(
+        &self,
+        store: &Store,
+        admission: &BotReplyAdmission,
+        ledger_key: &str,
+        message: &mut ChatMessage,
+    ) -> Result<Option<ChatMessage>> {
+        if store.kv_get(ledger_key).await?.is_some() {
+            return Ok(None);
+        }
+        message.id = admission.reply_id();
+        // Persist the key before the reply, as the brief requires. A crash
+        // between the two steps leaves the admission claimed but unanswered:
+        // the retry is refused instead of duplicating the reply, and the
+        // deterministic reply id means a manual replay writes the same row.
+        store.kv_set(ledger_key, &message.id).await?;
+        if let Err(error) = self.write_message_in(store, message).await {
+            // Only the claim holder can have written this key; delete it only
+            // while it still holds this reply's id.
+            if store.kv_get(ledger_key).await?.as_deref() == Some(message.id.as_str()) {
+                store.kv_del(ledger_key).await?;
+            }
+            return Err(error);
+        }
+        Ok(Some(message.clone()))
+    }
+}
+
+/// In-process claims for reply admissions.
+///
+/// The durable ledger is read and then written, so two concurrent admissions
+/// could both pass the read. This exclusive claim closes that race inside the
+/// server process - the only process that runs the reply paths. The durable
+/// ledger plus the deterministic reply id then make replays idempotent across
+/// restarts.
+fn admission_claims() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static CLAIMS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    CLAIMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Claims `key`. False when another task in this process already holds it.
+fn claim_admission(key: &str) -> bool {
+    let mut claims = admission_claims()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    claims.insert(key.to_owned())
+}
+
+fn release_admission(key: &str) {
+    let mut claims = admission_claims()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    claims.remove(key);
 }
 
 #[async_trait]
 impl MessagesPluginRepository for SurrealMessagesStore {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn MessagesPluginRepository> {
-        Arc::new(Self {
-            store: self.store.scoped_to(owner_id),
-            migrated: AtomicBool::new(false),
-            migration_lock: tokio::sync::Mutex::new(()),
-        })
+        Arc::new(self.scoped_store(owner_id))
     }
 
     async fn list_rooms(&self) -> Result<Vec<GroupRoom>> {
@@ -389,7 +464,7 @@ impl MessagesPluginRepository for SurrealMessagesStore {
 
     async fn save_room(&self, room: &GroupRoom) -> Result<()> {
         self.migrate_once().await?;
-        self.write_room(room).await?;
+        self.write_room_in(&self.store, room).await?;
         Ok(())
     }
 
@@ -432,7 +507,7 @@ impl MessagesPluginRepository for SurrealMessagesStore {
 
     async fn save_message(&self, message: &ChatMessage) -> Result<()> {
         self.migrate_once().await?;
-        self.write_message(message).await
+        self.write_message_in(&self.store, message).await
     }
 
     async fn admit_room_bot_reply(
@@ -446,18 +521,16 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         let (group_id, store) = self.room_scope(room).await?;
         let admission = BotReplyAdmission::new(group_id, source_message_id, bot_target);
         let ledger_key = admission.ledger_key();
-        if store.kv_get(&ledger_key).await?.is_some() {
+        // The ledger read in `admit_claimed_reply` is not atomic, so the
+        // in-process claim is what makes check-and-write exclusive.
+        if !claim_admission(&ledger_key) {
             return Ok(None);
         }
-        message.id = admission.reply_id();
-        // Claim the key before the write: a replay after a crash between the
-        // two steps loses one reply (retryable) but never admits a duplicate.
-        store.kv_set(&ledger_key, &message.id).await?;
-        if let Err(error) = self.write_message(&message).await {
-            store.kv_del(&ledger_key).await?;
-            return Err(error);
-        }
-        Ok(Some(message))
+        let admitted = self
+            .admit_claimed_reply(&store, &admission, &ledger_key, &mut message)
+            .await;
+        release_admission(&ledger_key);
+        admitted
     }
 
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool> {
@@ -544,7 +617,7 @@ impl MessagesPluginRepository for SurrealMessagesStore {
 
     async fn log_activity(&self, activity: &RoomActivity) -> Result<()> {
         self.migrate_once().await?;
-        self.write_activity(activity).await
+        self.write_activity_in(&self.store, activity).await
     }
 
     async fn list_activity(&self, room: &str, limit: usize) -> Result<Vec<RoomActivity>> {

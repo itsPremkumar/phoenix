@@ -26,20 +26,29 @@ if (-not [string]::IsNullOrEmpty($env:CARGO_BUILD_RUSTC_WRAPPER)) { throw 'ASSER
 Write-Host 'ok - CARGO_BUILD_RUSTC_WRAPPER cleared'
 
 # Target-dir resolution skips candidates containing spaces and probes writability.
-# The fixture must live on a space-free root: the profile TEMP path itself
-# contains a space on this machine, which would invalidate every candidate.
-$base = Join-Path $env:SystemDrive ("phoenix-ps-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$spaced = Join-Path $base 'with space'
-$valid = Join-Path $base 'valid-target'
-$null = New-Item -ItemType Directory -Force -Path $valid
+# Exercise relative candidate probing inside an owned temporary directory.
+$base = Join-Path ([IO.Path]::GetTempPath()) ("phoenix-ps-test-" + [guid]::NewGuid().ToString('N'))
+$fixture = [IO.Directory]::CreateDirectory($base)
+Push-Location -LiteralPath $fixture.FullName
 try {
+    $spaced = 'with space'
+    $valid = 'valid-target'
     $resolved = Resolve-PhoenixBuildTargetDir -Candidates @($spaced, $valid)
     Assert-Equal $resolved $valid "spaced candidate skipped, valid candidate returned"
-    if (Test-Path (Join-Path $valid '.phoenix-write-probe')) { throw 'ASSERT FAIL [probe cleanup]: probe file left behind' }
-    Write-Host 'ok - probe file cleaned up'
+    Assert-Equal (Test-Path $spaced) $false 'skipped path was not created'
+    Assert-Equal @(Get-ChildItem -LiteralPath $valid -Force).Count 0 'probe file cleaned up'
+    $sentinel = Join-Path $valid '.phoenix-write-probe'
+    Set-Content -LiteralPath $sentinel -Value 'operator'
+    Assert-Equal (Resolve-PhoenixBuildTargetDir -Candidates @($valid)) $valid 'repeat probe'
+    Assert-Equal (Get-Content -LiteralPath $sentinel) 'operator' 'preserves pre-existing file'
+    $rejected = $false
+    try { Get-PhoenixCargoTarget -Override $spaced } catch { $rejected = $_.Exception.Message -match 'space-free' }
+    Assert-Equal $rejected $true 'explicit whitespace path rejected'
+} finally {
+    Pop-Location
+    if ($fixture.Parent.FullName -ne (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd('\','/')) {
+        throw 'Unexpected fixture root'
+    }
+    Remove-Item -LiteralPath $fixture.FullName -Recurse -Force
 }
-finally {
-    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
-}
-
 Write-Host 'Phoenix.Build tests passed'

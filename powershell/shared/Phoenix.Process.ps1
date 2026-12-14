@@ -4,8 +4,7 @@
 
 # Launch detached through WMI so the child is parented by WmiPrvSE.exe and
 # survives harness/session restarts. Returns the Win32_ProcessCreate result;
-# callers decide whether a nonzero ReturnValue is fatal (start.ps1 checks,
-# dev-backend.ps1 logs the PID either way — both preserved).
+# Callers must check ReturnValue.
 function Start-DetachedViaWmi {
     param(
         [Parameter(Mandatory = $true)][string]$CommandLine,
@@ -26,7 +25,7 @@ function Wait-PhoenixHealth {
     )
     for ($i = 0; $i -lt $Attempts; $i++) {
         try {
-            $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec
+            $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -MaximumRedirection 0 -TimeoutSec $TimeoutSec
             if ($resp.StatusCode -eq 200) { return $true }
         }
         catch {
@@ -37,13 +36,20 @@ function Wait-PhoenixHealth {
     return $false
 }
 
-# Stop whatever is listening on a port (dev-backend.ps1 behavior, preserved).
-function Stop-BackendOnPort([int]$listenPort) {
-    $conns = Get-NetTCPConnection -State Listen -LocalPort $listenPort -ErrorAction SilentlyContinue
-    foreach ($conn in $conns) {
-        if ($conn.OwningProcess -gt 0) {
-            Write-DevStep "Stopping existing backend (PID $($conn.OwningProcess)) on port $listenPort"
-            Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
-        }
+# A port identifies a listener, never permission to terminate it.
+function Stop-BackendOnPort {
+    param([int]$listenPort, [System.Diagnostics.Process]$OwnedProcess)
+    if ($OwnedProcess -and -not $OwnedProcess.HasExited) {
+        $OwnedProcess.Kill()
+        $OwnedProcess.WaitForExit()
     }
+    if (Test-PhoenixListener -Port $listenPort) {
+        throw "Port $listenPort is occupied by another process. Choose a different development port."
+    }
+}
+
+function Test-PhoenixListener {
+    param([ValidateRange(1,65535)][int]$Port)
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    return $listeners.Port -contains $Port
 }

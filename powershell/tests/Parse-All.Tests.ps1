@@ -2,10 +2,14 @@
 # Exits 1 and prints each file with parse errors; exits 0 when all parse.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$files = @()
-$files += Get-ChildItem -LiteralPath $root -File -Filter *.ps1
-$files += Get-ChildItem -LiteralPath (Join-Path $root 'scripts') -Recurse -File -Filter *.ps1
-$files += Get-ChildItem -LiteralPath (Join-Path $root 'powershell') -Recurse -File -Filter *.ps1
+$files = @(Get-ChildItem -LiteralPath $root -File -Filter *.ps1)
+foreach ($folder in @('scripts','powershell','apps','seed','tests','.phoenix/tray')) {
+    $directory = Join-Path $root $folder
+    if (Test-Path -LiteralPath $directory -PathType Container) {
+        $files += @(Get-ChildItem -LiteralPath $directory -Recurse -File -Filter *.ps1)
+    }
+}
+if ($files.Count -eq 0) { throw 'PowerShell discovery found no files' }
 $failures = @()
 foreach ($file in $files) {
     $tokens = $null

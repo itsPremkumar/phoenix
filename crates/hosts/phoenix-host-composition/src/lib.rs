@@ -2186,7 +2186,7 @@ mod tests {
         assert_eq!(status.state, phoenix_plugins::PluginState::Disabled);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_unclassified_plugin_is_mounted_instead_of_silently_skipped() {
         let directory = tempfile::tempdir().unwrap();
         let store =
@@ -2214,7 +2214,7 @@ mod tests {
         assert_eq!(status.state, phoenix_plugins::PluginState::Active);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn extra_plugins_duplicate_of_builtin_does_not_double_register() {
         // F09: the builtins register `GoalsPlugin` and `SchedulerPlugin`
         // unconditionally. Supplying either again through `extra_plugins`
@@ -2267,7 +2267,7 @@ mod tests {
         assert!(!scheduler_activated.load(std::sync::atomic::Ordering::SeqCst));
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn the_verifier_seam_is_defined_and_provided_by_the_composition() {
         let directory = tempfile::tempdir().unwrap();
         let store =
@@ -2302,7 +2302,7 @@ mod tests {
         assert_eq!(status.state, phoenix_plugins::PluginState::Active);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn the_default_composition_mounts_the_mandatory_runtime_services() {
         let directory = tempfile::tempdir().unwrap();
         let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("composition.db"))

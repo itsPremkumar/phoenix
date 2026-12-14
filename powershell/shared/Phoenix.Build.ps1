@@ -9,28 +9,56 @@ function Resolve-PhoenixBuildTargetDir {
     param([string[]]$Candidates)
 
     if (-not $Candidates) {
-        $Candidates = @(
-            (Join-Path $script:RepoRoot 'target'),
-            (Join-Path $env:SystemDrive 'phoenix-target'),
-            $script:TargetDir
-        )
+        $Candidates = @(Get-PhoenixCargoTarget)
     }
+    $failures = @()
     foreach ($candidate in $Candidates) {
         if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
-        if ($candidate -match '\s') { continue }
-        try {
-            New-Item -ItemType Directory -Force -Path $candidate -ErrorAction Stop | Out-Null
-            $probe = Join-Path $candidate '.phoenix-write-probe'
-            Set-Content -LiteralPath $probe -Value 'probe' -ErrorAction Stop
-            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-            return $candidate
-        }
-        catch {
+        if ($candidate -match '\s') {
+            $failures += "Whitespace in '$candidate'"
             continue
         }
+        try {
+            $directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($candidate)
+            [void][IO.Directory]::CreateDirectory($directory)
+            # Never overwrite another build's probe or an operator file.
+            $probe = Join-Path $directory ([IO.Path]::GetRandomFileName())
+            $stream = [IO.File]::Open($probe, 'CreateNew', 'Write', 'None')
+            try { $stream.WriteByte(1) }
+            finally {
+                $stream.Dispose()
+                [IO.File]::Delete($probe)
+            }
+            return $candidate
+        } catch {
+            $failures += $_.Exception.Message
+        }
     }
-    throw ("Could not find a short, space-free directory for the build target. " +
-           "Tried: " + ($Candidates -join ', ') + ". Set PHOENIX_TARGET_DIR to one and retry.")
+    throw "Set PHOENIX_TARGET_DIR to a writable short path without spaces. $($failures -join ' / ')"
+}
+
+function Get-PhoenixCargoTarget {
+    param([string]$Override)
+    $path = if ($Override) { $Override } elseif ($env:CARGO_TARGET_DIR) {
+        $env:CARGO_TARGET_DIR
+    } else { $script:TargetDir }
+    if ([string]::IsNullOrWhiteSpace($path)) { throw 'Missing Cargo target directory.' }
+    if (-not [IO.Path]::IsPathRooted($path)) { $path = Join-Path $script:RepoRoot $path }
+    $path = [IO.Path]::GetFullPath($path)
+    if ($path -match '\s') { throw "Set PHOENIX_TARGET_DIR or CARGO_TARGET_DIR to a short space-free path. Got '$path'." }
+    return $path
+}
+
+function Invoke-PhoenixCliBuild {
+    param([switch]$Release, [switch]$Offline)
+    $arguments = @('build', '-p', 'phoenix-cli', '--bin', 'phoenix', '--locked', '-j', '1')
+    if ($Release) { $arguments += '--release' }
+    if ($Offline) { $arguments += '--offline' }
+    Push-Location -LiteralPath $script:RepoRoot
+    try {
+        & cargo @arguments
+        if ($LASTEXITCODE -ne 0) { throw "Phoenix CLI build failed (exit $LASTEXITCODE)." }
+    } finally { Pop-Location }
 }
 
 # How many crates may be compiled at the same time. The release profile uses

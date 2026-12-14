@@ -140,7 +140,7 @@ if (-not (Test-Path -LiteralPath $rustValidator -PathType Leaf)) {
     Add-Failure "Rust-embedded SurrealQL validator missing: $(Get-RelativePath $rustValidator)"
 }
 else {
-    $node = Get-Command node -ErrorAction SilentlyContinue
+    $node = $ExecutionContext.InvokeCommand.GetCommand('node', 'Application')
     if (-not $node) {
         Add-Failure "node not found; SurrealQL embedded in Rust sources is unvalidated ($(Get-RelativePath $rustValidator))"
     }
@@ -148,7 +148,7 @@ else {
         $previousPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            & node $rustValidator --root $Root --allowlist $RustAllowlist
+            & $node.Source $rustValidator --root $Root --allowlist $RustAllowlist
             $rustExit = $LASTEXITCODE
         }
         finally {

@@ -1,15 +1,20 @@
 //! Durable admission of bot replies.
 //!
 //! A bot reply is admitted once per `(group, source message, bot target)`.
-//! The admission is persisted in the owner's key/value ledger before the
-//! reply message is written, so a replayed admission (retry, duplicate
-//! mention, crash recovery) cannot insert a second reply.
+//! The admission is recorded in the owner's key/value ledger before the reply
+//! message is written, so a replayed admission (retry, duplicate mention,
+//! crash recovery) cannot insert a second reply.
+//!
+//! The native room acknowledgement in
+//! `phoenix-api-collaboration/src/collaboration/groups.rs` derives the same
+//! ledger key and reply id for the same triple, so one bot reply is admitted
+//! across both delivery paths even though the two crates cannot share code
+//! (a host route crate and a plugin crate must not depend on each other).
 
 use serde::{Deserialize, Serialize};
 
-/// Namespace for the uuid v5 reply ids derived from an admission key. It is a
-/// fixed, arbitrary value: changing it would orphan every admitted reply.
-const REPLY_ID_NAMESPACE: uuid::Uuid = uuid::Uuid::from_u128(0x6d73_6772_6570_6c79_5f61_646d_6973_7369);
+/// Prefix of the reply-admission ledger. Both delivery paths use it.
+pub const REPLY_ADMISSION_KEY_PREFIX: &str = "plugin.bot_reply.admission.v1:";
 
 /// One bot reply admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,24 +39,23 @@ impl BotReplyAdmission {
 
     /// Ledger key persisted before the reply message.
     ///
-    /// The native room acknowledgement in
-    /// `phoenix-api-collaboration/src/collaboration/groups.rs` uses the same
-    /// `(group, message, bot)` triple for its own ledger; keep the two key
-    /// schemes in sync when either side changes.
+    /// Keep this format in sync with `bot_reply_admission_key` in
+    /// `phoenix-api-collaboration/src/collaboration/groups.rs`.
     pub fn ledger_key(&self) -> String {
         format!(
-            "plugin.messages.reply_admission.v1:{}:{}:{}",
+            "{REPLY_ADMISSION_KEY_PREFIX}{}:{}:{}",
             self.group_id, self.message_id, self.bot_target
         )
     }
 
-    /// Deterministic reply message id: a lost claim race upserts this same row
-    /// instead of inserting a duplicate.
+    /// Deterministic reply message id: a replay upserts the same row, and the
+    /// native room path computes the identical id for the identical triple.
+    ///
+    /// Keep this algorithm in sync with `bot_reply_message_id` in
+    /// `phoenix-api-collaboration/src/collaboration/groups.rs`.
     pub fn reply_id(&self) -> String {
-        format!(
-            "msg-reply-{}",
-            uuid::Uuid::new_v5(&REPLY_ID_NAMESPACE, self.ledger_key().as_bytes()).simple()
-        )
+        let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, self.ledger_key().as_bytes());
+        format!("reply_{}", id.simple())
     }
 }
 
@@ -80,10 +84,19 @@ mod tests {
     #[test]
     fn ledger_keys_include_the_full_admission_triple() {
         let admission = BotReplyAdmission::new("grp_a", "gmsg_1", "architect");
-        let key = admission.ledger_key();
-        assert!(key.starts_with("plugin.messages.reply_admission.v1:"));
-        assert!(key.contains("grp_a"));
-        assert!(key.contains("gmsg_1"));
-        assert!(key.ends_with("architect"));
+        assert_eq!(
+            admission.ledger_key(),
+            "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect"
+        );
+    }
+
+    /// Pinned so the native room path (a different crate) cannot drift from
+    /// this algorithm without failing its own copy of this assertion.
+    #[test]
+    fn reply_ids_match_the_shared_cross_crate_convention() {
+        assert_eq!(
+            BotReplyAdmission::new("grp_a", "gmsg_1", "architect").reply_id(),
+            "reply_b2b2d7313e0853d3a64f632a25f44dc5"
+        );
     }
 }

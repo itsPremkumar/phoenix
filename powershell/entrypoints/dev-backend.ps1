@@ -4,8 +4,7 @@
 
 .DESCRIPTION
     Provides a Vite-like watch loop for the Rust backend on Windows without
-    requiring external tools (uses `cargo-watch` if installed, otherwise uses
-    a built-in .NET FileSystemWatcher with debounce).
+    requiring external tools. All modes share one debounced file watcher.
 
     Respects the repository's low-RAM Windows build settings (`--offline -j 1`,
     a short space-free target directory, and no rustc wrapper).
@@ -48,28 +47,21 @@
 param(
     [ValidateSet("check", "test", "serve")]
     [string]$Mode = "check",
-    [string]$Crate = "phoenix-api",
-    [string]$TestFilter = "",
-    [int]$Port = 0,
-    [int]$DebounceMs = 600
+    [ValidatePattern("^[a-zA-Z0-9_][a-zA-Z0-9_-]*$")][string]$Crate = "phoenix-api",
+    [ValidatePattern("^(?!-).*")][string]$TestFilter = "",
+    [ValidateRange(0,65535)][int]$Port = 0,
+    [ValidateRange(1,60000)][int]$DebounceMs = 600,
+    [switch]$Once
 )
 
 $ErrorActionPreference = "Stop"
-# This script lives in powershell/entrypoints/, two levels below the repo
-# root. Walk up until Cargo.toml is found so the repository root, scripts/,
-# and powershell/entrypoints/ all resolve to the same root.
-$repoRoot = $PSScriptRoot
-while (-not (Test-Path -LiteralPath (Join-Path $repoRoot "Cargo.toml"))) {
-    $parent = Split-Path -Parent $repoRoot
-    if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $repoRoot) { break }
-    $repoRoot = $parent
-}
-. (Join-Path $repoRoot 'powershell/shared/Phoenix.Config.ps1')
-. (Join-Path $repoRoot 'powershell/shared/Phoenix.Console.ps1')
-. (Join-Path $repoRoot 'powershell/shared/Phoenix.Build.ps1')
-. (Join-Path $repoRoot 'powershell/shared/Phoenix.Process.ps1')
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Console.ps1')
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Build.ps1')
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Process.ps1')
+if ($Once -and $Mode -eq 'serve') { throw '-Once supports check and test only.' }
 $tmpDir = Join-Path $repoRoot ".tmp"
-[System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
+[void][System.IO.Directory]::CreateDirectory($tmpDir)
 
 $env:TEMP = $tmpDir
 $env:TMP = $tmpDir
@@ -84,8 +76,7 @@ if (-not $PSBoundParameters.ContainsKey('Port') -or $Port -le 0) {
 # path has spaces can fail with "filename or extension is too long (os error
 # 206)". Use the short, space-free directory supplied by PHOENIX_TARGET_DIR (or
 # its TEMP-based default) so builds do not depend on the checkout location.
-$env:CARGO_TARGET_DIR = $script:TargetDir
-[System.IO.Directory]::CreateDirectory($env:CARGO_TARGET_DIR) | Out-Null
+$env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir
 Write-Host "Dev target directory: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray
 
 # sccache is deliberately not used: its own dep-info re-spawn overflows the
@@ -99,115 +90,85 @@ Disable-PhoenixSccache
 $script:serveProc = $null
 
 function Invoke-BackendCycle {
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $repoRoot
     try {
-        switch ($Mode) {
-            "check" {
-                # --keep-going collects every error in one pass (fewer
-                # fix/recheck cycles on this slow-building machine).
-                Write-DevStep "cargo check -p $Crate --offline -j 1 --keep-going"
-                & cargo check -p $Crate --offline -j 1 --keep-going
+        if ($Mode -eq 'check') {
+            & cargo check --locked -p $Crate --offline -j 1 --keep-going
+            $script:cycleExit = $LASTEXITCODE
+        } elseif ($Mode -eq 'test') {
+            # Pass values as arguments, never interpolate user filters into executable code.
+            $runner = Join-Path $repoRoot 'powershell/tests/Run-IsolatedDbTests.ps1'
+            $testArgs = @('test','--locked','-p',$Crate,'--offline','-j','1')
+            if ($TestFilter) { $testArgs += $TestFilter }
+            $summary = @()
+            & $runner -Command '& cargo @testArgs' | ForEach-Object {
+                Write-Output $_
+                if ("$_" -match '^test result: ok\. (\d+) passed;') { $summary += [int]$Matches[1] }
             }
-            "test" {
-                if ([string]::IsNullOrWhiteSpace($TestFilter)) {
-                    Write-DevStep "cargo test -p $Crate --offline -j 1"
-                    & cargo test -p $Crate --offline -j 1
-                } else {
-                    Write-DevStep "cargo test -p $Crate $TestFilter --offline -j 1"
-                    & cargo test -p $Crate $TestFilter --offline -j 1
-                }
+            $script:cycleExit = $LASTEXITCODE
+            if ($script:cycleExit -eq 0 -and ($summary | Measure-Object -Sum).Sum -lt 1) {
+                throw "No passing tests found for $Crate. Check the test filter."
             }
-            "serve" {
-                Write-DevStep "Building phoenix.exe (cargo build -p phoenix-cli --bin phoenix --offline -j 1)"
-                & cargo build -p phoenix-cli --bin phoenix --offline -j 1
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Host "Build failed (exit $LASTEXITCODE); keeping previous server state." -ForegroundColor Red
-                    return
-                }
-                if ($script:serveProc -and -not $script:serveProc.HasExited) {
-                    Stop-Process -Id $script:serveProc.Id -Force -ErrorAction SilentlyContinue
-                }
-                Stop-BackendOnPort -listenPort $Port
-                $exe = Join-Path $env:CARGO_TARGET_DIR "debug/phoenix.exe"
-                Write-DevStep "Starting $exe serve"
-
-                # Start-Process leaves the server inside this script's process
-                # tree, so a harness/session restart kills it. Launch through
-                # WMI instead: the parent becomes WmiPrvSE.exe and the server
-                # survives. Track it by the port rather than by a PID we no
-                # longer own.
-                $outLog = Join-Path $tmpDir "phoenix-serve.out.log"
-                $errLog = Join-Path $tmpDir "phoenix-serve.err.log"
-                $launch = 'cmd.exe /c cd /d "{0}" && "{1}" serve > "{2}" 2> "{3}"' -f `
-                    $repoRoot, $exe, $outLog, $errLog
-                $result = Start-DetachedViaWmi -CommandLine $launch -WorkingDirectory $repoRoot
-                Write-DevStep "Backend restarted (WMI PID $($result.ProcessId)) on port $Port"
-                $script:serveProc = $null
+        } else {
+            Invoke-PhoenixCliBuild -Offline
+            $exe = Join-Path $env:CARGO_TARGET_DIR 'debug/phoenix.exe'
+            if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing $exe" }
+            Stop-BackendOnPort -listenPort $Port -OwnedProcess $script:serveProc
+            $env:PHOENIX_PORT = "$Port"
+            $script:serveProc = Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden
+            if (-not (Wait-PhoenixHealth -Url (Get-PhoenixReadyUrl -Port $Port)) -or $script:serveProc.HasExited) {
+                throw "Development server failed readiness on port $Port."
             }
+            Write-DevStep "Ready on port $Port (PID $($script:serveProc.Id))"
+            $script:cycleExit = 0
         }
-    } finally {
-        Pop-Location
-    }
+        if ($script:cycleExit -ne 0) { Write-Warning "$Mode failed (exit $script:cycleExit)." }
+    } finally { Pop-Location }
 }
 
-# If cargo-watch is installed and mode is check/test, delegate directly.
-if ($Mode -ne "serve" -and (Get-Command cargo-watch -ErrorAction SilentlyContinue)) {
-    $cmd = if ($Mode -eq "check") {
-        "check -p $Crate --offline -j 1"
-    } elseif ([string]::IsNullOrWhiteSpace($TestFilter)) {
-        "test -p $Crate --offline -j 1"
-    } else {
-        "test -p $Crate $TestFilter --offline -j 1"
-    }
-    Write-DevStep "Using cargo-watch: $cmd"
-    Push-Location $repoRoot
-    try {
-        & cargo watch -w crates -x $cmd
-    } finally {
-        Pop-Location
-    }
-    exit $LASTEXITCODE
+if ($Once) {
+    Invoke-BackendCycle
+    exit $script:cycleExit
 }
 
-Write-DevStep "Watching crates/ for .rs / Cargo.toml changes (Mode=$Mode, Crate=$Crate). Press Ctrl+C to stop."
-Invoke-BackendCycle
-
-$watcher = New-Object System.IO.FileSystemWatcher
-$watcher.Path = Join-Path $repoRoot "crates"
+# Queue events in the current session. Event action jobs have separate script scopes.
+$watcher = [IO.FileSystemWatcher]::new((Join-Path $repoRoot 'crates'))
 $watcher.IncludeSubdirectories = $true
-$watcher.NotifyFilter = [System.IO.NotifyFilters]::LastWrite -bor [System.IO.NotifyFilters]::FileName
-$watcher.EnableRaisingEvents = $true
-
-$pending = $false
-$lastChange = Get-Date
-
-$onChange = {
-    param($sender, $e)
-    if ($e.FullPath -match '\.(rs|toml)$') {
-        $script:pending = $true
-        $script:lastChange = Get-Date
-    }
-}
-
-$handlers = @(
-    (Register-ObjectEvent -InputObject $watcher -EventName Changed -Action $onChange),
-    (Register-ObjectEvent -InputObject $watcher -EventName Created -Action $onChange),
-    (Register-ObjectEvent -InputObject $watcher -EventName Renamed -Action $onChange)
-)
-
+$watcher.NotifyFilter = [IO.NotifyFilters]::LastWrite -bor [IO.NotifyFilters]::FileName
+$subscriptions = @()
 try {
+    foreach ($kind in 'Changed','Created','Renamed','Deleted','Error') {
+        $id = "Phoenix-$([guid]::NewGuid())-$kind"
+        Register-ObjectEvent -InputObject $watcher -EventName $kind -SourceIdentifier $id
+        $subscriptions += $id
+    }
+    $watcher.EnableRaisingEvents = $true
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $pending = $true
+    Write-DevStep "Watching crates ($Mode). Press Ctrl+C to stop."
     while ($true) {
-        Start-Sleep -Milliseconds 150
-        if ($script:pending -and (((Get-Date) - $script:lastChange).TotalMilliseconds -ge $DebounceMs)) {
-            $script:pending = $false
-            Invoke-BackendCycle
+        foreach ($eventItem in @(Get-Event | Where-Object { $_.SourceIdentifier -in $subscriptions })) {
+            Remove-Event -EventIdentifier $eventItem.EventIdentifier
+            $change = $eventItem.SourceEventArgs
+            if ($change -is [IO.ErrorEventArgs]) { throw $change.GetException() }
+            if ($change.FullPath -match '\.(rs|toml)$' -or $change.OldFullPath -match '\.(rs|toml)$') {
+                $pending = $true
+                $timer.Restart()
+            }
         }
+        if ($pending -and $timer.ElapsedMilliseconds -ge $DebounceMs) {
+            $pending = $false
+            try { Invoke-BackendCycle } catch {
+                Write-Warning "Cycle failed. $($_.Exception.Message) Waiting for a source change."
+            }
+        }
+        Start-Sleep -Milliseconds 150
     }
 } finally {
     $watcher.EnableRaisingEvents = $false
-    foreach ($h in $handlers) { Unregister-Event -SubscriptionId $h.Id -ErrorAction SilentlyContinue }
+    foreach ($id in $subscriptions) { Unregister-Event -SourceIdentifier $id }
     $watcher.Dispose()
     if ($script:serveProc -and -not $script:serveProc.HasExited) {
-        Stop-Process -Id $script:serveProc.Id -Force -ErrorAction SilentlyContinue
+        Stop-BackendOnPort -listenPort $Port -OwnedProcess $script:serveProc
     }
 }

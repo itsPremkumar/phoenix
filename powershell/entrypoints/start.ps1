@@ -5,7 +5,7 @@
 .DESCRIPTION
     Builds with:
 
-        cargo build --release -p phoenix-cli -j 1
+        cargo build --locked --release -p phoenix-cli --bin phoenix -j 1
 
     with two environment corrections:
 
@@ -42,7 +42,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$LogPrefix = "build",
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$LogPrefix = "build",
     [switch]$NoBuild
 )
 
@@ -53,7 +53,7 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repoRoot 'powershell/shared/Phoenix.Build.ps1')
 . (Join-Path $repoRoot 'powershell/shared/Phoenix.Process.ps1')
 $tmpDir = Join-Path $repoRoot ".tmp"
-[System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
+[void][System.IO.Directory]::CreateDirectory($tmpDir)
 
 # The target directory is operator-controlled (PHOENIX_TARGET_DIR) and never a
 # drive-root path baked into this script.
@@ -67,12 +67,12 @@ Disable-PhoenixSccache
 $env:CARGO_TARGET_DIR = $targetDir
 
 # The cargo invocation:
-$inner = 'cd /d "{0}" && cargo build --release -p phoenix-cli -j 1 > "{1}" 2> "{2}"' -f `
-    $repoRoot, $outLog, $errLog
+$inner = 'set "CARGO_TARGET_DIR={0}" && set "RUSTC_WRAPPER=" && set "CARGO_BUILD_RUSTC_WRAPPER=" && cargo build --locked --release -p phoenix-cli --bin phoenix -j 1 > "{1}" 2> "{2}"' -f `
+    $targetDir, $outLog, $errLog
 $launch = 'cmd.exe /c {0}' -f $inner
 
 Write-Host "==> Exact command being launched:" -ForegroundColor Cyan
-Write-Host "    cargo build --release -p phoenix-cli -j 1" -ForegroundColor Gray
+Write-Host "    cargo build --locked --release -p phoenix-cli --bin phoenix -j 1" -ForegroundColor Gray
 Write-Host "    CARGO_TARGET_DIR = $targetDir" -ForegroundColor Gray
 Write-Host "    stdout -> $outLog" -ForegroundColor Gray
 Write-Host "    stderr -> $errLog" -ForegroundColor Gray

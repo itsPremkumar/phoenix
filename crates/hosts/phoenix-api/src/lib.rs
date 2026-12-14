@@ -1476,7 +1476,11 @@ async fn authenticate(
                         .get_group_by_name_for_owner(room, &owner)
                         .await
                     {
-                        Ok(Some(_)) => {}
+                        Ok(Some(group)) => {
+                            request
+                                .extensions_mut()
+                                .insert(phoenix_api_kernel::AuthorizedGroupRoom(group));
+                        }
                         Ok(None) => {
                             // Rows written before owner scoping have no owner;
                             // keep them readable instead of breaking installs.
@@ -1484,16 +1488,32 @@ async fn authenticate(
                             // through the capability-gated admin binding instead
                             // of the owner-scoped repository used above.
                             #[allow(deprecated)]
-                            let legacy = phoenix_storage_surrealdb::GroupGraphAdminRepository::get_group_by_name(
+                            let legacy = match phoenix_storage_surrealdb::GroupGraphAdminRepository::get_group_by_name(
                                 admin_group_repository.as_ref(),
                                 room,
                             )
                             .await
-                            .ok()
-                            .flatten()
-                            .is_some_and(|group| group.owner_id.is_none());
-                            if !legacy {
-                                return api_error(StatusCode::NOT_FOUND, "group not found");
+                            {
+                                Ok(group) => group.filter(|group| group.owner_id.is_none()),
+                                Err(error) => {
+                                    return api_error(
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        &format!(
+                                            "group authorization is unavailable: {}",
+                                            error.public_message()
+                                        ),
+                                    );
+                                }
+                            };
+                            match legacy {
+                                Some(group) => {
+                                    request.extensions_mut().insert(
+                                        phoenix_api_kernel::AuthorizedGroupRoom(group),
+                                    );
+                                }
+                                None => {
+                                    return api_error(StatusCode::NOT_FOUND, "group not found");
+                                }
                             }
                         }
                         Err(error) => {

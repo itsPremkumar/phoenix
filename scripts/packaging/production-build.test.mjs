@@ -79,8 +79,14 @@ test("package manager and container frontend build use the same frozen dependenc
   // packaging verify those bytes before staging them.
   const script = read("powershell/build/build-production.ps1");
   assert.match(script, /\$LASTEXITCODE -ne 0/);
-  assert.match(script, /@\('build', '-p', 'phoenix-cli'\)/);
-  assert.match(script, /bun --cwd frontend run build/);
+  assert.match(script, /Invoke-PhoenixCliBuild -Release:\(\$Profile -eq 'release'\) -Offline:\$Offline/);
+  assert.match(script, /\$env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir/);
+  assert.match(read("powershell/shared/Phoenix.Build.ps1"),
+    /@\('build', '-p', 'phoenix-cli', '--bin', 'phoenix', '--locked', '-j', '1'\)/);
+  assert.match(script, /Invoke-PhoenixFrontendBuild -FrontendPath \(Join-Path \$root 'frontend'\)/);
+  const frontend = read("powershell/shared/Phoenix.Frontend.ps1");
+  assert.match(frontend, /bun install --frozen-lockfile/);
+  assert.match(frontend, /bun run build/);
   assert.match(script, /PHOENIX_FRONTEND_VERIFY_DIST/);
   assert.match(script, /scripts\/packaging\/package-production\.mjs/);
   assert.match(script, /scripts\/packaging\/production-build\.test\.mjs/);

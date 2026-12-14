@@ -1,42 +1,53 @@
 # Phoenix agent handoff
 
-Resumable state for the next agent session. Updated 2026-12-13.
+Resumable state for the next agent session. Updated 2026-12-14 at `main` `2c62bba0`.
+Per AGENTS.md this file is the last-handoff record: verify it against `git status --short` and
+`git rev-parse HEAD` before relying on it.
 
 ## Environment
 
-- Repository: `C:\Users\PREM KUMAR\Videos\phoenix`, branch `main`, HEAD `7127c1bb` (plus external operator commits).
+- Repository: `C:\Users\PREM KUMAR\Videos\phoenix`, branch `main`.
 - Toolchain: rustc 1.99.1 x86_64-pc-windows-msvc, Node v24.21.0, Bun 1.4.4, SurrealDB 4.1.0
   (`%USERPROFILE%\.surrealdb\components\db\4.1.0\surreal-db.exe`).
 - `CARGO_TARGET_DIR=C:\phx-t`; one Cargo command at a time with `-j 1` (AGENTS.md).
-- External SurrealDB running at `ws://127.0.0.1:8000` (surrealkv data under the approved temp dir); credentials from `.env`.
+- External SurrealDB at `ws://127.0.0.1:8000` (surrealkv data in the approved temp dir); credentials from `.env`.
+- Warning: the checkout is shared with concurrent operator activity - new commits and edits appear
+  outside this session. Never rewrite their history; preserve uncommitted work you did not author.
 
 ## Active work at handoff time
 
-- Parallel subagent lanes (containment + verification): F14 model-config auth, F03 workflow approval,
-  F12 evolution identity, F13 room-stream scope (independent review), F15 estop authority.
-- Staged briefs in `.superpowers/sdd/phoenix-advanced-plan/briefs/` (F02 plan pinning among them).
-- The integration ledger lives at `.superpowers/sdd/phoenix-advanced-plan/progress.md` (git-ignored scratch; authoritative for lane history).
+Containment and verification lanes (parallel subagents, serialized on the Cargo slot):
+F14 model-config auth, F03 workflow approval, F12 evolution identity, F15 estop authority,
+F13 repair round (review returned REQUEST-CHANGES), F04 event-delivery trace (done, brief staged).
+
+Staged briefs (`.superpowers/sdd/phoenix-advanced-plan/briefs/`): D (F03), E (F12), F (F13),
+G (F15), H (F02), I (F04).
+
+## Completed and recorded
+
+- F18 harness imports fixed; 22 Playwright tests discovered; `bun run verify` green.
+- Inventory refreshed at `3268f55b`; F01-F06 re-confirmed; defects D-01..D-10 registered.
+- README SurrealDB pin corrected to 4.1.0 (F06).
+- Merge `7127c1bb` of six storage/live/backup/attachment/project fixes from the other worktree.
+- Tracking records committed as `8bed0bf4`.
+- Read-only traces completed: F01 runner parity (20 sites), F02 plan pinning, F04 event delivery,
+  F13 review (no Critical security defect; owner boundary holds), F15 estop authority.
 
 ## Pending integrations
 
-- F13 `serve.rs` handoff patch (`reports/F-serve-handoff.txt`) must be applied after lane A releases `serve.rs`.
+- F13 `serve.rs` handoff patch (`reports/F-serve-handoff.txt`) after the serve.rs-owning lane finishes.
+- Lanes' diffs are uncommitted in the working tree; commit each only after its gates pass.
 - Merge `7127c1bb` is committed but not gate-proven (compile/tests pending the Cargo slot).
 
 ## Known blockers
 
-- Single Cargo build slot saturated by parallel lanes; cold `-j 1` builds take hours.
-- No fresh `phoenix.exe` in `C:\phx-t\debug` until the lanes finish; the gateway has not been launched yet.
-- Shared working tree also receives external operator edits/commits - never rewrite their history.
-
-## Last successful commands
-
-- `bun run verify` (frontend): exit 0.
-- `bun run test:e2e --list`: 22 tests discovered.
-- `cargo test -p phoenix-messages`: exit 0 (2 unit + 1 isolated-DB test).
-- `git merge --no-ff surrealdb-layer-continued-2`: merge commit `7127c1bb`.
+- Single Cargo build slot saturated; cold `-j 1` builds of the 168-crate workspace take hours.
+- No fresh `phoenix.exe` in `C:\phx-t\debug` while the lanes rebuild; the gateway has not been launched.
+- Some in-flight external edits leave crates transiently uncompilable (e.g. phoenix-tools, phoenix-swarm).
 
 ## Exact next action
 
-1. Collect completed lane reports, review diffs, commit green slices path-scoped.
-2. When the Cargo slot frees: dispatches F02 (brief H) and reruns F13's stream test.
-3. Build `phoenix.exe` from the shared target dir, launch `phoenix serve` against `ws://127.0.0.1:8000`, probe `127.0.0.1:8181`, then execute one real `phoenix exec` turn with the configured model.
+1. Collect the next lane report, review its diff, run its gates when the slot frees, commit path-scoped.
+2. Dispatch queued briefs in dependency order (F02, F04, F13 repair completion).
+3. Build `phoenix.exe`, launch `phoenix serve` against `ws://127.0.0.1:8000`, probe `127.0.0.1:8181`,
+   then run one real `phoenix exec` turn with the configured model.

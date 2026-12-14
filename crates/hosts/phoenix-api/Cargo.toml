@@ -110,6 +110,10 @@ surrealdb.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
+[[test]]
+name = "estop_authority"
+path = "../../../tests/crates/phoenix-api/estop_authority.rs"
+
 
 
 

@@ -5,7 +5,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use phoenix_storage_surrealdb::{
@@ -850,6 +850,11 @@ async fn post_message(
         );
     }
     let from_bot = body.from_bot.clone().unwrap_or_else(|| "operator".into());
+    // "system" marks host-authored acknowledgements; a client must not be
+    // able to impersonate it.
+    if from_bot == "system" {
+        return api_error(StatusCode::FORBIDDEN, "the system identity is reserved");
+    }
     if room_is_broadcast(&group.policy) && !room_is_broadcast_allowed(&state, &group.id, &from_bot).await {
         return api_error(
             StatusCode::FORBIDDEN,
@@ -966,74 +971,20 @@ async fn post_message(
         .any(|token| content.to_uppercase().contains(token));
     if !silence_requested && (message.from_bot == "operator" || message.from_bot == "user") {
         for bot_target in &next_speakers {
-            // One admission per `(group, source message, bot)`: a replayed
-            // request must not insert a second acknowledgement.
+            // One admission per `(group, source message, bot)` across the
+            // native and Messages delivery paths.
             let admission_key = bot_reply_admission_key(&group.id, &message.id, bot_target);
-            match state.store.kv_get(&admission_key).await {
-                Ok(Some(_)) => continue,
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, group = %group.id, "could not read the bot reply admission ledger");
-                    continue;
-                }
-            }
-            let reply_id = bot_reply_message_id(&admission_key);
-            let reply = GroupMessageRow {
-                id: reply_id.clone(),
-                group_id: group.id.clone(),
-                // The acknowledgement is system-authored: no bot identity is
-                // fabricated without a model turn behind it.
-                from_bot: "system".into(),
-                to_bot: Some(message.from_bot.clone()),
-                kind: "system_ack".into(),
-                content: format!(
-                    "@{} Acknowledged by @{}. Inspecting group context in #{} and standing by.",
-                    message.from_bot, bot_target, group.name
-                ),
-                payload: json!({ "system": true, "acknowledged_by": bot_target }).to_string(),
-                correlation_id: message.correlation_id.clone(),
-                reply_to: Some(message.id.clone()),
-                status: "unread".into(),
-                pinned: false,
-                read_at: None,
-                acked_at: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-            };
-            // Claim the key before the insert: a crash between the two steps
-            // loses the acknowledgement (retryable) but never admits a second.
-            if let Err(error) = state.store.kv_set(&admission_key, &reply_id).await {
-                tracing::warn!(%error, group = %group.id, "could not claim the bot reply admission");
+            // The ledger read in `admit_system_ack` is not atomic; the
+            // in-process claim makes check-and-write exclusive.
+            if !claim_bot_reply(&admission_key) {
                 continue;
             }
-            if let Err(error) = state.groups().insert_group_message(&reply).await {
-                tracing::warn!(%error, group = %group.id, "could not insert the system acknowledgement");
-                if let Err(release_error) = state.store.kv_del(&admission_key).await {
-                    tracing::warn!(%release_error, group = %group.id, "could not release the bot reply admission");
-                }
-                continue;
-            }
-            if let Err(error) = state
-                .groups()
-                .append_group_event(&GroupEventRow {
-                    id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
-                    group_id: group.id.clone(),
-                    seq: 0,
-                    kind: "message.posted".into(),
-                    actor: Some(reply.from_bot.clone()),
-                    message: Some(reply.content.clone()),
-                    payload: "{}".into(),
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                })
-                .await
+            if let Err(error) =
+                admit_system_ack(&state, &group, &message, bot_target, &admission_key).await
             {
-                tracing::warn!(%error, group = %group.id, "could not append the system acknowledgement event");
+                tracing::warn!(%error, group = %group.id, "could not admit the system acknowledgement");
             }
-            crate::collaboration::live::publish_group_event(
-                &group,
-                "message",
-                &reply.from_bot,
-                json!({ "id": reply.id, "content": reply.content, "kind": reply.kind, "reply_to": reply.reply_to }),
-            );
+            release_bot_reply(&admission_key);
         }
     }
 
@@ -1083,20 +1034,135 @@ async fn room_is_broadcast_allowed(state: &AppState, group_id: &str, who: &str) 
     }
 }
 
-/// Ledger key for one bot reply admission.
-///
-/// Keep the `(group, message, bot)` triple and this key scheme in sync with
-/// `phoenix_messages::BotReplyAdmission::ledger_key`.
+/// Ledger prefix shared with `phoenix_messages::REPLY_ADMISSION_KEY_PREFIX`:
+/// one bot reply is admitted per `(group, source message, bot)` across both
+/// delivery paths. Keep in sync with
+/// `phoenix-messages/src/domain/reply.rs`.
+const REPLY_ADMISSION_KEY_PREFIX: &str = "plugin.bot_reply.admission.v1:";
+
 fn bot_reply_admission_key(group_id: &str, message_id: &str, bot_target: &str) -> String {
-    format!("plugin.groups.reply_admission.v1:{group_id}:{message_id}:{bot_target}")
+    format!("{REPLY_ADMISSION_KEY_PREFIX}{group_id}:{message_id}:{bot_target}")
 }
 
-/// Deterministic reply id: a replayed admission upserts the same row.
+/// Deterministic reply id, identical to `BotReplyAdmission::reply_id` in
+/// `phoenix-messages`: a replay upserts the same row, even across paths.
 fn bot_reply_message_id(admission_key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(admission_key.as_bytes());
-    let bytes: &[u8] = &digest;
-    format!("gmsg_{}", hex::encode(bytes))
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, admission_key.as_bytes());
+    format!("reply_{}", id.simple())
+}
+
+/// In-process claims for reply admissions.
+///
+/// The durable ledger is read and then written, so two concurrent admissions
+/// could both pass the read. This exclusive claim closes that race inside the
+/// server process - the only process that runs the room hub. The durable
+/// ledger plus the deterministic reply id keep replays idempotent across
+/// restarts.
+fn bot_reply_claims() -> &'static Mutex<HashSet<String>> {
+    static CLAIMS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    CLAIMS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn claim_bot_reply(key: &str) -> bool {
+    match bot_reply_claims().lock() {
+        Ok(mut claims) => claims.insert(key.to_owned()),
+        Err(poisoned) => poisoned.into_inner().insert(key.to_owned()),
+    }
+}
+
+fn release_bot_reply(key: &str) {
+    match bot_reply_claims().lock() {
+        Ok(mut claims) => {
+            claims.remove(key);
+        }
+        Err(poisoned) => {
+            poisoned.into_inner().remove(key);
+        }
+    }
+}
+
+/// Insert the system acknowledgement for one bot target at most once.
+///
+/// The caller holds the in-process claim for `admission_key`.
+async fn admit_system_ack(
+    state: &AppState,
+    group: &GroupRow,
+    source: &GroupMessageRow,
+    bot_target: &str,
+    admission_key: &str,
+) -> phoenix_core::Result<()> {
+    if state.store.kv_get(admission_key).await?.is_some() {
+        return Ok(());
+    }
+    let reply_id = bot_reply_message_id(admission_key);
+    let reply = GroupMessageRow {
+        id: reply_id.clone(),
+        group_id: group.id.clone(),
+        // The acknowledgement is system-authored: no bot identity is
+        // fabricated without a model turn behind it.
+        from_bot: "system".into(),
+        to_bot: Some(source.from_bot.clone()),
+        kind: "system_ack".into(),
+        content: format!(
+            "@{} Acknowledged by @{}. Inspecting group context in #{} and standing by.",
+            source.from_bot, bot_target, group.name
+        ),
+        payload: json!({ "system": true, "acknowledged_by": bot_target }).to_string(),
+        correlation_id: source.correlation_id.clone(),
+        reply_to: Some(source.id.clone()),
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    // Persist the key before the reply. A crash between the two steps leaves
+    // the admission claimed but unanswered: a retry is refused instead of
+    // duplicating the reply, and the deterministic id means a manual replay
+    // writes the same row.
+    state
+        .store
+        .kv_set(admission_key, &reply_id)
+        .await?;
+    if let Err(error) = state.groups().insert_group_message(&reply).await {
+        // Only the claim holder can have written this key; release it only
+        // while it still holds this reply's id.
+        match state.store.kv_get(admission_key).await {
+            Ok(Some(claimed)) if claimed == reply_id => {
+                if let Err(release_error) = state.store.kv_del(admission_key).await {
+                    tracing::warn!(%release_error, "could not release the bot reply admission");
+                }
+            }
+            Ok(_) => {}
+            Err(ledger_error) => {
+                tracing::warn!(%ledger_error, "could not verify the bot reply admission before release");
+            }
+        }
+        return Err(error);
+    }
+    if let Err(error) = state
+        .groups()
+        .append_group_event(&GroupEventRow {
+            id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
+            group_id: group.id.clone(),
+            seq: 0,
+            kind: "message.posted".into(),
+            actor: Some(reply.from_bot.clone()),
+            message: Some(reply.content.clone()),
+            payload: "{}".into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+    {
+        tracing::warn!(%error, group = %group.id, "could not append the system acknowledgement event");
+    }
+    crate::collaboration::live::publish_group_event(
+        group,
+        "message",
+        &reply.from_bot,
+        json!({ "id": reply.id, "content": reply.content, "kind": reply.kind, "reply_to": reply.reply_to }),
+    );
+    Ok(())
 }
 
 async fn edit_message(
@@ -3270,4 +3336,22 @@ async fn pin_message_link(
         json!({ "link_id": link["id"], "message_id": message.id }),
     );
     (StatusCode::CREATED, Json(json!({ "link": link }))).into_response()
+}
+
+#[cfg(test)]
+mod reply_admission_tests {
+    use super::{bot_reply_admission_key, bot_reply_message_id};
+
+    /// Pinned cross-crate: `phoenix_messages::BotReplyAdmission` asserts the
+    /// same ledger key and reply id for the same `(group, message, bot)`
+    /// triple, so the two delivery paths cannot drift apart silently.
+    #[test]
+    fn reply_ids_match_the_shared_cross_crate_convention() {
+        let key = bot_reply_admission_key("grp_a", "gmsg_1", "architect");
+        assert_eq!(key, "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect");
+        assert_eq!(
+            bot_reply_message_id(&key),
+            "reply_b2b2d7313e0853d3a64f632a25f44dc5"
+        );
+    }
 }

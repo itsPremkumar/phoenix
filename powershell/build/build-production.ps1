@@ -7,12 +7,12 @@
 
     1. checks for a clean tool environment: no sccache wrapper, no
        cranelift/non-LLVM codegen flags, the pinned Node/Bun/Rust toolchain and
-       no CARGO_TARGET_DIR that packaging cannot see;
+       one validated Cargo target shared with packaging;
     2. builds phoenix-cli with the requested profile, one cargo job at a time
        (the only step that takes the shared build lock);
     3. builds the frontend into a fresh, receipted verification artifact;
     4. stages only runtime material with scripts/packaging/package-production.mjs;
-    5. runs scripts/production-build.test.mjs when it is present;
+    5. requires the packaging source checks;
     6. verifies the package manifest and prints the output tree summary.
 
   It never installs, migrates data, deploys, stops a process or starts a
@@ -55,9 +55,10 @@ param(
   [string]$FrontendDist = '',
   [string]$OutputRoot = '',
   [switch]$Offline,
-  [ValidateRange(1, 64)]
+  [ValidateRange(1, 1)]
   [int]$Jobs = 1,
-  [switch]$Release
+  [switch]$Release,
+  [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,11 +66,12 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Console.ps1')
 . (Join-Path $PSScriptRoot '..\shared\Phoenix.Build.ps1')
+. (Join-Path $PSScriptRoot '..\shared\Phoenix.Frontend.ps1')
 
 if ($Release) { $Profile = 'release' }
 
 function Assert-Tool([string]$Name) {
-  if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
+  if (-not $ExecutionContext.InvokeCommand.GetCommand($Name, 'Application')) {
     throw "Required tool '$Name' is not on PATH."
   }
 }
@@ -97,6 +99,9 @@ function Assert-Version([string]$Label, [string]$Actual, [string]$Expected, [swi
 }
 
 Push-Location $root
+$previousWrapper = $env:RUSTC_WRAPPER
+$previousCargoWrapper = $env:CARGO_BUILD_RUSTC_WRAPPER
+$previousTarget = $env:CARGO_TARGET_DIR
 $previousDist = $env:PHOENIX_FRONTEND_VERIFY_DIST
 try {
   if ($SkipFrontend -and -not $FrontendDist) {
@@ -112,51 +117,36 @@ try {
   if ($env:RUSTFLAGS -match 'cranelift|codegen-backend') {
     throw "RUSTFLAGS selects a non-LLVM codegen backend: $env:RUSTFLAGS"
   }
-  # package-production.mjs reads target/<profile>/<binary>; a different target
-  # directory would silently package a stale or missing binary.
-  if ($env:CARGO_TARGET_DIR) {
-    $configuredTarget = [System.IO.Path]::GetFullPath($env:CARGO_TARGET_DIR)
-    $repoTarget = [System.IO.Path]::GetFullPath((Join-Path $root 'target'))
-    if ($configuredTarget -ne $repoTarget) {
-      throw "CARGO_TARGET_DIR is '$configuredTarget' but packaging reads '$repoTarget'. Unset it for a production build."
-    }
-  }
+  $env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir
   foreach ($tool in @('cargo', 'rustc', 'node')) { Assert-Tool $tool }
   if (-not $SkipFrontend) { Assert-Tool 'bun' }
   $rustcVersion = Get-ToolVersion 'rustc'
-  Assert-Version 'Rust' $rustcVersion $script:RustVersion
+  Assert-Version 'Rust' $rustcVersion $script:RustVersion -Exact
   Write-Info $rustcVersion
   $cargoVersion = Get-ToolVersion 'cargo'
   Write-Info $cargoVersion
   $nodeVersion = Get-ToolVersion 'node'
-  Assert-Version 'Node' $nodeVersion $script:NodeVersion
+  Assert-Version 'Node' $nodeVersion $script:NodeVersion -Exact
   Write-Info "node $nodeVersion"
   if (-not $SkipFrontend) {
     $bunVersion = Get-ToolVersion 'bun'
     $packageManager = (Get-Content -LiteralPath (Join-Path $root 'frontend/package.json') -Raw | ConvertFrom-Json).packageManager
-    $expectedBun = if ($packageManager -match '^bun@(.+)$') { $Matches[1] } else { $script:BunVersion }
+    $expectedBun = $script:BunVersion
+    if ($packageManager -ne "bun@$expectedBun") { throw "Bun pin differs between package.json and config/versions.json" }
     Assert-Version 'Bun' $bunVersion $expectedBun -Exact
     Write-Info "bun $bunVersion"
   }
+  if ($SkipFrontend -and -not (Test-Path -LiteralPath (Join-Path $root "frontend/$FrontendDist/artifact.json") -PathType Leaf)) {
+    throw 'Missing frontend receipt. Build the frontend before reusing it.'
+  }
   Write-Ok 'the tool environment is clean'
+  if ($PreflightOnly) { return }
 
   Write-Step "building phoenix-cli ($Profile)"
-  $cargoArguments = @('build', '-p', 'phoenix-cli')
-  if ($Profile -eq 'release') { $cargoArguments += '--release' }
-  $cargoArguments += @('--locked', '-j', "$Jobs")
-  if ($Offline) { $cargoArguments += '--offline' }
-  Write-Info "cargo $($cargoArguments -join ' ')"
-  & cargo @cargoArguments
-  if ($LASTEXITCODE -ne 0) {
-    throw "cargo build failed with exit code $LASTEXITCODE; the production pipeline is aborted"
-  }
+  Invoke-PhoenixCliBuild -Release:($Profile -eq 'release') -Offline:$Offline
   Write-Ok "the $Profile phoenix-cli build finished"
 
   if ($SkipFrontend) {
-    $receipt = Join-Path $root "frontend/$FrontendDist/artifact.json"
-    if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
-      throw "No verified frontend artifact at $receipt; build one without -SkipFrontend first."
-    }
     Write-Note "reusing the verified frontend artifact $FrontendDist"
   } else {
     $FrontendDist = '.verification/verify-package-' + [Guid]::NewGuid().ToString('N')
@@ -164,11 +154,8 @@ try {
     Write-Step 'building the frontend'
     # vite.config.ts writes a receipted artifact to the dedicated directory;
     # an ordinary frontend/dist is never adopted by packaging.
-    Write-Info "bun --cwd frontend run build -> frontend/$FrontendDist"
-    & bun --cwd frontend run build
-    if ($LASTEXITCODE -ne 0) {
-      throw "the frontend build failed with exit code $LASTEXITCODE"
-    }
+    Write-Info "Building frozen frontend dependencies and UI -> frontend/$FrontendDist"
+    Invoke-PhoenixFrontendBuild -FrontendPath (Join-Path $root 'frontend')
   }
 
   Write-Step 'packaging runtime material'
@@ -192,7 +179,7 @@ try {
       throw "scripts/packaging/production-build.test.mjs failed with exit code $LASTEXITCODE"
     }
   } else {
-    Write-Note 'scripts/packaging/production-build.test.mjs is absent; skipping the source checks'
+    throw 'Required packaging source checks are missing.'
   }
 
   Write-Step 'verifying the package manifest'
@@ -209,8 +196,12 @@ try {
     Write-Info ('{0,10:N0}  {1}' -f $file.Length, $relative)
   }
   Write-Ok ('{0} files, {1:N1} MB staged at {2}' -f $files.Count, ($totalBytes / 1MB), $package.directory)
+  Write-Info "Manifest SHA-256: $((Get-FileHash -LiteralPath $package.manifest -Algorithm SHA256).Hash)"
 }
 finally {
+  $env:RUSTC_WRAPPER = $previousWrapper
+  $env:CARGO_BUILD_RUSTC_WRAPPER = $previousCargoWrapper
+  $env:CARGO_TARGET_DIR = $previousTarget
   $env:PHOENIX_FRONTEND_VERIFY_DIST = $previousDist
   Pop-Location
 }

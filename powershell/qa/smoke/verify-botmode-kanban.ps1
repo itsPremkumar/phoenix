@@ -24,25 +24,13 @@ param(
     [string]$BaseUrl = '',
     [string]$Channel = 'webhook',
     [string]$BotName = 'kanban-bot',
-    [string]$Secret = 'verify-secret',
-    [int]$CallbackPort = 8319
+    [string]$Secret = '',
+    [ValidateRange(0,65535)][int]$CallbackPort = 0
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '..\..\shared\Phoenix.Config.ps1')
-if ([string]::IsNullOrWhiteSpace($BaseUrl)) { $BaseUrl = Get-PhoenixUrl }
-$repoRoot = Split-Path -Parent $PSScriptRoot | Split-Path -Parent | Split-Path -Parent
-$exe = Join-Path $repoRoot 'target\debug\phoenix.exe'
-
+. (Join-Path $PSScriptRoot '../lib/Phoenix.Smoke.ps1')
 $script:Failures = New-Object System.Collections.Generic.List[string]
-
-function Write-Step([string]$message) {
-    Write-Host "==> $message" -ForegroundColor Cyan
-}
-
-function Write-Ok([string]$message) {
-    Write-Host "    OK  $message" -ForegroundColor Green
-}
 
 function Write-Bad([string]$message) {
     Write-Host "    FAIL $message" -ForegroundColor Red
@@ -95,13 +83,11 @@ function Invoke-Api([string]$method, [string]$path, $payload = $null) {
 # The reply must reach the channel the way a real platform would receive it.
 # A background job owns the listener and writes each received body to a file,
 # because a job's output stream is not reachable from the parent process.
-$callbackDir = Join-Path $repoRoot '.tmp\kanban-callback'
 $listenerJob = $null
 
 function Start-CallbackListener([int]$port) {
-    Remove-Item $callbackDir -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $callbackDir | Out-Null
-    $prefix = "http://$($script:PhoenixHost):$port/"
+    $prefix = "http://127.0.0.1:$port/"
     $script:listenerJob = Start-Job -ScriptBlock {
         param($prefix, $outDir)
         $l = New-Object System.Net.HttpListener
@@ -125,57 +111,45 @@ function Start-CallbackListener([int]$port) {
     # Wait for the listener to actually own the port.
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 300
-        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { return }
+        if (Test-PhoenixListener -Port $port) { return }
     }
     Write-Bad "the callback listener never bound port $port"
 }
 
 function Get-CallbackCount {
     if (-not (Test-Path $callbackDir)) { return 0 }
-    return (Get-ChildItem $callbackDir -File -ErrorAction SilentlyContinue | Measure-Object).Count
+    return (Get-ChildItem -LiteralPath $callbackDir -File | Measure-Object).Count
 }
 
 # ── 1. start the server ──────────────────────────────────────────────────────
-Write-Step 'starting the freshly built phoenix server'
-if (-not (Test-Path $exe)) {
-    Write-Bad "the binary is missing: $exe"
-    exit 1
+$requestedPort = 0
+if ($BaseUrl) {
+    $requested = [uri]$BaseUrl
+    if ($requested.Host -ne '127.0.0.1' -or $requested.Scheme -ne 'http' -or $requested.UserInfo -or
+        $requested.AbsolutePath -ne '/' -or $requested.Query -or $requested.Fragment) { throw 'Use an isolated http://127.0.0.1 URL.' }
+    $requestedPort = $requested.Port
 }
-
-$existing = Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue
-foreach ($conn in $existing) {
-    Write-Step "stopping the server already on $($script:PhoenixPort) (PID $($conn.OwningProcess))"
-    Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
-}
-Start-Sleep -Seconds 3
-
-$env:PHOENIX_WEBHOOK_SECRET = $Secret
-# An environment variable NAME cannot contain a subexpression, so the
-# per-channel name is computed first and set by path.
-$secretVar = 'PHOENIX_WEBHOOK_SECRET_' + ($Channel.ToUpper().Replace('-', '_'))
-Set-Item -Path "env:$secretVar" -Value $Secret
-$serverLog = Join-Path $repoRoot '.tmp\verify-server.log'
-$server = Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $repoRoot `
-    -RedirectStandardOutput $serverLog -RedirectStandardError "$serverLog.err" `
-    -WindowStyle Hidden -PassThru
-
-$ready = $false
-for ($i = 0; $i -lt 90; $i++) {
-    Start-Sleep -Seconds 2
-    try {
-        $health = Invoke-WebRequest -Uri "$BaseUrl/api/health" -TimeoutSec 5 -UseBasicParsing
-        if ($health.StatusCode -eq 200) { $ready = $true; break }
-    } catch { }
-    if ($server.HasExited) { break }
-}
-if (-not $ready) {
-    Write-Bad 'the server did not become healthy'
-    if (Test-Path "$serverLog.err") { Get-Content "$serverLog.err" -Tail 40 }
-    exit 1
-}
-Write-Ok "the server is healthy (PID $($server.Id))"
-
+if (-not $Secret) { $Secret = New-SecurePassword }
+if ($Channel -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid channel identifier.' }
+$ctx = New-PhoenixSmokeContext -Port $requestedPort
+$server = $null
 try {
+    $BaseUrl = $ctx.Url
+    $callbackDir = Join-Path $ctx.Directory 'callback'
+    if (-not $CallbackPort) { $CallbackPort = Get-PhoenixSmokePort }
+    if ($CallbackPort -eq $ctx.Port -or (Test-PhoenixListener $CallbackPort)) { throw 'Callback port unavailable.' }
+    $secretVar = 'PHOENIX_WEBHOOK_SECRET_' + $Channel.ToUpperInvariant().Replace('-', '_')
+    foreach ($key in @('PHOENIX_WEBHOOK_SECRET',$secretVar)) {
+        $ctx.Saved[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key,$Secret)
+    }
+    $serverLog = Join-Path $ctx.Directory 'verify-server.log'
+    $server = Start-Process -FilePath $ctx.Binary -ArgumentList 'serve' -WorkingDirectory $ctx.Directory `
+        -RedirectStandardOutput $serverLog -RedirectStandardError "$serverLog.err" `
+        -WindowStyle Hidden -PassThru
+    if (-not (Wait-PhoenixHealth -Url "$BaseUrl/api/health" -Attempts 90 -TimeoutSec 5) -or $server.HasExited) {
+        throw 'The owned bot fixture did not become healthy.'
+    }
     # ── 2. the bot ───────────────────────────────────────────────────────────
     Write-Step 'creating the kanban bot'
     $bots = Invoke-Api 'GET' '/api/bots'
@@ -193,7 +167,7 @@ try {
             soul = 'Raises and tracks kanban cards for the operator.'
         }
         if ($created.Status -ge 400) {
-            Write-Bad "could not create the bot: HTTP $($created.Status) $($created.Body)"
+            Write-Bad "could not create the bot: HTTP $($created.Status)"
         } else {
             $createdJson = $created.Body | ConvertFrom-Json
             $botId = [string]$createdJson.bot.id
@@ -213,11 +187,11 @@ try {
         bot_id = $botId
         allowed_users = @('operator-1')
         allowed_chats = @('ops-room')
-        callback_url = "http://$($script:PhoenixHost):$CallbackPort/hook"
+        callback_url = "http://127.0.0.1:$CallbackPort/hook"
         admin_principals = @('operator-1')
     }
     if ($bind.Status -ge 400) {
-        Write-Bad "could not bind the channel: HTTP $($bind.Status) $($bind.Body)"
+        Write-Bad "could not bind the channel: HTTP $($bind.Status)"
     } else {
         $binding = ($bind.Body | ConvertFrom-Json).binding
         Write-Ok "bound: bot=$($binding.bot_id) users=$($binding.allowed_users -join ',')"
@@ -292,7 +266,7 @@ try {
     Write-Step 'reading the board back'
     $cards = Invoke-Api 'GET' "/api/plugins/phoenix.kanban.core/v1/cards?board_id=default"
     if ($cards.Status -ne 200) {
-        Write-Bad "the board did not answer: HTTP $($cards.Status) $($cards.Body)"
+        Write-Bad "the board did not answer: HTTP $($cards.Status)"
     } else {
         $cardRows = ($cards.Body | ConvertFrom-Json).cards
         $match = $cardRows | Where-Object { $_.title -eq $title } | Select-Object -First 1
@@ -303,11 +277,15 @@ try {
         }
     }
 } finally {
-    if ($listenerJob) {
-        Stop-Job $listenerJob -ErrorAction SilentlyContinue
-        Remove-Job $listenerJob -Force -ErrorAction SilentlyContinue
+    try {
+        if ($listenerJob) { Remove-Job -Job $listenerJob -Force -ErrorAction Stop }
+    } finally {
+        if ($server -and -not $server.HasExited) {
+            $server.Kill()
+            $server.WaitForExit()
+        }
+        Remove-PhoenixSmokeContext $ctx
     }
-    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
 }
 
 Write-Step 'summary'

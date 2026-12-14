@@ -14,7 +14,7 @@ function Get-TestStorePort {
     if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_TEST_SURREAL_PORT)) {
         return [int]$env:PHOENIX_TEST_SURREAL_PORT
     }
-    $endpoints = Get-Variable -Name Endpoints -Scope Script -ErrorAction SilentlyContinue
+    $endpoints = $ExecutionContext.SessionState.PSVariable.Get('Endpoints')
     if ($null -ne $endpoints -and $null -ne $endpoints.Value -and
         $endpoints.Value.PSObject.Properties['test_surreal']) {
         return [int]$endpoints.Value.test_surreal
@@ -143,7 +143,7 @@ function Set-TestStoreEnvironment {
     foreach ($name in $values.Keys) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         if ($null -eq $values[$name]) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            [Environment]::SetEnvironmentVariable($name, $null)
         }
         else {
             Set-Item "Env:$name" $values[$name]
@@ -156,7 +156,7 @@ function Restore-TestStoreEnvironment {
     param([Parameter(Mandatory = $true)][hashtable]$Saved)
     foreach ($name in $Saved.Keys) {
         if ($null -eq $Saved[$name]) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            [Environment]::SetEnvironmentVariable($name, $null)
         }
         else {
             Set-Item "Env:$name" $Saved[$name]
@@ -251,8 +251,8 @@ function Start-TestStore {
             $env:SURREAL_PASS = $credentials.Password
         }
         else {
-            Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue
-            Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue
+            $env:SURREAL_USER = $null
+            $env:SURREAL_PASS = $null
         }
         Write-Info "Starting the SurrealDB test store on $authority (data: $dataDirectory)..."
         $process = Start-Process -FilePath $surrealExe `
@@ -266,7 +266,7 @@ function Start-TestStore {
     finally {
         foreach ($name in @('SURREAL_USER', 'SURREAL_PASS')) {
             if ($null -eq $savedServerCredentials[$name]) {
-                Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+                [Environment]::SetEnvironmentVariable($name, $null)
             }
             else {
                 Set-Item "Env:$name" $savedServerCredentials[$name]
@@ -346,9 +346,9 @@ function Invoke-TestStoreSql {
         SURREAL_PASS = [Environment]::GetEnvironmentVariable('SURREAL_PASS')
     }
     try {
-        if ([string]::IsNullOrWhiteSpace($Username)) { Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue }
+        if ([string]::IsNullOrWhiteSpace($Username)) { $env:SURREAL_USER = $null }
         else { $env:SURREAL_USER = $Username }
-        if ([string]::IsNullOrWhiteSpace($Password)) { Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue }
+        if ([string]::IsNullOrWhiteSpace($Password)) { $env:SURREAL_PASS = $null }
         else { $env:SURREAL_PASS = $Password }
 
         $previousPreference = $ErrorActionPreference
@@ -365,12 +365,12 @@ function Invoke-TestStoreSql {
     }
     finally {
         foreach ($name in @('SURREAL_USER', 'SURREAL_PASS')) {
-            if ($null -eq $saved[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+            if ($null -eq $saved[$name]) { [Environment]::SetEnvironmentVariable($name, $null) }
             else { Set-Item "Env:$name" $saved[$name] }
         }
     }
     if ($exitCode -ne 0) {
-        throw "surreal sql failed against $Endpoint in namespace $($script:TestStoreNamespace) with exit code $exitCode`: $($output.Trim())"
+        throw "surreal sql failed against $Endpoint in namespace $($script:TestStoreNamespace) with exit code $exitCode"
     }
     return $output
 }

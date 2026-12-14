@@ -602,6 +602,16 @@ impl FromRequestParts<AppState> for Principal {
 #[derive(Debug, Clone, Copy)]
 pub struct RequireAuth;
 
+/// A group room the auth middleware authorized for this request: either a
+/// room owned by the caller's owner or a pre-owner-scoping room
+/// (`owner_id = None`) that stays readable for compatibility.
+///
+/// Handlers that must resolve a room (the SSE stream needs its immutable id)
+/// read this instead of repeating the middleware's lookup - in particular the
+/// installation-wide legacy fallback, which only the middleware can perform.
+#[derive(Clone, Debug)]
+pub struct AuthorizedGroupRoom(pub phoenix_storage_surrealdb::GroupRow);
+
 impl<S: Send + Sync> FromRequestParts<S> for RequireAuth {
     type Rejection = Response;
 

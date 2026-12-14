@@ -27,7 +27,7 @@ Assert-True ($sw.Elapsed.TotalSeconds -lt 15) 'bounded attempts finish promptly'
 # A server that answers 200 on the third attempt becomes ready.
 $script:attempts = 0
 function Invoke-WebRequest {
-    param([string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec)
+    param([string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec, [int]$MaximumRedirection)
     $script:attempts++
     if ($script:attempts -lt 3) { throw 'not yet' }
     return [pscustomobject]@{ StatusCode = 200 }
@@ -37,3 +37,15 @@ Assert-True $ready 'third-attempt 200 becomes ready'
 Assert-True ($script:attempts -eq 3) 'stopped at the first 200'
 
 Write-Host 'Phoenix.Process tests passed'
+
+# Never terminate a process just because it owns the requested development port.
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try {
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $denied = $false
+    try { Stop-BackendOnPort -listenPort $port }
+    catch { $denied = $_.Exception.Message -match 'occupied' }
+    Assert-True $denied 'unowned port rejected'
+    Assert-True (Test-PhoenixListener -Port $port) 'unowned listener survived'
+} finally { $listener.Stop() }

@@ -212,4 +212,32 @@ async fn two_rooms_with_the_same_name_do_not_cross_deliver_stream_events() {
         !saw_marker,
         "alice's stream received an event from bob's same-named room"
     );
+
+    // Positive control: the same read mechanism must deliver alice's own
+    // room event, so a filter that drops everything cannot pass this test.
+    let alice_marker = format!("alice-own-marker-{}", uuid::Uuid::now_v7().simple());
+    let posted_own = request(
+        &app_a,
+        "POST",
+        &format!("/api/groups/{room}/messages"),
+        Some(json!({"content": alice_marker})),
+        Some(&alice),
+    )
+    .await;
+    assert!(posted_own.status().is_success(), "{:?}", posted_own.status());
+
+    let saw_own = timeout(Duration::from_secs(2), async {
+        while let Some(Ok(chunk)) = frames.next().await {
+            if String::from_utf8_lossy(&chunk).contains(&alice_marker) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        saw_own,
+        "alice's stream must deliver an event from her own room"
+    );
 }

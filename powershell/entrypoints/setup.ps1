@@ -144,7 +144,7 @@ function Require-Tool($name, $hint) {
 # New-SecurePassword/Get-EndpointAuthority/Test-LoopbackEndpoint/Test-PortListening
 # come from powershell/shared/Phoenix.Surreal.ps1 (dot-sourced above).
 
-# Resolve-PhoenixBuildTargetDir and Get-SafeJobCount come from
+# Resolve-PhoenixBuildTargetDir comes from
 # powershell/shared/Phoenix.Build.ps1 (dot-sourced above).
 
 # Resolve-SurrealExe/Get-SurrealCommandPrefix/Test-SurrealVersion/
@@ -346,15 +346,8 @@ if (-not $NoBuild) {
     $env:CARGO_INCREMENTAL = '0'
     Write-Info "Build target: $targetDir"
 
-    $jobs = Get-SafeJobCount
-    Write-Info "Compiling with $jobs job(s); the release profile needs about 2 GB of memory per concurrent crate."
-
-    cargo install --path crates/hosts/phoenix-cli --locked --force -j $jobs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Note "The locked install failed (Cargo.lock may be stale); retrying without --locked."
-        cargo install --path crates/hosts/phoenix-cli --force -j $jobs
-        if ($LASTEXITCODE -ne 0) { throw "cargo install failed with exit code $LASTEXITCODE" }
-    }
+    cargo install --path crates/hosts/phoenix-cli --locked --force -j 1
+    if ($LASTEXITCODE -ne 0) { throw "Locked Phoenix install failed (exit $LASTEXITCODE). Check the toolchain and Cargo.lock." }
 
     $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
     $phoenixExe = Join-Path $cargoBin 'phoenix.exe'

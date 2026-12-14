@@ -41,7 +41,11 @@ function Get-LogicalStatements([string[]]$lines) {
         $next = if ($i + 1 -lt $lines.Count) { $lines[$i + 1].TrimStart() } else { '' }
         $continues = $trimmed.EndsWith('`') -or $trimmed.EndsWith('|') -or $next.StartsWith('|')
         if (-not $continues) {
-            $statements.Add([pscustomobject]@{ Line = $startLine; Text = $current })
+            # Both rules require one of these literals. Keep scanning every
+            # continuation line, but allocate objects only for candidate statements.
+            if ($current -match 'SilentlyContinue|Out-Null') {
+                $statements.Add([pscustomobject]@{ Line = $startLine; Text = $current })
+            }
             $current = ''
         }
     }
@@ -65,7 +69,7 @@ $files = @($files | Where-Object { $_.FullName -ne $PSCommandPath } | Sort-Objec
 
 $hits = @()
 foreach ($file in $files) {
-    $lines = @(Get-Content -LiteralPath $file.FullName)
+    $lines = [System.IO.File]::ReadAllLines($file.FullName)
     $rel = Get-RelativeRepoPath $file.FullName
     foreach ($statement in (Get-LogicalStatements $lines)) {
         $first = $lines[$statement.Line - 1].Trim()

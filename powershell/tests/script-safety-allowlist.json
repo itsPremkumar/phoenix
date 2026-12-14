@@ -3,42 +3,6 @@
   "entries": [
     {
       "rule": "silently-continue",
-      "file": "powershell/build/build-fast.ps1",
-      "text": "$wrapper = Get-Command sccache -ErrorAction SilentlyContinue",
-      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/build/build-fast.ps1",
-      "text": "Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue",
-      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/build/build-production.ps1",
-      "text": "if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {",
-      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/build/deploy-production.ps1",
-      "text": "$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue",
-      "reason": "Read-only scheduled-task probe; the task may legitimately not exist."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/build/deploy-production.ps1",
-      "text": "if (-not (Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue)) { break }",
-      "reason": "Read-only listening-port probe; an absent port is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/build/deploy-production.ps1",
-      "text": "Get-Content (Join-Path $installRoot 'logs') -ErrorAction SilentlyContinue | Select-Object -Last 5",
-      "reason": "Diagnostic log tail on an already-failing path."
-    },
-    {
-      "rule": "silently-continue",
       "file": "powershell/build/Enable-Cranelift.ps1",
       "text": "$rustup = Get-Command rustup -ErrorAction SilentlyContinue",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
@@ -87,30 +51,6 @@
     },
     {
       "rule": "silently-continue",
-      "file": "powershell/dev/dev-web.ps1",
-      "text": "$connection = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1",
-      "reason": "Read-only listening-port probe; an absent port is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/entrypoints/dev-backend.ps1",
-      "text": "Stop-Process -Id $script:serveProc.Id -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/entrypoints/dev-backend.ps1",
-      "text": "if ($Mode -ne \"serve\" -and (Get-Command cargo-watch -ErrorAction SilentlyContinue)) {",
-      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/entrypoints/dev-backend.ps1",
-      "text": "foreach ($h in $handlers) { Unregister-Event -SubscriptionId $h.Id -ErrorAction SilentlyContinue }",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
       "file": "powershell/entrypoints/install.ps1",
       "text": "Remove-Item $SetupExe -Force -ErrorAction SilentlyContinue",
       "reason": "Best-effort cleanup of a temporary file or fixture."
@@ -132,18 +72,6 @@
       "file": "powershell/entrypoints/install-surrealdb.ps1",
       "text": "$surrealCommand = Get-Command surreal.exe -ErrorAction SilentlyContinue",
       "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/entrypoints/package-windows.ps1",
-      "text": "if (Get-Command sccache -ErrorAction SilentlyContinue) {",
-      "reason": "Optional tool/command probe; a missing command is a valid answer handled by the caller."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/entrypoints/package-windows.ps1",
-      "text": "Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue",
-      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
     },
     {
       "rule": "silently-continue",
@@ -201,78 +129,6 @@
     },
     {
       "rule": "silently-continue",
-      "file": "powershell/qa/smoke/auth_smoke.ps1",
-      "text": "Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort cleanup of a temporary file or fixture."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/smoke-service.ps1",
-      "text": "$server = Get-Process -Name phoenix -ErrorAction SilentlyContinue |",
-      "reason": "Read-only process probe; an absent process is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/smoke-service.ps1",
-      "text": "if (Get-Process -Id $supervisor.Id -ErrorAction SilentlyContinue) {",
-      "reason": "Read-only process probe; an absent process is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/smoke-service.ps1",
-      "text": "Remove-Item -Recurse -Force $workspace -ErrorAction SilentlyContinue",
-      "reason": "Best-effort cleanup of a temporary file or fixture."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "Remove-Item $callbackDir -Recurse -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort cleanup of a temporary file or fixture."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { return }",
-      "reason": "Read-only listening-port probe; an absent port is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "return (Get-ChildItem $callbackDir -File -ErrorAction SilentlyContinue | Measure-Object).Count",
-      "reason": "Read-only callback-file count; an absent directory means zero and fails the delivery assertion."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "$existing = Get-NetTCPConnection -State Listen -LocalPort $script:PhoenixPort -ErrorAction SilentlyContinue",
-      "reason": "Read-only listening-port probe; an absent port is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "Stop-Job $listenerJob -ErrorAction SilentlyContinue",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "Remove-Job $listenerJob -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/qa/smoke/verify-botmode-kanban.ps1",
-      "text": "if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
       "file": "powershell/runtime/backup-db.ps1",
       "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
       "reason": "Best-effort removal/restore of an environment variable; absence is expected."
@@ -309,24 +165,6 @@
     },
     {
       "rule": "silently-continue",
-      "file": "powershell/shared/Phoenix.Build.ps1",
-      "text": "Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort cleanup of a temporary file or fixture."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/shared/Phoenix.Process.ps1",
-      "text": "$conns = Get-NetTCPConnection -State Listen -LocalPort $listenPort -ErrorAction SilentlyContinue",
-      "reason": "Read-only listening-port probe; an absent port is a valid answer."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/shared/Phoenix.Process.ps1",
-      "text": "Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
       "file": "powershell/shared/Phoenix.Surreal.ps1",
       "text": "if ($Password) { $env:SURREAL_PASS = $Password } else { Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue }",
       "reason": "Best-effort removal/restore of an environment variable; absence is expected."
@@ -342,12 +180,6 @@
       "file": "powershell/shared/Phoenix.Surreal.ps1",
       "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
       "reason": "Best-effort removal/restore of an environment variable; absence is expected."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/tests/Phoenix.Build.Tests.ps1",
-      "text": "Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue",
-      "reason": "Best-effort cleanup of a temporary file or fixture."
     },
     {
       "rule": "silently-continue",
@@ -424,12 +256,6 @@
     {
       "rule": "silently-continue",
       "file": "powershell/tests/TestStore.ps1",
-      "text": "Remove-Item \"Env:$name\" -ErrorAction SilentlyContinue",
-      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/tests/TestStore.ps1",
       "text": "Stop-Process -Id $processId -ErrorAction SilentlyContinue",
       "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
     },
@@ -438,18 +264,6 @@
       "file": "powershell/tests/TestStore.ps1",
       "text": "Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue",
       "reason": "Best-effort teardown of a process or event subscription; cleanup must not mask the real result."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/tests/TestStore.ps1",
-      "text": "Remove-Item Env:SURREAL_USER -ErrorAction SilentlyContinue",
-      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
-    },
-    {
-      "rule": "silently-continue",
-      "file": "powershell/tests/TestStore.ps1",
-      "text": "Remove-Item Env:SURREAL_PASS -ErrorAction SilentlyContinue",
-      "reason": "Best-effort removal/restore of an environment variable; absence is expected."
     },
     {
       "rule": "silently-continue",

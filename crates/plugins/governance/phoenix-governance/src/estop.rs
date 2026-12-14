@@ -138,3 +138,195 @@ impl EstopController {
             .map(EstopStatus::released))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use phoenix_storage_surrealdb::estop::STATE_ACTIVE;
+    use std::sync::Mutex;
+
+    /// A pure in-memory stand-in for the storage adapter, used only to test the
+    /// status mapping. The real cross-adapter behavior is covered against the
+    /// external store in tests/crates/phoenix-api/estop_authority.rs.
+    #[derive(Default)]
+    struct FakeEstopRepository {
+        stops: Mutex<Vec<Estop>>,
+    }
+
+    impl FakeEstopRepository {
+        fn with(stops: Vec<Estop>) -> Self {
+            Self {
+                stops: Mutex::new(stops),
+            }
+        }
+    }
+
+    fn stop(id: &str, scope: &str, reason: &str) -> Estop {
+        Estop {
+            id: id.into(),
+            scope: scope.into(),
+            reason: reason.into(),
+            raised_by: "operator-1".into(),
+            state: STATE_ACTIVE.into(),
+            created_at: "2026-12-14T10:00:00+00:00".into(),
+            cleared_at: None,
+            cleared_by: None,
+            note: None,
+        }
+    }
+
+    #[async_trait]
+    impl EstopRepository for FakeEstopRepository {
+        async fn raise_estop(&self, scope: &str, reason: &str, _raised_by: &str) -> Result<Estop> {
+            let raised = stop("stop-1", scope, reason);
+            self.stops.lock().unwrap().push(raised.clone());
+            Ok(raised)
+        }
+
+        async fn active_estop(&self, scope: &str) -> Result<Option<Estop>> {
+            Ok(self
+                .stops
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|estop| estop.scope == scope && estop.is_active())
+                .cloned())
+        }
+
+        async fn global_estop(&self) -> Result<Option<Estop>> {
+            self.active_estop(SCOPE_GLOBAL).await
+        }
+
+        async fn is_estopped(&self) -> Result<bool> {
+            Ok(self.global_estop().await?.is_some())
+        }
+
+        async fn clear_estop(
+            &self,
+            id: &str,
+            cleared_by: &str,
+            note: Option<&str>,
+        ) -> Result<Option<Estop>> {
+            let mut stops = self.stops.lock().unwrap();
+            let Some(estop) = stops
+                .iter_mut()
+                .find(|estop| estop.id == id && estop.is_active())
+            else {
+                return Ok(None);
+            };
+            estop.state = "cleared".into();
+            estop.cleared_by = Some(cleared_by.into());
+            estop.note = note.map(str::to_owned);
+            Ok(Some(estop.clone()))
+        }
+
+        async fn list_estops(&self, limit: usize) -> Result<Vec<Estop>> {
+            Ok(self
+                .stops
+                .lock()
+                .unwrap()
+                .iter()
+                .take(limit)
+                .cloned()
+                .collect())
+        }
+    }
+
+    fn controller(repository: FakeEstopRepository) -> EstopController {
+        EstopController::new(Arc::new(repository))
+    }
+
+    #[tokio::test]
+    async fn the_status_is_empty_when_no_stop_is_holding() {
+        let status = controller(FakeEstopRepository::default())
+            .status()
+            .await
+            .unwrap();
+        assert!(!status.engaged);
+        assert!(status.engaged_at.is_none());
+        assert!(status.operator_id.is_none());
+        assert!(status.reason.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_status_maps_the_persisted_global_stop() {
+        let status = controller(FakeEstopRepository::with(vec![stop(
+            "stop-1",
+            SCOPE_GLOBAL,
+            "a test reason",
+        )]))
+        .status()
+        .await
+        .unwrap();
+        assert!(status.engaged);
+        assert_eq!(status.operator_id.as_deref(), Some("operator-1"));
+        assert_eq!(status.reason.as_deref(), Some("a test reason"));
+        assert!(status.engaged_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn an_owner_scoped_stop_also_reads_as_engaged() {
+        let controller = controller(FakeEstopRepository::with(vec![stop(
+            "stop-2",
+            SCOPE_OWNER,
+            "owner reason",
+        )]));
+        assert!(controller.is_engaged().await.unwrap());
+        let status = controller.status().await.unwrap();
+        assert!(status.engaged);
+        assert_eq!(status.reason.as_deref(), Some("owner reason"));
+    }
+
+    #[tokio::test]
+    async fn the_global_stop_is_preferred_over_the_owner_stop() {
+        let controller = controller(FakeEstopRepository::with(vec![
+            stop("stop-1", SCOPE_GLOBAL, "global reason"),
+            stop("stop-2", SCOPE_OWNER, "owner reason"),
+        ]));
+        let status = controller.status().await.unwrap();
+        assert_eq!(status.reason.as_deref(), Some("global reason"));
+    }
+
+    #[tokio::test]
+    async fn engage_persists_and_rejects_an_unknown_scope() {
+        let repository = FakeEstopRepository::default();
+        let controller = controller(repository);
+        let error = controller
+            .engage("fleet", "a reason", "operator-1")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, PhoenixError::Invalid(_)));
+        assert!(!controller.is_engaged().await.unwrap());
+
+        let status = controller
+            .engage(SCOPE_GLOBAL, "a reason", "operator-1")
+            .await
+            .unwrap();
+        assert!(status.engaged);
+        assert!(controller.is_engaged().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn release_without_an_id_clears_the_holding_stop() {
+        let controller = controller(FakeEstopRepository::with(vec![stop(
+            "stop-1",
+            SCOPE_GLOBAL,
+            "a reason",
+        )]));
+        let released = controller
+            .release(None, "operator-2", Some("resolved"))
+            .await
+            .unwrap()
+            .expect("a stop was released");
+        assert!(!released.engaged);
+        assert_eq!(released.operator_id.as_deref(), Some("operator-2"));
+        assert!(!controller.is_engaged().await.unwrap());
+        assert!(controller
+            .release(None, "operator-2", None)
+            .await
+            .unwrap()
+            .is_none());
+    }
+}
+

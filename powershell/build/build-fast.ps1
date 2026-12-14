@@ -1,57 +1,31 @@
-# Adaptive Phoenix build helper. Non-destructive: existing scripts keep their
-# conservative `--offline -j 1` behavior; this is an opt-in faster path.
+# Focused, locked Cargo build. Configure optional caching with Enable-Sccache.ps1.
 param(
   [string]$Package = 'phoenix-cli',
   [string]$Binary = 'phoenix',
   [switch]$Release,
-  [int]$Jobs = 0,
-  [string]$TargetDir = '',
+  [ValidateRange(1,1)][int]$Jobs = 1,
+  [Alias('TargetDir')][string]$BuildTarget = '',
   [switch]$AllFeatures,
   [string[]]$ExtraArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent
-. (Join-Path $PSScriptRoot '..\shared\Phoenix.Config.ps1')
-Set-Location $root
-
-function Get-RamGb {
-  try {
-    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
-    return [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
-  } catch { return 0 }
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Config.ps1')
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Build.ps1')
+if ($ExtraArgs -match '^(-j|--jobs|--target-dir|--config)') {
+    throw 'Use the shared target and serial job settings.'
 }
-
-# One rustc job per ~2 GB RAM, capped by logical cores and a safe ceiling.
-# Low-RAM machines still get at least one job, matching the legacy `-j 1`.
-if ($Jobs -le 0) {
-  $cores = 1
-  if ($env:NUMBER_OF_PROCESSORS) { $cores = [int]$env:NUMBER_OF_PROCESSORS }
-  $ram = Get-RamGb
-  $byRam = if ($ram -gt 0) { [math]::Max(1, [math]::Floor($ram / 2)) } else { 1 }
-  $Jobs = [math]::Max(1, [math]::Min($cores, [math]::Min(8, $byRam)))
+$previousTarget = $env:CARGO_TARGET_DIR
+Push-Location -LiteralPath $script:RepoRoot
+try {
+    $env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir -Candidates @((Get-PhoenixCargoTarget -Override $BuildTarget))
+    $arguments = @('build','--locked','-p',$Package,'--bin',$Binary,'-j',"$Jobs")
+    if ($Release) { $arguments += '--release' }
+    if ($AllFeatures) { $arguments += '--all-features' }
+    & cargo @arguments @ExtraArgs
+    $code = $LASTEXITCODE
+} finally {
+    $env:CARGO_TARGET_DIR = $previousTarget
+    Pop-Location
 }
-
-# An explicit -TargetDir still wins; otherwise use the shared target directory
-# (PHOENIX_TARGET_DIR, or its TEMP-based default) from powershell/shared/Phoenix.Config.ps1.
-$env:CARGO_TARGET_DIR = if ($TargetDir) { $TargetDir } else { $script:TargetDir }
-
-# Use sccache when installed; never require it.
-$wrapper = Get-Command sccache -ErrorAction SilentlyContinue
-if ($wrapper) {
-  $env:RUSTC_WRAPPER = $wrapper.Source
-  Write-Host "sccache: $($wrapper.Source)" -ForegroundColor Cyan
-} else {
-  Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-  Write-Host 'sccache: not installed (building without cache)' -ForegroundColor Gray
-}
-
-$args = @('build', '-p', $Package, '--bin', $Binary, '-j', "$Jobs")
-if ($Release) { $args += '--release' }
-if ($AllFeatures) { $args += '--all-features' }
-$args += $ExtraArgs
-
-Write-Host "cargo $($args -join ' ')" -ForegroundColor Cyan
-Write-Host "target: $env:CARGO_TARGET_DIR" -ForegroundColor Gray
-& cargo @args
-exit $LASTEXITCODE
+exit $code

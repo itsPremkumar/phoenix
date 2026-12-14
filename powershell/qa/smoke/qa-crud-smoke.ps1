@@ -13,33 +13,16 @@ param(
   [int] $TimeoutSec = 5
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent
-Set-Location $root
-
-# Single source of truth: an explicit -Base, PHOENIX_URL, or the same
-# endpoints.json used by the Rust server. Missing configuration fails closed.
-if ([string]::IsNullOrWhiteSpace($Base)) {
-  if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_URL)) {
-    $Base = $env:PHOENIX_URL
-  } else {
-    $endpointsFile = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_ENDPOINTS_FILE)) {
-      $env:PHOENIX_ENDPOINTS_FILE
-    } else {
-      Join-Path $root 'config/endpoints.json'
-    }
-    if (-not (Test-Path -LiteralPath $endpointsFile)) {
-      throw "No Phoenix URL configured. Set PHOENIX_URL or provide $endpointsFile"
-    }
-    $endpoints = Get-Content -LiteralPath $endpointsFile -Raw | ConvertFrom-Json
-    $hostValue = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_HOST)) { $env:PHOENIX_HOST } else { [string]$endpoints.host }
-    $portValue = if (-not [string]::IsNullOrWhiteSpace($env:PHOENIX_PORT)) { $env:PHOENIX_PORT } else { [string]$endpoints.phoenix }
-    if ([string]::IsNullOrWhiteSpace($hostValue) -or [string]::IsNullOrWhiteSpace($portValue)) {
-      throw "config/endpoints.json must define host and phoenix; got host='$hostValue' port='$portValue'"
-    }
-    $Base = 'http://{0}:{1}' -f $hostValue, $portValue
-  }
+. (Join-Path $PSScriptRoot '../../shared/Phoenix.Config.ps1')
+if (-not $Base) { throw 'Pass -Base explicitly for an isolated test gateway.' }
+$uri = [uri]$Base
+if (-not $uri.IsLoopback -or $uri.Scheme -notin @('http','https') -or $uri.UserInfo -or
+    $uri.Port -eq $script:PhoenixPort -or $uri.AbsolutePath -ne '/' -or $uri.Query -or $uri.Fragment) {
+    throw 'Refusing to run write probes against a non-isolated target.'
 }
 $Base = $Base.TrimEnd('/')
+if (-not [IO.Path]::IsPathRooted($Manifest)) { $Manifest = Join-Path $script:RepoRoot $Manifest }
+if (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $script:RepoRoot $Out }
 
 if (-not (Test-Path -LiteralPath $Manifest)) {
   throw "endpoint manifest not found: $Manifest"
@@ -62,9 +45,9 @@ foreach ($e in $writes) {
   $payload = switch ($e.method) { 'DELETE' { $null }; default { '{}' } }
   try {
     if ($e.method -eq 'DELETE') {
-      $r = Invoke-WebRequest -Uri ($Base + $e.path) -Method DELETE -TimeoutSec $TimeoutSec -ErrorAction Stop
+      $r = Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri ($Base + $e.path) -Method DELETE -TimeoutSec $TimeoutSec -ErrorAction Stop
     } else {
-      $r = Invoke-WebRequest -Uri ($Base + $e.path) -Method $e.method -Body $payload -ContentType 'application/json' -TimeoutSec $TimeoutSec -ErrorAction Stop
+      $r = Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri ($Base + $e.path) -Method $e.method -Body $payload -ContentType 'application/json' -TimeoutSec $TimeoutSec -ErrorAction Stop
     }
     $status = [int]$r.StatusCode; $len = $r.Content.Length
   } catch {
@@ -80,7 +63,7 @@ foreach ($e in $writes) {
   $emptyJson = ($e.method -ne 'DELETE' -and $status -ge 200 -and $status -lt 300 -and $len -eq 0)
   $results += [pscustomobject]@{
     method=$e.method; path=$e.path; crate=$e.crate; status=$status; len=$len
-    bug=($noResponse -or $emptyJson -or $status -ge 500 -or $err -match 'timeout|timed out|connection refused|could not connect|name resolution'); error=$err
+    bug=(($status -ge 300 -and $status -lt 400) -or $noResponse -or $emptyJson -or $status -ge 500 -or $err -match 'timeout|timed out|connection refused|could not connect|name resolution'); error=$err
   }
 }
 $bugs = @($results | Where-Object { $_.bug })

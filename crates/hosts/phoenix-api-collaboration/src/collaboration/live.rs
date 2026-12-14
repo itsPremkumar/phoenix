@@ -1,12 +1,14 @@
 use std::convert::Infallible;
 use std::sync::OnceLock;
 
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
-use phoenix_api_kernel::{api_error_json as api_error, AppState, Principal};
+use phoenix_api_kernel::{
+    api_error_json as api_error, AppState, AuthorizedGroupRoom, Principal,
+};
 use phoenix_storage_surrealdb::GroupRow;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
@@ -60,6 +62,7 @@ pub fn publish_named_event(target: &str, kind: &str, actor: &str, data: Value) {
 pub async fn room_stream(
     State(state): State<AppState>,
     principal: Principal,
+    authorized: Option<Extension<AuthorizedGroupRoom>>,
     Path(name): Path<String>,
 ) -> Response {
     let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
@@ -69,7 +72,13 @@ pub async fn room_stream(
         .await
     {
         Ok(Some(group)) => group,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "group not found"),
+        // The middleware keeps pre-owner-scoping rooms readable and hands the
+        // authorized row down; without it the stream would 404 a room the
+        // rest of the API still serves.
+        Ok(None) => match authorized.map(|Extension(group)| group.0) {
+            Some(group) => group,
+            None => return api_error(StatusCode::NOT_FOUND, "group not found"),
+        },
         Err(error) => {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
