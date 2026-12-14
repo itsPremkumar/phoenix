@@ -11,6 +11,9 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-13 | Messages reply admission | `cargo test -p phoenix-messages` (isolated SurrealDB) | exit 0; 2 unit tests + 1 isolated-DB admission test passed |
 | 2026-12-13 | Inventory | `node scripts/inventory/production-inventory.mjs --no-cargo` | exit 0; docs/STATUS.md + qa/status.json regenerated at `3268f55b` |
 | 2026-12-13 | Endpoint manifest check | `node scripts/api/endpoint-manifest.mjs --check` | exit 1 before regeneration (stale); fresh generation 1592 endpoints at HEAD |
+| 2026-12-14 | Storage-live delivery | `Run-IsolatedDbTests.ps1` → `cargo test -p phoenix-storage-live` | exit 0; 20 passed / 0 failed |
+| 2026-12-14 | Company-doc changefeed replay | isolated-store test | exit 0; 1 passed |
+| 2026-12-14 | Clippy touched crates | `cargo clippy -p phoenix-storage-live --all-targets -- -D warnings`; `-p phoenix-surreal-engine --lib` | exit 0; clean |
 
 ## Blocked / unrun (with the exact reason)
 

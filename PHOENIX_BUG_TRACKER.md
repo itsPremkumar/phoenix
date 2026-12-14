@@ -11,7 +11,7 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 | F01 | P0 | NOT_STARTED | Runner parity inventory done (20 sites; 12 bug candidates). Implementation pending Phase 1. |
 | F02 | P0 | ANALYZING | Trace confirmed: executor ignores admitted `plan_version`; trigger path hard-codes 1 and skips dispatch. Brief staged. |
 | F03 | P0 | IMPLEMENTING | Lane active: typed revision-bound approval, separate persistence, fenced completion. |
-| F04 | P0 | NOT_STARTED | Live-hub lag + changefeed cursor ordering. |
+| F04 | P0 | FIXED_PENDING_VERIFICATION | Committed `6349b39e`: resync marker on lag/reconnect, monotonic cursor guard, strict versionstamp parsing, in-memory poison quarantine, replay-safe company-doc indexing. Remaining: durable quarantine + effect ledger (migration ledger), bounded catch-up/backlog metric, retention full-pass, graph-worker decision, serve.rs hunk. Gates: storage-live 20 passed / 0 failed; replay test 1 passed; clippy clean on touched crates. |
 | F05 | P1 | NOT_STARTED | Broad direct route groups; API plugin health unconditional success. |
 | F06 | P1 | FIXED_PENDING_VERIFICATION | README 4.0.1 -> 4.1.0 corrected at :9, :159, :253. |
 | F07 | P0 | NOT_STARTED | Company create/move non-atomic. |
