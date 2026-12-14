@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::{SurrealConfig, SurrealEndpoint};
+use crate::config::{ConnectionTuning, SurrealConfig, SurrealEndpoint};
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
 
@@ -253,6 +253,25 @@ fn verify_row_counts(
     }
 }
 
+/// A manifest may only describe the exported snapshot when the row counts
+/// captured before and after the export are identical. Counts only grow while
+/// a datastore is written to, so an equal pair proves no concurrent write
+/// landed between the two captures and the export between them saw the same
+/// state.
+fn counts_are_stable(before: &BackupRowCounts, after: &BackupRowCounts) -> bool {
+    before == after
+}
+
+/// Exponential backoff between count-stability retries. It reuses the typed
+/// connection retry bounds instead of introducing another setting for this
+/// single loop, and mirrors the connection retry curve.
+fn stability_retry_delay_ms(attempt: u32, tuning: &ConnectionTuning) -> u64 {
+    let exponential = tuning
+        .connect_retry_base_ms
+        .saturating_mul(1u64 << attempt.saturating_sub(1).min(6));
+    exponential.min(tuning.connect_retry_max_ms)
+}
+
 pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealResult<Backup> {
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|error| {
@@ -270,11 +289,43 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     let partial_snapshot = directory.join(format!("{SNAPSHOT_NAME}.partial"));
     let partial_manifest = directory.join(format!("{MANIFEST_NAME}.partial"));
 
-    // Consistent export: establish a committed durability barrier before the
-    // snapshot so the dump cannot straddle an in-flight write batch.
-    engine.checkpoint().await?;
-    let row_counts = capture_row_counts(engine).await?;
-    engine.export_database(&partial_snapshot).await?;
+    // A manifest must describe the snapshot it is published with, so capture
+    // the counts on both sides of the export and retry while concurrent writes
+    // keep moving them. Every attempt re-exports: the previous dump no longer
+    // matches the newer counts.
+    let tuning = engine.connection_tuning();
+    // The conflict-attempt budget bounds the retries; the connection retry
+    // curve provides the backoff (see `stability_retry_delay_ms`).
+    let attempts = tuning.max_conflict_attempts.max(1);
+    let mut attempt = 1;
+    let row_counts = loop {
+        // Establish a committed durability barrier before each capture so the
+        // counts and the dump describe the same committed state.
+        engine.checkpoint().await?;
+        let before = capture_row_counts(engine).await?;
+        engine.export_database(&partial_snapshot).await?;
+        let after = capture_row_counts(engine).await?;
+        if counts_are_stable(&before, &after) {
+            break before;
+        }
+        if attempt >= attempts {
+            let mut message = format!(
+                "the datastore changed while the backup was taken: the row counts captured \
+                 before and after the export differ after {attempts} attempt(s); no manifest \
+                 was published"
+            );
+            if let Err(error) = std::fs::remove_dir_all(directory) {
+                message.push_str(&format!(
+                    "; the partial backup at {} could not be removed: {error}",
+                    directory.display()
+                ));
+            }
+            return Err(SurrealError::Backup(message));
+        }
+        let delay_ms = stability_retry_delay_ms(attempt, &tuning);
+        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        attempt += 1;
+    };
 
     let hash_path = partial_snapshot.clone();
     let (bytes, digest) = tokio::task::spawn_blocking(move || {
@@ -853,6 +904,133 @@ mod tests {
         std::fs::write(&sentinel, b"existing backup").unwrap();
         assert!(write_backup(&engine, directory.path()).await.is_err());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"existing backup");
+    }
+
+    /// The records the dump really carries for the concurrently written probe
+    /// table. Probe records are flat (`{ id: probe:key, written: true }`), so a
+    /// plain record-id match counts them exactly.
+    fn probe_records_in_dump(backup: &Backup) -> u64 {
+        let dump = std::fs::read_to_string(&backup.snapshot).unwrap();
+        u64::try_from(dump.matches("id: backup_writer_probe:").count()).unwrap()
+    }
+
+    /// The on-disk manifest must agree with the returned backup, and the dump
+    /// must contain exactly the probe rows the manifest claims. Importing the
+    /// whole dump is not usable here: the isolated schema carries indexes
+    /// whose fields are not defined, which a fresh import rejects - a
+    /// pre-existing dump/import incompatibility unrelated to row counts.
+    fn assert_manifest_matches_dump(backup: &Backup) {
+        let directory = backup.manifest.parent().unwrap();
+        let verified = verify_backup(directory).unwrap();
+        assert_eq!(verified.row_counts, backup.row_counts);
+        assert_eq!(
+            backup.row_counts.tables.get("backup_writer_probe"),
+            Some(&probe_records_in_dump(backup)),
+            "the dump must contain exactly the probe rows the manifest claims"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backup_is_never_published_with_row_counts_from_a_different_state() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let backup_path = directory.path().join("backup-under-writes");
+        let quiet_path = directory.path().join("backup-when-quiet");
+
+        // The probe table exists before the backup starts, so a concurrent
+        // write can only change its count (never create it mid-capture).
+        engine
+            .execute_with("CREATE backup_writer_probe SET written = true;", Vec::new())
+            .await
+            .unwrap();
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let writer_engine = engine.clone();
+        let writer_stop = stop.clone();
+        let writer_writes = writes.clone();
+        let writer = tokio::spawn(async move {
+            while !writer_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if writer_engine
+                    .execute_with("CREATE backup_writer_probe SET written = true;", Vec::new())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                writer_writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tokio::task::yield_now().await;
+            }
+        });
+
+        let result = write_backup(&engine, &backup_path).await;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer
+            .await
+            .expect("the concurrent writer must stop cleanly");
+        assert!(
+            writes.load(std::sync::atomic::Ordering::Relaxed) > 1,
+            "the writer must really have written while the backup ran"
+        );
+
+        match result {
+            Ok(backup) => assert_manifest_matches_dump(&backup),
+            Err(error) => {
+                let message = error.to_string();
+                assert!(
+                    message.contains("the datastore changed while the backup was taken"),
+                    "a refused backup must name the concurrent writes: {message}"
+                );
+                assert!(
+                    !backup_path.exists(),
+                    "a refused backup must not leave a partial directory behind"
+                );
+            }
+        }
+
+        // Once the writes stop the same engine must still back up, and that
+        // backup's manifest must describe both its dump and the quiet state:
+        // the guard may refuse, but it must never make a quiet backup
+        // impossible or publish stale counts.
+        let quiet = write_backup(&engine, &quiet_path).await.unwrap();
+        assert_manifest_matches_dump(&quiet);
+        assert_eq!(
+            quiet.row_counts,
+            capture_row_counts(&engine).await.unwrap(),
+            "a quiet backup must describe the current state"
+        );
+    }
+
+    #[test]
+    fn stable_counts_require_equal_before_and_after() {
+        let counts = BackupRowCounts {
+            tables: BTreeMap::from([("thread".to_string(), 2_u64)]),
+            captured: true,
+        };
+        assert!(counts_are_stable(&counts, &counts));
+
+        // A row written between the two captures moves a table count.
+        let grown = BackupRowCounts {
+            tables: BTreeMap::from([("thread".to_string(), 3_u64)]),
+            captured: true,
+        };
+        assert!(!counts_are_stable(&counts, &grown));
+
+        // A table created between the two captures changes the table set even
+        // when every previously known count is unchanged.
+        let mut extra_table = counts.clone();
+        extra_table.tables.insert("audit_event".to_string(), 0_u64);
+        assert!(!counts_are_stable(&counts, &extra_table));
+
+        // A legacy manifest without counts is not the same state as an
+        // explicitly captured empty datastore.
+        let legacy_empty = BackupRowCounts::default();
+        let captured_empty = BackupRowCounts {
+            captured: true,
+            ..BackupRowCounts::default()
+        };
+        assert!(!counts_are_stable(&legacy_empty, &captured_empty));
+        assert!(counts_are_stable(&captured_empty, &captured_empty));
     }
 
     fn target_manifest(namespace: &str, database: &str, owner: &str) -> String {
