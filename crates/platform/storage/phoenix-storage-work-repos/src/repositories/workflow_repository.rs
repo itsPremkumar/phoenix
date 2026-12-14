@@ -7,7 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
-use crate::{engine::value, SurrealEngine};
+use crate::{engine::value, CountedTransaction, SurrealEngine, SurrealError, SurrealResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Envelope {
@@ -154,6 +154,120 @@ impl SurrealWorkflowRepository {
             })
             .collect()
     }
+
+    /// One optimistic read-modify-write attempt for a workflow run.
+    ///
+    /// Reads the stored envelope inside the transaction, applies `mutate`, and
+    /// writes it back only while the stored payload is still the one that was
+    /// read. `phoenix_workflow_run` has no revision column (its `version`
+    /// column carries the plan version), and `updated_at` lives inside the
+    /// serialized payload, so the expected token is that payload itself: it
+    /// embeds `updated_at`, which every write stamps, together with every other
+    /// field, which makes the compare-and-set strictly stronger than one on
+    /// `updated_at` alone. A guard miss is a retryable conflict; the caller
+    /// re-reads in a fresh transaction.
+    async fn update_run_once(
+        transaction: &mut CountedTransaction<'_>,
+        id: &str,
+        mutate: &impl Fn(&mut WorkflowRunRow) -> Result<()>,
+    ) -> SurrealResult<bool> {
+        let mut response = transaction
+            .query("SELECT * FROM phoenix_workflow_run WHERE record_id = $id LIMIT 1;")
+            .bind(("id", value(id.to_owned())))
+            .await
+            .map_err(|error| SurrealError::Query(error.to_string()))?
+            .check()
+            .map_err(|error| SurrealError::Query(error.to_string()))?;
+        let rows: Vec<Envelope> = response
+            .take(0)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        let Some(stored) = rows.into_iter().next() else {
+            return Ok(false);
+        };
+        let mut row: WorkflowRunRow = serde_json::from_str(&stored.payload)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        mutate(&mut row).map_err(|error| SurrealError::Record(error.to_string()))?;
+        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        let envelope = Self::envelope(
+            id,
+            &row,
+            Some(row.workflow_id.clone()),
+            None,
+            Some(row.created_at.clone()),
+            Some(row.plan_version),
+            None,
+            None,
+            Some(row.state.clone()),
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|error| SurrealError::Record(error.to_string()))?;
+        let mut response = transaction
+            .query(
+                "UPDATE phoenix_workflow_run SET payload = $payload, state = $state \
+                 WHERE record_id = $id AND payload = $expected RETURN AFTER;",
+            )
+            .bind(("payload", value(envelope.payload)))
+            .bind(("state", value(row.state)))
+            .bind(("id", value(id.to_owned())))
+            .bind(("expected", value(stored.payload)))
+            .await
+            .map_err(|error| SurrealError::Query(error.to_string()))?
+            .check()
+            .map_err(|error| SurrealError::Query(error.to_string()))?;
+        let updated: Vec<Envelope> = response
+            .take(0)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        if updated.is_empty() {
+            return Err(SurrealError::Transaction(format!(
+                "workflow run {id} changed while it was being updated"
+            )));
+        }
+        Ok(true)
+    }
+
+    /// Run [`Self::update_run_once`] under `transaction_with_retry`, retrying a
+    /// compare-and-set miss (a [`SurrealError::Transaction`]) from a fresh
+    /// transaction so the retry re-reads the row instead of replaying a stale
+    /// one. The attempt bound is the engine's configured conflict budget.
+    async fn update_run_guarded<M>(&self, id: &str, mutate: M) -> Result<bool>
+    where
+        M: Fn(&mut WorkflowRunRow) -> Result<()> + Send + Sync + 'static,
+    {
+        let id = id.to_owned();
+        // The retry factory is `for<'a>`, so its body may borrow captured state
+        // for any lifetime: share the merge through an `Arc` instead of a borrow.
+        let mutate = std::sync::Arc::new(mutate);
+        let attempts = self.engine.connection_tuning().max_conflict_attempts;
+        let mut attempt = 1;
+        loop {
+            let attempt_id = id.clone();
+            let mutate = mutate.clone();
+            let outcome = self
+                .engine
+                .transaction_with_retry(move || {
+                    let id = attempt_id.clone();
+                    let mutate = mutate.clone();
+                    move |transaction| {
+                        Box::pin(async move {
+                            Self::update_run_once(transaction, &id, mutate.as_ref()).await
+                        })
+                    }
+                })
+                .await;
+            match outcome {
+                Ok(updated) => return Ok(updated),
+                Err(SurrealError::Transaction(_)) if attempt < attempts => {
+                    tokio::time::sleep(std::time::Duration::from_millis(u64::from(attempt) * 10))
+                        .await;
+                    attempt += 1;
+                }
+                Err(error) => return Err(Self::storage(error)),
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -287,73 +401,51 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             error,
             ended_at,
         } = update;
-        let Some(mut r) = self.get_workflow_run(id).await? else {
-            return Ok(false);
-        };
-        if let Some(v) = state {
-            r.state = v.into()
-        }
-        if let Some(v) = node {
-            r.current_node = Some(v.into())
-        }
-        if let Some(v) = results {
-            r.results = v.into()
-        }
-        if let Some(v) = signals {
-            r.signals = v.into()
-        }
-        if let Some(v) = events {
-            r.events = v.into()
-        }
-        if let Some(v) = drift {
-            r.drift = v.into()
-        }
-        if let Some(v) = error {
-            r.error = v.map(str::to_owned)
-        }
-        if let Some(v) = ended_at {
-            r.ended_at = v.map(str::to_owned)
-        }
-        r.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        let wf = r.workflow_id.clone();
-        let created = r.created_at.clone();
-        let version = r.plan_version;
-        let env = Self::envelope(
-            id,
-            &r,
-            Some(wf),
-            None,
-            Some(created),
-            Some(version),
-            None,
-            None,
-            Some(r.state.clone()),
-            None,
-            None,
-            None,
-            None,
-        )?;
-        let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id RETURN AFTER;",vec![("payload",value(env.payload)),("state",value(r.state.clone())),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
-        Ok(!rows.is_empty())
+        // Own the borrowed fields: the retry may run the merge more than once.
+        let state = state.map(str::to_owned);
+        let node = node.map(str::to_owned);
+        let results = results.map(str::to_owned);
+        let signals = signals.map(str::to_owned);
+        let events = events.map(str::to_owned);
+        let drift = drift.map(str::to_owned);
+        let error = error.map(|value| value.map(str::to_owned));
+        let ended_at = ended_at.map(|value| value.map(str::to_owned));
+        self.update_run_guarded(id, move |r| {
+            if let Some(v) = &state {
+                r.state = v.clone();
+            }
+            if let Some(v) = &node {
+                r.current_node = Some(v.clone());
+            }
+            if let Some(v) = &results {
+                r.results = v.clone();
+            }
+            if let Some(v) = &signals {
+                r.signals = v.clone();
+            }
+            if let Some(v) = &events {
+                r.events = v.clone();
+            }
+            if let Some(v) = &drift {
+                r.drift = v.clone();
+            }
+            if let Some(v) = &error {
+                r.error = v.clone();
+            }
+            if let Some(v) = &ended_at {
+                r.ended_at = v.clone();
+            }
+            Ok(())
+        })
+        .await
     }
     async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool> {
-        let Some(mut r) = self.get_workflow_run(id).await? else {
-            return Ok(false);
-        };
-        r.project_id = Some(project_id.to_owned());
-        r.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        let wf = r.workflow_id.clone();
-        let created = r.created_at.clone();
-        let version = r.plan_version;
-        let env = Self::envelope(
-            id, &r, Some(wf), None, Some(created), Some(version), None, None,
-            Some(r.state.clone()), None, None, None, None,
-        )?;
-        let rows: Vec<Envelope> = self.engine.query_with(
-            "UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id RETURN AFTER;",
-            vec![("payload", value(env.payload)), ("state", value(r.state.clone())), ("id", value(id.to_owned()))],
-        ).await.map_err(Self::storage)?;
-        Ok(!rows.is_empty())
+        let project_id = project_id.to_owned();
+        self.update_run_guarded(id, move |r| {
+            r.project_id = Some(project_id.clone());
+            Ok(())
+        })
+        .await
     }
     async fn append_workflow_run_event(&self, e: &WorkflowRunEventRow) -> Result<i64> {
         let env = Self::envelope(
@@ -599,5 +691,93 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         )?;
         let updated:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_worktree SET payload=$payload,state='released' WHERE record_id=$id AND state='held' RETURN AFTER;",vec![("payload",value(env.payload)),("id",value(r.id))]).await.map_err(Self::storage)?;
         Ok(!updated.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_run(id: &str) -> WorkflowRunRow {
+        WorkflowRunRow {
+            id: id.to_owned(),
+            workflow_id: "workflow-1".to_owned(),
+            plan_version: 1,
+            project_id: None,
+            state: "running".to_owned(),
+            current_node: Some("node-a".to_owned()),
+            results: "{}".to_owned(),
+            signals: "{}".to_owned(),
+            events: "[]".to_owned(),
+            drift: "{}".to_owned(),
+            error: None,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: None,
+            started_at: Some("2026-01-01T00:00:01Z".to_owned()),
+            ended_at: None,
+        }
+    }
+
+    /// Two tasks update different fields of the same run at the same time.
+    /// Without a version predicate the last writer wins and the other field is
+    /// lost; with the guarded update the loser retries, re-reads and merges.
+    #[tokio::test]
+    async fn concurrent_run_updates_never_lose_a_field() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealWorkflowRepository::new(engine);
+        let run = sample_run("run-concurrent");
+        repository.insert_workflow_run(&run).await.unwrap();
+
+        for round in 0..10 {
+            let results = format!("{{\"round\":{round},\"results\":true}}");
+            let signals = format!("{{\"round\":{round},\"signals\":true}}");
+            let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+            let first = {
+                let repository = repository.clone();
+                let barrier = barrier.clone();
+                let results = results.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    repository
+                        .update_workflow_run(WorkflowRunUpdate {
+                            id: "run-concurrent",
+                            results: Some(&results),
+                            ..WorkflowRunUpdate::default()
+                        })
+                        .await
+                })
+            };
+            let second = {
+                let repository = repository.clone();
+                let barrier = barrier.clone();
+                let signals = signals.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    repository
+                        .update_workflow_run(WorkflowRunUpdate {
+                            id: "run-concurrent",
+                            signals: Some(&signals),
+                            ..WorkflowRunUpdate::default()
+                        })
+                        .await
+                })
+            };
+            barrier.wait().await;
+            assert!(first.await.unwrap().unwrap(), "round {round}: first update");
+            assert!(
+                second.await.unwrap().unwrap(),
+                "round {round}: second update"
+            );
+
+            let stored = repository.get_workflow_run(&run.id).await.unwrap().unwrap();
+            assert_eq!(
+                stored.results, results,
+                "round {round}: the results update was lost"
+            );
+            assert_eq!(
+                stored.signals, signals,
+                "round {round}: the signals update was lost"
+            );
+        }
     }
 }
