@@ -33,6 +33,7 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | Delegation claim + fleet truth | isolated store: claim service 5/5; fleet 6/6; clippy exit 0 on touched crates; full phoenix-orchestrator suite | exit 0 targeted; full suite 181 passed / 3 pre-existing failures |
 | 2026-12-15 | sccache 0.21.0 upgrade verification | `Verify-Sccache.ps1` (isolated sccache server + throwaway target dir; phoenix-core built twice) | exit 0; build 1: 112.1s, 135 misses; isolated target cleaned; build 2: 24.5s, 135 hits / 0 misses |
 | 2026-12-15 | Provider capability parity | `cargo check -p phoenix-models --all-targets`; registry, adapters, provider_parity suites | check exit 0; registry 12/12, adapters 15/15, parity 8/8; full lib 202/205 (3 pre-existing failures) |
+| 2026-12-15 | CLI probe and reload truthfulness | capabilities suite; models module; `cargo check -p phoenix-cli` and `--no-default-features` | capabilities 7/7; models 17 pass / 14 pre-existing fail; both checks exit 0 |
 
 ## Blocked / unrun (with the exact reason)
 

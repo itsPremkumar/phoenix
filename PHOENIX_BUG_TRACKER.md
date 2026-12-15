@@ -27,7 +27,7 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 | F17 | P1 | NOT_STARTED | Project collaboration swallows crew/settings failures. |
 | F18 | P0 | VERIFIED | Harness imports repaired; 22 Playwright tests discovered; bun verify green. Full browser run still blocked on verification binary + isolated DB. |
 | F19 | P1 | NOT_STARTED | Tauri readiness probe identity check. |
-| F20 | P1 | NOT_STARTED | capabilities --deep mutating + unauthenticated HTTP; model reload CLI local fallback. |
+| F20 | P1 | FIXED_PENDING_VERIFICATION | Committed `6a668622`: deep probes use the CLI credential path and mutating probes require `--allow-mutating-probes` with per-probe passed/failed/skipped reasons; model reload reads back the effective generation before claiming applied and distinguishes validated/accepted/rejected/applied-live. Gates: capabilities 7/7; 10 new reload/credential tests pass (models 17 pass / 14 pre-existing stale-fixture failures); `cargo check -p phoenix-cli` and `--no-default-features` exit 0; clippy no new warnings. Open: admitted-run corroboration on staging; docs flag update. |
 
 ## Inventory defects (from the Phase 0 refresh)
 
