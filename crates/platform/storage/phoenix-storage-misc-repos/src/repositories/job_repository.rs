@@ -69,6 +69,17 @@ fn query_error(error: impl std::fmt::Display) -> SurrealError {
     SurrealError::Query(error.to_string())
 }
 
+/// A receipt write may be retried on a write conflict or on SurrealDB's
+/// duplicate-key race (`already exists`): the second attempt reads the row the
+/// competing writer committed instead of creating it again.
+fn is_retryable_receipt(error: &SurrealError) -> bool {
+    error.is_conflict()
+        || error
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("already exists")
+}
+
 #[derive(Clone)]
 pub struct SurrealJobRepository {
     engine: SurrealEngine,
@@ -241,22 +252,23 @@ impl JobRepository for SurrealJobRepository {
             "execution_delivery",
             format!("{:x}", Sha256::digest(identity)),
         );
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             match self.receipt_once(receipt.clone(), id.clone()).await {
-                Err(error)
-                    if attempt < 3
-                        && (error.is_conflict()
-                            || error
-                                .to_string()
-                                .to_ascii_lowercase()
-                                .contains("already exists")) =>
-                {
+                Ok(outcome) => return Ok(outcome),
+                Err(error) if attempt < 3 && is_retryable_receipt(&error) => {
                     tokio::time::sleep(std::time::Duration::from_millis(10 << attempt)).await;
+                    attempt += 1;
                 }
-                outcome => return outcome.map_err(Into::into),
+                Err(error) if is_retryable_receipt(&error) => {
+                    return Err(SurrealError::Transaction(
+                        "retry budget exhausted for execution delivery receipt".into(),
+                    )
+                    .into());
+                }
+                Err(error) => return Err(error.into()),
             }
         }
-        unreachable!("bounded receipt retry returns")
     }
 
     async fn deliveries(&self, run_id: RunId) -> Result<Vec<Delivery>> {
@@ -269,5 +281,51 @@ impl JobRepository for SurrealJobRepository {
             ));
         }
         Ok(rows.into_iter().map(Receipt::row).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bounded receipt retry used to end in `unreachable!`: if every
+    /// attempt conflicted, the process panicked instead of reporting the
+    /// exhausted budget. An always-conflicting write drives all four attempts;
+    /// the call must return the typed exhaustion error.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let repository = SurrealJobRepository::new(engine.clone(), "retry-owner");
+        let run_id = RunId::new();
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = $key, owner_id = $owner, thread_id = NONE, \
+                 state = 'running', created_at = time::now(), started_at = time::now();",
+                vec![
+                    ("id", value(RecordId::new("run", run_id.to_string()))),
+                    ("key", value(run_id.to_string())),
+                    ("owner", value("retry-owner".to_string())),
+                ],
+            )
+            .await
+            .expect("seed the referenced run");
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_delivery_conflict \
+                 ON TABLE execution_delivery WHEN $event = 'CREATE' \
+                 THEN { THROW 'injected transaction conflict: can be retried'; };",
+            )
+            .await
+            .expect("define the injecting event");
+        let error = repository
+            .record_delivery(run_id, "notification", None, None)
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for execution delivery receipt"),
+            "the terminal is a typed error, not a panic: {error}"
+        );
     }
 }

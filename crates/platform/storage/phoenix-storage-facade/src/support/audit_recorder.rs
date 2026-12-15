@@ -1,6 +1,7 @@
 use crate::AuditReadRepository;
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome, Result};
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use phoenix_surreal_engine::SurrealError;
 use std::sync::Arc;
 
 // S-13: SurrealDB transaction conflicts under burst load are transient. Three
@@ -60,19 +61,27 @@ impl AuditRecorder {
     /// 10/50/250 ms backoff. Every other error (and a conflict that survives
     /// the third attempt) is returned to the caller instead of being swallowed.
     pub async fn record_or_fail(&self, event: AuditEvent) -> Result<i64> {
-        for (attempt, delay_ms) in AUDIT_CONFLICT_RETRY_MS.iter().copied().enumerate() {
+        // The last array entry would only delay a fourth attempt, which the
+        // three-attempt bound never makes; keep the attempt count unchanged.
+        let mut delays = AUDIT_CONFLICT_RETRY_MS
+            .iter()
+            .copied()
+            .take(AUDIT_CONFLICT_RETRY_MS.len() - 1);
+        loop {
             match self.repository.append(&self.owner_id, &event).await {
                 Ok(seq) => return Ok(seq),
-                Err(error) => {
-                    let retryable = is_retryable_conflict(&error.to_string());
-                    if !retryable || attempt + 1 == AUDIT_CONFLICT_RETRY_MS.len() {
-                        return Err(error);
-                    }
+                Err(error) if is_retryable_conflict(&error.to_string()) => {
+                    let Some(delay_ms) = delays.next() else {
+                        return Err(SurrealError::Transaction(
+                            "retry budget exhausted for audit event append".into(),
+                        )
+                        .into());
+                    };
                     tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 }
+                Err(error) => return Err(error),
             }
         }
-        unreachable!("bounded audit conflict retry always returns")
     }
 
     /// Kept for callers that used the checked API; now bounded-retry aware.
@@ -371,11 +380,34 @@ mod tests {
 
     #[tokio::test]
     async fn non_retryable_errors_are_not_retried_and_are_visible() {
-        let repository = Arc::new(FlakyRepository::new(usize::MAX, "audit event id is already in use"));
+        let repository = Arc::new(FlakyRepository::new(
+            usize::MAX,
+            "audit event id is already in use",
+        ));
         let recorder = AuditRecorder::with_repository(repository.clone(), "owner-a");
         let event = event();
         assert!(recorder.record_checked(event.clone()).await.is_err());
         assert!(recorder.run_started("run-1", None).await.is_err());
         assert_eq!(repository.attempts.load(Ordering::SeqCst), 2);
+    }
+
+    /// The bounded audit retry used to end in `unreachable!`: a persistent
+    /// conflict exhausted the loop and panicked. The last attempt must return
+    /// the typed exhaustion error instead.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let repository = Arc::new(FlakyRepository::new(usize::MAX, "write conflict"));
+        let recorder = AuditRecorder::with_repository(repository.clone(), "owner-a");
+        let error = recorder
+            .record_or_fail(event())
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for audit event append"),
+            "the terminal is a typed error, not a panic: {error}"
+        );
+        assert_eq!(repository.attempts.load(Ordering::SeqCst), 3);
     }
 }

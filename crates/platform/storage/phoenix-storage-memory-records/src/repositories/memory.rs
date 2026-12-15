@@ -2994,7 +2994,8 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             });
         }
         const RECONCILE_TRANSACTION: &str = "BEGIN TRANSACTION; FOR $change IN $changes { LET $updated = UPDATE memory_semantic SET state = $change.state, superseded_by = $change.superseded_by, updated_at = time::now() WHERE owner_id = $owner AND scope = $scope AND record_id = $change.id AND state = $change.expected_state RETURN AFTER; IF array::len($updated) = 0 { THROW 'semantic memory changed during reconciliation'; }; }; FOR $evidence_row IN $evidence { LET $existing = SELECT * FROM semantic_memory_conflict WHERE owner_id = $owner AND evidence_id = $evidence_row.evidence_id; IF array::len($existing) = 0 { CREATE $evidence_row.id CONTENT { evidence_id: $evidence_row.evidence_id, owner_id: $owner, scope: $evidence_row.scope, subject: $evidence_row.subject, predicate: $evidence_row.predicate, record_a: $evidence_row.record_a, record_b: $evidence_row.record_b, detail: $evidence_row.detail, outcome: $evidence_row.outcome, created_at: $evidence_row.created_at }; }; }; COMMIT TRANSACTION;";
-        for attempt in 0..3 {
+        let mut attempt = 0;
+        loop {
             match self
                 .engine
                 .execute_with(
@@ -3009,20 +3010,19 @@ impl crate::MemoryRepository for SurrealMemoryStore {
                 .await
             {
                 Ok(()) => return Ok(()),
-                Err(error) if is_transaction_conflict(&error) => {
-                    if attempt == 2 {
-                        return Err(SurrealError::Transaction(
-                            "semantic reconciliation exceeded its transaction conflict retry limit"
-                                .into(),
-                        )
-                        .into());
-                    }
+                Err(error) if is_transaction_conflict(&error) && attempt < 2 => {
                     tokio::time::sleep(std::time::Duration::from_millis(20_u64 << attempt)).await;
+                    attempt += 1;
+                }
+                Err(error) if is_transaction_conflict(&error) => {
+                    return Err(SurrealError::Transaction(
+                        "retry budget exhausted for semantic memory reconciliation".into(),
+                    )
+                    .into());
                 }
                 Err(error) => return Err(error.into()),
             }
         }
-        unreachable!("the bounded reconciliation retry loop returns on every path")
     }
 
     async fn list_semantic_conflicts(
@@ -3805,7 +3805,10 @@ mod recall_adapter_tests {
         assert_eq!(repository.owner_id, "owner-a");
         assert_eq!(repository.scope, "team");
         assert!(!repository.all_scopes);
-        assert_eq!(repository.candidate_pool, 64, "9 * 4 saturates at the 64 floor");
+        assert_eq!(
+            repository.candidate_pool, 64,
+            "9 * 4 saturates at the 64 floor"
+        );
         assert_eq!(repository.vector.as_ref().map(Vec::len), Some(128));
 
         let restored = crate::memory_substrate::RecallQuery::from(&repository);
@@ -3827,6 +3830,67 @@ mod recall_adapter_tests {
         assert_eq!(canonical.limit, 20);
         let repository = RecallQuery::from(&canonical);
         assert_eq!(repository.limit, 20);
-        assert_eq!(crate::memory_substrate::RecallQuery::from(&repository).limit, 20);
+        assert_eq!(
+            crate::memory_substrate::RecallQuery::from(&repository).limit,
+            20
+        );
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use crate::MemoryRepository;
+
+    /// The bounded reconciliation retry used to end in `unreachable!`: a
+    /// persistent conflict exited the loop and panicked. An always-conflicting
+    /// update drives every attempt; the call must return the typed exhaustion
+    /// error.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealMemoryStore {
+            engine: engine.clone(),
+            repository_owner: Some("retry-owner".into()),
+        };
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = 'semantic-1', owner_id = $owner, \
+                 scope = 'scope-a', subject = 'subject-a', content = 'content-a', \
+                 state = 'active', created_at = time::now();",
+                vec![
+                    ("id", value(RecordId::new("memory_semantic", "semantic-1"))),
+                    ("owner", value("retry-owner".to_string())),
+                ],
+            )
+            .await
+            .expect("seed the semantic row");
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_reconcile_conflict \
+                 ON TABLE memory_semantic WHEN $event = 'UPDATE' \
+                 THEN { THROW 'injected transaction conflict: can be retried'; };",
+            )
+            .await
+            .expect("define the injecting event");
+        let error = store
+            .update_semantic_states(
+                "scope-a",
+                &[(
+                    "semantic-1".to_owned(),
+                    "active".to_owned(),
+                    "superseded".to_owned(),
+                    None,
+                )],
+                &[],
+            )
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for semantic memory reconciliation"),
+            "the terminal is a typed error, not a panic: {error}"
+        );
     }
 }

@@ -736,7 +736,8 @@ impl SurrealProactiveCandidateRepository {
 
     async fn deliver_due_notifications(&self, limit: usize) -> SurrealResult<usize> {
         let batch_limit = limit.clamp(1, 50) as i64;
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let now = Datetime::now();
             let engine = self.engine.clone();
             let result = engine.transaction(move |transaction| Box::pin(async move {
@@ -840,13 +841,19 @@ impl SurrealProactiveCandidateRepository {
             Ok(delivered)
             })).await;
             match result {
+                Ok(delivered) => return Ok(delivered),
                 Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
+                    attempt += 1;
                 }
-                result => return result,
+                Err(error) if error.is_conflict() => {
+                    return Err(SurrealError::Transaction(
+                        "retry budget exhausted for proactive notification delivery".into(),
+                    ));
+                }
+                Err(error) => return Err(error),
             }
         }
-        unreachable!("bounded notification delivery retry always returns")
     }
 
     async fn collect_scheduled_failure_signals(&self, limit: usize) -> SurrealResult<usize> {
@@ -1860,7 +1867,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
     async fn upsert(&self, input: &ProactiveCandidateInput) -> Result<ProactiveCandidateUpsert> {
         validate_candidate_input(input)?;
         let input = input.clone();
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let engine = self.engine.clone();
             let attempt_input = input.clone();
             let result = engine
@@ -2051,11 +2059,16 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 Ok(value) => return Ok(value),
                 Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::task::yield_now().await;
+                    attempt += 1;
+                }
+                Err(error) if error.is_conflict() => {
+                    return Err(storage_error(SurrealError::Transaction(
+                        "retry budget exhausted for proactive candidate upsert".into(),
+                    )));
                 }
                 Err(error) => return Err(storage_error(error)),
             }
         }
-        unreachable!("bounded SurrealDB transaction retry always returns")
     }
 
     async fn list(
@@ -2359,7 +2372,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             created_at: now.clone(),
             updated_at: now,
         };
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let engine = self.engine.clone();
             let candidate = record.clone();
             let result = engine
@@ -2398,11 +2412,16 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 }
                 Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::task::yield_now().await;
+                    attempt += 1;
+                }
+                Err(error) if error.is_conflict() => {
+                    return Err(storage_error(SurrealError::Transaction(
+                        "retry budget exhausted for proactive signal intake".into(),
+                    )));
                 }
                 Err(error) => return Err(storage_error(error)),
             }
         }
-        unreachable!("bounded SurrealDB transaction retry always returns")
     }
 
     async fn list_signals(
@@ -2449,7 +2468,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
     ) -> Result<Option<ProactiveSignalReceipt>> {
         let owner_id = owner_id.to_owned();
         let id = id.to_owned();
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let now = Datetime::now();
             let engine = self.engine.clone();
             let owner_id = owner_id.clone();
@@ -2509,11 +2529,16 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 Ok(value) => return Ok(value),
                 Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::task::yield_now().await;
+                    attempt += 1;
+                }
+                Err(error) if error.is_conflict() => {
+                    return Err(storage_error(SurrealError::Transaction(
+                        "retry budget exhausted for proactive signal retry".into(),
+                    )));
                 }
                 Err(error) => return Err(storage_error(error)),
             }
         }
-        unreachable!("bounded SurrealDB transaction retry always returns")
     }
 
     async fn signal_events(
@@ -4049,6 +4074,49 @@ mod tests {
         assert!(
             owners.iter().any(|owner| owner == "zeta"),
             "zeta owns events past the 10 000-row window and must still be enumerated: {owners:?}"
+        );
+    }
+
+    /// The bounded signal-intake retry used to end in `unreachable!`: if every
+    /// attempt conflicted, the process panicked instead of reporting the
+    /// exhausted budget. An always-conflicting write drives all four attempts;
+    /// the call must return the typed exhaustion error.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_signal_conflict \
+                 ON TABLE proactive_signal_inbox WHEN $event = 'CREATE' \
+                 THEN { THROW 'injected transaction conflict: can be retried'; };",
+            )
+            .await
+            .expect("define the injecting event");
+        let repo = SurrealProactiveCandidateRepository::new(engine.clone());
+        let input = ProactiveCandidateInput {
+            owner_id: "retry-owner".into(),
+            dedup_key: "retry-dedup".into(),
+            source: "phoenix_retry_test".into(),
+            source_event_id: Some("retry-event-1".into()),
+            title: "retry exhaustion".into(),
+            summary: "an always-conflicting write exhausts the bounded retry".into(),
+            evidence: serde_json::json!([{"kind": "test"}]),
+            confidence: 0.5,
+            urgency: 0.5,
+            impact: 0.5,
+            risk: 0.5,
+            goal_id: None,
+            expires_at: None,
+        };
+        let error = repo
+            .enqueue_signal(&input)
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for proactive signal intake"),
+            "the terminal is a typed error, not a panic: {error}"
         );
     }
 }

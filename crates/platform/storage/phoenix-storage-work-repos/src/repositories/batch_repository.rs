@@ -325,15 +325,23 @@ impl BatchRepository for SurrealBatchRepository {
                 "batch result or error exceeds its size limit".into(),
             ));
         }
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             match self.finish_once(id, batch_id, result, failed, error).await {
+                Ok(outcome) => return Ok(outcome),
                 Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10 << attempt)).await;
+                    attempt += 1;
                 }
-                outcome => return outcome.map_err(Into::into),
+                Err(error) if error.is_conflict() => {
+                    return Err(SurrealError::Transaction(
+                        "retry budget exhausted for subagent batch task finish".into(),
+                    )
+                    .into());
+                }
+                Err(error) => return Err(error.into()),
             }
         }
-        unreachable!("bounded batch retry returns")
     }
 
     async fn list(&self, state: Option<&str>, limit: usize) -> Result<Vec<SubagentBatch>> {
@@ -352,5 +360,49 @@ impl BatchRepository for SurrealBatchRepository {
             )
             .await?;
         Ok(rows.into_iter().next().map(Batch::row))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bounded finish retry used to end in `unreachable!`: if every
+    /// attempt conflicted, the process panicked instead of reporting the
+    /// exhausted budget. An always-conflicting write drives all four attempts;
+    /// the call must return the typed exhaustion error.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let repository = SurrealBatchRepository::new(engine.clone(), "retry-owner");
+        let batch = repository
+            .create(None, &["do the thing".to_owned()], None)
+            .await
+            .expect("create batch");
+        let task = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("list batch tasks")
+            .into_iter()
+            .next()
+            .expect("the batch has one task");
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_batch_conflict \
+                 ON TABLE subagent_batch_task WHEN $event = 'UPDATE' \
+                 THEN { THROW 'injected transaction conflict: can be retried'; };",
+            )
+            .await
+            .expect("define the injecting event");
+        let error = repository
+            .finish_task(&task.id, &batch.id, "done", false, None)
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for subagent batch task finish"),
+            "the terminal is a typed error, not a panic: {error}"
+        );
     }
 }

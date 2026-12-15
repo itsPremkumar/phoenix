@@ -963,7 +963,8 @@ impl SurrealCoreStore {
         }
         let owner_id = owner_id.to_string();
         let worker_id = worker_id.to_string();
-        for attempt in 0..4 {
+        let mut attempt = 0;
+        loop {
             let owner_id = owner_id.clone();
             let worker_id = worker_id.clone();
             let result = self.engine.transaction(move |transaction| {
@@ -1203,13 +1204,19 @@ impl SurrealCoreStore {
             })
             }).await;
             match result {
+                Ok(value) => return Ok(value),
                 Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
+                    attempt += 1;
                 }
-                result => return result,
+                Err(error) if error.is_conflict() => {
+                    return Err(SurrealError::Transaction(
+                        "retry budget exhausted for task claim".into(),
+                    ));
+                }
+                Err(error) => return Err(error),
             }
         }
-        unreachable!("bounded SurrealDB task-claim retry always returns")
     }
 
     pub async fn renew_task_lease_for_owner(
@@ -5745,5 +5752,38 @@ mod tests {
             .expect("read recovered run")
             .expect("the run still exists");
         assert_eq!(recovered.state, "failed");
+    }
+
+    /// The bounded claim retry used to end in `unreachable!`: if every attempt
+    /// conflicted, the process panicked instead of reporting the exhausted
+    /// budget. An always-conflicting write drives all four attempts; the call
+    /// must return the typed exhaustion error.
+    #[tokio::test]
+    async fn an_exhausted_retry_returns_an_error_instead_of_panicking() {
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
+        let store = SurrealCoreStore::new(engine.clone());
+        let goal = seed_goal(&engine, "goal-retry", None).await;
+        let bot = seed_bot(&engine, "bot-retry", 8).await;
+        let swarm = seed_swarm(&engine, "swarm-retry", &goal, 8).await;
+        seed_member(&engine, &swarm, &bot).await;
+        seed_task(&engine, "task-retry", &goal, &bot, &swarm, 0).await;
+        engine
+            .execute(
+                "DEFINE EVENT IF NOT EXISTS injected_claim_conflict \
+                 ON TABLE task WHEN $event = 'UPDATE' \
+                 THEN { THROW 'injected transaction conflict: can be retried'; };",
+            )
+            .await
+            .expect("define the injecting event");
+        let error = store
+            .claim_next_unassigned_task(OWNER, WORKER, 64, 30)
+            .await
+            .expect_err("an exhausted retry returns an error");
+        assert!(
+            error
+                .to_string()
+                .contains("retry budget exhausted for task claim"),
+            "the terminal is a typed error, not a panic: {error}"
+        );
     }
 }
