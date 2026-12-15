@@ -35,6 +35,7 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | Provider capability parity | `cargo check -p phoenix-models --all-targets`; registry, adapters, provider_parity suites | check exit 0; registry 12/12, adapters 15/15, parity 8/8; full lib 202/205 (3 pre-existing failures) |
 | 2026-12-15 | CLI probe and reload truthfulness | capabilities suite; models module; `cargo check -p phoenix-cli` and `--no-default-features` | capabilities 7/7; models 17 pass / 14 pre-existing fail; both checks exit 0 |
 | 2026-12-15 | Project collaboration + modes | `cargo test -p phoenix-api-execution --lib --features phoenix-tools/multimodal`; `bun run typecheck`; `bun run test` | 18 passed / 0 failed; typecheck exit 0; frontend 3989 passed / 4 pre-existing route pins |
+| 2026-12-15 | Desktop gateway identity | src-tauri: `cargo test --lib -j 1`; `cargo check -j 1`; `cargo clippy --all-targets -j 1` | 23 passed / 0 failed; check exit 0; clippy exit 0 (9 pre-existing warnings) |
 
 ## Blocked / unrun (with the exact reason)
 
