@@ -216,10 +216,12 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let updated: Vec<SnapshotImportRecord> = self
             .engine
             .query_with(
-                "UPDATE type::record('snapshot_import', $id) SET review = $review RETURN AFTER;",
+                "UPDATE type::record('snapshot_import', $id) SET review = $review \
+                 WHERE owner_id = $owner RETURN AFTER;",
                 vec![
                     ("id", value(import_id.to_owned())),
                     ("review", value(decision.to_owned())),
+                    ("owner", value(self.owner_id.clone())),
                 ],
             )
             .await

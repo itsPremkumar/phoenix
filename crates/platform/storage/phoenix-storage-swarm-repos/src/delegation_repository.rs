@@ -3,20 +3,24 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::Deserialize;
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
+use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
 use crate::repositories::common::storage_error;
 use crate::SurrealEngine;
 
 const TABLE: &str = "delegation_route";
 
+// The link columns are declared `string`/`option<string>` by migration 0022,
+// so the repository writes the record id's string form (`run:<key>`) and matches
+// that same form in its queries. Stored rows therefore keep the table prefix and
+// older rows written the same way still match.
 #[derive(Debug, Deserialize, SurrealValue)]
 struct RouteRow {
     record_id: String,
     owner_id: String,
-    run_id: RecordId,
-    thread_id: RecordId,
-    child_run_id: Option<RecordId>,
+    run_id: String,
+    thread_id: String,
+    child_run_id: Option<String>,
     backend: String,
     label: Option<String>,
     provider: Option<String>,
@@ -35,9 +39,9 @@ impl RouteRow {
     fn to_record(self) -> DelegationRecord {
         DelegationRecord {
             id: Some(self.record_id),
-            run_id: record_key(self.run_id.key),
-            thread_id: record_key(self.thread_id.key),
-            child_run_id: self.child_run_id.map(|id| record_key(id.key)),
+            run_id: link_key(&self.run_id),
+            thread_id: link_key(&self.thread_id),
+            child_run_id: self.child_run_id.map(|id| link_key(&id)),
             backend: self.backend,
             label: self.label,
             provider: self.provider,
@@ -54,17 +58,24 @@ impl RouteRow {
     }
 }
 
-fn record_key(key: RecordIdKey) -> String {
-    crate::repositories::common::record_key_from_key_ref(&key)
+/// The domain id of a stored link: the key after the table prefix
+/// (`run:abc` -> `abc`), or the whole value when it carries no prefix.
+fn link_key(stored: &str) -> String {
+    match stored.split_once(':') {
+        Some((_, key)) => key.to_owned(),
+        None => stored.to_owned(),
+    }
 }
 
-fn link(table: &str, key: &str) -> Result<RecordId> {
+fn link(table: &str, key: &str) -> Result<String> {
     if key.trim().is_empty() {
         return Err(PhoenixError::Storage(format!(
             "a delegation route needs a non-empty {table} id"
         )));
     }
-    Ok(RecordId::new(table, key))
+    // The schema declares the link columns as strings, so the stored form is
+    // the record id's textual form (`table:key`).
+    Ok(format!("{table}:{key}"))
 }
 
 #[derive(Clone)]
