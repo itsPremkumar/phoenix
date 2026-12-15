@@ -19,10 +19,16 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let repositories = SurrealRepositories::open_isolated("groups-api-test")
-        .await
-        .unwrap();
-    repositories.engine.execute("CREATE phoenix_group:grp_child SET record_id = 'grp_child', name = 'child', state = 'active', policy = '{}', created_at = '2026-01-01T00:00:00Z'; CREATE phoenix_group:grp_parent SET record_id = 'grp_parent', name = 'parent', state = 'active', policy = '{}', created_at = '2026-01-01T00:00:00Z';").await.unwrap();
+    // The API handlers resolve the request principal's owner; the injected
+    // repository must be bound to that same local owner.
+    let repositories =
+        SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+            .await
+            .unwrap();
+    // The routes resolve groups for the request principal's owner, so the
+    // raw fixture groups must carry the same owner.
+    let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+    repositories.engine.execute(&format!("CREATE phoenix_group:grp_child SET record_id = 'grp_child', owner_id = '{owner}', name = 'child', state = 'active', policy = '{{}}', created_at = '2026-01-01T00:00:00Z'; CREATE phoenix_group:grp_parent SET record_id = 'grp_parent', owner_id = '{owner}', name = 'parent', state = 'active', policy = '{{}}', created_at = '2026-01-01T00:00:00Z';")).await.unwrap();
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,

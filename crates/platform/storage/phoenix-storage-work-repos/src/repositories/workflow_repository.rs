@@ -463,12 +463,56 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             None,
             None,
         )?;
-        let rows: Vec<SeqRecord> = self.engine.query_with_at(
-            "BEGIN TRANSACTION; LET $previous = (SELECT VALUE seq FROM phoenix_workflow_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1)[0] ?? 0; LET $next = $previous + 1; CREATE type::record('phoenix_workflow_event', $id) CONTENT { record_id: $id, payload: $payload, workflow_id: NONE, run_id: $run, created_at: $created, version: NONE, seq: $next, name: NONE, state: NONE, due_at: NONE, enabled: NONE, node: $node, path: NONE }; RETURN { seq: $next }; COMMIT TRANSACTION;",
-            vec![("id",value(e.id.clone())),("payload",value(env.payload)),("run",value(e.run_id.clone())),("created",value(e.created_at.clone())),("node",crate::engine::optional(e.node.clone()))],
-            4,
-        ).await.map_err(Self::storage)?;
-        Ok(rows.first().map(|r| r.seq).unwrap_or(e.seq))
+        // The sequence is allocated by reading the run's last event, so two
+        // concurrent appends compute the same next value and one loses the
+        // unique `(run_id, seq)` index. The transaction API retries that write
+        // conflict, and the retry re-reads the sequence instead of replaying
+        // the stale one.
+        let seq = self
+            .engine
+            .transaction_with_retry(move || {
+                let id = e.id.clone();
+                let payload = env.payload.clone();
+                let run = e.run_id.clone();
+                let created = e.created_at.clone();
+                let node = e.node.clone();
+                move |transaction| {
+                    Box::pin(async move {
+                        let mut response = transaction
+                            .query(
+                                "LET $previous = (SELECT VALUE seq FROM phoenix_workflow_event \
+                                 WHERE run_id = $run ORDER BY seq DESC LIMIT 1)[0] ?? 0; \
+                                 LET $next = $previous + 1; \
+                                 CREATE type::record('phoenix_workflow_event', $id) CONTENT { \
+                                 record_id: $id, payload: $payload, workflow_id: NONE, \
+                                 run_id: $run, created_at: $created, version: NONE, seq: $next, \
+                                 name: NONE, state: NONE, due_at: NONE, enabled: NONE, \
+                                 node: $node, path: NONE }; \
+                                 RETURN { seq: $next };",
+                            )
+                            .bind(("id", value(id)))
+                            .bind(("payload", value(payload)))
+                            .bind(("run", value(run)))
+                            .bind(("created", value(created)))
+                            .bind(("node", crate::engine::optional(node)))
+                            .await
+                            .map_err(|error| SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(error.to_string()))?;
+                        let rows: Vec<SeqRecord> = response
+                            .take(3)
+                            .map_err(|error| SurrealError::Record(error.to_string()))?;
+                        rows.first().map(|row| row.seq).ok_or_else(|| {
+                            SurrealError::Record(
+                                "workflow event sequence allocation returned no row".into(),
+                            )
+                        })
+                    })
+                }
+            })
+            .await
+            .map_err(Self::storage)?;
+        Ok(seq)
     }
     async fn list_workflow_run_events(
         &self,

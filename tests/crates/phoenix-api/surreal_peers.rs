@@ -8,7 +8,6 @@ use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::sync::Once;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 fn ensure_peer_credential_key() {

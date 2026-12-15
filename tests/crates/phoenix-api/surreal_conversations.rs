@@ -23,6 +23,21 @@ async fn request(app: axum::Router, request: Request<Body>) -> (StatusCode, Valu
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
+/// The compatibility store never received these threads, so an owner-fenced
+/// read is a not-found and a plain list is empty. Anything else is a failure.
+fn assert_absent<T: std::fmt::Debug>(
+    result: Result<Vec<T>, phoenix_core::PhoenixError>,
+) {
+    match result {
+        Ok(rows) => assert!(
+            rows.is_empty(),
+            "the compatibility store returned rows it must not own: {rows:?}"
+        ),
+        Err(phoenix_core::PhoenixError::NotFound { .. }) => {}
+        Err(error) => panic!("unexpected compatibility-store error: {error}"),
+    }
+}
+
 #[tokio::test]
 async fn frontend_thread_routes_use_injected_surreal_repository() {
     let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
@@ -758,16 +773,8 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .await
         .unwrap()
         .is_empty());
-    assert!(sqlite
-        .list_thread_state(&foreign_thread.to_string())
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(sqlite
-        .list_thread_history(&foreign_thread.to_string(), 20)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_state(&foreign_thread.to_string()).await);
+    assert_absent(sqlite.list_thread_history(&foreign_thread.to_string(), 20).await);
 
     let (status, foreign_branch) = request(
         app.clone(),
@@ -793,11 +800,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{branch}");
     assert_eq!(branch["name"], "surreal-checkpoint");
-    assert!(sqlite
-        .list_thread_branches(&id.to_string())
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_branches(&id.to_string()).await);
 
     conversations
         .scoped_to("local-user")
@@ -1574,11 +1577,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{fetched}");
     assert_eq!(fetched["path"], "report.md");
-    assert!(sqlite
-        .list_thread_artifacts(&thread_id.to_string(), None)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_artifacts(&thread_id.to_string(), None).await);
 
     let (status, feedback) = request(
         app.clone(),
@@ -1615,11 +1614,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(sqlite
-        .list_thread_feedback(&thread_id.to_string(), None)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_feedback(&thread_id.to_string(), None).await);
 
     let (status, message) = request(
         app.clone(),
@@ -1644,11 +1639,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{inbox}");
     assert_eq!(inbox["unread"], 1);
-    assert!(sqlite
-        .list_thread_agent_messages(&thread_id.to_string(), None)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_agent_messages(&thread_id.to_string(), None).await);
 
     let (status, registered) = request(
         app.clone(),
@@ -1703,11 +1694,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{scheduled_list}");
     assert_eq!(scheduled_list["data"].as_array().unwrap().len(), 1);
-    assert!(sqlite
-        .list_thread_scheduled_tasks(&thread_id.to_string())
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_scheduled_tasks(&thread_id.to_string()).await);
     let (status, suggestions) = request(
         app.clone(),
         Request::get(format!("/api/threads/{thread_id}/suggestions"))
@@ -1739,11 +1726,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{uploads}");
     assert_eq!(uploads["data"].as_array().unwrap().len(), 1);
-    assert!(sqlite
-        .list_thread_uploads(&thread_id.to_string())
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_uploads(&thread_id.to_string()).await);
     let (status, _) = request(
         app,
         Request::delete(format!("/api/threads/{thread_id}/uploads/notes.txt"))
@@ -1752,11 +1735,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(sqlite
-        .list_thread_uploads(&thread_id.to_string())
-        .await
-        .unwrap()
-        .is_empty());
+    assert_absent(sqlite.list_thread_uploads(&thread_id.to_string()).await);
 }
 
 #[tokio::test]
