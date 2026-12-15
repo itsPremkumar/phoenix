@@ -203,6 +203,19 @@ until it is rebuilt. Two supported ways to keep it fresh:
 `bun run verify` runs `bun run check:dist`, which fails loudly when `dist` is
 older than its inputs (it passes when no `dist` exists, as in CI).
 
+### Keeping the backend current
+
+The gateway runs a compiled binary, so an edited backend stays invisible until
+it is rebuilt and restarted:
+
+- `./powershell/dev/dev-backend.ps1` - watches `crates/`, `Cargo.toml` and
+  `Cargo.lock`, rebuilds `phoenix-cli` (`-j 1`) and restarts only the dev
+  gateway it owns on `:8281`; the supervised instance on `:8181` is never
+  touched. Pair it with `./powershell/dev/dev-web.ps1 -PhoenixUrl http://127.0.0.1:8281`.
+- `./powershell/dev/check-backend-freshness.ps1 -TargetDir <target>` - exits
+  non-zero, naming the newest stale input, when the debug binary is older than
+  its sources (passes when no binary exists, as in CI).
+
 ## Verification gates
 
 CI (`.github/workflows/production-verification.yml` + `hardcode-check.yml`) runs:
