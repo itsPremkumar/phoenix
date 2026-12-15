@@ -28,6 +28,7 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | Restart with in-flight run and client stream | owned gateway restart; run `run_01a276d4-e537-704f-8199-16e8c4c01b8a`; client reconnect with `Last-Event-ID: 4` | run running -> paused with `run.recovered` (seq 5); reconnect received the missed event; 6 events, seq 0-5 unique, no duplicates |
 | 2026-12-15 | BLOCKED: resume exactly once | root chat resume routes | interrupted run is recovered as resumable but both resume routes return 503 (typed repository does not expose `is_resumable_root_chat` / `is_resumable_subagent`) - recorded as defect N-03, not passed |
 | 2026-12-15 | Work projection equivalence | isolated store workspace work 10/10; phoenix-kanban 41 pass / 1 pre-existing fail; frontend `bun run verify` typecheck clean, unit 3986/3987 (same pre-existing failure) | exit 0; no duplicate synthetic cards across views |
+| 2026-12-15 | Frontend UI artifact refresh | `bun install --frozen-lockfile` + `bun run build` (frontend), served by the live gateway via ServeDir | install exit 0 (278 installs, no changes); build exit 0 in 13.93s; served index now `assets/index-C_2r26kA.js` + `index-DeXAH927.css`; previous `index-BoAKXjq1.js` returns 404 |
 
 ## Blocked / unrun (with the exact reason)
 
