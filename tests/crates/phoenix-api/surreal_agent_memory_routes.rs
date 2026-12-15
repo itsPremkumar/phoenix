@@ -4,11 +4,10 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{MemoryRecordFilter, MemoryRepository, Store};
+use phoenix_storage_surrealdb::{MemoryRecordFilter, MemoryRepository};
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealMemoryStore};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 async fn send(app: axum::Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -27,8 +26,7 @@ fn post(path: &str, body: Value) -> Request<Body> {
 
 #[tokio::test]
 async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -38,7 +36,7 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
-    let memory = SurrealMemoryStore::new(engine.clone());
+    let memory = SurrealMemoryStore::new(engine.clone()).scoped_to("local-user");
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,
@@ -46,7 +44,7 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
         tools,
         Vec::new(),
         phoenix_api::Extras {
-            memory_repository: Some(std::sync::Arc::new(memory.clone())),
+            memory_repository: Some(memory.clone()),
             ..Default::default()
         },
     );
@@ -161,8 +159,7 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
 
 #[tokio::test]
 async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_persistence() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -172,7 +169,7 @@ async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_per
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
-    let memory = SurrealMemoryStore::new(engine);
+    let memory = SurrealMemoryStore::new(engine).scoped_to("local-user");
     let app = phoenix_api::router_with_extras(
         sqlite,
         config,
@@ -180,7 +177,7 @@ async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_per
         tools,
         Vec::new(),
         phoenix_api::Extras {
-            memory_repository: Some(std::sync::Arc::new(memory.clone())),
+            memory_repository: Some(memory.clone()),
             ..Default::default()
         },
     );
@@ -237,8 +234,7 @@ async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_per
 
 #[tokio::test]
 async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -248,7 +244,7 @@ async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
-    let memory = SurrealMemoryStore::new(engine);
+    let memory = SurrealMemoryStore::new(engine).scoped_to("local-user");
     let app = phoenix_api::router_with_extras(
         sqlite,
         config,
@@ -268,7 +264,7 @@ async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
         phoenix_api::Extras {
             // Providing a repository must not reactivate memory once a composed host omitted
             // the core memory plugin.
-            memory_repository: Some(std::sync::Arc::new(memory)),
+            memory_repository: Some(memory),
             ..Default::default()
         },
     );

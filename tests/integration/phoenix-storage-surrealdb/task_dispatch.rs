@@ -64,21 +64,21 @@ async fn task(repositories: &SurrealRepositories, goal: GoalId) -> TaskId {
 async fn bot(repositories: &SurrealRepositories) -> String {
     repositories
         .bots
-        .create_bot(
-            "fixture-bot",
-            None,
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "fixture",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "fixture-bot",
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "fixture",
+        })
         .await
         .unwrap()
         .id
@@ -107,16 +107,16 @@ async fn swarm(
 ) -> String {
     let swarm = repositories
         .swarms
-        .create_swarm(
-            goal,
-            SwarmStrategy::GoalDag,
-            None,
-            1,
+        .create_swarm(phoenix_storage_surrealdb::SwarmSpec {
+            goal_id: goal,
+            strategy: SwarmStrategy::GoalDag,
+            name: None,
+            max_concurrency: 1,
             budget,
-            None,
-            &[(bot.to_string(), None)],
-            "fixture",
-        )
+            plan_summary: None,
+            members: &[(bot.to_string(), None)],
+            actor: "fixture",
+        })
         .await
         .unwrap();
     assign_bot(repositories, task, bot).await;

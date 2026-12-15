@@ -1,4 +1,4 @@
-use phoenix_storage::{FeedbackKind, LearningRepository, StoredBelief, StoredDecision};
+use phoenix_storage_surrealdb::{FeedbackKind, StoredBelief, StoredDecision};
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
@@ -9,16 +9,16 @@ async fn learning_feedback_decisions_and_beliefs_persist_and_update() {
 
     let first = repositories
         .learning
-        .record_feedback(
-            FeedbackKind::ToolExec,
-            Some("search"),
-            Some(false),
-            Some("timeout"),
-            Some("request timed out"),
-            None,
-            None,
-            None,
-        )
+        .record_feedback(phoenix_storage_surrealdb::FeedbackSubmission {
+            kind: FeedbackKind::ToolExec,
+            tool: Some("search"),
+            success: Some(false),
+            error_kind: Some("timeout"),
+            message: Some("request timed out"),
+            run_id: None,
+            thread_id: None,
+            digest: None,
+        })
         .await
         .unwrap();
     assert_eq!(first.kind, "tool_exec");
@@ -37,16 +37,16 @@ async fn learning_feedback_decisions_and_beliefs_persist_and_update() {
     for _ in 0..4 {
         repositories
             .learning
-            .record_feedback(
-                FeedbackKind::ToolExec,
-                Some("search"),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            .record_feedback(phoenix_storage_surrealdb::FeedbackSubmission {
+                kind: FeedbackKind::ToolExec,
+                tool: Some("search"),
+                success: Some(false),
+                error_kind: None,
+                message: None,
+                run_id: None,
+                thread_id: None,
+                digest: None,
+            })
             .await
             .unwrap();
     }

@@ -91,9 +91,9 @@ async fn case_run_list(engine: &SurrealEngine) {
 async fn case_thread_list(engine: &SurrealEngine) {
     seed(
         engine,
-        "CREATE thread:explain_list_a CONTENT { owner_id: $owner };
-         CREATE thread:explain_list_b CONTENT { owner_id: $owner };
-         CREATE thread:explain_list_c CONTENT { owner_id: $other };",
+        "CREATE thread:explain_list_a CONTENT { record_id: 'explain_list_a', owner_id: $owner, mode: 'chat', created_at: time::now(), updated_at: time::now(), history_seq: 0 };
+         CREATE thread:explain_list_b CONTENT { record_id: 'explain_list_b', owner_id: $owner, mode: 'chat', created_at: time::now(), updated_at: time::now(), history_seq: 0 };
+         CREATE thread:explain_list_c CONTENT { record_id: 'explain_list_c', owner_id: $other, mode: 'chat', created_at: time::now(), updated_at: time::now(), history_seq: 0 };",
         vec![("owner", value(OWNER)), ("other", value(OTHER_OWNER))],
     )
     .await;
@@ -116,7 +116,7 @@ async fn case_thread_list(engine: &SurrealEngine) {
 async fn case_messages_by_thread(engine: &SurrealEngine) {
     seed(
         engine,
-        "CREATE thread:explain_messages CONTENT { owner_id: $owner };
+        "CREATE thread:explain_messages CONTENT { record_id: 'explain_messages', owner_id: $owner, mode: 'chat', created_at: time::now(), updated_at: time::now(), history_seq: 0 };
          CREATE message:explain_msg_a CONTENT { record_id: 'explain_msg_a', owner_id: $owner, thread_id: thread:explain_messages, role: 'user', parts: 'first', created_at: time::now() };
          CREATE message:explain_msg_b CONTENT { record_id: 'explain_msg_b', owner_id: $owner, thread_id: thread:explain_messages, role: 'assistant', parts: 'second', created_at: time::now() };",
         vec![("owner", value(OWNER))],
@@ -357,7 +357,7 @@ async fn point_reads_by_record_key_return_the_same_row_as_record_id_filters(
     .await;
     seed(
         engine,
-        "CREATE thread:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner };
+        "CREATE thread:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, mode: 'chat', created_at: time::now(), updated_at: time::now(), history_seq: 0 };
          CREATE run:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, state: 'completed', created_at: time::now(), started_at: time::now() };
          CREATE memory_item:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, memory_type: 'semantic', scope: 'global', content: 'ferrous magnetic alloy', state: 'active', created_at: time::now(), updated_at: time::now() };
          CREATE memory_vector:explain_point CONTENT { record_id: 'explain_point', owner_id: $owner, scope: 'global', embedding: array::repeat(0.1, 384), embedding_dim: 384, embedding_model: 'm', updated_at: time::now() };",

@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use phoenix_core::{GoalId, Result, TaskId};
 use phoenix_orchestrator::{TaskExecutionOutcome, TaskExecutor, TaskScheduler, VerifiedTaskResult};
-use phoenix_storage::{GoalRow, TaskRepository, TaskRow};
+use phoenix_storage_surrealdb::{GoalRow, TaskRepository, TaskRow};
 use phoenix_storage_surrealdb::{SurrealCoreStore, SurrealEngine, SurrealTaskRepository};
 use tokio_util::sync::CancellationToken;
 
@@ -13,7 +13,7 @@ struct VerifiedExecutor;
 impl TaskExecutor for VerifiedExecutor {
     async fn execute_and_verify(
         &self,
-        _claim: &phoenix_storage::TaskClaim,
+        _claim: &phoenix_storage_surrealdb::TaskClaim,
         _cancellation: CancellationToken,
     ) -> Result<TaskExecutionOutcome> {
         Ok(TaskExecutionOutcome::Verified(VerifiedTaskResult {
@@ -73,6 +73,16 @@ async fn worker_claims_executes_and_completes_a_surreal_task_without_sqlite() {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            board_id: "default".into(),
+            column_id: "todo".into(),
+            project_id: None,
+            project_name: None,
+            company_id: None,
+            blocked_reason: None,
+            evidence: None,
+            deadline: None,
+            progress: None,
+            payload: None,
         })
         .await
         .expect("create task");

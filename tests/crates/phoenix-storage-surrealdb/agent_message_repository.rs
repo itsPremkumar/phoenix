@@ -1,5 +1,5 @@
 use phoenix_core::AgentMessageKind;
-use phoenix_storage::AgentMessageRepository;
+use phoenix_storage_surrealdb::AgentMessageRepository;
 use phoenix_storage_surrealdb::runtime::SurrealRepositories;
 
 #[tokio::test]
@@ -10,55 +10,55 @@ async fn direct_messages_are_owner_scoped_and_acknowledged_atomically() {
     let store = repositories.core.clone();
     let sender = repositories
         .bots
-        .create_bot(
-            "sender",
-            None,
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "test",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "sender",
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
         .await
         .unwrap();
     let recipient = repositories
         .bots
-        .create_bot(
-            "recipient",
-            None,
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "test",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "recipient",
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "test",
+        })
         .await
         .unwrap();
 
     let message = repositories
         .agent_messages
-        .send_agent_message(
-            None,
-            None,
-            &sender.id,
-            Some(&recipient.id),
-            None,
-            "hello",
-            None,
-            None,
-        )
+        .send_agent_message(phoenix_storage_surrealdb::AgentMessageDraft {
+            swarm_id: None,
+            topic: None,
+            from_bot: &sender.id,
+            to_bot: Some(&recipient.id),
+            kind: None,
+            content: "hello",
+            payload: None,
+            correlation_id: None,
+        })
         .await
         .unwrap();
     assert_eq!(message.kind, AgentMessageKind::Note.as_str());

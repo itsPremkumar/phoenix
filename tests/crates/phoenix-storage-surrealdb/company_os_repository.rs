@@ -1,5 +1,5 @@
-use phoenix_storage::companies::CompanyFigureRow;
-use phoenix_storage::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
+use phoenix_storage_surrealdb::companies::CompanyFigureRow;
+use phoenix_storage_surrealdb::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
 use phoenix_storage_surrealdb::{
     runtime::SurrealRepositories, SurrealCompanyOsRepository, SurrealEngine,
 };
@@ -69,21 +69,21 @@ async fn company_bot_hiring_and_retirement_use_the_owner_scoped_surreal_reposito
         .expect("Surreal schema applies");
     let bot = repositories
         .bots
-        .create_bot(
-            "company-worker",
-            None,
-            "general",
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            &[],
-            None,
-            1,
-            None,
-            "company_os_test",
-        )
+        .create_bot(phoenix_storage_surrealdb::BotSpec {
+            name: "company-worker",
+            display_name: None,
+            role: "general",
+            soul: None,
+            model: None,
+            department: None,
+            capabilities: &[],
+            toolsets: &[],
+            skills: &[],
+            budget: None,
+            max_concurrency: 1,
+            metadata: None,
+            actor: "company_os_test",
+        })
         .await
         .expect("bot is created in SurrealDB");
 

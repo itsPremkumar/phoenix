@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use phoenix_storage::{AutomationRepository, AutomationRow, AutomationRunRow};
+use phoenix_storage_surrealdb::{AutomationRepository, AutomationRow, AutomationRunRow};
 use phoenix_storage_surrealdb::{SurrealAutomationRepository, SurrealEngine};
 
 fn job(id: &str, next_run_at: Option<String>) -> AutomationRow {

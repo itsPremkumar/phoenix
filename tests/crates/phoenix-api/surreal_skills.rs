@@ -2,17 +2,15 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{SkillRepository, SkillTier, Store};
+use phoenix_storage_surrealdb::SkillTier;
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
 use serde_json::Value;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn skill_routes_read_the_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("sqlite-sentinel.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -58,5 +56,5 @@ async fn skill_routes_read_the_injected_surreal_repository() {
         .unwrap()
         .iter()
         .any(|row| { row["skill_name"] == "surreal-only" && row["tier"] == "graduated" }));
-    assert!(sqlite.list_skill_tiers().await.unwrap().is_empty());
+    assert!(sqlite.list_skill_tiers(100, 0).await.unwrap().is_empty());
 }

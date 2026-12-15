@@ -1,8 +1,19 @@
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     peers::{SCOPE_FULL, SCOPE_TRANSCRIPT},
     PeerRepository,
 };
 use phoenix_storage_surrealdb::{SurrealPeerRepository, SurrealRepositories};
+
+fn ensure_peer_credential_key() {
+    static SET_KEY: std::sync::Once = std::sync::Once::new();
+    SET_KEY.call_once(|| {
+        // Fixed test-only material: never use this key outside ephemeral test stores.
+        std::env::set_var(
+            "PHOENIX_CREDENTIAL_KEY",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        );
+    });
+}
 
 #[tokio::test]
 async fn peer_records_are_owner_scoped_and_preserve_invite_pairing_receipt_lifecycle() {
@@ -101,6 +112,7 @@ async fn peer_records_are_owner_scoped_and_preserve_invite_pairing_receipt_lifec
 
 #[tokio::test]
 async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
+    ensure_peer_credential_key();
     let installation = SurrealRepositories::open_isolated("bootstrap")
         .await
         .unwrap();
@@ -201,7 +213,7 @@ async fn local_installation_identity_is_stable_and_refreshes_addresses() {
         .unwrap();
     let repository = SurrealPeerRepository::new(
         installation.core.clone(),
-        phoenix_storage::peers::NETWORK_OWNER,
+        phoenix_storage_surrealdb::peers::NETWORK_OWNER,
     );
     let first = repository
         .ensure_local_peer_identity("Phoenix One", &["https://phoenix.example/".into()])

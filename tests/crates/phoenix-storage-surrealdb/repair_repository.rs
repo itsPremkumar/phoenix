@@ -1,7 +1,4 @@
-use phoenix_storage::{
-    repair::{HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_FAILED},
-    RepairRepository,
-};
+use phoenix_storage_surrealdb::repair::{HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_FAILED};
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]

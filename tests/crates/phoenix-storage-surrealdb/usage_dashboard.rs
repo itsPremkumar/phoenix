@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use phoenix_storage::{UsageRecord, UsageRepository};
+use phoenix_storage_surrealdb::UsageRecord;
 use phoenix_storage_surrealdb::{MessageRecord, SurrealRepositories, ThreadRecord};
 use surrealdb::types::{Datetime, RecordId};
 
@@ -18,6 +18,10 @@ async fn dashboard_aggregates_by_period_and_keeps_owner_scoping() {
             owner_id: "owner-a".into(),
             title: Some("Usage dashboard".into()),
             workspace: Some("default".into()),
+            mode: "chat".into(),
+            session_name: None,
+            forked_from: None,
+            forked_at_message_id: None,
             created_at: Datetime::from(now),
             updated_at: Datetime::from(now),
             history_seq: 0,
@@ -55,7 +59,8 @@ async fn dashboard_aggregates_by_period_and_keeps_owner_scoping() {
                 output_tokens: 30,
                 cached: Some(20),
                 reasoning: None,
-                cost_micros: 7,
+                cost_micros: Some(7),
+                cost_unknown: false,
                 latency_ms: 45,
                 ok: true,
                 error_kind: None,
@@ -78,7 +83,8 @@ async fn dashboard_aggregates_by_period_and_keeps_owner_scoping() {
                 output_tokens: 200,
                 cached: None,
                 reasoning: None,
-                cost_micros: 25,
+                cost_micros: Some(25),
+                cost_unknown: false,
                 latency_ms: 80,
                 ok: true,
                 error_kind: None,
@@ -102,7 +108,8 @@ async fn dashboard_aggregates_by_period_and_keeps_owner_scoping() {
                 output_tokens: 999,
                 cached: None,
                 reasoning: None,
-                cost_micros: 999,
+                cost_micros: Some(999),
+                cost_unknown: false,
                 latency_ms: 1,
                 ok: true,
                 error_kind: None,

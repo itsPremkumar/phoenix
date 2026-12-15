@@ -3,20 +3,18 @@ use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, RunId, RunState, ThreadId};
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{ApprovalRepository, ConversationRepository, RunRepository, Store};
+use phoenix_storage_surrealdb::{ApprovalRepository, ConversationRepository, RunRepository};
 use phoenix_storage_surrealdb::{
     SurrealApprovalRepository, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
     SurrealRunRepository,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::Value;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn approval_api_lists_and_decides_in_surreal_without_sqlite_rows() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("empty-sqlite.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -42,7 +40,7 @@ async fn approval_api_lists_and_decides_in_surreal_without_sqlite_rows() {
         runs.transition_state(run_id, state, None).await.unwrap();
     }
     let approval_id = ApprovalId::new();
-    let approval = phoenix_storage::ApprovalRow {
+    let approval = phoenix_storage_surrealdb::ApprovalRow {
         id: approval_id.to_string(),
         run_id: run_id.to_string(),
         thread_id: Some(thread_id.to_string()),

@@ -1,7 +1,4 @@
-use phoenix_storage::{
-    estop::{SCOPE_GLOBAL, STATE_ACTIVE, STATE_CLEARED},
-    EstopRepository,
-};
+use phoenix_storage_surrealdb::estop::{SCOPE_GLOBAL, STATE_ACTIVE, STATE_CLEARED};
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]

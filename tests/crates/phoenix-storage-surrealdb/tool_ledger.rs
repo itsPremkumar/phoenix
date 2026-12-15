@@ -1,5 +1,5 @@
 use phoenix_core::{RunId, RunState, ThreadId};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     ConversationRepository, RunRepository, ToolInvocationStatus, ToolLedgerRepository,
 };
 use phoenix_storage_surrealdb::{

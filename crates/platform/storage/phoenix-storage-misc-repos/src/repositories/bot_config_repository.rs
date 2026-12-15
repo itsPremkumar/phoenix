@@ -19,7 +19,6 @@ struct ModelRecord {
 struct RoutineRecord {
     record_id: String,
     owner_id: String,
-    id: String,
     bot_name: String,
     name: String,
     steps: String,
@@ -58,9 +57,15 @@ impl SurrealBotConfigRepository {
     fn err(error: impl std::fmt::Display) -> PhoenixError {
         PhoenixError::Storage(error.to_string())
     }
-    fn routine(row: RoutineRecord) -> BotRoutineRow {
+    fn routine(&self, row: RoutineRecord) -> BotRoutineRow {
+        // `record_id` is `key(id)`; the id is the part after the owner prefix.
+        let prefix = format!("{}:", self.owner_id);
         BotRoutineRow {
-            id: row.id,
+            id: row
+                .record_id
+                .strip_prefix(&prefix)
+                .unwrap_or(&row.record_id)
+                .to_string(),
             bot_name: row.bot_name,
             name: row.name,
             steps: row.steps,
@@ -111,11 +116,11 @@ impl BotConfigRepository for SurrealBotConfigRepository {
     }
     async fn insert_routine(&self, row: &BotRoutineRow) -> Result<()> {
         let key = self.key(&row.id);
-        self.core.engine().execute_with("CREATE $id CONTENT { record_id: $rid, owner_id: $owner, id: $routine_id, bot_name: $bot, name: $name, steps: $steps, trigger: $trigger, state: $state, runs: $runs, created_at: $created, updated_at: $updated };", vec![("id", value(Self::id("bot_routine", &key))), ("rid", value(key)), ("owner", value(self.owner_id.clone())), ("routine_id", value(row.id.clone())), ("bot", value(row.bot_name.clone())), ("name", value(row.name.clone())), ("steps", value(row.steps.clone())), ("trigger", value(row.trigger.clone())), ("state", value(row.state.clone())), ("runs", value(row.runs)), ("created", value(row.created_at.clone())), ("updated", value(row.updated_at.clone()))]).await.map_err(Self::err)
+        self.core.engine().execute_with("CREATE $id CONTENT { record_id: $rid, owner_id: $owner, bot_name: $bot, name: $name, steps: $steps, trigger: $trigger, state: $state, runs: $runs, created_at: $created, updated_at: $updated };", vec![("id", value(Self::id("bot_routine", &key))), ("rid", value(key)), ("owner", value(self.owner_id.clone())), ("bot", value(row.bot_name.clone())), ("name", value(row.name.clone())), ("steps", value(row.steps.clone())), ("trigger", value(row.trigger.clone())), ("state", value(row.state.clone())), ("runs", value(row.runs)), ("created", value(row.created_at.clone())), ("updated", value(row.updated_at.clone()))]).await.map_err(Self::err)
     }
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutineRow>> {
         let rows: Vec<RoutineRecord> = self.core.engine().query_with("SELECT * FROM bot_routine WHERE owner_id = $owner AND bot_name = $bot ORDER BY created_at ASC, record_id ASC;", vec![("owner", value(self.owner_id.clone())), ("bot", value(bot_name.to_owned()))]).await.map_err(Self::err)?;
-        Ok(rows.into_iter().map(Self::routine).collect())
+        Ok(rows.into_iter().map(|row| self.routine(row)).collect())
     }
     async fn get_routine(&self, bot_name: &str, name: &str) -> Result<Option<BotRoutineRow>> {
         let rows: Vec<RoutineRecord> = self
@@ -131,7 +136,7 @@ impl BotConfigRepository for SurrealBotConfigRepository {
             )
             .await
             .map_err(Self::err)?;
-        Ok(rows.into_iter().next().map(Self::routine))
+        Ok(rows.into_iter().next().map(|row| self.routine(row)))
     }
     async fn update_routine(&self, row: &BotRoutineRow) -> Result<bool> {
         let rows: Vec<RoutineRecord> = self

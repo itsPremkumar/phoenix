@@ -3,19 +3,17 @@ use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{ConversationRepository, Store};
+use phoenix_storage_surrealdb::{ConversationRepository};
 use phoenix_storage_surrealdb::{
     SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealRunRepository,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn add_message_drains_and_persists_the_injected_surreal_queue() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let mut config = Config::default();
     config.default_model = Some("missing-test-provider".into());
     let models = ModelRouter::new(
@@ -39,7 +37,13 @@ async fn add_message_drains_and_persists_the_injected_surreal_queue() {
         .queue_message(thread_id, "apply the queued instruction")
         .await
         .unwrap();
-    // If the handler accidentally falls back to SQLite, this sentinel must survive.
+    // If the handler accidentally falls back to the compatibility store, this
+    // sentinel must survive. The sentinel store needs the same thread id so its
+    // queue is addressable.
+    sqlite
+        .create_thread(thread_id, Some("queued turn sentinel"), None)
+        .await
+        .unwrap();
     sqlite
         .queue_message(thread_id, "legacy sqlite sentinel")
         .await

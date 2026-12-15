@@ -74,10 +74,13 @@ async fn query_value(engine: &SurrealEngine, statement: &str) -> Value {
 }
 
 async fn logical_snapshot(engine: &SurrealEngine) -> Value {
+    // Engine bookkeeping is written when a database is opened, so a restore
+    // target legitimately has a checkpoint row its source snapshot lacks.
+    const INTERNAL_TABLES: &[&str] = &["engine_checkpoint"];
     let schema = query_value(engine, "INFO FOR DB;").await;
     let table_names = schema["tables"].as_object().unwrap();
     let mut tables = BTreeMap::new();
-    for name in table_names.keys() {
+    for name in table_names.keys().filter(|name| !INTERNAL_TABLES.contains(&name.as_str())) {
         let records: surrealdb::types::Value = engine
             .db()
             .query("SELECT * FROM type::table($table) ORDER BY id;")
@@ -100,6 +103,33 @@ async fn logical_snapshot(engine: &SurrealEngine) -> Value {
 
 fn digest(value: &Value) -> String {
     format!("{:x}", Sha256::digest(serde_json::to_vec(value).unwrap()))
+}
+
+/// Paths where two JSON documents differ, for an actionable assertion message.
+fn differing_paths(left: &Value, right: &Value, path: &str, out: &mut Vec<String>) {
+    if out.len() >= 10 {
+        return;
+    }
+    match (left, right) {
+        (Value::Object(left), Value::Object(right)) => {
+            let keys: std::collections::BTreeSet<&String> =
+                left.keys().chain(right.keys()).collect();
+            for key in keys {
+                let next = format!("{path}.{key}");
+                match (left.get(key), right.get(key)) {
+                    (Some(left), Some(right)) => differing_paths(left, right, &next, out),
+                    (left, right) => out.push(format!("{next}: {left:?} vs {right:?}")),
+                }
+            }
+        }
+        (Value::Array(left), Value::Array(right)) if left.len() == right.len() => {
+            for (index, (left, right)) in left.iter().zip(right).enumerate() {
+                differing_paths(left, right, &format!("{path}[{index}]"), out);
+            }
+        }
+        _ if left != right => out.push(format!("{path}: {left} vs {right}")),
+        _ => {}
+    }
 }
 
 struct Fixture {
@@ -275,8 +305,17 @@ async fn persistent_restore_preserves_all_tables_schema_lineage_usage_and_owner_
         .await
         .unwrap();
     let after = logical_snapshot(&restored_engine).await;
-    assert_eq!(digest(&before), digest(&after));
-    assert_eq!(before, after);
+    let mut differences = Vec::new();
+    differing_paths(&before, &after, "$", &mut differences);
+    assert_eq!(
+        digest(&before),
+        digest(&after),
+        "the restored database differs from its source: {differences:?}"
+    );
+    assert_eq!(
+        before, after,
+        "the restored database differs from its source: {differences:?}"
+    );
 
     let restored = SurrealRepositories::from_engine(restored_engine, "alice");
     let run = restored.runs.get_run(fixture.run).await.unwrap().unwrap();
@@ -384,11 +423,16 @@ async fn a_valid_backup_cannot_overwrite_the_source_or_an_existing_empty_target(
     assert!(restore_backup(&directory, &fixture.source_config)
         .await
         .is_err());
-    let threads: Vec<serde_json::Value> = empty_target
-        .query_with("SELECT * FROM thread;", vec![])
-        .await
-        .unwrap();
-    assert!(threads.is_empty(), "the existing target must stay untouched");
+    // The target is opened without migrations, so `SELECT` from any table
+    // fails on the schema-less database; an empty table listing proves the
+    // refused restore wrote nothing.
+    let info: Vec<serde_json::Value> = empty_target.query("INFO FOR DB;").await.unwrap();
+    let tables = info
+        .first()
+        .and_then(|info| info.get("tables"))
+        .and_then(serde_json::Value::as_object)
+        .expect("the target database info lists its tables");
+    assert!(tables.is_empty(), "the existing target must stay untouched");
 }
 
 #[tokio::test]
@@ -417,21 +461,6 @@ async fn a_checksummed_invalid_dump_leaves_an_isolated_non_reusable_destination(
     std::fs::write(
         directory.join(MANIFEST_NAME),
         serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
-    verify_backup(&directory).unwrap();
-    assert!(restore_backup(&directory, &target).await.is_err());
-    let second = restore_backup(&directory, &target)
-        .await
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        second.contains("restore requires a new database name"),
-        "{second}"
-    );
-}
-wrap(),
     )
     .unwrap();
     verify_backup(&directory).unwrap();

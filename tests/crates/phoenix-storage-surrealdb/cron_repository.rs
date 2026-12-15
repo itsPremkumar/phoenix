@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use phoenix_storage::{CronJobUpdate, CronRepository, NewCronJob};
+use phoenix_storage_surrealdb::{CronJobUpdate, CronRepository, NewCronJob};
 use phoenix_storage_surrealdb::{SurrealCronRepository, SurrealEngine};
 
 fn new_job(name: &str) -> NewCronJob {

@@ -1,4 +1,4 @@
-use phoenix_storage::{McpTaskRepository, McpTaskRow, NotificationRepository};
+use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow, NotificationRepository};
 use phoenix_storage_surrealdb::{
     SurrealCoreStore, SurrealEngine, SurrealMcpTaskRepository,
     SurrealNotificationRepository,
@@ -81,19 +81,19 @@ async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomical
     assert_eq!(claimed.len(), 1);
 
     assert!(tasks
-        .apply_snapshot(
-            "mcp-task-notification-test",
-            "worker-a",
-            "completed",
-            Some("{\"ok\":true}"),
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            &timestamp(chrono::Utc::now()),
-        )
+        .apply_snapshot(phoenix_storage_surrealdb::SnapshotApplyRequest {
+            task_id: "mcp-task-notification-test",
+            lease_owner: "worker-a",
+            status: "completed",
+            result_json: Some("{\"ok\":true}"),
+            result_preview: None,
+            result_truncated: false,
+            result_artifact_json: None,
+            input_required_json: None,
+            error: None,
+            next_poll_at: None,
+            polled_at: &timestamp(chrono::Utc::now()),
+        })
         .await
         .unwrap());
 
@@ -180,19 +180,19 @@ async fn terminal_task_transition_creates_one_owner_scoped_inbox_notice_atomical
 
     // The lease was cleared by the successful commit, so replay cannot create a duplicate.
     assert!(!tasks
-        .apply_snapshot(
-            "mcp-task-notification-test",
-            "worker-a",
-            "completed",
-            Some("{\"ok\":true}"),
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            &timestamp(chrono::Utc::now()),
-        )
+        .apply_snapshot(phoenix_storage_surrealdb::SnapshotApplyRequest {
+            task_id: "mcp-task-notification-test",
+            lease_owner: "worker-a",
+            status: "completed",
+            result_json: Some("{\"ok\":true}"),
+            result_preview: None,
+            result_truncated: false,
+            result_artifact_json: None,
+            input_required_json: None,
+            error: None,
+            next_poll_at: None,
+            polled_at: &timestamp(chrono::Utc::now()),
+        })
         .await
         .unwrap());
     assert_eq!(

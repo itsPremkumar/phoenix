@@ -15,7 +15,7 @@ use crate::{
 
 #[derive(Debug, Clone, SurrealValue)]
 struct FeedbackRecord {
-    id: String,
+    record_id: String,
     kind: String,
     tool: Option<String>,
     success: Option<bool>,
@@ -65,7 +65,7 @@ impl SurrealLearningRepository {
     }
     fn feedback(row: FeedbackRecord) -> FeedbackEvent {
         FeedbackEvent {
-            id: row.id,
+            id: row.record_id,
             kind: row.kind,
             tool: row.tool,
             success: row.success,
@@ -120,7 +120,7 @@ impl LearningRepository for SurrealLearningRepository {
         let now = Utc::now().to_rfc3339();
         let key = Self::key(&id);
         let rows: Vec<FeedbackRecord> = self.engine.query_with(
-            "CREATE learning_feedback:$key SET id = $id, kind = $kind, tool = $tool, success = $success, error_kind = $error_kind, message = $message, run_id = $run_id, thread_id = $thread_id, digest = $digest, created_at = $now RETURN AFTER;",
+            "CREATE type::record(\"learning_feedback\", $key) SET record_id = $id, kind = $kind, tool = $tool, success = $success, error_kind = $error_kind, message = $message, run_id = $run_id, thread_id = $thread_id, digest = $digest, created_at = $now RETURN AFTER;",
             vec![("key", value(key)), ("id", value(id)), ("kind", value(kind.as_str().to_owned())),
                 ("tool", optional(tool.map(str::to_owned))), ("success", optional(success)),
                 ("error_kind", optional(error_kind.map(str::to_owned))), ("message", optional(message.map(str::to_owned))),
@@ -236,7 +236,7 @@ impl LearningRepository for SurrealLearningRepository {
     async fn store_decision(&self, decision: &StoredDecision) -> Result<()> {
         let key = Self::key(&decision.digest);
         let _: Vec<DecisionRecord> = self.engine.query_with(
-            "UPSERT learning_decision:$key SET digest = digest ?? $digest, tool = tool ?? $tool, canonical = canonical ?? $canonical, output = $output, is_error = $is_error, saved_tokens = $saved_tokens, recorded_at = $recorded_at RETURN AFTER;",
+            "UPSERT type::record(\"learning_decision\", $key) SET record_id = $key, digest = digest ?? $digest, tool = tool ?? $tool, canonical = canonical ?? $canonical, output = $output, is_error = $is_error, saved_tokens = $saved_tokens, recorded_at = $recorded_at RETURN AFTER;",
             vec![("key", value(key)), ("digest", value(decision.digest.clone())), ("tool", value(decision.tool.clone())),
                 ("canonical", value(decision.canonical.clone())), ("output", value(decision.output.clone())),
                 ("is_error", value(decision.is_error)), ("saved_tokens", value(decision.saved_tokens)),
@@ -269,7 +269,7 @@ impl LearningRepository for SurrealLearningRepository {
     async fn store_belief(&self, belief: &StoredBelief) -> Result<()> {
         let key = Self::key(&belief.key);
         let _: Vec<BeliefRecord> = self.engine.query_with(
-            "UPSERT learning_belief:$record_key SET key = $key, value = $value, confidence = $confidence, origin = origin ?? $origin, recorded_at = recorded_at ?? $recorded_at, last_verified = $last_verified, hits = $hits, last_used = $last_used, notes = $notes RETURN AFTER;",
+            "UPSERT type::record(\"learning_belief\", $record_key) SET record_id = $record_key, key = $key, value = $value, confidence = $confidence, origin = origin ?? $origin, recorded_at = recorded_at ?? $recorded_at, last_verified = $last_verified, hits = $hits, last_used = $last_used, notes = $notes RETURN AFTER;",
             vec![("record_key", value(key)), ("key", value(belief.key.clone())),
                 ("value", value(belief.value.clone())), ("confidence", value(belief.confidence.clone())),
                 ("origin", value(belief.origin.clone())), ("recorded_at", value(belief.recorded_at.clone())),

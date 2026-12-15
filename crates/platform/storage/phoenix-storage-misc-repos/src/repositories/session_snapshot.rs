@@ -89,10 +89,10 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let checksum = snapshot_checksum(state);
         self.engine
             .query_with::<serde_json::Value>(
-                "UPDATE session_snapshot SET current = false WHERE owner_id = $owner AND session_id = $session AND current = true;",
+                "UPDATE session_snapshot SET current = false WHERE owner_id = $owner AND session_id = $session_key AND current = true;",
                 vec![
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                 ],
             )
             .await
@@ -105,7 +105,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
                 CREATE type::record('session_snapshot', $id) CONTENT {
                     record_id: $id,
                     owner_id: $owner,
-                    session_id: $session,
+                    session_id: $session_key,
                     goal_id: $goal,
                     version: $version,
                     state: $state,
@@ -117,7 +117,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
                 vec![
                     ("id", value(id)),
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                     ("goal", optional(goal_id.map(str::to_owned))),
                     ("version", value(version.max(1))),
                     ("state", value(state.to_owned())),
@@ -137,10 +137,10 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let rows: Vec<SessionSnapshotRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session AND current = true LIMIT 1;",
+                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session_key AND current = true LIMIT 1;",
                 vec![
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                 ],
             )
             .await
@@ -153,10 +153,10 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         let rows: Vec<SessionSnapshotRecord> = self
             .engine
             .query_with(
-                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session ORDER BY created_at DESC LIMIT $limit;",
+                "SELECT * FROM session_snapshot WHERE owner_id = $owner AND session_id = $session_key ORDER BY created_at DESC LIMIT $limit;",
                 vec![
                     ("owner", value(self.owner_id.clone())),
-                    ("session", value(session_id.to_owned())),
+                    ("session_key", value(session_id.to_owned())),
                     ("limit", value(limit)),
                 ],
             )

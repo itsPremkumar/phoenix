@@ -475,15 +475,33 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         id: &str,
         limit: usize,
     ) -> Result<Vec<WorkflowRunEventRow>> {
-        self.list(
-            "phoenix_workflow_event",
-            "run_id = $run ORDER BY seq ASC LIMIT $limit",
-            vec![
-                ("run", value(id.to_owned())),
-                ("limit", value(limit.min(10_000) as i64)),
-            ],
-        )
-        .await
+        // The payload keeps the caller's original row, whose `seq` is the
+        // unallocated placeholder; the record's column carries the sequence
+        // assigned by `append_workflow_run_event`, so it is authoritative.
+        #[derive(surrealdb::types::SurrealValue)]
+        struct StoredEvent {
+            payload: String,
+            seq: i64,
+        }
+        let rows: Vec<StoredEvent> = self
+            .engine
+            .query_with(
+                "SELECT payload, seq FROM phoenix_workflow_event WHERE run_id = $run ORDER BY seq ASC LIMIT $limit;",
+                vec![
+                    ("run", value(id.to_owned())),
+                    ("limit", value(limit.min(10_000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        rows.into_iter()
+            .map(|row| {
+                let mut event: WorkflowRunEventRow = serde_json::from_str(&row.payload)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                event.seq = row.seq;
+                Ok(event)
+            })
+            .collect()
     }
     async fn insert_workflow_trigger(&self, r: &WorkflowTriggerRow) -> Result<()> {
         self.create(

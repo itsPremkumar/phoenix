@@ -103,7 +103,7 @@ fn test_external_restart_durability_across_engine_drops() {
                 OWNER_A,
                 "Semantic rule: memory items must persist and survive complete engine drops",
             );
-            sem_req.category = "semantic".to_string();
+            sem_req.category = "knowledge".to_string();
             sem_req.pillar = "authoritative".to_string();
             sem_req.confidence = 0.95;
             sem_req.trust = 0.92;
@@ -116,7 +116,7 @@ fn test_external_restart_durability_across_engine_drops() {
                 OWNER_A,
                 "Conceptual model: graph edges reinforce associative memory recall",
             );
-            concept_req.category = "concept".to_string();
+            concept_req.category = "knowledge".to_string();
             concept_req.pillar = "authoritative".to_string();
             concept_req.confidence = 0.80;
             let concept_id = substrate
@@ -130,7 +130,7 @@ fn test_external_restart_durability_across_engine_drops() {
                 "Prospective intention: flush durable journal buffers and update checkpoints",
             );
             past_due_req.category = "instructions".to_string();
-            past_due_req.pillar = "procedural".to_string();
+            past_due_req.pillar = "authoritative".to_string();
             past_due_req.trigger_when = Some(json!({
                 "at": past_due_time,
                 "kind": "time"
@@ -146,7 +146,7 @@ fn test_external_restart_durability_across_engine_drops() {
                 "Prospective intention: archive inactive episodic memories after retention window",
             );
             future_req.category = "instructions".to_string();
-            future_req.pillar = "procedural".to_string();
+            future_req.pillar = "authoritative".to_string();
             future_req.trigger_when = Some(json!({
                 "at": future_due_time,
                 "kind": "time"
@@ -255,7 +255,7 @@ fn test_external_restart_durability_across_engine_drops() {
                 sem.content,
                 "Semantic rule: memory items must persist and survive complete engine drops"
             );
-            assert_eq!(sem.category, "semantic");
+            assert_eq!(sem.category, "knowledge");
             assert_eq!(sem.pillar, "authoritative");
             assert_eq!(sem.state, "active");
 
@@ -268,7 +268,7 @@ fn test_external_restart_durability_across_engine_drops() {
                 concept.content,
                 "Conceptual model: graph edges reinforce associative memory recall"
             );
-            assert_eq!(concept.category, "concept");
+            assert_eq!(concept.category, "knowledge");
             assert_eq!(concept.pillar, "authoritative");
             assert_eq!(concept.state, "active");
 

@@ -3,17 +3,15 @@ use http::Request;
 use phoenix_config::Config;
 use phoenix_core::{RunId, ThreadId};
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{ConversationRepository, MessageRow, RunRepository, Store};
+use phoenix_storage_surrealdb::MessageRow;
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn run_messages_read_from_the_owner_scoped_surreal_repositories() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("sqlite-sentinel.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),

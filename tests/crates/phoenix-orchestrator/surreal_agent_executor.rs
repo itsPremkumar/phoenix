@@ -10,8 +10,8 @@ use phoenix_core::{FinishReason, GoalId, ProviderKind, TaskId, Usage};
 use phoenix_models::{
     ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry, ModelRouter, UpstreamModel,
 };
-use phoenix_storage::{
-    ContextWindowRepository, ConversationRepository, GoalRow, RunRepository, Store, TaskRepository,
+use phoenix_storage_surrealdb::{
+    ContextWindowRepository, ConversationRepository, GoalRow, RunRepository, TaskRepository,
     TaskRow,
 };
 use phoenix_storage_surrealdb::{
@@ -19,7 +19,6 @@ use phoenix_storage_surrealdb::{
     SurrealRunRepository, SurrealTaskRepository,
 };
 use phoenix_tools::ToolRegistry;
-use tempfile::tempdir;
 
 const OWNER: &str = "local-user";
 const WORKER: &str = "surreal-worker";
@@ -73,7 +72,7 @@ fn response(content: &str) -> ChatResponse {
         tool_calls: Vec::new(),
         reasoning_content: None,
         finish_reason: FinishReason::Stop,
-        usage: Usage::default(),
+        usage: Some(Usage::default()),
         model: "mock-model".into(),
         latency_ms: 1,
         raw_finish: None,
@@ -152,6 +151,16 @@ async fn agent_executor_runs_a_claimed_task_on_surreal_repositories() {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            board_id: "default".into(),
+            column_id: "todo".into(),
+            project_id: None,
+            project_name: None,
+            company_id: None,
+            blocked_reason: None,
+            evidence: None,
+            deadline: None,
+            progress: None,
+            payload: None,
         })
         .await
         .expect("create task");
@@ -161,9 +170,10 @@ async fn agent_executor_runs_a_claimed_task_on_surreal_repositories() {
         .expect("claim task")
         .expect("task is claimable");
 
-    let dir = tempdir().expect("temp dir");
-    let sqlite =
-        Store::new(&dir.path().join("phoenix.db")).expect("open SQLite compatibility store");
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel")
+        .await
+        .expect("open isolated compatibility store")
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = config();
     let registry = ModelRegistry::build(&config.models, &config.providers);
     let models = ModelRouter::new(

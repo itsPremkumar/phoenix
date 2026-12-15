@@ -1,5 +1,5 @@
 use phoenix_core::RunId;
-use phoenix_storage::{BenchmarkResultRow, CredentialRequestRow, OperationsRepository};
+use phoenix_storage_surrealdb::{BenchmarkResultRow, CredentialRequestRow, OperationsRepository};
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealOperationsRepository};
 
 #[tokio::test]

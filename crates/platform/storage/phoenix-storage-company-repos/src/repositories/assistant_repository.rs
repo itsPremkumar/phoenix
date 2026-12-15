@@ -16,7 +16,6 @@ use crate::{engine::value, SurrealEngine};
 struct AssistantRecord {
     record_id: String,
     owner_id: String,
-    id: String,
     bot_id: String,
     name: String,
     model: String,
@@ -75,7 +74,7 @@ impl SurrealAssistantRepository {
 
     fn assistant_row(row: AssistantRecord) -> AssistantCompatRow {
         AssistantCompatRow {
-            id: row.id,
+            id: row.record_id,
             bot_id: row.bot_id,
             name: row.name,
             model: row.model,
@@ -181,7 +180,6 @@ impl AssistantRepository for SurrealAssistantRepository {
         let record = AssistantRecord {
             record_id: id.clone(),
             owner_id: self.owner_id.clone(),
-            id,
             bot_id: row.bot_id.clone(),
             name: row.name.clone(),
             model: row.model.clone(),
@@ -213,7 +211,7 @@ impl AssistantRepository for SurrealAssistantRepository {
 
     async fn get_assistant(&self, compat_id: &str) -> Result<Option<AssistantCompatRow>> {
         let rows: Vec<AssistantRecord> = self.engine.query_with(
-            "SELECT * FROM assistant_compat WHERE owner_id = $owner AND id = $id AND state = 'active' LIMIT 1;",
+            "SELECT * FROM assistant_compat WHERE owner_id = $owner AND record_id = $id AND state = 'active' LIMIT 1;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
         ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::assistant_row))
@@ -221,7 +219,7 @@ impl AssistantRepository for SurrealAssistantRepository {
 
     async fn delete_assistant(&self, compat_id: &str) -> Result<bool> {
         let rows: Vec<AssistantRecord> = self.engine.query_with(
-            "UPDATE assistant_compat SET state = 'deleted', deleted_at = string::from(time::now()) WHERE owner_id = $owner AND id = $id AND state = 'active' RETURN AFTER;",
+            "UPDATE assistant_compat SET state = 'deleted', deleted_at = type::string(time::now()) WHERE owner_id = $owner AND record_id = $id AND state = 'active' RETURN AFTER;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
         ).await.map_err(storage_error)?;
         Ok(!rows.is_empty())

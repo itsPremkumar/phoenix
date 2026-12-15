@@ -132,7 +132,7 @@ impl ModRepository for SurrealModRepository {
         let rows: Vec<RuleRecord> = self
             .engine
             .query_with(
-                "UPSERT mod_rule:$id SET record_id = $id, name = $name, origin = $origin, position = $position, command_pattern = $pattern, argument_contains = $argument_contains, action = $action, reason = $reason, enabled = true, created_at = created_at ?? $now RETURN AFTER;",
+                "UPSERT type::record(\"mod_rule\", $id) SET record_id = $id, name = $name, origin = $origin, position = $position, command_pattern = $pattern, argument_contains = $argument_contains, action = $action, reason = $reason, enabled = true, created_at = created_at ?? $now RETURN AFTER;",
                 vec![
                     ("id", value(id.to_owned())),
                     ("name", value(name.to_owned())),

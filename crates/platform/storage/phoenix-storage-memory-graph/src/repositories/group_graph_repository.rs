@@ -1384,7 +1384,14 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                     })?
                     .clone();
                 row.position = position as i64;
-                Ok((row.id.clone(), row.position, Self::encode(&row)?))
+                // The stored document is keyed by its natural id, not the
+                // caller-visible link id (`insert_group_link` computes the
+                // same value), so the UPDATE must address that key.
+                let natural = Self::stable_id(
+                    "link",
+                    &format!("{}\u{1f}{}", row.group_id, row.target_group_id),
+                );
+                Ok((natural, row.position, Self::encode(&row)?))
             })
             .collect::<Result<Vec<_>>>()?;
         let group_id = group_id.to_owned();

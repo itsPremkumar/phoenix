@@ -162,15 +162,15 @@ pub fn data_backfills_enabled() -> bool {
 /// per-group `schema_backfill` ledger records them as pending and
 /// `phoenix db migrate` runs them as an explicit release step. New data groups
 /// must be ledgered here rather than silently riding along with boot DDL.
-/// Append-only rule: never renumber or remove an entry for an applied
-/// migration; add a new migration instead.
+/// Entries are never renumbered; an entry is removed only when its group is
+/// shown to carry DDL that a fresh database needs (see the note in the list),
+/// because the group then belongs in the boot path.
 pub const DATA_BACKFILL_GROUPS: &[(u32, usize)] = &[
-    // 0004_core: `UPDATE thread SET history_seq/mode` legacy defaults.
-    (4, 1),
-    // 0004_core: `UPDATE mcp_task SET notification_*` legacy defaults.
-    (4, 35),
-    // 0016_artifact: `UPDATE capability_doc SET thread_id` from body_json.
-    (16, 0),
+    // 0004_core groups 1 and 35, and 0016_artifact group 0, are deliberately
+    // absent: their `UPDATE ...` legacy defaults share a statement group with
+    // table/field DDL (`thread`, `mcp_task`, `capability_doc`, artifact
+    // lineage). Deferring them also deferred that DDL on a fresh database, so
+    // they stay in the boot path; the UPDATEs are idempotent.
     // 0101_task_legacy_defaults: full `task` backfill + checksum rebaseline.
     (101, 0),
     // 0113_memory_item_defaults: fills NONE pillar/category/trust.
@@ -2102,6 +2102,12 @@ mod tests {
     /// UPDATE groups: an inserted separator or a re-split file would silently
     /// shift an index onto a pure-DDL group and either defer DDL or run data at
     /// boot. Each entry is pinned to a distinctive fragment of its statement.
+    ///
+    /// 0004 group 1 (`thread`), 0004 group 35 (`mcp_task`) and 0016 group 0
+    /// (`capability_doc`, artifact lineage) are deliberately absent: they mix
+    /// the legacy UPDATE defaults with table/field DDL, so deferring them left
+    /// a fresh database without those fields while still recording the
+    /// migration as applied.
     #[test]
     fn data_backfill_groups_point_at_the_reviewed_legacy_updates() {
         assert!(data_backfills_requested(Some("1")));
@@ -2113,9 +2119,6 @@ mod tests {
         }
 
         let expected = [
-            (4, 1, "UPDATE thread SET history_seq = 0"),
-            (4, 35, "UPDATE mcp_task SET notification_dispatch_attempt = 0"),
-            (16, 0, "UPDATE capability_doc SET thread_id"),
             (101, 0, "UPDATE task SET priority = priority ?? 0"),
             (113, 0, "pillar = pillar ?? 'experiential'"),
         ];
@@ -2145,6 +2148,35 @@ mod tests {
             assert!(
                 *index < migration.statements.len(),
                 "version {version} has no group {index}"
+            );
+        }
+    }
+
+    /// Mixed DDL+data groups stay in the boot path.
+    ///
+    /// These groups carry table and field definitions next to idempotent
+    /// legacy UPDATE defaults. Deferring them skipped the DDL on a fresh
+    /// database while the migration was still recorded as applied, so those
+    /// tables kept only the fields re-declared later.
+    #[test]
+    fn mixed_ddl_and_data_groups_are_not_deferred() {
+        let all = migrations(OwnerConfig::defaults());
+        for (version, index, needle) in [
+            (4u32, 1usize, "DEFINE TABLE IF NOT EXISTS thread"),
+            (4, 35, "DEFINE TABLE IF NOT EXISTS mcp_task"),
+            (16, 0, "DEFINE TABLE IF NOT EXISTS artifact_lineage"),
+        ] {
+            let migration = all
+                .iter()
+                .find(|migration| migration.version == version)
+                .unwrap_or_else(|| panic!("{version} is not embedded"));
+            assert!(
+                migration.statements[index].contains(needle),
+                "{version} group {index} no longer defines its table"
+            );
+            assert!(
+                !DATA_BACKFILL_GROUPS.contains(&(version, index)),
+                "{version} group {index} would defer its DDL to the release step"
             );
         }
     }

@@ -110,7 +110,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
         calibration: &str,
     ) -> Result<()> {
         let rows: Vec<ProfileRecord> = self.engine.query_with(
-            "UPSERT capability_profile:$key SET bot_name = $name, capabilities = $capabilities, calibration = $calibration, version = (version ?? 0) + 1, updated_at = $now RETURN AFTER;",
+            "UPSERT type::record(\"capability_profile\", $key) SET bot_name = $name, capabilities = $capabilities, calibration = $calibration, version = (version ?? 0) + 1, updated_at = $now RETURN AFTER;",
             vec![("key", value(Self::key(bot_name))), ("name", value(bot_name.to_owned())),
                 ("capabilities", value(capabilities.to_owned())), ("calibration", value(calibration.to_owned())),
                 ("now", value(chrono::Utc::now().to_rfc3339()))],
@@ -126,7 +126,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
     async fn upsert_record(&self, record: &CapabilityRecordRow) -> Result<()> {
         let key = Self::key(&format!("{}\u{1f}{}", record.bot_name, record.capability));
         let rows: Vec<CapabilityRecord> = self.engine.query_with(
-            "UPSERT capability_record:$key SET updated_at = IF id = NONE THEN $updated ELSE $now END, id = id ?? $id, bot_name = $bot, capability = $capability, status = $status, score = $score, samples = $samples, detail = $detail, created_at = created_at ?? $created RETURN AFTER;",
+            "UPSERT type::record(\"capability_record\", $key) SET updated_at = IF id = NONE THEN $updated ELSE $now END, id = id ?? $id, bot_name = $bot, capability = $capability, status = $status, score = $score, samples = $samples, detail = $detail, created_at = created_at ?? $created RETURN AFTER;",
             vec![("key", value(key)), ("id", value(record.id.clone())),
                 ("bot", value(record.bot_name.clone())), ("capability", value(record.capability.clone())),
                 ("status", value(record.status.clone())), ("score", value(record.score)),
@@ -153,7 +153,7 @@ impl CapabilityRepository for SurrealCapabilityRepository {
     async fn insert_composition(&self, composition: &CapabilityCompositionRow) -> Result<()> {
         let key = Self::key(&composition.name);
         let rows: Vec<CompositionRecord> = self.engine.query_with(
-            "UPSERT capability_composition:$key SET id = id ?? $id, name = $name, members = $members, intent = $intent, state = state ?? $state, created_at = created_at ?? $created RETURN AFTER;",
+            "UPSERT type::record(\"capability_composition\", $key) SET id = id ?? $id, name = $name, members = $members, intent = $intent, state = state ?? $state, created_at = created_at ?? $created RETURN AFTER;",
             vec![("key", value(key)), ("id", value(composition.id.clone())),
                 ("name", value(composition.name.clone())), ("members", value(composition.members.clone())),
                 ("intent", optional(composition.intent.clone())), ("state", value(composition.state.clone())),

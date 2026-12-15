@@ -1,4 +1,3 @@
-use phoenix_storage::EvolutionRepository;
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]
@@ -13,21 +12,21 @@ async fn experiments_candidates_and_promotions_round_trip_in_surreal() {
         .unwrap();
     assert_eq!(experiment.id, "exp-1");
     repository
-        .insert_evolution_candidate(
-            "candidate-1",
-            "exp-1",
-            1,
-            "prompt",
-            "system",
-            "new prompt",
-            None,
-            "proposed",
-            None,
-            None,
-            "[]",
-            None,
-            Some("test candidate"),
-        )
+        .insert_evolution_candidate(phoenix_storage_surrealdb::EvolutionCandidateSpec {
+            id: "candidate-1",
+            experiment_id: "exp-1",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "system",
+            body: "new prompt",
+            parent_id: None,
+            state: "proposed",
+            score_json: None,
+            composite: None,
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: Some("test candidate"),
+        })
         .await
         .unwrap();
     repository
@@ -85,35 +84,35 @@ async fn evolution_records_are_isolated_by_repository_owner() {
         .await
         .unwrap();
     owner_a
-        .insert_evolution_candidate(
-            "private-candidate",
-            "private-exp",
-            1,
-            "prompt",
-            "secret",
-            "private body",
-            None,
-            "proposed",
-            None,
-            None,
-            "[]",
-            None,
-            None,
-        )
+        .insert_evolution_candidate(phoenix_storage_surrealdb::EvolutionCandidateSpec {
+            id: "private-candidate",
+            experiment_id: "private-exp",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "secret",
+            body: "private body",
+            parent_id: None,
+            state: "proposed",
+            score_json: None,
+            composite: None,
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: None,
+        })
         .await
         .unwrap();
     owner_a
-        .insert_evolution_evaluation(
-            "private-evaluation",
-            "private-exp",
-            Some("private-candidate"),
-            "golden",
-            "test",
-            1,
-            0.8,
-            "{}",
-            None,
-        )
+        .insert_evolution_evaluation(phoenix_storage_surrealdb::EvolutionEvaluationSpec {
+            id: "private-evaluation",
+            experiment_id: "private-exp",
+            candidate_id: Some("private-candidate"),
+            dataset_name: "golden",
+            split: "test",
+            examples: 1,
+            score: 0.8,
+            metrics_json: "{}",
+            report_json: None,
+        })
         .await
         .unwrap();
     owner_a

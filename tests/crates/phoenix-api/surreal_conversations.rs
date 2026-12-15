@@ -2,9 +2,9 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     BeliefRow, ConversationRepository, MemoryRepository, MessageRow, ProjectRow, RunRepository,
-    Store, ToolLedgerRepository, UsageRecord, UsageRepository,
+    ToolLedgerRepository, UsageRecord, UsageRepository,
 };
 use phoenix_storage_surrealdb::{
     RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
@@ -14,7 +14,6 @@ use phoenix_storage_surrealdb::{
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 async fn request(app: axum::Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -26,8 +25,7 @@ async fn request(app: axum::Router, request: Request<Body>) -> (StatusCode, Valu
 
 #[tokio::test]
 async fn frontend_thread_routes_use_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -39,7 +37,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     let engine = SurrealEngine::open_isolated().await.unwrap();
     let core = SurrealCoreStore::new(engine.clone());
     let conversations = SurrealConversationRepository::new(core.clone(), "seed");
-    let memory = SurrealMemoryStore::new(engine.clone());
+    let memory = SurrealMemoryStore::new(engine.clone()).scoped_to("local-user");
     let run_id = phoenix_core::RunId::new();
     let runs = SurrealRunRepository::new(core.clone(), "local-user");
     let notifications = SurrealNotificationRepository::new(core.clone(), "local-user");
@@ -85,7 +83,8 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
                 output_tokens: 9,
                 cached: None,
                 reasoning: None,
-                cost_micros: 0,
+                cost_micros: Some(0),
+                cost_unknown: false,
                 latency_ms: 2,
                 ok: true,
                 error_kind: None,
@@ -130,7 +129,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         tools,
         Vec::new(),
         phoenix_api::Extras {
-            memory_repository: Some(std::sync::Arc::new(memory)),
+            memory_repository: Some(memory),
             health_repository: Some(std::sync::Arc::new(engine)),
             conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
             cross_session_repository: None,
@@ -538,11 +537,12 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{thread_state}");
     assert_eq!(thread_state["data"][0]["key"], "agent_context");
-    assert!(sqlite
-        .list_thread_state(&id.to_string())
-        .await
-        .unwrap()
-        .is_empty());
+    // The compatibility store never received the thread, so its state read
+    // is a not-found rather than an empty list.
+    assert!(matches!(
+        sqlite.list_thread_state(&id.to_string()).await,
+        Err(phoenix_core::PhoenixError::NotFound { .. })
+    ));
 
     let (status, goal) = request(
         app.clone(),
@@ -584,11 +584,12 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{history}");
     assert_eq!(history["data"].as_array().unwrap().len(), 1);
-    assert!(sqlite
-        .list_thread_history(&id.to_string(), 10)
-        .await
-        .unwrap()
-        .is_empty());
+    // The compatibility store never received the thread, so its history read
+    // is a not-found rather than an empty list.
+    assert!(matches!(
+        sqlite.list_thread_history(&id.to_string(), 10).await,
+        Err(phoenix_core::PhoenixError::NotFound { .. })
+    ));
 
     let foreign_thread = phoenix_core::ThreadId::new();
     conversations
@@ -881,7 +882,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     ] {
         runs.transition_state(run_id, next, None).await.unwrap();
     }
-    runs.append_event(&phoenix_storage::EventRow {
+    runs.append_event(&phoenix_storage_surrealdb::EventRow {
         id: phoenix_core::EventId::new().to_string(),
         run_id: run_id.to_string(),
         seq: -1,
@@ -1002,8 +1003,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
 
 #[tokio::test]
 async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
-    let directory = tempdir().unwrap();
-    let legacy_store = Store::new(&directory.path().join("legacy-company.db")).unwrap();
+    let legacy_store = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let legacy_company = legacy_store
         .create_company("Legacy Figure Co", "Keep existing records", None)
         .await
@@ -1012,7 +1012,7 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
         .record_figure(
             &legacy_company.id,
             "legacy_revenue",
-            phoenix_storage::companies::MeasurementBasis::Budgeted,
+            phoenix_storage_surrealdb::companies::MeasurementBasis::Budgeted,
             900,
             "USD",
             "legacy-migration-test",
@@ -1048,6 +1048,9 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
                 created_at: "2026-10-28T00:00:00Z".to_string(),
                 updated_at: None,
                 archived_at: None,
+                company_id: None,
+                folder: None,
+                presentation: None,
             })
             .await
             .unwrap();
@@ -1213,6 +1216,25 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
     assert_eq!(indexed["added"], 1);
     assert_eq!(indexed["company"]["projects"].as_array().unwrap().len(), 2);
 
+    // Hiring assigns an existing bot profile; the router's store owns it.
+    legacy_store
+        .create_bot(
+            "parity-worker",
+            Some("Parity Worker"),
+            "general",
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            &[],
+            None,
+            1,
+            None,
+            "test",
+        )
+        .await
+        .unwrap();
     let (status, hired) = request(
         app.clone(),
         Request::post(format!("/api/companies/{company_id}/employees"))
@@ -1326,7 +1348,7 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
     assert!(legacy_store
         .list_figures(
             company_id,
-            Some(phoenix_storage::companies::MeasurementBasis::Actual),
+            Some(phoenix_storage_surrealdb::companies::MeasurementBasis::Actual),
             10
         )
         .await
@@ -1498,8 +1520,7 @@ async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
 
 #[tokio::test]
 async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-thread-extras.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -1513,6 +1534,11 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
         SurrealConversationRepository::new(SurrealCoreStore::new(engine), "local-user");
     let thread_id = phoenix_core::ThreadId::new();
     conversations
+        .create_thread(thread_id, Some("surreal extras"), None)
+        .await
+        .unwrap();
+    // The artifact routes resolve the thread through the router's store.
+    sqlite
         .create_thread(thread_id, Some("surreal extras"), None)
         .await
         .unwrap();
@@ -1735,8 +1761,7 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
 
 #[tokio::test]
 async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -1988,8 +2013,7 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
 
 #[tokio::test]
 async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-memory.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -1999,7 +2023,7 @@ async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
-    let memory = SurrealMemoryStore::new(engine);
+    let memory = SurrealMemoryStore::new(engine).scoped_to("local-user");
     let local = memory.scoped_to("local-user");
     local
         .insert_belief(&BeliefRow {
@@ -2046,7 +2070,7 @@ async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
         tools,
         Vec::new(),
         phoenix_api::Extras {
-            memory_repository: Some(std::sync::Arc::new(memory.clone())),
+            memory_repository: Some(memory.clone()),
             ..Default::default()
         },
     );
@@ -2105,8 +2129,7 @@ async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
 
 #[tokio::test]
 async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-cognitive.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -2115,7 +2138,7 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
         None,
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    let memory = SurrealMemoryStore::new(SurrealEngine::open_isolated().await.unwrap());
+    let memory = SurrealMemoryStore::new(SurrealEngine::open_isolated().await.unwrap()).scoped_to("local-user");
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,
@@ -2123,7 +2146,7 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
         tools,
         Vec::new(),
         phoenix_api::Extras {
-            memory_repository: Some(std::sync::Arc::new(memory)),
+            memory_repository: Some(memory),
             ..Default::default()
         },
     );
@@ -2242,8 +2265,7 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
 
 #[tokio::test]
 async fn frontend_tool_ledger_route_uses_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy-ledger.db")).unwrap();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),

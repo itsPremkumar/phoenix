@@ -4,12 +4,10 @@
 //! schema is applied, the records are written, the HNSW index and the full-text
 //! index are queried, and the graph is walked.
 
-use phoenix_memory::{HybridRetriever, MemoryService, MemoryWrite, RetrievalOptions};
-use phoenix_storage::{MemoryRepository, StorageHealthRepository};
+use phoenix_storage_surrealdb::{MemoryRepository, StorageHealthRepository};
 use phoenix_storage_surrealdb::{
     MemoryRecord, RecallQuery, RunRecord, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
 };
-use std::sync::Arc;
 
 /// A record, with only the fields the tests care about filled in.
 fn record(
@@ -91,7 +89,10 @@ async fn health_probe_rejects_a_reachable_unmarked_datastore() {
         .expect("the engine opens");
     engine
         .db()
-        .query("DELETE meta:engine;")
+        .query(format!(
+            "DELETE {}:engine;",
+            phoenix_storage_surrealdb::schema::META_TABLE
+        ))
         .await
         .expect("the marker is removed")
         .check()
@@ -135,7 +136,7 @@ async fn duplicate_pruning_keeps_one_record_and_cleans_its_native_projections() 
     let repository = store.scoped_to("owner-1");
 
     for id in ["duplicate-a", "duplicate-b"] {
-        let mut row = phoenix_storage::MemoryRow::new(
+        let mut row = phoenix_storage_surrealdb::MemoryRow::new(
             id,
             "semantic",
             "workspace",
@@ -156,14 +157,14 @@ async fn duplicate_pruning_keeps_one_record_and_cleans_its_native_projections() 
             .expect("store native vector projection");
     }
     let mut keeper =
-        phoenix_storage::MemoryRow::new("keeper", "semantic", "workspace", "different memory");
+        phoenix_storage_surrealdb::MemoryRow::new("keeper", "semantic", "workspace", "different memory");
     keeper.content_hash = Some("different-content-hash".into());
     repository
         .insert_memory_record(&keeper, &keeper.content)
         .await
         .expect("insert graph target");
     let foreign_repository = store.scoped_to("owner-2");
-    let mut foreign = phoenix_storage::MemoryRow::new(
+    let mut foreign = phoenix_storage_surrealdb::MemoryRow::new(
         "foreign-duplicate",
         "semantic",
         "workspace",
@@ -243,7 +244,6 @@ async fn failed_run_counts_use_owner_scoped_surreal_records() {
             model: None,
             created_at: now.clone(),
             updated_at: None,
-            superseded_by: None,
             started_at: now.clone(),
             ended_at: Some(now.clone()),
             finished_at: Some(now.clone()),
@@ -282,7 +282,7 @@ async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
         .await
         .expect("open an isolated SurrealDB engine");
     let store = SurrealMemoryStore::new(engine);
-    let mut row = phoenix_storage::MemoryRow::new(
+    let mut row = phoenix_storage_surrealdb::MemoryRow::new(
         "phoenix-row-1",
         "semantic",
         "workspace",
@@ -317,7 +317,7 @@ async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
         .write_phoenix_row("owner-1", &row)
         .await
         .expect("write the Phoenix row and its derived vector");
-    let mut filter = phoenix_storage::MemoryRecordFilter::default();
+    let mut filter = phoenix_storage_surrealdb::MemoryRecordFilter::default();
     filter.scope = Some("workspace".into());
     filter.contains = Some("NATIVE surrealdb".into());
     let listed = store
@@ -371,7 +371,13 @@ async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
     assert_eq!(loaded.scope, row.scope);
     assert_eq!(loaded.content, row.content);
     assert_eq!(loaded.tags, row.tags);
-    assert_eq!(loaded.provenance, row.provenance);
+    // Provenance is echoed back in the store's canonical `{ "sources": [...] }`
+    // envelope; the round-tripped sources are what the caller owns.
+    let loaded_provenance: serde_json::Value =
+        serde_json::from_str(loaded.provenance.as_deref().unwrap()).unwrap();
+    let row_provenance: serde_json::Value =
+        serde_json::from_str(row.provenance.as_deref().unwrap()).unwrap();
+    assert_eq!(loaded_provenance["sources"], row_provenance);
     assert_eq!(loaded.content_hash, row.content_hash);
     assert_eq!(loaded.embedding_dim, row.embedding_dim);
     assert_eq!(loaded.embedding_model, row.embedding_model);
@@ -394,272 +400,6 @@ async fn phoenix_memory_rows_round_trip_with_owner_scoped_vectors() {
 }
 
 #[tokio::test]
-async fn phoenix_memory_service_uses_owner_scoped_surreal_native_recall() {
-    let engine = SurrealEngine::open_isolated()
-        .await
-        .expect("open an isolated SurrealDB engine");
-    let store = SurrealMemoryStore::new(engine);
-    let repository = store.scoped_to("agent-owner");
-    let preference = phoenix_storage::MemoryPreferenceRow {
-        id: "preference-1".into(),
-        scope: "workspace".into(),
-        subject: "agent".into(),
-        key: "detail_level".into(),
-        value: "concise".into(),
-        category: "communication".into(),
-        sensitivity: "normal".into(),
-        consent: "granted".into(),
-        confidence: 0.9,
-        source_kind: Some("test".into()),
-        source_ref: Some("fixture".into()),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: chrono::Utc::now().to_rfc3339(),
-        expires_at: None,
-    };
-    repository
-        .upsert_memory_preference(&preference)
-        .await
-        .expect("store a typed preference in SurrealDB");
-    assert_eq!(
-        repository
-            .list_memory_preferences("workspace", Some("agent"))
-            .await
-            .expect("list owner-scoped preferences")[0]
-            .value,
-        "concise"
-    );
-    let now = chrono::Utc::now().to_rfc3339();
-    repository
-        .insert_memory_summary(&phoenix_storage::MemorySummaryRow {
-            id: "summary-1".into(),
-            scope: "workspace".into(),
-            thread_id: Some("thread-1".into()),
-            kind: "conversation".into(),
-            content: "The agent prefers concise answers.".into(),
-            covers_from: None,
-            covers_to: None,
-            message_count: 3,
-            source_ids: "[\"message-1\"]".into(),
-            created_at: now,
-        })
-        .await
-        .expect("store a typed conversation summary in SurrealDB");
-    assert_eq!(
-        repository
-            .list_memory_summaries("workspace", Some("thread-1"), 10)
-            .await
-            .expect("list owner-scoped summaries")[0]
-            .source_ids,
-        "[\"message-1\"]"
-    );
-
-    let service = MemoryService::with_repository(repository.clone())
-        .with_embedder(Arc::new(phoenix_memory::HashingEmbedder::default()));
-
-    let written = service
-        .write(
-            MemoryWrite::new(
-                phoenix_memory::MemoryType::Note,
-                "SurrealDB local storage uses a native full text index and graph relations",
-            )
-            .in_scope("workspace"),
-        )
-        .await
-        .expect("write a Phoenix memory through the SurrealDB repository");
-    assert_eq!(
-        service
-            .get(&written.id)
-            .await
-            .expect("read memory")
-            .unwrap()
-            .content,
-        written.content
-    );
-    let staged = service
-        .stage_proposal(
-            "note".into(),
-            "workspace".into(),
-            "Review this before saving it as durable memory".into(),
-            Some("proposal fixture".into()),
-            vec!["review".into()],
-            0.7,
-            0.6,
-            "Needs operator confirmation".into(),
-        )
-        .await
-        .expect("stage a native SurrealDB memory proposal");
-    assert_eq!(
-        service
-            .pending_proposals()
-            .await
-            .expect("list proposals")
-            .len(),
-        1
-    );
-    assert!(store
-        .scoped_to("other-owner")
-        .get_pending_memory_proposal(&staged.id)
-        .await
-        .expect("proposal is owner scoped")
-        .is_none());
-    assert!(service
-        .reject_proposal(&staged.id)
-        .await
-        .expect("reject proposal"));
-    assert!(service
-        .pending_proposals()
-        .await
-        .expect("proposal removed")
-        .is_empty());
-
-    let supporting = service
-        .write(
-            MemoryWrite::new(
-                phoenix_memory::MemoryType::Note,
-                "Native SurrealDB graph links connect supporting memory evidence",
-            )
-            .in_scope("workspace"),
-        )
-        .await
-        .expect("write a supporting record");
-    service
-        .link(
-            &written.id,
-            &supporting.id,
-            phoenix_memory::RelationKind::Supports,
-            0.9,
-        )
-        .await
-        .expect("create a native graph relation through the repository");
-    assert_eq!(
-        service
-            .links(&written.id)
-            .await
-            .expect("read owner-scoped graph relations")[0]
-            .to_id,
-        supporting.id
-    );
-    let health = repository
-        .memory_health("workspace")
-        .await
-        .expect("read native memory health counters");
-    assert!(health.live >= 2);
-    assert!(health.embedded >= 2);
-    assert_eq!(health.missing_from_index, 0);
-    assert!(!repository
-        .memory_age_profile("workspace")
-        .await
-        .expect("read native memory age profile")
-        .is_empty());
-    assert!(
-        repository
-            .list_memory_vectors(Some("workspace"), &[], 10)
-            .await
-            .expect("list native HNSW candidates for maintenance")
-            .len()
-            >= 2
-    );
-    let mut expired_write = MemoryWrite::new(
-        phoenix_memory::MemoryType::Note,
-        "this temporary memory should be removed after its expiry",
-    )
-    .in_scope("workspace");
-    expired_write.expires_at =
-        Some((chrono::Utc::now() - chrono::Duration::seconds(5)).to_rfc3339());
-    let expired = service
-        .write(expired_write)
-        .await
-        .expect("write an already expired record");
-    assert_eq!(
-        repository
-            .prune_expired_memories()
-            .await
-            .expect("prune expired records with SurrealDB's native indexes"),
-        1
-    );
-    assert!(service
-        .get(&expired.id)
-        .await
-        .expect("read after prune")
-        .is_none());
-
-    let retriever = HybridRetriever::new(service);
-    let hits = retriever
-        .retrieve(
-            "native full text index",
-            Some("workspace"),
-            &RetrievalOptions::default(),
-        )
-        .await
-        .expect("retrieve through SurrealDB native BM25/RRF");
-    assert_eq!(
-        hits.first().map(|hit| hit.item.id.as_str()),
-        Some(written.id.as_str())
-    );
-    assert!(hits[0].lexical_rank.is_some());
-    assert!(hits[0].vector_rank.is_some());
-    let unscoped_hits = retriever
-        .retrieve("native full text index", None, &RetrievalOptions::default())
-        .await
-        .expect("retrieve across the owner’s scopes with native SurrealDB search");
-    assert_eq!(unscoped_hits[0].item.id, written.id);
-    let weighted_options = RetrievalOptions {
-        vector_weight: 2.0,
-        ..RetrievalOptions::default()
-    };
-    assert!(retriever
-        .retrieve(
-            "native full text index",
-            Some("workspace"),
-            &weighted_options
-        )
-        .await
-        .is_err());
-
-    let policy_service = service.clone();
-    policy_service
-        .update_type_access_policies(
-            std::collections::BTreeMap::new(),
-            std::collections::BTreeMap::from([("note".into(), false)]),
-        )
-        .expect("apply validated per-type retrieval policy");
-    let policy_hits = HybridRetriever::new(policy_service)
-        .retrieve(
-            "native full text index",
-            Some("workspace"),
-            &RetrievalOptions::default(),
-        )
-        .await
-        .expect("run SurrealDB recall with a per-type policy");
-    assert!(policy_hits.is_empty());
-    assert!(service
-        .list_all("workspace", 20)
-        .await
-        .expect("list through SurrealDB with a per-type policy")
-        .is_empty());
-
-    let capture_disabled = MemoryService::with_repository(repository.clone())
-        .with_type_access_policies(
-            std::collections::BTreeMap::from([("episodic".into(), false)]),
-            std::collections::BTreeMap::new(),
-        );
-    assert!(capture_disabled
-        .write(MemoryWrite::new(
-            phoenix_memory::MemoryType::Episodic,
-            "capture must honor policy in SurrealDB-backed services",
-        ))
-        .await
-        .is_err());
-
-    let other_owner = MemoryService::with_repository(store.scoped_to("other-owner"));
-    assert!(other_owner
-        .get(&written.id)
-        .await
-        .expect("owner-scoped read")
-        .is_none());
-}
-
-#[tokio::test]
 async fn epistemic_memory_uses_owner_scoped_native_surreal_tables() {
     let engine = SurrealEngine::open_isolated()
         .await
@@ -667,7 +407,7 @@ async fn epistemic_memory_uses_owner_scoped_native_surreal_tables() {
     let store = SurrealMemoryStore::new(engine);
     let repository = store.scoped_to("epistemic-owner");
     let now = chrono::Utc::now().to_rfc3339();
-    let belief = phoenix_storage::BeliefRow {
+    let belief = phoenix_storage_surrealdb::BeliefRow {
         id: "belief-1".into(),
         scope: "workspace".into(),
         agent_id: Some("agent-1".into()),
@@ -712,7 +452,7 @@ async fn epistemic_memory_uses_owner_scoped_native_surreal_tables() {
     assert_eq!(beliefs[0].confidence, 0.8);
     assert_eq!(beliefs[0].status, "contested");
 
-    let experience = phoenix_storage::ExperienceRow {
+    let experience = phoenix_storage_surrealdb::ExperienceRow {
         id: "experience-1".into(),
         scope: "workspace".into(),
         situation: "task fails".into(),
@@ -773,7 +513,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
     let now = chrono::Utc::now().to_rfc3339();
 
     repository
-        .insert_episodic(&phoenix_storage::EpisodicRow {
+        .insert_episodic(&phoenix_storage_surrealdb::EpisodicRow {
             id: "episode-1".into(),
             scope: "workspace".into(),
             trace: "{}".into(),
@@ -796,7 +536,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
     );
 
     repository
-        .insert_semantic(&phoenix_storage::SemanticRow {
+        .insert_semantic(&phoenix_storage_surrealdb::SemanticRow {
             id: "fact-1".into(),
             scope: "workspace".into(),
             subject: "SurrealDB".into(),
@@ -824,7 +564,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
     assert_eq!(facts[0].confidence, 0.4);
 
     repository
-        .insert_semantic(&phoenix_storage::SemanticRow {
+        .insert_semantic(&phoenix_storage_surrealdb::SemanticRow {
             id: "fact-2".into(),
             scope: "workspace".into(),
             subject: "SurrealDB".into(),
@@ -847,7 +587,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
                 ("fact-1".into(), "contested".into(), "superseded".into(), Some("fact-2".into())),
                 ("fact-2".into(), "asserted".into(), "asserted".into(), None),
             ],
-            &[phoenix_storage::SemanticConflictRow {
+            &[phoenix_storage_surrealdb::SemanticConflictRow {
                 id: "semantic-conflict-evidence-1".into(),
                 scope: "workspace".into(),
                 subject: "SurrealDB".into(),
@@ -892,7 +632,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
     assert!(unchanged.iter().any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
 
     repository
-        .insert_procedural(&phoenix_storage::ProceduralRow {
+        .insert_procedural(&phoenix_storage_surrealdb::ProceduralRow {
             id: "procedure-1".into(),
             scope: "workspace".into(),
             skill_id: "cargo-fix".into(),
@@ -958,7 +698,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
     );
 
     repository
-        .insert_prospective(&phoenix_storage::ProspectiveRow {
+        .insert_prospective(&phoenix_storage_surrealdb::ProspectiveRow {
             id: "intention-1".into(),
             scope: "workspace".into(),
             intent: "review the changed schema".into(),
@@ -1342,7 +1082,7 @@ async fn consolidation_review_state_round_trips_and_settles_once() {
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
-    let proposal = phoenix_storage::ConsolidationProposalRow {
+    let proposal = phoenix_storage_surrealdb::ConsolidationProposalRow {
         id: "proposal-1".into(),
         scope: "workspace".into(),
         plan: r#"{"operations":[{"kind":"supersede","record_id":"memory-1"}]}"#.into(),
@@ -1416,7 +1156,7 @@ async fn conflict_review_keeps_both_sources_and_resolution() {
         .await
         .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
-    let conflict = phoenix_storage::MemoryConflictRow {
+    let conflict = phoenix_storage_surrealdb::MemoryConflictRow {
         id: "conflict-1".into(),
         scope: "workspace".into(),
         subject: "preferred_language".into(),

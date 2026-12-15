@@ -1,5 +1,5 @@
 use phoenix_core::ThreadId;
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     ConversationRepository, MessageRow, ThreadAgentMessageRow, ThreadArtifactRow,
     ThreadFeedbackRow, ThreadScheduledTaskRow, ThreadUploadRow,
 };
@@ -23,7 +23,7 @@ async fn conversation_repository_round_trips_and_scopes_transcripts() {
         tool_calls: None,
         tool_call_id: None,
         name: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: "2026-10-24T00:00:00Z".to_string(),
         run_id: None,
     };
     repository.insert_message(&row).await.unwrap();
@@ -144,7 +144,7 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
         path: "output/report.md".into(),
         kind: Some("markdown".into()),
         bytes: 42,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: "2026-10-24T00:00:00Z".to_string(),
     };
     repository.insert_thread_artifact(&artifact).await.unwrap();
     assert_eq!(
@@ -162,7 +162,7 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
         category: "useful".into(),
         rating: 1,
         comment: Some("clear result".into()),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: "2026-10-24T00:00:00Z".to_string(),
     };
     repository.insert_thread_feedback(&feedback).await.unwrap();
     assert_eq!(
@@ -180,7 +180,7 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
         path: "uploads/notes.txt".into(),
         bytes: 5,
         content_type: Some("text/plain".into()),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: "2026-10-24T00:00:00Z".to_string(),
     };
     repository.insert_thread_upload(&upload).await.unwrap();
     assert_eq!(
@@ -201,7 +201,7 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
         status: "unread".into(),
         read_at: None,
         acked_at: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: "2026-10-24T00:00:00Z".to_string(),
     };
     repository
         .insert_thread_agent_message(&message)
@@ -247,7 +247,7 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
         state: "armed".into(),
         due_at: Some("2030-01-01T00:00:00Z".into()),
         last_run_at: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: "2026-10-24T00:00:00Z".to_string(),
     };
     repository
         .insert_thread_scheduled_task(&scheduled)

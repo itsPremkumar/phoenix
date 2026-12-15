@@ -1,4 +1,4 @@
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     CrossSessionRepository, MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow,
 };
 use phoenix_storage_surrealdb::{SurrealCoreStore, SurrealCrossSessionRepository, SurrealEngine};

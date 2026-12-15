@@ -52,6 +52,7 @@ fn isolated_config(tag: &str) -> SurrealConfig {
         database: format!("{tag}_{}", uuid::Uuid::new_v4().simple()),
         username: std::env::var("PHOENIX_SURREAL_USERNAME").ok(),
         password: std::env::var("PHOENIX_SURREAL_PASSWORD").ok(),
+        tuning: Default::default(),
     }
 }
 

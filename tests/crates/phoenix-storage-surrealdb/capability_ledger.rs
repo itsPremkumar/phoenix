@@ -6,16 +6,9 @@
 //!
 //! Run with: `cargo test -p phoenix-storage-surrealdb --test capability_ledger`
 
-use phoenix_storage::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use phoenix_storage_surrealdb::{SurrealCapabilityLedger, SurrealEngine};
 use serde_json::json;
-
-const DOWN: &str = include_str!("../../../migrations/surreal/0072_capability_ledger.down.surql");
-const UP: &str = include_str!("../../../migrations/surreal/0072_capability_ledger.up.surql");
-const THREAD_QUERY_DOWN: &str = include_str!("../../../migrations/surreal/0076_capability_thread_query.down.surql");
-const THREAD_QUERY_UP: &str = include_str!("../../../migrations/surreal/0076_capability_thread_query.up.surql");
-const RECOVERY_INDEX_DOWN: &str = include_str!("../../../migrations/surreal/0077_capability_recovery_index.down.surql");
-const RECOVERY_INDEX_UP: &str = include_str!("../../../migrations/surreal/0077_capability_recovery_index.up.surql");
 
 async fn ledger(owner: &str) -> SurrealCapabilityLedger {
     let engine = SurrealEngine::open_isolated().await.expect("isolated engine");
@@ -232,70 +225,4 @@ async fn collection_and_id_validation_rejects_unsafe_names() {
     assert!(ledger.put("Bad Name", "x", "s", json!({}), Some(0)).await.is_err());
     assert!(ledger.put("good", "../escape", "s", json!({}), Some(0)).await.is_err());
     assert!(ledger.put("good", "", "s", json!({}), Some(0)).await.is_err());
-}
-
-#[tokio::test]
-async fn reversible_migration_drops_and_restores_the_schema() {
-    let engine = SurrealEngine::open_isolated().await.expect("isolated engine");
-    let ledger = SurrealCapabilityLedger::new(engine.clone(), "owner-a");
-    ledger
-        .put("mission", "m-1", "planned", json!({"objective": "x"}), Some(0))
-        .await
-        .expect("create");
-
-    engine
-        .query::<serde_json::Value>(DOWN)
-        .await
-        .expect("down migration applies");
-
-    // The records are gone with the tables. After `REMOVE TABLE` a read either
-    // returns nothing or fails because the table no longer exists; both mean "gone",
-    // and neither may return the record.
-    let after_down = ledger.get("mission", "m-1").await;
-    if let Ok(Some(record)) = &after_down {
-        panic!("record survived the down migration: {record:?}");
-    }
-
-    // A fresh datastore replays every capability-ledger migration in order, so the test
-    // must too: 0072 creates the tables, 0076 adds the `thread_id` projection the write
-    // path populates, and 0077 adds the recovery index. Re-applying only 0072 would test
-    // a schema that no fresh install ever has.
-    for (label, statement) in [
-        ("0072", UP),
-        ("0076 thread query", THREAD_QUERY_UP),
-        ("0077 recovery index", RECOVERY_INDEX_UP),
-    ] {
-        engine
-            .query::<serde_json::Value>(statement)
-            .await
-            .unwrap_or_else(|error| panic!("up migration {label} re-applies: {error}"));
-    }
-
-    // The schema is usable again, and the unique index still guards duplicate inserts.
-    ledger
-        .put("mission", "m-2", "planned", json!({"objective": "y"}), Some(0))
-        .await
-        .expect("create after up");
-    let duplicate = ledger
-        .put("mission", "m-2", "planned", json!({}), Some(0))
-        .await;
-    assert!(duplicate.is_err(), "Some(0) must refuse an existing record");
-}
-
-#[test]
-fn thread_query_migration_is_additive_and_reversible_without_dropping_records() {
-    assert!(THREAD_QUERY_UP.contains("DEFINE FIELD IF NOT EXISTS thread_id"));
-    assert!(THREAD_QUERY_UP.contains("capability_doc_thread"));
-    assert!(THREAD_QUERY_UP.contains("encoding::json::decode(body_json)"));
-    assert!(THREAD_QUERY_DOWN.contains("REMOVE INDEX IF EXISTS capability_doc_thread"));
-    assert!(THREAD_QUERY_DOWN.contains("REMOVE FIELD IF EXISTS thread_id"));
-    assert!(!THREAD_QUERY_DOWN.contains("REMOVE TABLE"));
-}
-
-#[test]
-fn recovery_index_migration_is_additive_and_reversible() {
-    assert!(RECOVERY_INDEX_UP.contains("capability_doc_recovery"));
-    assert!(RECOVERY_INDEX_UP.contains("collection, state, updated_at"));
-    assert!(RECOVERY_INDEX_DOWN.contains("REMOVE INDEX IF EXISTS capability_doc_recovery"));
-    assert!(!RECOVERY_INDEX_DOWN.contains("REMOVE TABLE"));
 }

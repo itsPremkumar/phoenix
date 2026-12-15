@@ -777,13 +777,13 @@ fn test_tier2_calibration_exact_boundary_split() {
 fn test_tier2_empty_and_whitespace_content() {
     run_test(|| async {
         let sub = fresh_substrate().await;
+        // `validate_request` refuses empty content, and whitespace is empty
+        // after trimming.
         let req_empty = RememberRequest::new(OWNER_A, "");
-        let res = sub.remember(&req_empty).await;
-        assert!(res.is_ok());
+        assert!(sub.remember(&req_empty).await.is_err());
 
         let req_ws = RememberRequest::new(OWNER_A, "   \t\n   ");
-        let res_ws = sub.remember(&req_ws).await;
-        assert!(res_ws.is_ok());
+        assert!(sub.remember(&req_ws).await.is_err());
     });
 }
 

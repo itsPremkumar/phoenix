@@ -3,11 +3,10 @@ use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::RunId;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{OperationsRepository, Store};
+use phoenix_storage_surrealdb::{OperationsRepository};
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealOperationsRepository};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
-use tempfile::tempdir;
 use tower::ServiceExt;
 
 async fn send(app: axum::Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -20,10 +19,21 @@ async fn send(app: axum::Router, request: Request<Body>) -> (StatusCode, Value) 
     )
 }
 
+fn ensure_credential_key() {
+    static SET_KEY: std::sync::Once = std::sync::Once::new();
+    SET_KEY.call_once(|| {
+        // Fixed test-only material: never use this key outside ephemeral test stores.
+        std::env::set_var(
+            "PHOENIX_CREDENTIAL_KEY",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        );
+    });
+}
+
 #[tokio::test]
 async fn operator_apis_use_the_injected_surreal_repository() {
-    let directory = tempdir().unwrap();
-    let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
+    ensure_credential_key();
+    let sqlite = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("compat-sentinel").await.unwrap().store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let config = Config::default();
     let models = ModelRouter::new(
         Vec::new(),
@@ -33,6 +43,11 @@ async fn operator_apis_use_the_injected_surreal_repository() {
     );
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_isolated().await.unwrap();
+    // The credential-request routes require the durable capability ledger.
+    let capability_ledger = phoenix_storage_surrealdb::SurrealCapabilityLedger::new(
+        engine.clone(),
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    );
     let repository = SurrealOperationsRepository::new(engine);
     repository
         .record_rsi_prediction(0.75, Some(RunId::new()))
@@ -47,6 +62,7 @@ async fn operator_apis_use_the_injected_surreal_repository() {
         Vec::new(),
         phoenix_api::Extras {
             operations_repository: Some(std::sync::Arc::new(repository.clone())),
+            capability_ledger: Some(std::sync::Arc::new(capability_ledger)),
             ..Default::default()
         },
     );
@@ -91,7 +107,7 @@ async fn operator_apis_use_the_injected_surreal_repository() {
             .unwrap(),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{submitted}");
+    assert_eq!(status, StatusCode::CREATED, "{submitted}");
     let (status, credentials) = send(
         app.clone(),
         Request::get("/api/credentials/pending")

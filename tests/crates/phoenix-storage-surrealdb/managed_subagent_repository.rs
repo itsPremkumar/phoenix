@@ -1,4 +1,4 @@
-use phoenix_storage::{ManagedSubagentRepository, ManagedSubagentRow};
+use phoenix_storage_surrealdb::{ManagedSubagentRepository, ManagedSubagentRow};
 use phoenix_storage_surrealdb::{runtime::SurrealRepositories, SurrealManagedSubagentRepository};
 
 fn row() -> ManagedSubagentRow {
@@ -6,6 +6,7 @@ fn row() -> ManagedSubagentRow {
         id: "subagent-a".into(),
         name: "worker-a".into(),
         role: "coder".into(),
+        objective: None,
         bot_name: Some("bot-a".into()),
         parent_run_id: None,
         state: "active".into(),

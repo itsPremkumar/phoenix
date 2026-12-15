@@ -391,7 +391,7 @@ impl SkillRepository for SurrealSkillRepository {
     }
     async fn record_skill_use(&self, skill_name: &str) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339();
-        let rows: Vec<UsageRecord> = self.engine.query_with("UPSERT skill_usage:$name SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, updated_at = $now RETURN AFTER;", vec![("name", value(skill_name.to_owned())), ("now", value(now))]).await.map_err(storage_error)?;
+        let rows: Vec<UsageRecord> = self.engine.query_with("UPSERT type::record(\"skill_usage\", $name) SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, updated_at = $now RETURN AFTER;", vec![("name", value(skill_name.to_owned())), ("now", value(now))]).await.map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not return the updated skill usage row".into(),

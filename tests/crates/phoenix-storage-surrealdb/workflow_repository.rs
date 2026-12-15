@@ -1,6 +1,6 @@
-use phoenix_storage::{
-    WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow,
-    WorkflowRunRow, WorkflowTriggerRow, WorkflowWorktreeRow,
+use phoenix_storage_surrealdb::{
+    WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
+    WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
 };
 use phoenix_storage_surrealdb::SurrealRepositories;
 
@@ -59,16 +59,12 @@ async fn workflows_plans_runs_events_triggers_quarantine_and_worktrees_round_tri
     };
     repo.insert_workflow_run(&run).await.unwrap();
     assert!(repo
-        .update_workflow_run(
-            &run.id,
-            Some("running"),
-            Some("node-a"),
-            None,
-            None,
-            None,
-            None,
-            None
-        )
+        .update_workflow_run(WorkflowRunUpdate {
+            id: &run.id,
+            state: Some("running"),
+            current_node: Some("node-a"),
+            ..Default::default()
+        })
         .await
         .unwrap());
     let updated = repo.get_workflow_run(&run.id).await.unwrap().unwrap();
