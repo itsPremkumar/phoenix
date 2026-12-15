@@ -263,6 +263,17 @@ impl AutomationJob {
         self.thread_id.as_deref().and_then(|id| id.parse().ok())
     }
 
+    /// The model this job asks for: the job-level selection first, then the
+    /// agent payload's own model. `None` means "the runtime default". The
+    /// scheduler preflight and the executor read this one method, so the model
+    /// that is probed is exactly the model that runs.
+    pub fn requested_model(&self) -> Option<&str> {
+        self.model.as_deref().or(match &self.payload {
+            Payload::AgentMessage { model, .. } => model.as_deref(),
+            _ => None,
+        })
+    }
+
     pub fn describe_schedule(&self) -> String {
         self.schedule.describe()
     }

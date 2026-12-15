@@ -676,10 +676,7 @@ impl AutomationService {
 
     async fn execute_payload(&self, job: &AutomationJob) -> ExecutionOutcome {
         let needs_model = matches!(job.payload, Payload::AgentMessage { .. });
-        let model = job.model.as_deref().or(match &job.payload {
-            Payload::AgentMessage { model, .. } => model.as_deref(),
-            _ => None,
-        });
+        let model = job.requested_model();
         let preflight = if needs_model {
             self.preflight.check_for_model(model).await.err()
         } else {

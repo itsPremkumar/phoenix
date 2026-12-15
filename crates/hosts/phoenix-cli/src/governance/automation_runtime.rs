@@ -9,6 +9,12 @@ use std::sync::Arc;
 
 pub const NO_REPLY: &str = "NO_REPLY";
 
+/// Default bound on one automation agent turn when the payload carries no
+/// `timeout_seconds`. A payload value is clamped to the scheduler's documented
+/// maximum, so a job can shorten or lengthen its turn but never exceed the
+/// shared budget ceiling.
+pub const DEFAULT_AUTOMATION_TURN_TIMEOUT_SECONDS: u64 = 1800;
+
 pub struct RuntimeExecutor {
     store: Store,
     conversation_repository: Option<Arc<dyn ConversationRepository>>,
@@ -152,11 +158,34 @@ impl AutomationExecutor for RuntimeExecutor {
                     Err(error) => ExecutionOutcome::error(error),
                 }
             }
-            Payload::AgentMessage { message, .. } => {
-                let timeout = std::time::Duration::from_secs(1800);
+            Payload::AgentMessage {
+                message,
+                timeout_seconds,
+                ..
+            } => {
+                // The executor applies the same resolved model the scheduler
+                // preflight probed: job-level selection first, then the
+                // payload's own model, else the agent default. Dropping it here
+                // used to run (and record) the default model while the
+                // preflight checked a different one.
+                let agent = match job.requested_model() {
+                    Some(model) => match self.agent.with_model_override(model) {
+                        Ok(agent) => agent,
+                        Err(error) => return ExecutionOutcome::error(error.to_string()),
+                    },
+                    None => self.agent.clone(),
+                };
+                let timeout = std::time::Duration::from_secs(
+                    timeout_seconds
+                        .unwrap_or(DEFAULT_AUTOMATION_TURN_TIMEOUT_SECONDS)
+                        .clamp(
+                            1,
+                            phoenix_scheduler::automations::job::MAX_AGENT_TIMEOUT_SECONDS,
+                        ),
+                );
                 let turn = phoenix_scheduler::automations::scope_current_automation(
                     Some(job.id.clone()),
-                    self.agent.execute_turn(thread_id, message),
+                    agent.execute_turn(thread_id, message),
                 );
                 let turn = tokio::time::timeout(timeout, turn).await;
                 match turn {
@@ -204,6 +233,7 @@ mod tests {
     use super::*;
     use chrono::{Duration, Utc};
     use phoenix_scheduler::automations::{AutomationJob, Payload, Schedule, SessionTarget};
+    use serde_json::Value;
 
     #[tokio::test]
     async fn injected_conversation_repository_owns_automation_thread_and_messages() {
@@ -212,7 +242,6 @@ mod tests {
         let surreal = phoenix_storage_surrealdb::SurrealRepositories::open_isolated("owner-a")
             .await
             .unwrap();
-
         let config = phoenix_config::Config::default();
         let models = phoenix_models::build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], false, &[]).unwrap();
@@ -259,5 +288,147 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    /// A provider that records the model of every request it serves, so the
+    /// test can assert which model actually ran.
+    #[derive(Clone, Default)]
+    struct RecordingProvider {
+        requested_models: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl phoenix_models::ChatProvider for RecordingProvider {
+        fn id(&self) -> &str {
+            "record"
+        }
+        fn kind(&self) -> phoenix_core::ProviderKind {
+            phoenix_core::ProviderKind::OpenAiCompatible
+        }
+        async fn complete(
+            &self,
+            request: &phoenix_models::ChatRequest,
+        ) -> phoenix_core::Result<phoenix_models::ChatResponse> {
+            self.requested_models
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(request.model.clone());
+            Ok(phoenix_models::ChatResponse {
+                content: "automation answer".into(),
+                tool_calls: Vec::new(),
+                reasoning_content: None,
+                finish_reason: phoenix_core::FinishReason::Stop,
+                usage: Some(phoenix_core::Usage::default()),
+                model: request.model.clone(),
+                latency_ms: 0,
+                raw_finish: None,
+            })
+        }
+        async fn stream(
+            &self,
+            _request: phoenix_models::ChatRequest,
+        ) -> phoenix_core::Result<phoenix_models::ChatStream> {
+            Err(phoenix_core::PhoenixError::Internal(
+                "the automation executor uses the buffered path".into(),
+            ))
+        }
+        async fn list_models(&self) -> phoenix_core::Result<Vec<phoenix_models::UpstreamModel>> {
+            Ok(Vec::new())
+        }
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn automation_payload_model_is_the_model_that_runs_and_is_recorded_on_the_attempt() {
+        let surreal =
+            phoenix_storage_surrealdb::SurrealRepositories::open_isolated("automation-model")
+                .await
+                .unwrap();
+        // Complete the schema with the documented release step: a normal boot
+        // defers the reviewed data groups (which also carry historical DDL).
+        surreal.engine.apply_pending_data_backfills().await.unwrap();
+        let store = surreal.store_for_owner("automation-model");
+
+        let provider = RecordingProvider::default();
+        let mut config = phoenix_config::Config::default();
+        config.default_model = Some("default-model".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "record".into(),
+            kind: phoenix_core::ProviderKind::OpenAiCompatible,
+            ..phoenix_config::ProviderConfig::default()
+        });
+        for model_id in ["default-model", "payload-model"] {
+            config.models.push(phoenix_config::ModelConfig {
+                id: model_id.into(),
+                provider: "record".into(),
+                model: model_id.into(),
+                ..phoenix_config::ModelConfig::default()
+            });
+        }
+        let registry = phoenix_models::ModelRegistry::build(&config.models, &config.providers);
+        let models = phoenix_models::ModelRouter::new(
+            vec![std::sync::Arc::new(provider.clone())],
+            registry,
+            None,
+            None,
+        );
+        let tools = ToolRegistry::new(&[], false, &[]).unwrap();
+        let agent = phoenix_agent::AgentRunner::new(store.clone(), config, models, tools.clone());
+        let executor = RuntimeExecutor::new(store.clone(), agent, tools, None);
+        let job = AutomationJob::new(
+            "payload-model-test",
+            Schedule::at(Utc::now() + Duration::hours(1)),
+            Payload::AgentMessage {
+                message: "answer with the payload model".to_string(),
+                model: Some("payload-model".to_string()),
+                timeout_seconds: None,
+            },
+            SessionTarget::Isolated,
+            None,
+        );
+
+        let outcome = executor.execute(&job).await;
+        assert_eq!(
+            outcome.status,
+            phoenix_scheduler::automations::RunStatus::Ok,
+            "the automation turn must succeed: {:?}",
+            outcome.error
+        );
+
+        let requested = provider.requested_models.lock().unwrap().clone();
+        assert_eq!(
+            requested,
+            vec!["payload-model".to_string()],
+            "the executor must send the payload model, not the configured default"
+        );
+
+        let thread_id = phoenix_scheduler::automations::service::isolated_thread_id(&job);
+        let runs = store.list_runs_for_thread(thread_id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            runs[0].model.as_deref(),
+            Some("payload-model"),
+            "the durable run attempt must record the effective model"
+        );
+        let run_id: phoenix_core::RunId = runs[0].id.parse().unwrap();
+        let model_requests: Vec<Value> = store
+            .list_events_after(run_id, 0, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "model.request")
+            .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+            .collect();
+        assert!(
+            !model_requests.is_empty(),
+            "the provider attempt must be recorded in the run journal"
+        );
+        assert_eq!(model_requests[0]["model"], "payload-model");
     }
 }

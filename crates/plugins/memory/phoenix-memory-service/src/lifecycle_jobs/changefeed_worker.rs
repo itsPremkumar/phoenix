@@ -1,4 +1,6 @@
-use phoenix_storage_surrealdb::changefeed::ChangefeedPipeline;
+use phoenix_storage_surrealdb::changefeed::{
+    CatchUpBudget, CatchUpOutcome, ChangefeedBatch, ChangefeedPipeline,
+};
 use phoenix_storage_surrealdb::engine::SurrealEngine;
 use phoenix_storage_surrealdb::error::SurrealResult;
 
@@ -25,6 +27,28 @@ impl IncrementalMemoryWorker {
             .poll_and_advance(&self.consumer_id, "memory_item", batch_limit, on_batch)
             .await?;
         Ok(outcome.processed)
+    }
+
+    /// Bounded catch-up for one tick: pages are applied until the feed drains,
+    /// the budget is spent or `cancel` resolves.
+    ///
+    /// The memory consumer has no authoritative full pass yet, so a retention
+    /// gap stays the typed error and the cursor is left untouched: the gap
+    /// remains visible instead of being skipped.
+    pub async fn catch_up<F, Fut, C>(
+        &self,
+        budget: CatchUpBudget,
+        cancel: C,
+        on_batch: F,
+    ) -> SurrealResult<CatchUpOutcome>
+    where
+        F: Fn(Vec<ChangefeedBatch>) -> Fut,
+        Fut: std::future::Future<Output = SurrealResult<()>>,
+        C: std::future::Future<Output = ()>,
+    {
+        self.pipeline
+            .catch_up(&self.consumer_id, "memory_item", budget, cancel, on_batch)
+            .await
     }
 }
 

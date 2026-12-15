@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::changefeed;
 use crate::engine::{record_id, value, SurrealEngine};
-use crate::error::SurrealResult;
+use crate::error::{SurrealError, SurrealResult};
 use crate::schema::EMBEDDING_DIMENSION;
 
 /// Record key of a changed `phoenix_company_document` row, taken from the
@@ -89,6 +90,51 @@ impl CompanyProjectGraphStore {
                 vec![("id", value(id))],
             )
             .await
+    }
+
+    /// Authoritative full pass for the company-document changefeed consumer:
+    /// recompute the searchable index fields of every company document from
+    /// its stored payload.
+    ///
+    /// Idempotent by record id, so replaying retained changefeed entries after
+    /// it is harmless. Returns the number of documents re-indexed.
+    pub async fn reindex_all_company_documents<F>(&self, embed_fn: F) -> SurrealResult<usize>
+    where
+        F: Fn(&str) -> Vec<f32>,
+    {
+        #[derive(Deserialize, SurrealValue)]
+        struct DocumentRow {
+            id: String,
+            owner_id: String,
+            payload: String,
+        }
+
+        let rows: Vec<DocumentRow> = self
+            .engine
+            .query(
+                "SELECT type::string(id) AS id, owner_id, payload FROM phoenix_company_document;",
+            )
+            .await?;
+        let count = rows.len();
+        for row in rows {
+            let key = row
+                .id
+                .strip_prefix("phoenix_company_document:")
+                .ok_or_else(|| {
+                    SurrealError::Record(format!(
+                        "company document row has an unexpected id: {}",
+                        row.id
+                    ))
+                })?;
+            self.index_company_document(
+                key,
+                &row.owner_id,
+                &row.payload,
+                &embed_fn(&row.payload),
+            )
+            .await?;
+        }
+        Ok(count)
     }
 
     pub async fn index_project_decision(
@@ -420,24 +466,39 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    pub async fn sync_company_doc_changefeed<F>(
+    /// Drain the company-document changefeed through the bounded catch-up
+    /// pipeline, recovering a retention gap with the authoritative full pass.
+    ///
+    /// `cancel` is observed between pages: a cancelled run leaves the cursor
+    /// exactly past the last applied page. Returns what the run did (state,
+    /// processed count, whether a full pass ran).
+    pub async fn sync_company_doc_changefeed<F, C>(
         &self,
         consumer_id: &str,
         batch_limit: usize,
         embed_fn: F,
-    ) -> SurrealResult<usize>
+        cancel: C,
+    ) -> SurrealResult<changefeed::CatchUpOutcome>
     where
-        F: Fn(&str) -> Vec<f32>,
+        F: Fn(&str) -> Vec<f32> + Clone,
+        C: std::future::Future<Output = ()>,
     {
-        let pipeline = crate::changefeed::ChangefeedPipeline::new(self.engine.clone());
+        let pipeline = changefeed::ChangefeedPipeline::new(self.engine.clone());
         let engine = self.engine.clone();
-        let outcome = pipeline
-            .poll_and_advance(
+        let handler_embed = embed_fn.clone();
+        let pass_engine = self.engine.clone();
+        pipeline
+            .recover_and_catch_up(
                 consumer_id,
                 "phoenix_company_document",
-                batch_limit,
+                changefeed::CatchUpBudget {
+                    page_limit: batch_limit,
+                    ..changefeed::CatchUpBudget::default()
+                },
+                cancel,
                 move |batches| {
                     let engine = engine.clone();
+                    let embed_fn = handler_embed.clone();
                     let store = CompanyProjectGraphStore::new(engine);
                     let mut updates = Vec::new();
                     let mut deletes = Vec::new();
@@ -448,8 +509,7 @@ impl CompanyProjectGraphStore {
                                 change.get("update").or_else(|| change.get("create"))
                             {
                                 let key = company_document_key(doc);
-                                let owner =
-                                    doc.get("owner_id").and_then(|v| v.as_str());
+                                let owner = doc.get("owner_id").and_then(|v| v.as_str());
                                 let payload = doc.get("payload").and_then(|v| v.as_str());
                                 match (key, owner, payload) {
                                     (Some(key), Some(owner), Some(payload)) => {
@@ -478,7 +538,7 @@ impl CompanyProjectGraphStore {
                     }
                     async move {
                         if let Some(reason) = malformed {
-                            return Err(crate::error::SurrealError::Query(reason));
+                            return Err(SurrealError::Query(reason));
                         }
                         for (key, owner, payload, emb) in updates {
                             store
@@ -491,9 +551,18 @@ impl CompanyProjectGraphStore {
                         Ok(())
                     }
                 },
+                move || {
+                    let store = CompanyProjectGraphStore::new(pass_engine.clone());
+                    let embed_fn = embed_fn.clone();
+                    async move {
+                        // The count is deliberately unused: this crate has no
+                        // tracing dependency, and the pipeline records the pass.
+                        let _documents = store.reindex_all_company_documents(embed_fn).await?;
+                        Ok(())
+                    }
+                },
             )
-            .await?;
-        Ok(outcome.processed)
+            .await
     }
 
     pub async fn search_graph_communities_global(
@@ -1134,11 +1203,15 @@ mod tests {
             .await
             .unwrap();
 
-        let processed = store
-            .sync_company_doc_changefeed("company_doc_test", 100, embed)
+        let outcome = store
+            .sync_company_doc_changefeed("company_doc_test", 100, embed, std::future::pending())
             .await
             .unwrap();
-        assert!(processed >= 2, "both documents were consumed: {processed}");
+        assert!(
+            outcome.processed >= 2,
+            "both documents were consumed: {}",
+            outcome.processed
+        );
 
         let rows: Vec<serde_json::Value> = engine
             .query(
@@ -1158,7 +1231,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .sync_company_doc_changefeed("company_doc_test", 100, embed)
+            .sync_company_doc_changefeed("company_doc_test", 100, embed, std::future::pending())
             .await
             .unwrap();
         let rows: Vec<serde_json::Value> = engine
@@ -1179,14 +1252,19 @@ mod tests {
             .await
             .unwrap();
         store
-            .sync_company_doc_changefeed("company_doc_test", 100, embed)
+            .sync_company_doc_changefeed("company_doc_test", 100, embed, std::future::pending())
             .await
             .unwrap();
 
         // A second consumer replays the whole history: every effect is an
         // upsert by source id, so the outcome is identical, not duplicated.
         store
-            .sync_company_doc_changefeed("company_doc_test_replay", 100, embed)
+            .sync_company_doc_changefeed(
+                "company_doc_test_replay",
+                100,
+                embed,
+                std::future::pending(),
+            )
             .await
             .unwrap();
         let rows: Vec<serde_json::Value> = engine
@@ -1197,5 +1275,55 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 1, "the deleted document must not reappear");
         assert_eq!(rows[0]["search_text"], serde_json::json!("alpha revised"));
+    }
+
+    #[tokio::test]
+    async fn company_doc_changefeed_recovers_a_retention_gap_with_a_full_pass() {
+        fn embed(text: &str) -> Vec<f32> {
+            let mut vector = vec![0.0_f32; EMBEDDING_DIMENSION];
+            vector[0] = text.len() as f32;
+            vector
+        }
+
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let store = CompanyProjectGraphStore::new(engine.clone());
+
+        engine
+            .execute_with(
+                "UPSERT phoenix_company_document:doc1 CONTENT { owner_id: 'alice', company_id: 'acme', revision: 1, updated_at: 'r1', payload: 'alpha payload' }; \
+                 UPSERT phoenix_company_document:doc2 CONTENT { owner_id: 'alice', company_id: 'globex', revision: 1, updated_at: 'r1', payload: 'beta payload' };",
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        // Nothing has indexed the documents yet, and the cursor sits below the
+        // oldest retained change: only the authoritative full pass can rebuild
+        // the index, so this proves the recovery path (not a replay) ran.
+        crate::changefeed::ChangefeedPipeline::new(engine.clone())
+            .advance_cursor("company_doc_gap", "phoenix_company_document", 1)
+            .await
+            .unwrap();
+
+        let outcome = store
+            .sync_company_doc_changefeed(
+                "company_doc_gap",
+                100,
+                embed,
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        assert!(outcome.full_pass_ran, "the gap must be recovered: {outcome:?}");
+
+        let rows: Vec<serde_json::Value> = engine
+            .query(
+                "SELECT id, search_text FROM phoenix_company_document ORDER BY id;",
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["search_text"], serde_json::json!("alpha payload"));
+        assert_eq!(rows[1]["search_text"], serde_json::json!("beta payload"));
     }
 }

@@ -6751,13 +6751,10 @@ impl AgentRunner {
         for guidance in self.project_instructions(thread_id).await {
             user_message.parts.push(ContentPart::text(guidance));
         }
-        self.runs()
-            .transition_state(run_id, RunState::Ready, None)
-            .await?;
-        if let Err(error) = self
-            .runs()
-            .transition_state(run_id, RunState::Running, None)
-            .await
+        let runs = self.runs();
+        retry_run_write(|| runs.transition_state(run_id, RunState::Ready, None)).await?;
+        if let Err(error) =
+            retry_run_write(|| runs.transition_state(run_id, RunState::Running, None)).await
         {
             let _ = self
                 .runs()
@@ -6782,15 +6779,13 @@ impl AgentRunner {
             .await
         {
             Ok(row) => {
-                self.runs()
-                    .complete_run_with_output(
-                        run_id,
-                        truncate_text_bytes(
-                            &extract_message_text(&row.parts).unwrap_or_default(),
-                            64 * 1024,
-                        ),
-                    )
-                    .await?;
+                let output = truncate_text_bytes(
+                    &extract_message_text(&row.parts).unwrap_or_default(),
+                    64 * 1024,
+                )
+                .to_string();
+                let runs = self.runs();
+                retry_run_write(|| runs.complete_run_with_output(run_id, &output)).await?;
                 self.audit
                     .run_finished(
                         &run_id.to_string(),
@@ -6837,9 +6832,9 @@ impl AgentRunner {
                         })
                         .await;
                 }
-                let _ = self
-                    .runs()
-                    .transition_state(run_id, terminal, Some(&error.public_message()))
+                let message = error.public_message();
+                let runs = self.runs();
+                let _ = retry_run_write(|| runs.transition_state(run_id, terminal, Some(&message)))
                     .await;
                 if terminal == RunState::Failed {
                     let kind = classify_failure(&error);
@@ -6905,6 +6900,9 @@ impl AgentRunner {
             .filter_map(ContentPart::as_text)
             .collect::<Vec<_>>()
             .join("\n");
+        // Bound once: the retry closures below must not capture a temporary
+        // repository handle.
+        let run_events = self.runs();
         let _middleware_run = MiddlewareRunGuard::new(
             self.middleware.clone(),
             MiddlewareContext {
@@ -7938,7 +7936,10 @@ impl AgentRunner {
                     }
                 }
                 if let Some(unified) = turn_diff.finish() {
-                    append_turn_diff_event(self.runs(), run_id, &unified).await?;
+                    retry_run_write(|| {
+                        append_turn_diff_event(run_events.clone(), run_id, &unified)
+                    })
+                    .await?;
                     if let Some(event_tx) = events.as_ref() {
                         if event_tx
                             .send(AgentStreamEvent::TurnDiff {
@@ -7991,14 +7992,16 @@ impl AgentRunner {
             for (index, call) in calls.iter().enumerate() {
                 self.check_budget_hierarchy(&budget)?;
                 self.record_tool_call_hierarchy(&budget);
-                record_tool_event(
-                    self.runs(),
-                    run_id,
-                    EventKind::ToolCallRequested,
-                    Severity::Info,
-                    call,
-                    None,
-                )
+                retry_run_write(|| {
+                    record_tool_event(
+                        run_events.clone(),
+                        run_id,
+                        EventKind::ToolCallRequested,
+                        Severity::Info,
+                        call,
+                        None,
+                    )
+                })
                 .await?;
                 self.audit
                     .tool_started(
@@ -8077,14 +8080,16 @@ impl AgentRunner {
                                     )?)
                                     .await?;
                                 history.push(result_message);
-                                record_tool_event(
-                                    self.runs(),
-                                    run_id,
-                                    EventKind::ToolCallFailed,
-                                    Severity::Warn,
-                                    later,
-                                    Some(&deferred),
-                                )
+                                retry_run_write(|| {
+                                    record_tool_event(
+                                        run_events.clone(),
+                                        run_id,
+                                        EventKind::ToolCallFailed,
+                                        Severity::Warn,
+                                        later,
+                                        Some(&deferred),
+                                    )
+                                })
                                 .await?;
                             }
                             return Err(PhoenixError::ApprovalRequired {
@@ -8132,8 +8137,17 @@ impl AgentRunner {
                 } else {
                     Severity::Info
                 };
-                record_tool_event(self.runs(), run_id, kind, severity, &call, Some(&output))
-                    .await?;
+                retry_run_write(|| {
+                    record_tool_event(
+                        run_events.clone(),
+                        run_id,
+                        kind,
+                        severity,
+                        &call,
+                        Some(&output),
+                    )
+                })
+                .await?;
                 if output.is_error {
                     if let Some(failure_memory) = &self.failure_recovery {
                         let failure_summary = bounded_failure_summary(&output.content);
@@ -8173,7 +8187,10 @@ impl AgentRunner {
                     .log_if_failed("tool_finished");
                 if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
-                        append_turn_diff_event(self.runs(), run_id, &unified).await?;
+                        retry_run_write(|| {
+                            append_turn_diff_event(run_events.clone(), run_id, &unified)
+                        })
+                        .await?;
                         if let Some(event_tx) = events.as_ref() {
                             if event_tx
                                 .send(AgentStreamEvent::TurnDiff {
@@ -9081,7 +9098,7 @@ fn extract_json(text: &str) -> Option<&str> {
     (start < end).then_some(&text[start..=end])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolCallStatus {
     Completed,
@@ -9090,7 +9107,7 @@ pub enum ToolCallStatus {
     Aborted,
 }
 
-#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ContextFragment {
     pub kind: String,
     pub bytes: usize,
@@ -9498,7 +9515,7 @@ async fn discover_skills_off_thread(dirs: Vec<std::path::PathBuf>) -> Vec<phoeni
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentStreamEvent {
     Started {
@@ -9744,6 +9761,55 @@ async fn record_model_event(
             %error,
             "model lifecycle diagnostic could not be persisted"
         );
+    }
+}
+
+/// Retry one run-lifecycle write that lost a transaction race with another
+/// writer of the same run's event sequence (the stream journal, an explicit
+/// cancel request, the browser journal).
+///
+/// The run-event sequence is assigned by a read-then-create transaction, so
+/// two concurrent writers can make one commit fail. These writes are atomic
+/// and idempotent by invariant - a failed attempt changed nothing and a
+/// successful one is never repeated - so replaying the closure is safe.
+async fn retry_run_write<T, F, Fut>(mut write: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    const ATTEMPTS: u32 = 4;
+    let mut attempt = 1;
+    loop {
+        match write().await {
+            Ok(value) => return Ok(value),
+            Err(error) if attempt < ATTEMPTS && is_run_event_conflict(&error) => {
+                tokio::time::sleep(std::time::Duration::from_millis(25 * u64::from(attempt))).await;
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Whether a flattened storage error is a transaction conflict on the shared
+/// run-event sequence. `PhoenixError::Storage` keeps only the message, so the
+/// classification reads it with the same phrases the engine's conflict
+/// classifier uses; ordinary storage failures are never retried.
+fn is_run_event_conflict(error: &PhoenixError) -> bool {
+    match error {
+        PhoenixError::Storage(message) => {
+            let message = message.to_ascii_lowercase();
+            [
+                "write conflict",
+                "transaction conflict",
+                "can be retried",
+                "concurrent transaction",
+                "too many concurrent",
+            ]
+            .iter()
+            .any(|needle| message.contains(needle))
+        }
+        _ => false,
     }
 }
 

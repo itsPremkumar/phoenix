@@ -33,13 +33,18 @@ impl AgentRunner {
         Ok(runner)
     }
 
-    pub async fn start_api_run(
+    /// Validate and durably admit one API run: the run row is created with
+    /// `run_id` before any work starts, the model is resolved once, and the
+    /// admission permit is held by the returned value for the run's lifetime.
+    /// `Ok(None)` means the run id was already admitted for the same thread and
+    /// input, so no second execution may start.
+    async fn admit_api_run(
         &self,
         run_id: RunId,
         thread_id: ThreadId,
-        content: String,
-        model: Option<String>,
-    ) -> Result<bool> {
+        content: &str,
+        model: Option<&str>,
+    ) -> Result<Option<(Self, tokio::sync::OwnedSemaphorePermit)>> {
         if content.trim().is_empty() || content.len() > 64 * 1024 {
             return Err(PhoenixError::Invalid(
                 "content must be non-empty and at most 64 KiB".into(),
@@ -47,7 +52,7 @@ impl AgentRunner {
         }
         if let Some(existing) = self.runs().get_run(run_id).await? {
             if existing.thread_id == thread_id.to_string() && existing.input == content {
-                return Ok(false);
+                return Ok(None);
             }
             return Err(phoenix_core::PhoenixError::Invalid(
                 "run id is already bound to a different thread or input".into(),
@@ -60,6 +65,7 @@ impl AgentRunner {
             });
         }
         let requested = model
+            .map(str::to_owned)
             .or_else(|| self.config.default_model.clone())
             .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
         let model_id = self.config.resolve_model_id(&requested).ok_or_else(|| {
@@ -88,10 +94,26 @@ impl AgentRunner {
                 retry_after_ms: 1_000,
             })?;
         self.runs()
-            .create_run_with_parent(run_id, thread_id, &content, None)
+            .create_run_with_parent(run_id, thread_id, content, None)
             .await?;
         let mut runner = self.clone();
         runner.config.default_model = Some(model_id);
+        Ok(Some((runner, run_permit)))
+    }
+
+    pub async fn start_api_run(
+        &self,
+        run_id: RunId,
+        thread_id: ThreadId,
+        content: String,
+        model: Option<String>,
+    ) -> Result<bool> {
+        let Some((runner, run_permit)) = self
+            .admit_api_run(run_id, thread_id, &content, model.as_deref())
+            .await?
+        else {
+            return Ok(false);
+        };
         tokio::spawn(async move {
             let _run_permit = run_permit;
             if let Err(error) = runner
@@ -112,6 +134,68 @@ impl AgentRunner {
             }
         });
         Ok(true)
+    }
+
+    /// Admit one API run exactly like [`Self::start_api_run`], but forward the
+    /// agent's live events to the caller. The returned receiver is an
+    /// observation channel: the run's cancellation token is owned by the run
+    /// (registered for explicit cancellation), never by the receiver, so a
+    /// caller that drops it - a disconnected SSE client - cannot cancel the
+    /// turn. `Ok(None)` means the run was already admitted.
+    pub async fn start_api_run_with_events(
+        &self,
+        run_id: RunId,
+        thread_id: ThreadId,
+        content: String,
+        model: Option<String>,
+    ) -> Result<Option<mpsc::Receiver<AgentStreamEvent>>> {
+        let Some((runner, run_permit)) = self
+            .admit_api_run(run_id, thread_id, &content, model.as_deref())
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (events, receiver) = mpsc::channel(32);
+        tokio::spawn(async move {
+            let _run_permit = run_permit;
+            let result = runner
+                .execute_turn_inner(
+                    thread_id,
+                    &content,
+                    Vec::new(),
+                    None,
+                    CancellationToken::new(),
+                    Some(events.clone()),
+                    None,
+                    Some(run_id),
+                    true,
+                )
+                .await;
+            let terminal = match result {
+                Ok(row) => {
+                    // The old direct SSE path reviewed the completed turn; keep
+                    // that behavior for the admitted path too.
+                    runner.maybe_review_completed_turn(
+                        thread_id,
+                        Some(run_id.to_string()),
+                        content.clone(),
+                        extract_message_text(&row.parts),
+                    );
+                    AgentStreamEvent::Completed {
+                        message_id: row.id,
+                        run_id: run_id.to_string(),
+                    }
+                }
+                Err(error) => AgentStreamEvent::Error {
+                    message: error.public_message(),
+                    cancelled: matches!(error, PhoenixError::Cancelled),
+                },
+            };
+            if events.send(terminal).await.is_err() {
+                tracing::debug!(%run_id, "the run stream observer was gone before the terminal event");
+            }
+        });
+        Ok(Some(receiver))
     }
 
     pub async fn start_browser_run(

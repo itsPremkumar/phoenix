@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::future::{Future, Ready};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use surrealdb::types::{Datetime, SurrealValue, Value};
@@ -20,6 +24,33 @@ pub const DEFAULT_POISON_ATTEMPTS: u32 = 3;
 /// evicting the oldest is reported in the error event rather than silently
 /// growing without bound.
 pub const MAX_QUARANTINED_BATCHES: usize = 32;
+
+/// Default wall-clock budget of one catch-up run. The serve changefeed ticker
+/// fires every 15 s, so a run yields after 10 s and resumes from the durable
+/// cursor on the next tick instead of overlapping it.
+pub const DEFAULT_CATCHUP_TIME_BUDGET: Duration = Duration::from_secs(10);
+
+/// Default page size of one catch-up read. `read_changes_since` clamps to the
+/// server's 500 change-set cap, so this is the largest useful page.
+pub const DEFAULT_CATCHUP_PAGE_LIMIT: usize = 500;
+
+/// Names of the catch-up metrics. This crate does not depend on
+/// `phoenix-observability`, so it cannot register them itself: a host forwards
+/// [`super::CatchUpMetrics`] values into `phoenix_observability::Metrics`
+/// under these names (`Metrics` prefixes `phoenix_` when rendering Prometheus).
+pub mod metric_names {
+    pub const RUNS: &str = "changefeed_catchup_runs_total";
+    pub const PAGES: &str = "changefeed_catchup_pages_total";
+    pub const PROCESSED: &str = "changefeed_catchup_processed_total";
+    pub const QUARANTINED: &str = "changefeed_catchup_quarantined_total";
+    pub const FULL_PASSES: &str = "changefeed_catchup_full_passes_total";
+    pub const CURSOR_AGE_SECONDS: &str = "changefeed_cursor_age_seconds";
+    /// Gauge of [`super::DeliveryState::gauge_value`]: 0 caught up, 1 behind,
+    /// 2 gap, 3 backfilling. An exact backlog count is not exposed:
+    /// `SHOW CHANGES` only reads forward, so head - cursor cannot be read
+    /// cheaply.
+    pub const DEGRADED: &str = "changefeed_degraded";
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ChangefeedCursor {
@@ -57,6 +88,142 @@ pub struct PollOutcome {
     pub quarantined: Option<u64>,
 }
 
+/// How a changefeed consumer currently stands relative to the feed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeliveryState {
+    /// The feed was read to its end in the last run: the cursor is at head.
+    #[default]
+    CaughtUp,
+    /// The last run ended before the feed drained (time budget, cancellation,
+    /// or a page that was not the last one): the consumer is not proven caught
+    /// up. It may still be only one page behind.
+    Behind,
+    /// The cursor predates the retained window; an authoritative full pass is
+    /// required and none has completed yet.
+    Gap,
+    /// An authoritative full pass is running to recover a retention gap.
+    Backfilling,
+}
+
+impl DeliveryState {
+    /// Whether the consumer is degraded (anything but caught up).
+    pub fn is_degraded(self) -> bool {
+        !matches!(self, Self::CaughtUp)
+    }
+
+    /// Gauge value published under [`metric_names::DEGRADED`].
+    pub fn gauge_value(self) -> i64 {
+        match self {
+            Self::CaughtUp => 0,
+            Self::Behind => 1,
+            Self::Gap => 2,
+            Self::Backfilling => 3,
+        }
+    }
+
+    fn from_gauge(value: i64) -> Self {
+        match value {
+            1 => Self::Behind,
+            2 => Self::Gap,
+            3 => Self::Backfilling,
+            _ => Self::CaughtUp,
+        }
+    }
+}
+
+/// Bounds of one catch-up run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatchUpBudget {
+    /// Wall-clock budget, measured from the start of the run. Once spent, the
+    /// run stops between pages and the next run resumes from the cursor.
+    pub time_budget: Duration,
+    /// Maximum change sets per page (clamped to 1..=500 by the read).
+    pub page_limit: usize,
+}
+
+impl Default for CatchUpBudget {
+    fn default() -> Self {
+        Self {
+            time_budget: DEFAULT_CATCHUP_TIME_BUDGET,
+            page_limit: DEFAULT_CATCHUP_PAGE_LIMIT,
+        }
+    }
+}
+
+impl CatchUpBudget {
+    pub fn new(time_budget: Duration, page_limit: usize) -> Self {
+        Self {
+            time_budget,
+            page_limit,
+        }
+    }
+}
+
+/// What one bounded catch-up run did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CatchUpOutcome {
+    /// Change sets consumed: handled, or skipped after quarantine.
+    pub processed: usize,
+    /// Pages applied.
+    pub pages: usize,
+    /// Versionstamps quarantined during this run.
+    pub quarantined: Vec<u64>,
+    /// The feed was read to its end: the cursor is past the newest change.
+    pub drained: bool,
+    /// The run stopped because its time budget was spent.
+    pub budget_exhausted: bool,
+    /// The run stopped because cancellation resolved between pages.
+    pub cancelled: bool,
+    /// A retention gap was recovered by an authoritative full pass.
+    pub full_pass_ran: bool,
+    /// The cursor when the run ended.
+    pub cursor: u64,
+    /// Delivery state when the run ended.
+    pub state: DeliveryState,
+}
+
+/// Snapshot of the catch-up counters and the last delivery state. A host can
+/// forward it through [`metric_names`] into the observability metrics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CatchUpMetrics {
+    pub runs: u64,
+    pub pages: u64,
+    pub processed: u64,
+    pub quarantined: u64,
+    pub full_passes: u64,
+    /// Age of the cursor's last advance when last observed, in seconds.
+    pub cursor_age_seconds: u64,
+    pub state: DeliveryState,
+}
+
+#[derive(Default)]
+struct CatchUpCounters {
+    runs: AtomicU64,
+    pages: AtomicU64,
+    processed: AtomicU64,
+    quarantined: AtomicU64,
+    full_passes: AtomicU64,
+    cursor_age_seconds: AtomicU64,
+    state: AtomicI64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct CursorState {
+    versionstamp: u64,
+    age_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PageOutcome {
+    processed: usize,
+    quarantined: Option<u64>,
+    next_cursor: u64,
+}
+
+/// The full-pass hook a caller without an authoritative pass passes as
+/// `None`: it is never constructed or called.
+type NoFullPass = fn() -> Ready<SurrealResult<()>>;
+
 #[derive(Default)]
 struct PoisonState {
     attempts: BTreeMap<(String, String, u64), u32>,
@@ -69,6 +236,7 @@ pub struct ChangefeedPipeline {
     engine: SurrealEngine,
     poison_attempts: u32,
     poison: Arc<Mutex<PoisonState>>,
+    catchup: Arc<CatchUpCounters>,
 }
 
 impl ChangefeedPipeline {
@@ -77,6 +245,7 @@ impl ChangefeedPipeline {
             engine,
             poison_attempts: DEFAULT_POISON_ATTEMPTS,
             poison: Arc::new(Mutex::new(PoisonState::default())),
+            catchup: Arc::new(CatchUpCounters::default()),
         }
     }
 
@@ -89,6 +258,19 @@ impl ChangefeedPipeline {
     }
 
     pub async fn get_cursor(&self, consumer_id: &str, table_name: &str) -> SurrealResult<u64> {
+        Ok(self
+            .cursor_state(consumer_id, table_name)
+            .await?
+            .versionstamp)
+    }
+
+    /// Cursor position plus the age of its last advance (backlog visibility).
+    /// `age_seconds` is `None` when the consumer has no cursor row yet.
+    async fn cursor_state(
+        &self,
+        consumer_id: &str,
+        table_name: &str,
+    ) -> SurrealResult<CursorState> {
         let rows: Vec<ChangefeedCursor> = self
             .engine
             .query_with(
@@ -101,7 +283,12 @@ impl ChangefeedPipeline {
                 ],
             )
             .await?;
-        Ok(rows.first().map(|r| r.last_versionstamp).unwrap_or(0))
+        Ok(rows
+            .first()
+            .map_or_else(CursorState::default, |row| CursorState {
+                versionstamp: row.last_versionstamp,
+                age_seconds: Some(cursor_age_seconds(row.updated_at)),
+            }))
     }
 
     /// Move the cursor forward, never backward.
@@ -182,6 +369,40 @@ impl ChangefeedPipeline {
         }
     }
 
+    /// The newest versionstamp still retained for `table_name`, or `None` when
+    /// the changefeed holds no entry at all.
+    ///
+    /// The server only reads the feed forward (`SHOW CHANGES ... SINCE`), so
+    /// this scans the retained window page by page. It is used on the
+    /// retention-recovery path only, where that window is bounded by retention
+    /// and the consumer is about to be reset anyway.
+    pub async fn head_versionstamp(&self, table_name: &str) -> SurrealResult<Option<u64>> {
+        let mut since = 0u64;
+        let mut head = None;
+        loop {
+            let page = self
+                .read_changes_since(table_name, since, DEFAULT_CATCHUP_PAGE_LIMIT)
+                .await?;
+            let Some(page_max) = page.iter().map(|batch| batch.versionstamp).max() else {
+                return Ok(head);
+            };
+            if page_max < since {
+                return Err(SurrealError::Query(format!(
+                    "the changefeed for `{table_name}` returned versionstamp {page_max} \
+                     below the requested {since}"
+                )));
+            }
+            head = Some(page_max);
+            let Some(next) = page_max.checked_add(1) else {
+                return Ok(head);
+            };
+            if page.len() < DEFAULT_CATCHUP_PAGE_LIMIT {
+                return Ok(head);
+            }
+            since = next;
+        }
+    }
+
     /// Fail with a typed gap error when the cursor predates the retained
     /// changefeed window. Retention has silently dropped the entries between
     /// the cursor and the oldest retained one; returning "no changes" here
@@ -226,7 +447,7 @@ impl ChangefeedPipeline {
     ) -> SurrealResult<PollOutcome>
     where
         F: FnOnce(Vec<ChangefeedBatch>) -> Fut,
-        Fut: std::future::Future<Output = SurrealResult<()>>,
+        Fut: Future<Output = SurrealResult<()>>,
     {
         let cursor = self.get_cursor(consumer_id, table_name).await?;
         self.ensure_cursor_retained(table_name, cursor).await?;
@@ -234,6 +455,289 @@ impl ChangefeedPipeline {
         if batches.is_empty() {
             return Ok(PollOutcome::default());
         }
+        let handled = handler(batches.clone());
+        let page = self
+            .apply_page_with(consumer_id, table_name, batches, handled)
+            .await?;
+        Ok(PollOutcome {
+            processed: page.processed,
+            quarantined: page.quarantined,
+        })
+    }
+
+    /// Bounded catch-up: keep reading pages until the feed drains, the budget
+    /// is spent or `cancel` resolves, applying every page through `handler`.
+    ///
+    /// A retention gap is returned as the typed [`SurrealError::RetentionGap`]
+    /// and leaves the cursor untouched: without an authoritative full pass the
+    /// pipeline must not skip the lost window. Use
+    /// [`Self::recover_and_catch_up`] to run one.
+    ///
+    /// Cancellation is observed between pages, never mid-page: the cursor
+    /// moves only after a page's effect was applied, so stopping cannot leave
+    /// a half-applied page behind the cursor.
+    pub async fn catch_up<F, Fut, C>(
+        &self,
+        consumer_id: &str,
+        table_name: &str,
+        budget: CatchUpBudget,
+        cancel: C,
+        handler: F,
+    ) -> SurrealResult<CatchUpOutcome>
+    where
+        F: Fn(Vec<ChangefeedBatch>) -> Fut,
+        Fut: Future<Output = SurrealResult<()>>,
+        C: Future<Output = ()>,
+    {
+        self.catch_up_inner(
+            consumer_id,
+            table_name,
+            budget,
+            cancel,
+            handler,
+            None::<NoFullPass>,
+        )
+        .await
+    }
+
+    /// [`Self::catch_up`] plus retention-gap recovery: when the cursor
+    /// predates the retained window, run the consumer's authoritative full
+    /// pass, move the cursor past the newest retained change and keep going.
+    ///
+    /// `full_pass` must rebuild every derived effect from the durable rows
+    /// themselves (re-index all documents, recompute the graph): the lost
+    /// changefeed window cannot be replayed. It is called at most once per
+    /// run, and only on a gap.
+    pub async fn recover_and_catch_up<F, Fut, C, R, RFut>(
+        &self,
+        consumer_id: &str,
+        table_name: &str,
+        budget: CatchUpBudget,
+        cancel: C,
+        handler: F,
+        full_pass: R,
+    ) -> SurrealResult<CatchUpOutcome>
+    where
+        F: Fn(Vec<ChangefeedBatch>) -> Fut,
+        Fut: Future<Output = SurrealResult<()>>,
+        C: Future<Output = ()>,
+        R: FnOnce() -> RFut,
+        RFut: Future<Output = SurrealResult<()>>,
+    {
+        self.catch_up_inner(
+            consumer_id,
+            table_name,
+            budget,
+            cancel,
+            handler,
+            Some(full_pass),
+        )
+        .await
+    }
+
+    async fn catch_up_inner<F, Fut, C, R, RFut>(
+        &self,
+        consumer_id: &str,
+        table_name: &str,
+        budget: CatchUpBudget,
+        cancel: C,
+        handler: F,
+        mut full_pass: Option<R>,
+    ) -> SurrealResult<CatchUpOutcome>
+    where
+        F: Fn(Vec<ChangefeedBatch>) -> Fut,
+        Fut: Future<Output = SurrealResult<()>>,
+        C: Future<Output = ()>,
+        R: FnOnce() -> RFut,
+        RFut: Future<Output = SurrealResult<()>>,
+    {
+        let page_limit = budget.page_limit.clamp(1, 500);
+        let started = Instant::now();
+        let mut cancel = std::pin::pin!(cancel);
+        self.catchup.runs.fetch_add(1, Ordering::Relaxed);
+        let mut outcome = CatchUpOutcome::default();
+
+        let mut cursor = self.cursor_state(consumer_id, table_name).await?;
+        match self
+            .ensure_cursor_retained(table_name, cursor.versionstamp)
+            .await
+        {
+            Ok(()) => {}
+            Err(gap @ SurrealError::RetentionGap { .. }) => {
+                let Some(pass) = full_pass.take() else {
+                    self.set_state(DeliveryState::Gap);
+                    return Err(gap);
+                };
+                tracing::warn!(
+                    consumer = %consumer_id,
+                    table = %table_name,
+                    cursor = cursor.versionstamp,
+                    error = %gap,
+                    "changefeed cursor predates retention; running the authoritative full pass"
+                );
+                self.set_state(DeliveryState::Gap);
+                // The head is captured before the pass: a change committed
+                // while the pass runs has a versionstamp above it, so moving
+                // the cursor past head afterwards cannot skip that change.
+                let head = self.head_versionstamp(table_name).await?;
+                self.set_state(DeliveryState::Backfilling);
+                if let Err(error) = pass().await {
+                    // The gap is still there: a failed pass must not look like
+                    // a completed backfill.
+                    self.set_state(DeliveryState::Gap);
+                    return Err(error);
+                }
+                self.catchup.full_passes.fetch_add(1, Ordering::Relaxed);
+                match head {
+                    Some(head) => {
+                        let next = head.checked_add(1).ok_or_else(|| {
+                            SurrealError::Query(
+                                "the changefeed versionstamp is at its maximum".into(),
+                            )
+                        })?;
+                        self.advance_cursor(consumer_id, table_name, next).await?;
+                    }
+                    // Nothing is retained, so there is no head to jump to.
+                    // Dropping the cursor restarts the consumer at the
+                    // beginning of whatever the feed records from now on,
+                    // instead of re-detecting the same gap every run.
+                    None => self.reset_cursor(consumer_id, table_name).await?,
+                }
+                outcome.full_pass_ran = true;
+                cursor = self.cursor_state(consumer_id, table_name).await?;
+            }
+            Err(error) => return Err(error),
+        }
+
+        let mut since = cursor.versionstamp;
+        loop {
+            if cancel.as_mut().now_or_never().is_some() {
+                outcome.cancelled = true;
+                break;
+            }
+            if started.elapsed() >= budget.time_budget {
+                outcome.budget_exhausted = true;
+                break;
+            }
+            let batches = self
+                .read_changes_since(table_name, since, page_limit)
+                .await?;
+            if batches.is_empty() {
+                outcome.drained = true;
+                break;
+            }
+            let page_len = batches.len();
+            let handled = handler(batches.clone());
+            let page = self
+                .apply_page_with(consumer_id, table_name, batches, handled)
+                .await?;
+            outcome.processed += page.processed;
+            outcome.pages += 1;
+            since = page.next_cursor;
+            self.catchup.pages.fetch_add(1, Ordering::Relaxed);
+            // usize -> u64 cannot overflow on any supported target.
+            self.catchup.processed.fetch_add(
+                u64::try_from(page.processed).unwrap_or(u64::MAX),
+                Ordering::Relaxed,
+            );
+            if let Some(versionstamp) = page.quarantined {
+                outcome.quarantined.push(versionstamp);
+                self.catchup.quarantined.fetch_add(1, Ordering::Relaxed);
+            }
+            if page_len < page_limit {
+                outcome.drained = true;
+                break;
+            }
+        }
+
+        let final_cursor = self.cursor_state(consumer_id, table_name).await?;
+        outcome.cursor = final_cursor.versionstamp;
+        outcome.state = if outcome.drained {
+            DeliveryState::CaughtUp
+        } else {
+            DeliveryState::Behind
+        };
+        self.set_state(outcome.state);
+        self.catchup
+            .cursor_age_seconds
+            .store(final_cursor.age_seconds.unwrap_or(0), Ordering::Relaxed);
+
+        if outcome.drained {
+            tracing::debug!(
+                consumer = %consumer_id,
+                table = %table_name,
+                processed = outcome.processed,
+                pages = outcome.pages,
+                "changefeed consumer caught up"
+            );
+        } else if outcome.cancelled {
+            tracing::info!(
+                consumer = %consumer_id,
+                table = %table_name,
+                processed = outcome.processed,
+                pages = outcome.pages,
+                "changefeed catch-up cancelled with changes possibly pending"
+            );
+        } else {
+            tracing::warn!(
+                consumer = %consumer_id,
+                table = %table_name,
+                processed = outcome.processed,
+                pages = outcome.pages,
+                budget_exhausted = outcome.budget_exhausted,
+                cursor_age_seconds = final_cursor.age_seconds.unwrap_or(0),
+                "changefeed consumer is behind: the run ended before the feed drained"
+            );
+        }
+        Ok(outcome)
+    }
+
+    /// Snapshot of the catch-up counters and the last delivery state.
+    ///
+    /// This crate has no `phoenix-observability` dependency, so nothing is
+    /// registered here: a host forwards these values through [`metric_names`].
+    pub fn catch_up_metrics(&self) -> CatchUpMetrics {
+        CatchUpMetrics {
+            runs: self.catchup.runs.load(Ordering::Relaxed),
+            pages: self.catchup.pages.load(Ordering::Relaxed),
+            processed: self.catchup.processed.load(Ordering::Relaxed),
+            quarantined: self.catchup.quarantined.load(Ordering::Relaxed),
+            full_passes: self.catchup.full_passes.load(Ordering::Relaxed),
+            cursor_age_seconds: self.catchup.cursor_age_seconds.load(Ordering::Relaxed),
+            state: DeliveryState::from_gauge(self.catchup.state.load(Ordering::Relaxed)),
+        }
+    }
+
+    fn set_state(&self, state: DeliveryState) {
+        self.catchup
+            .state
+            .store(state.gauge_value(), Ordering::Relaxed);
+    }
+
+    /// Drop the cursor row. Used only by retention recovery when nothing is
+    /// retained: there is no head to move to, and keeping the old cursor would
+    /// re-detect the same gap on every run.
+    async fn reset_cursor(&self, consumer_id: &str, table_name: &str) -> SurrealResult<()> {
+        let key = format!("{consumer_id}::{table_name}");
+        let id = record_id("changefeed_cursor", key);
+        self.engine
+            .execute_with("DELETE $id;", vec![("id", value(id))])
+            .await
+    }
+
+    /// Run one already-read page through the handler and move the cursor past
+    /// it (forward only). Quarantine behavior is the one documented on
+    /// [`Self::poll_and_advance`].
+    async fn apply_page_with<Fut>(
+        &self,
+        consumer_id: &str,
+        table_name: &str,
+        batches: Vec<ChangefeedBatch>,
+        handled: Fut,
+    ) -> SurrealResult<PageOutcome>
+    where
+        Fut: Future<Output = SurrealResult<()>>,
+    {
         let max_vs = batches
             .iter()
             .map(|b| b.versionstamp)
@@ -244,13 +748,14 @@ impl ChangefeedPipeline {
         })?;
         let count = batches.len();
         let key = (consumer_id.to_string(), table_name.to_string(), max_vs);
-        match handler(batches.clone()).await {
+        match handled.await {
             Ok(()) => {
                 self.advance_cursor(consumer_id, table_name, next).await?;
                 self.clear_attempt(&key);
-                Ok(PollOutcome {
+                Ok(PageOutcome {
                     processed: count,
                     quarantined: None,
+                    next_cursor: next,
                 })
             }
             Err(error) => {
@@ -273,9 +778,10 @@ impl ChangefeedPipeline {
                 );
                 self.advance_cursor(consumer_id, table_name, next).await?;
                 self.clear_attempt(&key);
-                Ok(PollOutcome {
+                Ok(PageOutcome {
                     processed: count,
                     quarantined: Some(max_vs),
+                    next_cursor: next,
                 })
             }
         }
@@ -354,6 +860,16 @@ impl ChangefeedPipeline {
     }
 }
 
+/// Age of a cursor row's last advance in whole seconds. A clock skew that puts
+/// the cursor in the future reports 0, never a wrapped huge number.
+fn cursor_age_seconds(updated_at: Datetime) -> u64 {
+    let updated = updated_at.into_inner().timestamp().max(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    now.saturating_sub(u64::try_from(updated).unwrap_or(0))
+}
+
 /// Transient failures preserve the batch and never count towards quarantine:
 /// a datastore outage is not a poison payload.
 fn is_transient(error: &SurrealError) -> bool {
@@ -425,6 +941,8 @@ fn versionstamp_of_json(entry: &Json, table_name: &str) -> SurrealResult<u64> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
     use super::*;
 
     #[tokio::test]
@@ -693,6 +1211,353 @@ mod tests {
             }
             other => panic!("expected a retention-gap error, got: {other}"),
         }
+    }
+
+    async fn seed_memory_items(engine: &SurrealEngine, count: usize) {
+        for index in 0..count {
+            let key = format!("catch{index}");
+            let id = record_id("memory_item", key.clone());
+            engine
+                .execute_with(
+                    "CREATE $id CONTENT { record_id: $key, owner_id: 'alice', scope: 'global', \
+                     memory_type: 'semantic', content: 'catch-up test', \
+                     created_at: time::now(), updated_at: time::now() };",
+                    vec![("id", value(id)), ("key", value(key))],
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backlog_drains_under_the_time_budget() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        seed_memory_items(&engine, 7).await;
+
+        let all = pipeline
+            .read_changes_since("memory_item", 0, 500)
+            .await
+            .unwrap();
+        let total = all.len();
+        let head = all.iter().map(|batch| batch.versionstamp).max().unwrap();
+        assert!(total > 3, "seed enough entries for several pages: {total}");
+        assert_eq!(
+            pipeline.head_versionstamp("memory_item").await.unwrap(),
+            Some(head)
+        );
+
+        let handled = Arc::new(AtomicUsize::new(0));
+        let counted = handled.clone();
+        let outcome = pipeline
+            .catch_up(
+                "drain_consumer",
+                "memory_item",
+                CatchUpBudget::new(Duration::from_secs(30), 2),
+                std::future::pending(),
+                move |batches| {
+                    let counted = counted.clone();
+                    async move {
+                        counted.fetch_add(batches.len(), Ordering::Relaxed);
+                        Ok(())
+                    }
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(outcome.drained, "the whole backlog must drain: {outcome:?}");
+        assert_eq!(outcome.processed, total);
+        assert_eq!(handled.load(Ordering::Relaxed), total);
+        assert!(outcome.pages > 1, "the run must read several pages");
+        assert_eq!(outcome.state, DeliveryState::CaughtUp);
+        assert_eq!(outcome.cursor, head + 1);
+        assert_eq!(
+            pipeline
+                .get_cursor("drain_consumer", "memory_item")
+                .await
+                .unwrap(),
+            head + 1
+        );
+        let metrics = pipeline.catch_up_metrics();
+        assert_eq!(metrics.runs, 1);
+        assert_eq!(metrics.processed, u64::try_from(total).unwrap());
+        assert_eq!(metrics.state, DeliveryState::CaughtUp);
+        assert!(pipeline
+            .read_changes_since("memory_item", head + 1, 10)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_slow_consumer_is_visible_as_behind() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        seed_memory_items(&engine, 4).await;
+
+        let outcome = pipeline
+            .catch_up(
+                "slow_consumer",
+                "memory_item",
+                CatchUpBudget::new(Duration::from_millis(1), 1),
+                std::future::pending(),
+                |_batches| async {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(!outcome.drained, "a 1 ms budget cannot drain 4 slow pages");
+        assert!(outcome.budget_exhausted);
+        assert_eq!(outcome.state, DeliveryState::Behind);
+        let metrics = pipeline.catch_up_metrics();
+        assert_eq!(metrics.state, DeliveryState::Behind);
+        assert!(metrics.state.is_degraded());
+        assert!(
+            metrics.cursor_age_seconds < 60,
+            "the age is measured, not fabricated: {}",
+            metrics.cursor_age_seconds
+        );
+
+        // A later run with a real budget resumes from the durable cursor.
+        let second = pipeline
+            .catch_up(
+                "slow_consumer",
+                "memory_item",
+                CatchUpBudget::new(Duration::from_secs(30), 50),
+                std::future::pending(),
+                |_| async { Ok(()) },
+            )
+            .await
+            .unwrap();
+        assert!(second.drained);
+    }
+
+    #[tokio::test]
+    async fn cancellation_stops_between_pages_without_corrupting_the_cursor() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        seed_memory_items(&engine, 5).await;
+
+        let all = pipeline
+            .read_changes_since("memory_item", 0, 500)
+            .await
+            .unwrap();
+        let first_page_max = all
+            .iter()
+            .take(2)
+            .map(|batch| batch.versionstamp)
+            .max()
+            .unwrap();
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_flag = cancelled.clone();
+        let cancel = async move {
+            while !cancel_flag.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let stop = cancelled.clone();
+        let outcome = pipeline
+            .catch_up(
+                "cancel_consumer",
+                "memory_item",
+                CatchUpBudget::new(Duration::from_secs(30), 2),
+                cancel,
+                move |_batches| {
+                    let stop = stop.clone();
+                    async move {
+                        stop.store(true, Ordering::SeqCst);
+                        Ok(())
+                    }
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(outcome.cancelled);
+        assert!(!outcome.drained);
+        assert_eq!(outcome.pages, 1, "the run stops after the page in flight");
+        assert_eq!(outcome.state, DeliveryState::Behind);
+        let cursor = pipeline
+            .get_cursor("cancel_consumer", "memory_item")
+            .await
+            .unwrap();
+        assert_eq!(
+            cursor,
+            first_page_max + 1,
+            "the cursor sits exactly past the applied page"
+        );
+        let remaining = pipeline
+            .read_changes_since("memory_item", cursor, 500)
+            .await
+            .unwrap();
+        assert_eq!(
+            remaining.len(),
+            all.len() - 2,
+            "no entry was skipped by the stop"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retention_gap_runs_the_full_pass_once_and_ends_at_head() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        seed_memory_items(&engine, 3).await;
+
+        let all = pipeline
+            .read_changes_since("memory_item", 0, 500)
+            .await
+            .unwrap();
+        let head = all.iter().map(|batch| batch.versionstamp).max().unwrap();
+        // A cursor below the oldest retained entry is what retention leaves behind.
+        pipeline
+            .advance_cursor("gap_recovery", "memory_item", 1)
+            .await
+            .unwrap();
+
+        let passes = Arc::new(AtomicUsize::new(0));
+        let passes_in_hook = passes.clone();
+        let pipeline_in_hook = pipeline.clone();
+        let outcome = pipeline
+            .recover_and_catch_up(
+                "gap_recovery",
+                "memory_item",
+                CatchUpBudget::new(Duration::from_secs(30), 50),
+                std::future::pending(),
+                |_| async { Ok(()) },
+                move || {
+                    passes_in_hook.fetch_add(1, Ordering::SeqCst);
+                    let pipeline = pipeline_in_hook.clone();
+                    async move {
+                        assert_eq!(
+                            pipeline.catch_up_metrics().state,
+                            DeliveryState::Backfilling,
+                            "the backfill state is published while the pass runs"
+                        );
+                        Ok(())
+                    }
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(outcome.full_pass_ran);
+        assert_eq!(passes.load(Ordering::SeqCst), 1);
+        assert!(outcome.drained);
+        assert_eq!(outcome.cursor, head + 1);
+        assert_eq!(
+            pipeline
+                .get_cursor("gap_recovery", "memory_item")
+                .await
+                .unwrap(),
+            head + 1
+        );
+        assert_eq!(pipeline.catch_up_metrics().full_passes, 1);
+
+        let again = pipeline
+            .recover_and_catch_up(
+                "gap_recovery",
+                "memory_item",
+                CatchUpBudget::default(),
+                std::future::pending(),
+                |_| async { Ok(()) },
+                || async { Err::<(), _>(SurrealError::Query("a second full pass ran".into())) },
+            )
+            .await
+            .unwrap();
+        assert!(!again.full_pass_ran);
+        assert_eq!(passes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_retention_gap_without_a_full_pass_stays_a_typed_error() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        seed_memory_items(&engine, 2).await;
+        pipeline
+            .advance_cursor("gap_plain", "memory_item", 1)
+            .await
+            .unwrap();
+
+        let error = pipeline
+            .catch_up(
+                "gap_plain",
+                "memory_item",
+                CatchUpBudget::default(),
+                std::future::pending(),
+                |_| async { Ok(()) },
+            )
+            .await
+            .expect_err("a gap must not be skipped without an authoritative pass");
+        assert!(matches!(error, SurrealError::RetentionGap { .. }));
+        assert_eq!(
+            pipeline
+                .get_cursor("gap_plain", "memory_item")
+                .await
+                .unwrap(),
+            1,
+            "the cursor is untouched when no full pass runs"
+        );
+        assert_eq!(
+            pipeline.catch_up_metrics().state,
+            DeliveryState::Gap,
+            "the gap is published even when it cannot be recovered"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_gap_with_nothing_retained_resets_the_cursor_after_the_full_pass() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let pipeline = ChangefeedPipeline::new(engine.clone());
+        // A table without a CHANGEFEED retains nothing: `SHOW CHANGES` is empty
+        // even though a cursor row exists. (A migrated table cannot reach this
+        // state on the isolated store: its schema statements are themselves
+        // changefeed entries.)
+        engine
+            .execute_with("DEFINE TABLE plain_catchup;", vec![])
+            .await
+            .unwrap();
+        pipeline
+            .advance_cursor("gap_empty", "plain_catchup", 5)
+            .await
+            .unwrap();
+
+        let passes = Arc::new(AtomicUsize::new(0));
+        let passes_in_hook = passes.clone();
+        let outcome = pipeline
+            .recover_and_catch_up(
+                "gap_empty",
+                "plain_catchup",
+                CatchUpBudget::default(),
+                std::future::pending(),
+                |_| async { Ok(()) },
+                move || {
+                    passes_in_hook.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(()) }
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(outcome.full_pass_ran);
+        assert!(outcome.drained);
+        assert_eq!(
+            outcome.cursor, 0,
+            "the cursor row is dropped, not stuck below a head that does not exist"
+        );
+        assert_eq!(passes.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            pipeline
+                .get_cursor("gap_empty", "plain_catchup")
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(pipeline.catch_up_metrics().state, DeliveryState::CaughtUp);
     }
 
     #[test]
