@@ -55,7 +55,7 @@ import {
   optionText,
   selectedDetail,
 } from "@/lib/delegation-mode-view";
-import { chatModesByGroup } from "@/lib/chat-modes";
+import { chatModesByGroup, type ExecutionModeSettings } from "@/lib/chat-modes";
 import {
   concurrencyForTotal,
   concurrencyOptionsForTotal,
@@ -346,6 +346,14 @@ interface ComposerProps {
   swarmConcurrency?: number;
   onSwarmConcurrencyChange?: (n: number) => void;
   /**
+   * The backend's execution settings, when the host has read them.
+   *
+   * Omitted means "not reported", so every catalog mode stays offered. A
+   * choice the backend sends as `null` hides its modes in the sheet instead of
+   * rendering a control the backend says does not exist.
+   */
+  modeSettings?: ExecutionModeSettings | null;
+  /**
    * Open the workspace view that owns another execution engine.
    *
    * Arena, dynamic workflow, council and staged deliberation each run their own
@@ -432,6 +440,7 @@ export function Composer({
   onSwarmModeChange,
   swarmConcurrency = 4,
   onSwarmConcurrencyChange,
+  modeSettings,
   effortLadder = FALLBACK_LADDER,
   effortLabels = FALLBACK_LABELS,
   roomName = null,
@@ -1262,6 +1271,7 @@ export function Composer({
             disabled={isLoading}
             title={delegationTitle}
             selectedLabel={selectedDelegationLabel}
+            modeSettings={modeSettings}
           >
             {onDelegationModeChange && (
               <details className="rounded-lg border border-border/60 bg-muted/20 px-2 py-1">

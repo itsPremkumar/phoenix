@@ -22,6 +22,10 @@ const {
   chatModesByGroup,
   chatModeFromSubagentValue,
   subagentModeValue,
+  availableChatModes,
+  availableChatModeSections,
+  executionChoiceAvailability,
+  executionChoiceRows,
 } = await import(moduleUrl("chat-modes"));
 
 const { buildDelegationGroups, buildEngineGroups, engineValue } =
@@ -151,4 +155,92 @@ test("an unknown value or id resolves to null, never a guess", () => {
     assert.equal(chatModeFromSubagentValue(value), null, JSON.stringify(value));
   }
   assert.equal(chatModeById("nope"), null);
+});
+
+// ---------------------------------------------------------------------------
+// Backend-reported availability
+// ---------------------------------------------------------------------------
+//
+// The catalog is what this build knows; the settings payload is what the
+// running backend exposes. Null is an explicit absence and hides the rows,
+// undefined is "not reported" and hides nothing.
+
+test("without a settings payload the whole catalog stays available", () => {
+  assert.equal(availableChatModes(null).length, CHAT_MODES.length);
+  assert.equal(availableChatModes(undefined).length, CHAT_MODES.length);
+  assert.deepEqual(
+    availableChatModeSections(null).flatMap((section) => section.modes.map((mode) => mode.id)),
+    CHAT_MODES.map((mode) => mode.id),
+  );
+});
+
+test("a choice the backend reports as absent hides its modes instead of disabling them", () => {
+  const settings = { swarm_topology: null };
+  const available = availableChatModes(settings);
+  assert.equal(
+    available.some((mode) => mode.group === "swarm"),
+    false,
+    "no swarm row may survive an absent swarm topology",
+  );
+  // The row is not rendered at all - a disabled control would still claim the
+  // mode exists and is one toggle away.
+  assert.equal(
+    availableChatModeSections(settings).some((section) => section.group === "swarm"),
+    false,
+  );
+  // Every other family is untouched.
+  for (const group of ["answer", "delegate", "multi-agent"]) {
+    assert.ok(available.some((mode) => mode.group === group), group);
+  }
+});
+
+test("an unreported choice is not an absence", () => {
+  // `{}` means the backend said nothing, not that everything is off.
+  assert.equal(availableChatModes({}).length, CHAT_MODES.length);
+  // An empty string is a malformed value, not a verdict; nothing is hidden.
+  assert.equal(availableChatModes({ swarm_topology: "" }).length, CHAT_MODES.length);
+});
+
+test("an effective choice keeps its modes", () => {
+  const available = availableChatModes({ swarm_topology: "auto" });
+  assert.equal(available.length, CHAT_MODES.length);
+});
+
+test("each effective choice reports its value and only its applicable limits", () => {
+  const rows = executionChoiceRows({
+    bot_mode: "fast",
+    delegation_engine: "auto",
+    swarm_topology: null,
+    limits: { max_turns: 15, max_subagents: 6, swarm_concurrency: 4, max_runs_per_day: 100 },
+  });
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+
+  assert.equal(executionChoiceAvailability({ bot_mode: "fast" }, "bot_mode"), "effective");
+  assert.equal(executionChoiceAvailability({ bot_mode: null }, "bot_mode"), "absent");
+  assert.equal(executionChoiceAvailability({}, "bot_mode"), "not-reported");
+
+  assert.equal(byId.bot_mode.value, "fast");
+  assert.deepEqual(byId.bot_mode.limits, [{ label: "turns", value: "15" }]);
+
+  assert.equal(byId.delegation_engine.value, "auto");
+  assert.deepEqual(byId.delegation_engine.limits, [
+    { label: "turns", value: "15" },
+    { label: "subagents", value: "6" },
+  ]);
+
+  // Absent: no value and no limits, even though a swarm limit was reported.
+  assert.equal(byId.swarm_topology.availability, "absent");
+  assert.equal(byId.swarm_topology.value, null);
+  assert.deepEqual(byId.swarm_topology.limits, []);
+
+  // Not reported: no invented value.
+  assert.equal(byId.automation_tier.availability, "not-reported");
+  assert.equal(byId.automation_tier.value, null);
+  assert.deepEqual(byId.automation_tier.limits, []);
+});
+
+test("a limit the backend did not send is never rendered as zero", () => {
+  const rows = executionChoiceRows({ bot_mode: "fast", limits: { max_turns: null } });
+  const botMode = rows.find((row) => row.id === "bot_mode");
+  assert.deepEqual(botMode.limits, []);
 });

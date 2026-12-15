@@ -32,9 +32,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Gauge, Search, X } from "lucide-react";
 import {
-  CHAT_MODES,
+  availableChatModeSections,
   chatModesByGroup,
+  CHAT_MODES,
+  executionChoiceRows,
   type ChatMode,
+  type ExecutionModeSettings,
 } from "@/lib/chat-modes";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { SwarmModeControl } from "@/components/SwarmModeControl";
@@ -75,6 +78,14 @@ export interface ComposerModesProps {
    * instead of rendered as its wire value.
    */
   selectedLabel?: string | undefined;
+  /**
+   * The backend's execution settings, when the host has read them.
+   *
+   * Omitted means "not reported": every catalog row stays available. A choice
+   * the payload sends as `null` is absent, and its rows are hidden - never
+   * rendered as disabled controls the operator cannot enable from here.
+   */
+  modeSettings?: ExecutionModeSettings | null | undefined;
   /** The complete native selector and the run-limit controls to host in the sheet. */
   children?: React.ReactNode;
 }
@@ -104,6 +115,7 @@ export function ComposerModes({
   disabled = false,
   title,
   selectedLabel,
+  modeSettings,
   children,
 }: ComposerModesProps) {
   const [open, setOpen] = useState(false);
@@ -131,12 +143,30 @@ export function ComposerModes({
     setQuery("");
   };
 
+  /**
+   * The modes the backend exposes, as sections.
+   *
+   * `modeSettings` omitted keeps the whole catalog; an explicitly absent
+   * choice removes its rows from the sheet entirely.
+   */
+  const availableSections = useMemo(
+    () => availableChatModeSections(modeSettings),
+    [modeSettings],
+  );
+  const availableCount = availableSections.reduce(
+    (count, section) => count + section.modes.length,
+    0,
+  );
+  const choiceRows = useMemo(
+    () => (modeSettings ? executionChoiceRows(modeSettings) : []),
+    [modeSettings],
+  );
+
   /** Sections matching the query, with the query matched against every word shown. */
   const sections = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const all = chatModesByGroup();
-    if (!needle) return all;
-    return all
+    if (!needle) return availableSections;
+    return availableSections
       .map((section) => ({
         ...section,
         modes: section.modes.filter((mode) =>
@@ -146,10 +176,10 @@ export function ComposerModes({
         ),
       }))
       .filter((section) => section.modes.length > 0);
-  }, [query]);
+  }, [availableSections, query]);
 
   const matches = sections.reduce((count, section) => count + section.modes.length, 0);
-  const searchable = CHAT_MODES.length > 8;
+  const searchable = availableCount > 8;
 
   const chipLabel = swarm
     ? `Swarm · ${swarmTopologyLabel(swarmMode)} · ${swarmConcurrency === 0 ? "auto" : String(swarmConcurrency)}`
@@ -245,7 +275,7 @@ export function ComposerModes({
                     type="search"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder={`Search ${CHAT_MODES.length} modes…`}
+                    placeholder={`Search ${availableCount} modes…`}
                     aria-label="Search execution modes"
                     autoFocus
                     className="w-full rounded-lg border border-border/70 bg-muted/40 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
@@ -253,10 +283,39 @@ export function ComposerModes({
                 </div>
               )}
 
+              {choiceRows.length > 0 && (
+                <div className="mx-1 mb-1.5 rounded-lg border border-border/60 bg-muted/30 p-1.5">
+                  <p className="px-1 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                    Backend choices
+                  </p>
+                  {choiceRows.map((row) => (
+                    <div
+                      key={row.id}
+                      className="flex items-baseline justify-between gap-2 px-1 py-0.5 text-xs"
+                    >
+                      <span className="shrink-0 text-muted-foreground">{row.label}</span>
+                      <span className="min-w-0 truncate text-right">
+                        {row.availability === "effective"
+                          ? row.value
+                          : row.availability === "absent"
+                            ? "absent"
+                            : "not reported"}
+                        {row.limits.length > 0 && (
+                          <span className="text-muted-foreground">
+                            {" · "}
+                            {row.limits.map((limit) => `${limit.label} ${limit.value}`).join(", ")}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="max-h-[min(52vh,28rem)] overflow-y-auto px-1">
                 {matches === 0 ? (
                   <p className="px-2 py-3 text-xs text-muted-foreground">
-                    No mode matches “{query.trim()}”. Clear the search to see all {CHAT_MODES.length} modes.
+                    No mode matches “{query.trim()}”. Clear the search to see all {availableCount} modes.
                   </p>
                 ) : (
                   sections.map((section) => (

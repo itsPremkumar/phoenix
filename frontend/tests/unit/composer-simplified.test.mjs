@@ -98,7 +98,9 @@ test("the modes sheet renders the whole catalog, grouped and described", () => {
 
 test("the sheet is searchable because the catalog exceeds eight modes", () => {
   assert.ok(CHAT_MODES.length > 8, "the search is required by the catalog size");
-  assert.match(modes, /CHAT_MODES\.length > 8/, "searchability is derived from the catalog, not guessed");
+  // Searchability is derived from the modes actually on offer (the backend can
+  // hide whole families), never from a hardcoded true or the full catalog size.
+  assert.match(modes, /availableCount > 8/, "searchability is derived from the offered modes, not guessed");
   assert.match(modes, /type="search"/);
   assert.match(modes, /No mode matches/, "an empty search result says so instead of rendering nothing");
 });

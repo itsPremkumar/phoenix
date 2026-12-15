@@ -318,3 +318,214 @@ export function chatModeFromSubagentValue(value: string): ChatModeId | null {
   }
   return CHAT_MODES.find((mode) => mode.group !== "swarm" && mode.value === value)?.id ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// Backend-reported availability
+// ---------------------------------------------------------------------------
+//
+// The catalog above declares what this BUILD knows how to offer. It is not a
+// claim that the running backend exposes every row: the settings response is
+// the authority on that, and it reports the execution choices separately
+// because they really are separate (a deployment can have swarm topologies
+// without an automation tier, or a delegation engine without project
+// collaboration).
+//
+// The one rule that matters here is null versus undefined:
+//   * `null`      the backend says this choice is ABSENT -> its modes are hidden
+//                 entirely, never rendered as disabled rows that imply "one
+//                 toggle away".
+//   * `undefined` the backend did not report the choice -> nothing is hidden.
+//                 Unknown is not negative, and hiding a working mode because a
+//                 field was omitted is the same lie in the other direction.
+//   * a string    the effective value -> its modes stay available.
+
+/** The backend-owned choices that decide which execution modes exist. */
+export type ExecutionChoiceId =
+  | "bot_mode"
+  | "plan_tool_policy"
+  | "delegation_engine"
+  | "swarm_topology"
+  | "project_collaboration"
+  | "automation_tier";
+
+/** One choice as the backend settings response reports it. */
+export interface ExecutionChoiceSettings {
+  bot_mode?: string | null;
+  plan_tool_policy?: string | null;
+  delegation_engine?: string | null;
+  swarm_topology?: string | null;
+  project_collaboration?: string | null;
+  automation_tier?: string | null;
+}
+
+/**
+ * Limits the backend attaches to a run, keyed by the backend's own names.
+ *
+ * The known keys are typed; the index signature keeps an unrecognised limit
+ * rather than dropping it, so a newer backend's ceiling is still shown.
+ */
+export interface ExecutionModeLimits {
+  max_turns?: number | null;
+  max_wall_seconds?: number | null;
+  max_subagents?: number | null;
+  swarm_concurrency?: number | null;
+  max_concurrent_speakers?: number | null;
+  max_runs_per_day?: number | null;
+  [limit: string]: number | null | undefined;
+}
+
+/** The backend settings payload that decides which modes are available. */
+export interface ExecutionModeSettings extends ExecutionChoiceSettings {
+  limits?: ExecutionModeLimits | null;
+}
+
+/** One backend choice, what it owns here, and which limits apply to it. */
+export interface ExecutionChoiceDefinition {
+  id: ExecutionChoiceId;
+  label: string;
+  /** Composer mode groups this choice owns; empty when it is not a mode family. */
+  groups: readonly ChatModeGroup[];
+  /** `ExecutionModeLimits` keys that apply to this choice. */
+  limits: readonly string[];
+}
+
+/**
+ * The six choices, in the order an operator reads them.
+ *
+ * The group mapping is the load-bearing part: it says which composer rows
+ * disappear when a choice is absent. `plan_tool_policy`, `project_collaboration`
+ * and `automation_tier` own no composer rows - they are run-wide policy - but
+ * they still report their effective value and limits.
+ */
+export const EXECUTION_CHOICES: readonly ExecutionChoiceDefinition[] = Object.freeze([
+  { id: "bot_mode", label: "Bot mode", groups: ["answer"], limits: ["max_turns", "max_wall_seconds"] },
+  { id: "plan_tool_policy", label: "Plan and tool policy", groups: [], limits: ["max_turns"] },
+  {
+    id: "delegation_engine",
+    label: "Delegation engine",
+    groups: ["delegate", "multi-agent"],
+    limits: ["max_turns", "max_subagents"],
+  },
+  {
+    id: "swarm_topology",
+    label: "Swarm topology",
+    groups: ["swarm"],
+    limits: ["max_subagents", "swarm_concurrency"],
+  },
+  { id: "project_collaboration", label: "Project collaboration", groups: [], limits: ["max_concurrent_speakers"] },
+  { id: "automation_tier", label: "Automation tier", groups: [], limits: ["max_runs_per_day"] },
+]);
+
+/** What the backend said about one choice. */
+export type ExecutionChoiceAvailability = "effective" | "absent" | "not-reported";
+
+export function executionChoiceAvailability(
+  settings: ExecutionModeSettings | null | undefined,
+  id: ExecutionChoiceId,
+): ExecutionChoiceAvailability {
+  const value = settings?.[id];
+  if (value === null) return "absent";
+  if (typeof value === "string" && value.trim() !== "") return "effective";
+  return "not-reported";
+}
+
+/**
+ * The modes the backend exposes, in catalog order.
+ *
+ * Without a settings payload nothing is hidden (the catalog is the only
+ * authority available). With one, only a group whose owning choice is
+ * explicitly `null` disappears.
+ */
+export function availableChatModes(
+  settings: ExecutionModeSettings | null | undefined,
+): ChatMode[] {
+  if (!settings) return [...CHAT_MODES];
+  const hidden = new Set<ChatModeGroup>();
+  for (const choice of EXECUTION_CHOICES) {
+    if (choice.groups.length === 0) continue;
+    if (executionChoiceAvailability(settings, choice.id) !== "absent") continue;
+    for (const group of choice.groups) hidden.add(group);
+  }
+  return CHAT_MODES.filter((mode) => !hidden.has(mode.group));
+}
+
+/** [availableChatModes] as titled sections, empty groups omitted. */
+export function availableChatModeSections(
+  settings: ExecutionModeSettings | null | undefined,
+): ChatModeGroupSection[] {
+  const available = availableChatModes(settings);
+  return CHAT_MODE_GROUPS.map((group) => ({
+    group,
+    label: GROUP_LABELS[group],
+    modes: available.filter((mode) => mode.group === group),
+  })).filter((section) => section.modes.length > 0);
+}
+
+/** One limit as the modes sheet renders it. */
+export interface ModeLimitRow {
+  label: string;
+  value: string;
+}
+
+/** One backend choice with its effective value and applicable limits. */
+export interface ExecutionChoiceRow {
+  id: ExecutionChoiceId;
+  label: string;
+  availability: ExecutionChoiceAvailability;
+  /** The effective value; `null` when absent or not reported. */
+  value: string | null;
+  /** Applicable limits, already formatted; empty unless the choice is effective. */
+  limits: ModeLimitRow[];
+}
+
+const LIMIT_LABELS: Record<string, string> = {
+  max_turns: "turns",
+  max_wall_seconds: "wall seconds",
+  max_subagents: "subagents",
+  swarm_concurrency: "swarm concurrency",
+  max_concurrent_speakers: "concurrent speakers",
+  max_runs_per_day: "runs per day",
+};
+
+function limitRows(
+  settings: ExecutionModeSettings,
+  keys: readonly string[],
+): ModeLimitRow[] {
+  const limits = settings.limits ?? {};
+  const rows: ModeLimitRow[] = [];
+  for (const key of keys) {
+    const value = limits[key];
+    // A limit the backend did not send is "not reported", never zero.
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    rows.push({ label: LIMIT_LABELS[key] ?? key, value: String(value) });
+  }
+  return rows;
+}
+
+/**
+ * Every choice with its state, effective value and limits.
+ *
+ * Limits travel only with an effective choice: a ceiling printed beside an
+ * absent mode would describe a run that cannot happen.
+ */
+export function executionChoiceRows(
+  settings: ExecutionModeSettings | null | undefined,
+): ExecutionChoiceRow[] {
+  return EXECUTION_CHOICES.map((choice) => {
+    const availability = executionChoiceAvailability(settings, choice.id);
+    const value =
+      availability === "effective" && settings
+        ? (settings[choice.id] ?? null)
+        : null;
+    return {
+      id: choice.id,
+      label: choice.label,
+      availability,
+      value,
+      limits:
+        availability === "effective" && settings
+          ? limitRows(settings, choice.limits)
+          : [],
+    };
+  });
+}

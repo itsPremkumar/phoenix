@@ -37,7 +37,22 @@ async fn list_project_rows<T: DeserializeOwned>(
     kind: &str,
     project_id: &str,
 ) -> phoenix_core::Result<Vec<T>> {
-    project_repository(state, principal)
+    list_project_rows_from(
+        project_repository(state, principal).as_ref(),
+        kind,
+        project_id,
+    )
+    .await
+}
+
+/// The repository-level form of [`list_project_rows`], for commands that own a
+/// repository handle instead of the whole [`AppState`].
+async fn list_project_rows_from<T: DeserializeOwned>(
+    repository: &dyn ProjectRepository,
+    kind: &str,
+    project_id: &str,
+) -> phoenix_core::Result<Vec<T>> {
+    repository
         .list_domain_rows(kind, project_id)
         .await?
         .into_iter()
@@ -54,11 +69,18 @@ async fn put_project_row<T: Serialize>(
     kind: &str,
     row: &T,
 ) -> phoenix_core::Result<()> {
+    put_project_row_in(project_repository(state, principal).as_ref(), kind, row).await
+}
+
+/// The repository-level form of [`put_project_row`].
+async fn put_project_row_in<T: Serialize>(
+    repository: &dyn ProjectRepository,
+    kind: &str,
+    row: &T,
+) -> phoenix_core::Result<()> {
     let row = serde_json::to_value(row)
         .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
-    project_repository(state, principal)
-        .put_domain_row(kind, row)
-        .await
+    repository.put_domain_row(kind, row).await
 }
 
 async fn update_project_row(
@@ -693,13 +715,10 @@ async fn get_collaboration(
     .into_response()
 }
 
-/// Read the persisted collaboration settings (defaults when never saved).
-async fn collaboration_settings(
-    state: &AppState,
-    principal: &Principal,
-    project_id: &str,
-) -> Value {
-    let mut settings = json!({
+/// The default collaboration policy (the values the settings form binds to).
+fn collaboration_defaults() -> Value {
+    json!({
+        "version": 0,
         "orchestration_mode": "mention",
         "moderator": null,
         "max_concurrent_speakers": 3,
@@ -711,22 +730,62 @@ async fn collaboration_settings(
         "memory_budget_chars": 0,
         "transcript_digest_n": 0,
         "standup_interval_turns": 0,
-    });
-    if let Ok(rows) = project_repository(state, principal)
-        .list_domain_rows("collaboration", project_id)
-        .await
-    {
-        if let Some(row) = rows.into_iter().next() {
-            if let Some(obj) = settings.as_object_mut() {
-                for (key, value) in row.as_object().cloned().unwrap_or_default() {
-                    if key != "id" && key != "record_id" && key != "project_id" {
-                        obj.insert(key, value);
-                    }
-                }
-            }
+    })
+}
+
+/// The optimistic-concurrency version carried inside the collaboration row.
+const COLLABORATION_VERSION_KEY: &str = "version";
+
+fn collaboration_version(settings: &Value) -> u64 {
+    settings
+        .get(COLLABORATION_VERSION_KEY)
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+/// Overlay one persisted row onto the defaults (row metadata keys excluded).
+fn merge_collaboration_row(settings: &mut Value, row: Value) {
+    let Some(target) = settings.as_object_mut() else {
+        return;
+    };
+    for (key, value) in row.as_object().cloned().unwrap_or_default() {
+        if key != "id" && key != "record_id" && key != "project_id" {
+            target.insert(key, value);
         }
     }
+}
+
+/// The persisted collaboration row, if one exists.
+async fn collaboration_row(
+    repository: &dyn ProjectRepository,
+    project_id: &str,
+) -> phoenix_core::Result<Option<Value>> {
+    Ok(repository
+        .list_domain_rows("collaboration", project_id)
+        .await?
+        .into_iter()
+        .next())
+}
+
+/// Read the persisted collaboration settings (defaults when never saved).
+async fn collaboration_settings_from(
+    repository: &dyn ProjectRepository,
+    project_id: &str,
+) -> Value {
+    let mut settings = collaboration_defaults();
+    if let Ok(Some(row)) = collaboration_row(repository, project_id).await {
+        merge_collaboration_row(&mut settings, row);
+    }
     settings
+}
+
+/// Read the persisted collaboration settings (defaults when never saved).
+async fn collaboration_settings(
+    state: &AppState,
+    principal: &Principal,
+    project_id: &str,
+) -> Value {
+    collaboration_settings_from(project_repository(state, principal).as_ref(), project_id).await
 }
 
 const COLLABORATION_KEYS: &[&str] = &[
@@ -743,6 +802,288 @@ const COLLABORATION_KEYS: &[&str] = &[
     "standup_interval_turns",
 ];
 
+/// What happened to one part of a collaboration command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CollaborationPartStatus {
+    Committed,
+    Failed,
+    NotRequested,
+}
+
+/// The outcome of one sub-operation (crew membership or settings).
+#[derive(Debug, Clone, Serialize)]
+struct CollaborationPartOutcome {
+    status: CollaborationPartStatus,
+    /// What the store holds after the command for this part. On success this is
+    /// the committed value; on failure it records the writes that did apply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    committed: Option<Value>,
+    /// The first store failure, verbatim, when the part failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl CollaborationPartOutcome {
+    fn committed(value: Value) -> Self {
+        Self {
+            status: CollaborationPartStatus::Committed,
+            committed: Some(value),
+            error: None,
+        }
+    }
+
+    fn failed(error: impl Into<String>, committed: Option<Value>) -> Self {
+        Self {
+            status: CollaborationPartStatus::Failed,
+            committed,
+            error: Some(error.into()),
+        }
+    }
+
+    fn not_requested() -> Self {
+        Self {
+            status: CollaborationPartStatus::NotRequested,
+            committed: None,
+            error: None,
+        }
+    }
+
+    fn failed_status(&self) -> bool {
+        self.status == CollaborationPartStatus::Failed
+    }
+}
+
+/// The typed result of one collaboration command.
+#[derive(Debug, Clone)]
+struct CollaborationUpdate {
+    project_id: String,
+    version: u64,
+    crew_count: usize,
+    crew: CollaborationPartOutcome,
+    settings: CollaborationPartOutcome,
+    /// The settings a read after the command returns.
+    effective_settings: Value,
+}
+
+impl CollaborationUpdate {
+    fn succeeded(&self) -> bool {
+        !self.crew.failed_status() && !self.settings.failed_status()
+    }
+
+    /// The parts that failed, in operator terms.
+    fn failed_parts(&self) -> Vec<&'static str> {
+        let mut parts = Vec::new();
+        if self.crew.failed_status() {
+            parts.push("crew membership");
+        }
+        if self.settings.failed_status() {
+            parts.push("settings");
+        }
+        parts
+    }
+}
+
+/// The command's verdict: applied (complete or partial) or refused untouched.
+#[derive(Debug)]
+enum CollaborationCommand {
+    Applied(Box<CollaborationUpdate>),
+    /// The caller's `expected_version` is not the stored version; nothing was written.
+    StaleVersion {
+        expected: u64,
+        current: u64,
+    },
+    /// A prerequisite read failed; nothing was written.
+    Unreadable(String),
+}
+
+/// Crew membership: reconcile the roster to exactly `members`, recording what
+/// the store actually accepted before the first failure.
+async fn crew_part(
+    repository: &dyn ProjectRepository,
+    project: &ProjectRow,
+    crew: &[ProjectCrewRow],
+    requested: Option<&[String]>,
+) -> CollaborationPartOutcome {
+    let Some(requested) = requested else {
+        return CollaborationPartOutcome::not_requested();
+    };
+    let mut added: Vec<String> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut error: Option<String> = None;
+    for agent in requested {
+        if crew.iter().any(|member| &member.agent == agent) {
+            continue;
+        }
+        let row = ProjectCrewRow {
+            project_id: project.id.clone(),
+            agent: agent.clone(),
+            role: None,
+            state: "active".into(),
+            joined_at: chrono::Utc::now().to_rfc3339(),
+        };
+        match put_project_row_in(repository, "crew", &row).await {
+            Ok(()) => added.push(agent.clone()),
+            Err(failure) => {
+                error = Some(format!("could not add {agent}: {failure}"));
+                break;
+            }
+        }
+    }
+    if error.is_none() {
+        for member in crew {
+            if requested.contains(&member.agent) {
+                continue;
+            }
+            match repository
+                .remove_domain_row("crew", &project.id, &member.agent)
+                .await
+            {
+                Ok(removed_now) => {
+                    if removed_now {
+                        removed.push(member.agent.clone());
+                    }
+                }
+                Err(failure) => {
+                    error = Some(format!("could not remove {}: {failure}", member.agent));
+                    break;
+                }
+            }
+        }
+    }
+    let committed = json!({"added": added, "removed": removed});
+    match error {
+        Some(error) => CollaborationPartOutcome::failed(error, Some(committed)),
+        None => CollaborationPartOutcome::committed(committed),
+    }
+}
+
+/// Settings: merge the supplied collaboration keys into the persisted policy and
+/// write it with the next version.
+async fn settings_part(
+    repository: &dyn ProjectRepository,
+    project: &ProjectRow,
+    current: &Value,
+    patch: &Value,
+) -> CollaborationPartOutcome {
+    let keys = COLLABORATION_KEYS
+        .iter()
+        .copied()
+        .filter(|key| patch.get(*key).is_some())
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return CollaborationPartOutcome::not_requested();
+    }
+    let mut next = current.clone();
+    let version = collaboration_version(current).saturating_add(1);
+    if let Some(target) = next.as_object_mut() {
+        for key in keys {
+            if let Some(value) = patch.get(key) {
+                target.insert(key.to_string(), value.clone());
+            }
+        }
+        target.insert(COLLABORATION_VERSION_KEY.to_string(), json!(version));
+        target.insert("id".to_string(), json!("settings"));
+        target.insert("project_id".to_string(), json!(project.id));
+    }
+    match repository
+        .put_domain_row("collaboration", next.clone())
+        .await
+    {
+        Ok(()) => CollaborationPartOutcome::committed(next),
+        Err(error) => CollaborationPartOutcome::failed(error.to_string(), None),
+    }
+}
+
+/// Apply one collaboration update to an ownership-scoped repository.
+///
+/// Both sub-operations are attempted even when the first fails, so the typed
+/// outcome can name every part and its committed value instead of discarding
+/// the one that succeeded. A stale `expected_version` refuses before any write.
+async fn apply_collaboration_update(
+    repository: &dyn ProjectRepository,
+    project: &ProjectRow,
+    members: Option<&[String]>,
+    patch: &Value,
+    expected_version: Option<u64>,
+) -> CollaborationCommand {
+    let current_row = match collaboration_row(repository, &project.id).await {
+        Ok(row) => row,
+        Err(error) => {
+            return CollaborationCommand::Unreadable(format!(
+                "could not read the collaboration settings: {error}"
+            ));
+        }
+    };
+    let mut current_settings = collaboration_defaults();
+    if let Some(row) = current_row {
+        merge_collaboration_row(&mut current_settings, row);
+    }
+    let current_version = collaboration_version(&current_settings);
+    if let Some(expected) = expected_version {
+        if expected != current_version {
+            return CollaborationCommand::StaleVersion {
+                expected,
+                current: current_version,
+            };
+        }
+    }
+    let crew = match list_project_rows_from::<ProjectCrewRow>(repository, "crew", &project.id).await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            return CollaborationCommand::Unreadable(format!("could not read the crew: {error}"));
+        }
+    };
+    let crew_outcome = crew_part(repository, project, &crew, members).await;
+    let settings_outcome = settings_part(repository, project, &current_settings, patch).await;
+    let effective_settings = settings_outcome
+        .committed
+        .clone()
+        .unwrap_or_else(|| current_settings.clone());
+    CollaborationCommand::Applied(Box::new(CollaborationUpdate {
+        project_id: project.id.clone(),
+        version: collaboration_version(&effective_settings),
+        crew_count: crew.len(),
+        crew: crew_outcome,
+        settings: settings_outcome,
+        effective_settings,
+    }))
+}
+
+/// `members` is optional: absent leaves the roster alone, a non-array or an
+/// empty name is a client error rather than a silently ignored field.
+fn requested_members(body: &Value) -> Result<Option<Vec<String>>, String> {
+    match body.get("members") {
+        None => Ok(None),
+        Some(Value::Array(items)) => {
+            let mut members: Vec<String> = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(name) = item.as_str().map(str::trim).filter(|name| !name.is_empty())
+                else {
+                    return Err("members must be an array of non-empty agent names".into());
+                };
+                if !members.iter().any(|existing| existing == name) {
+                    members.push(name.to_string());
+                }
+            }
+            Ok(Some(members))
+        }
+        Some(_) => Err("members must be an array of non-empty agent names".into()),
+    }
+}
+
+/// The caller's optimistic-concurrency token, when supplied.
+fn expected_collaboration_version(body: &Value) -> Result<Option<u64>, String> {
+    match body.get("expected_version") {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| "expected_version must be a non-negative integer".to_string()),
+    }
+}
+
 async fn update_collaboration(
     State(state): State<AppState>,
     principal: Principal,
@@ -752,79 +1093,81 @@ async fn update_collaboration(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
-        .await
-        .unwrap_or_default();
-    // Only touch crew membership when the caller actually supplied `members`.
-    // The settings form sends the 11 collaboration keys without it; treating
-    // that as an empty roster detached every crew member (data loss).
-    let Some(requested) = body
-        .get("members")
-        .and_then(Value::as_array)
-        .map(|members| {
-            members
-                .iter()
-                .filter_map(|member| member.as_str())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-    else {
-        // Settings-only patch: persist the collaboration keys (never touch crew).
-        save_collaboration_settings(&state, &principal, &project.id, &body).await;
-        let settings = collaboration_settings(&state, &principal, &project.id).await;
-        return Json(json!({"updated": true, "crew": crew.len(), "collaboration": settings}))
-            .into_response();
+    let members = match requested_members(&body) {
+        Ok(members) => members,
+        Err(message) => return api_error(StatusCode::BAD_REQUEST, message),
     };
-    for agent in &requested {
-        if !crew.iter().any(|member| &member.agent == agent) {
-            let _ = project_repository(&state, &principal)
-                .put_domain_row("crew", json!({"project_id": project.id, "agent": agent, "role": null, "state": "active", "joined_at": chrono::Utc::now().to_rfc3339()}))
-                .await;
-        }
+    let expected_version = match expected_collaboration_version(&body) {
+        Ok(version) => version,
+        Err(message) => return api_error(StatusCode::BAD_REQUEST, message),
+    };
+    let has_settings = COLLABORATION_KEYS
+        .iter()
+        .any(|key| body.get(*key).is_some());
+    if members.is_none() && !has_settings {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "nothing to update: supply members or a collaboration setting",
+        );
     }
-    for member in &crew {
-        if !requested.contains(&member.agent) {
-            let _ = project_repository(&state, &principal)
-                .remove_domain_row("crew", &project.id, &member.agent)
-                .await;
-        }
-    }
-    save_collaboration_settings(&state, &principal, &project.id, &body).await;
-    let settings = collaboration_settings(&state, &principal, &project.id).await;
-    Json(json!({"updated": true, "collaboration": settings})).into_response()
-}
-
-/// Persist the collaboration settings keys into a project domain row.
-async fn save_collaboration_settings(
-    state: &AppState,
-    principal: &Principal,
-    project_id: &str,
-    body: &Value,
-) {
-    let mut settings = collaboration_settings(state, principal, project_id).await;
-    if let Some(obj) = settings.as_object_mut() {
-        let mut changed = false;
-        for key in COLLABORATION_KEYS {
-            if let Some(value) = body.get(*key) {
-                obj.insert((*key).to_string(), value.clone());
-                changed = true;
+    let repository = project_repository(&state, &principal);
+    match apply_collaboration_update(
+        repository.as_ref(),
+        &project,
+        members.as_deref(),
+        &body,
+        expected_version,
+    )
+    .await
+    {
+        CollaborationCommand::StaleVersion { expected, current } => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!(
+                    "the collaboration settings changed: expected version {expected}, current version {current}"
+                ),
+                "code": "version_conflict",
+                "expected_version": expected,
+                "current_version": current,
+            })),
+        )
+            .into_response(),
+        CollaborationCommand::Unreadable(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error, "code": "read_failed"})),
+        )
+            .into_response(),
+        CollaborationCommand::Applied(update) if update.succeeded() => {
+            let settings = update.effective_settings;
+            if members.is_some() {
+                Json(json!({"updated": true, "collaboration": settings})).into_response()
+            } else {
+                Json(json!({
+                    "updated": true,
+                    "crew": update.crew_count,
+                    "collaboration": settings,
+                }))
+                .into_response()
             }
         }
-        if !changed {
-            return;
+        CollaborationCommand::Applied(update) => {
+            let failed = update.failed_parts().join(", ");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": format!("the collaboration update partially failed: {failed}"),
+                    "code": "partial_failure",
+                    "project_id": update.project_id,
+                    "version": update.version,
+                    "parts": {
+                        "crew": update.crew,
+                        "settings": update.settings,
+                    },
+                })),
+            )
+                .into_response()
         }
     }
-    let mut row = settings;
-    if let Some(obj) = row.as_object_mut() {
-        obj.insert("id".to_string(), json!("settings"));
-        obj.insert("project_id".to_string(), json!(project_id));
-    }
-    let _ = state
-        .store
-        .repositories()
-        .projects
-        .put_domain_row("collaboration", row)
-        .await;
 }
 
 async fn join_project(
@@ -2688,5 +3031,363 @@ mod crew_envelope_tests {
         assert!(envelope["members"][0]["role_in_project"].is_null());
         assert_eq!(envelope["updated_at"], "2026-01-01T00:00:00Z");
         assert_eq!(envelope["room"], Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod collaboration_command_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    /// In-memory [`ProjectRepository`] that can fail one row family's writes on
+    /// demand, so a partial collaboration failure is reproducible without a
+    /// datastore. Crew and presence rows are keyed the way the real repository
+    /// keys them (`{project_id}:{agent}`); every other family uses `id`.
+    #[derive(Debug, Clone, Default)]
+    struct FakeProjectRepository {
+        rows: Arc<Mutex<HashMap<(String, String), Value>>>,
+        fail_put: Option<&'static str>,
+    }
+
+    impl FakeProjectRepository {
+        fn failing_puts(kind: &'static str) -> Self {
+            Self {
+                fail_put: Some(kind),
+                ..Self::default()
+            }
+        }
+
+        fn rows(&self) -> MutexGuard<'_, HashMap<(String, String), Value>> {
+            self.rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        fn key(kind: &str, project_id: &str, id: &str) -> (String, String) {
+            let id = if matches!(kind, "crew" | "presence") {
+                format!("{project_id}:{id}")
+            } else {
+                id.to_owned()
+            };
+            (kind.to_owned(), id)
+        }
+
+        fn row_key(kind: &str, row: &Value) -> (String, String) {
+            let project_id = row
+                .get("project_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| row.get("agent").and_then(Value::as_str))
+                .unwrap_or("row");
+            Self::key(kind, project_id, id)
+        }
+    }
+
+    #[async_trait]
+    impl ProjectRepository for FakeProjectRepository {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn ProjectRepository> {
+            Arc::new(self.clone())
+        }
+
+        async fn create_project(&self, _project: &ProjectRow) -> phoenix_core::Result<()> {
+            Ok(())
+        }
+
+        async fn upsert_project(&self, _project: &ProjectRow) -> phoenix_core::Result<()> {
+            Ok(())
+        }
+
+        async fn get_project(&self, _id: &str) -> phoenix_core::Result<Option<ProjectRow>> {
+            Ok(None)
+        }
+
+        async fn get_project_by_name(
+            &self,
+            _name: &str,
+        ) -> phoenix_core::Result<Option<ProjectRow>> {
+            Ok(None)
+        }
+
+        async fn list_projects(&self, _limit: usize) -> phoenix_core::Result<Vec<ProjectRow>> {
+            Ok(Vec::new())
+        }
+
+        async fn update_project(
+            &self,
+            _id: &str,
+            _name: Option<&str>,
+            _description: Option<&str>,
+            _constitution: Option<&str>,
+            _phase: Option<&str>,
+            _state: Option<&str>,
+        ) -> phoenix_core::Result<bool> {
+            Ok(false)
+        }
+
+        async fn set_project_archived(
+            &self,
+            _id: &str,
+            _archived: bool,
+        ) -> phoenix_core::Result<bool> {
+            Ok(false)
+        }
+
+        async fn remove_project(&self, _id: &str) -> phoenix_core::Result<bool> {
+            Ok(false)
+        }
+
+        async fn list_domain_rows(
+            &self,
+            kind: &str,
+            _project_id: &str,
+        ) -> phoenix_core::Result<Vec<Value>> {
+            let rows = self.rows();
+            let mut matching = rows
+                .iter()
+                .filter(|((stored_kind, _), _)| stored_kind == kind)
+                .map(|((_, id), row)| (id.clone(), row.clone()))
+                .collect::<Vec<_>>();
+            matching.sort_by(|left, right| left.0.cmp(&right.0));
+            Ok(matching.into_iter().map(|(_, row)| row).collect())
+        }
+
+        async fn put_domain_row(&self, kind: &str, row: Value) -> phoenix_core::Result<()> {
+            if self.fail_put == Some(kind) {
+                return Err(phoenix_core::PhoenixError::Storage(format!(
+                    "injected {kind} write failure"
+                )));
+            }
+            let key = Self::row_key(kind, &row);
+            self.rows().insert(key, row);
+            Ok(())
+        }
+
+        async fn update_domain_row(
+            &self,
+            kind: &str,
+            project_id: &str,
+            id: &str,
+            patch: Value,
+        ) -> phoenix_core::Result<bool> {
+            let key = Self::key(kind, project_id, id);
+            let mut rows = self.rows();
+            let Some(row) = rows.get_mut(&key) else {
+                return Ok(false);
+            };
+            if let (Some(target), Some(source)) = (row.as_object_mut(), patch.as_object()) {
+                for (key, value) in source {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+            Ok(true)
+        }
+
+        async fn remove_domain_row(
+            &self,
+            kind: &str,
+            project_id: &str,
+            id: &str,
+        ) -> phoenix_core::Result<bool> {
+            Ok(self
+                .rows()
+                .remove(&Self::key(kind, project_id, id))
+                .is_some())
+        }
+    }
+
+    fn project() -> ProjectRow {
+        ProjectRow {
+            id: "p1".into(),
+            name: "Demo".into(),
+            description: None,
+            constitution: String::new(),
+            phase: "planning".into(),
+            state: "active".into(),
+            owner_id: Some("owner".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+            company_id: None,
+            folder: None,
+            presentation: None,
+        }
+    }
+
+    fn members(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_string()).collect()
+    }
+
+    fn applied(command: CollaborationCommand) -> CollaborationUpdate {
+        match command {
+            CollaborationCommand::Applied(update) => *update,
+            other => panic!("expected an applied command, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_crew_write_failure_names_crew_failed_and_settings_committed() {
+        let repository = FakeProjectRepository::failing_puts("crew");
+        let patch = json!({"members": ["alice"], "orchestration_mode": "quorum"});
+        let update = applied(
+            apply_collaboration_update(
+                &repository,
+                &project(),
+                Some(&members(&["alice"])),
+                &patch,
+                None,
+            )
+            .await,
+        );
+        assert!(!update.succeeded());
+        assert_eq!(update.crew.status, CollaborationPartStatus::Failed);
+        assert!(update
+            .crew
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("injected crew"));
+        // Nothing was added, and that is what the part reports.
+        assert_eq!(update.crew.committed.as_ref().unwrap()["added"], json!([]));
+        assert_eq!(update.settings.status, CollaborationPartStatus::Committed);
+        assert_eq!(
+            update.settings.committed.as_ref().unwrap()["orchestration_mode"],
+            "quorum"
+        );
+        assert_eq!(update.version, 1);
+    }
+
+    #[tokio::test]
+    async fn a_settings_write_failure_names_settings_failed_and_crew_committed() {
+        let repository = FakeProjectRepository::failing_puts("collaboration");
+        let patch = json!({"members": ["alice"], "mention_policy": "advisory"});
+        let update = applied(
+            apply_collaboration_update(
+                &repository,
+                &project(),
+                Some(&members(&["alice"])),
+                &patch,
+                None,
+            )
+            .await,
+        );
+        assert!(!update.succeeded());
+        assert_eq!(update.crew.status, CollaborationPartStatus::Committed);
+        assert_eq!(
+            update.crew.committed.as_ref().unwrap()["added"],
+            json!(["alice"])
+        );
+        // The crew row really is in the store after the partial failure.
+        assert!(repository
+            .rows()
+            .contains_key(&FakeProjectRepository::key("crew", "p1", "alice")));
+        assert_eq!(update.settings.status, CollaborationPartStatus::Failed);
+        assert!(update
+            .settings
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("injected collaboration"));
+        // The failed settings write did not advance the version.
+        assert_eq!(update.version, 0);
+    }
+
+    #[tokio::test]
+    async fn a_stale_version_is_a_typed_conflict_and_writes_nothing() {
+        let repository = FakeProjectRepository::default();
+        repository
+            .put_domain_row(
+                "collaboration",
+                json!({"id": "settings", "project_id": "p1", "version": 3, "orchestration_mode": "mention"}),
+            )
+            .await
+            .unwrap();
+        let patch = json!({"members": ["bob"], "orchestration_mode": "parallel"});
+        let command = apply_collaboration_update(
+            &repository,
+            &project(),
+            Some(&members(&["bob"])),
+            &patch,
+            Some(2),
+        )
+        .await;
+        match command {
+            CollaborationCommand::StaleVersion { expected, current } => {
+                assert_eq!(expected, 2);
+                assert_eq!(current, 3);
+            }
+            other => panic!("expected a stale-version conflict, got {other:?}"),
+        }
+        // No crew write and no settings write happened.
+        assert!(repository.rows().keys().all(|(kind, _)| kind != "crew"));
+        let settings = repository
+            .list_domain_rows("collaboration", "p1")
+            .await
+            .unwrap();
+        assert_eq!(settings[0]["orchestration_mode"], "mention");
+        assert_eq!(settings[0]["version"], 3);
+    }
+
+    #[tokio::test]
+    async fn a_fully_successful_update_commits_both_parts_and_bumps_the_version() {
+        let repository = FakeProjectRepository::default();
+        let patch = json!({"members": ["alice"], "orchestration_mode": "quorum"});
+        let update = applied(
+            apply_collaboration_update(
+                &repository,
+                &project(),
+                Some(&members(&["alice"])),
+                &patch,
+                Some(0),
+            )
+            .await,
+        );
+        assert!(update.succeeded());
+        assert_eq!(update.crew.status, CollaborationPartStatus::Committed);
+        assert_eq!(update.settings.status, CollaborationPartStatus::Committed);
+        assert_eq!(update.version, 1);
+        let settings = repository
+            .list_domain_rows("collaboration", "p1")
+            .await
+            .unwrap();
+        assert_eq!(settings[0]["orchestration_mode"], "quorum");
+        // Untouched keys keep the documented defaults.
+        assert_eq!(settings[0]["mention_policy"], "strict");
+        assert_eq!(settings[0]["version"], 1);
+        assert!(repository
+            .rows()
+            .contains_key(&FakeProjectRepository::key("crew", "p1", "alice")));
+    }
+
+    #[tokio::test]
+    async fn a_settings_only_update_never_touches_the_crew() {
+        let repository = FakeProjectRepository::default();
+        repository
+            .put_domain_row(
+                "crew",
+                json!({"project_id": "p1", "agent": "alice", "role": null, "state": "active", "joined_at": "2026-01-01T00:00:00Z"}),
+            )
+            .await
+            .unwrap();
+        let update = applied(
+            apply_collaboration_update(
+                &repository,
+                &project(),
+                None,
+                &json!({"lock_policy": "strict"}),
+                None,
+            )
+            .await,
+        );
+        assert!(update.succeeded());
+        assert_eq!(update.crew.status, CollaborationPartStatus::NotRequested);
+        assert_eq!(update.settings.status, CollaborationPartStatus::Committed);
+        assert!(repository
+            .rows()
+            .contains_key(&FakeProjectRepository::key("crew", "p1", "alice")));
     }
 }
