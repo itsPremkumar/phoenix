@@ -2156,7 +2156,7 @@ async fn connect_with_retry(
             Ok(db) => return Ok(db),
             Err(error) => {
                 let message = error.to_string();
-                if !is_retryable(endpoint, &message) || attempt >= open_attempts(endpoint, tuning) {
+                if !is_unreachable(&message) || attempt >= open_attempts(endpoint, tuning) {
                     return Err(describe_connect_error(endpoint, &message, attempt));
                 }
                 let delay = retry_delay(attempt, tuning);
@@ -2245,29 +2245,6 @@ fn conflict_retry_delay(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis(exponential.min(400) + jitter)
 }
 
-fn is_retryable(endpoint: &crate::config::SurrealEndpoint, message: &str) -> bool {
-    match endpoint {
-        crate::config::SurrealEndpoint::Local { .. } => is_lock_contention(message),
-        crate::config::SurrealEndpoint::Remote { .. } => is_unreachable(message),
-    }
-}
-
-fn is_lock_contention(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    [
-        "os error 32",
-        "os error 33",
-        "os error 11",
-        "locked",
-        "lock file",
-        "already in use",
-        "another process",
-        "resource temporarily unavailable",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
-}
-
 fn is_unreachable(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     [
@@ -2286,38 +2263,23 @@ fn is_unreachable(message: &str) -> bool {
     .any(|needle| message.contains(needle))
 }
 
+/// Describe a failed connection to the SurrealDB server.
+///
+/// Callers reject `Local` endpoints before opening anything, so this never
+/// describes a local datastore: the client has no embedded engine and always
+/// talks to the external server.
 fn describe_connect_error(
     endpoint: &crate::config::SurrealEndpoint,
     error: &str,
     attempts: u32,
 ) -> SurrealError {
-    use crate::config::SurrealEndpoint;
-    match endpoint {
-        SurrealEndpoint::Local { path } => {
-            if is_lock_contention(error) {
-                SurrealError::Locked(format!(
-                    "another Phoenix process is using the embedded datastore at `{}` \
-                     (gave up after {attempts} attempt(s)). The embedded SurrealKV engine \
-                     allows exactly one process per directory: stop the running server \
-                     (`phoenix service stop`) before using a second Phoenix process, or set \
-                     `[database.surreal] endpoint = \"ws://127.0.0.1:8000\"` so every process \
-                     shares one SurrealDB server. Underlying error: {error}",
-                    path.display()
-                ))
-            } else {
-                SurrealError::Connect(format!(
-                    "cannot open the embedded datastore at `{}`: {error}",
-                    path.display()
-                ))
-            }
-        }
-        SurrealEndpoint::Remote { url } => SurrealError::Connect(format!(
-            "cannot connect to the SurrealDB server at {url} after {attempts} attempt(s): {error}. \
-             Check that the server is running and reachable, that a non-loopback address uses \
-             `wss://` with `[database.surreal] username` and `password`, and that the \
-             namespace/database exist"
-        )),
-    }
+    SurrealError::Connect(format!(
+        "cannot connect to the SurrealDB server at {} after {attempts} attempt(s): {error}. \
+         Check that the server is running and reachable, that a non-loopback address uses \
+         `wss://` with `[database.surreal] username` and `password`, and that the \
+         namespace/database exist",
+        endpoint.as_url()
+    ))
 }
 
 /// Coarse statement kind for spans and latency buckets. It is a fixed label
@@ -2410,6 +2372,34 @@ mod tests {
     fn retention_policy_has_finite_defaults() {
         let policy = RetentionPolicy::default();
         assert!(policy.event_days > 0 && policy.message_days >= policy.event_days);
+    }
+
+    #[test]
+    fn local_endpoints_are_refused_with_the_external_server_guidance() {
+        use crate::config::SurrealEndpoint;
+
+        let endpoint = SurrealEndpoint::Local {
+            path: PathBuf::from("phoenix.surrealdb"),
+        };
+        let refusal = reject_local_client(&endpoint).expect_err("a local endpoint is refused");
+        assert_eq!(
+            refusal.to_string(),
+            "cannot reach the database: the datastore at `phoenix.surrealdb` is served by the \
+             Phoenix CLI-managed SurrealDB server; connect to its ws:// endpoint instead of \
+             opening the directory directly"
+        );
+
+        // The client only ever talks to the external SurrealDB server, so no
+        // connection-layer message may claim an embedded datastore.
+        for message in [
+            refusal.to_string(),
+            describe_connect_error(&endpoint, "permission denied", 2).to_string(),
+        ] {
+            assert!(
+                !message.to_ascii_lowercase().contains("embedded"),
+                "stale embedded-datastore wording: {message}"
+            );
+        }
     }
 
     #[test]
