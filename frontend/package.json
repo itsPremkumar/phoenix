@@ -12,6 +12,8 @@
     "tauri:dev": "bun scripts/generate-tauri-config.mjs && tauri dev --config src-tauri/target/tauri.dev.conf.json",
     "tauri:build": "tauri build",
     "build": "vite build",
+    "build:watch": "vite build --watch",
+    "check:dist": "node scripts/check-dist-freshness.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "bun run typecheck",
@@ -21,7 +23,7 @@
     "test:phoenix": "node --test tests/unit/phoenix/phoenix.test.mjs",
     "test:e2e": "playwright test",
     "coverage:phoenix": "bun scripts/phoenix-coverage.mjs",
-    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra",
+    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run check:dist",
     "verify:release": "bun run verify && bun run test:e2e"
   },
   "overrides": {

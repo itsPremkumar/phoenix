@@ -190,6 +190,19 @@ explains the architecture and migration sequence. For IDE-assisted work,
 `PHOENIX_MASTER_DEVELOPMENT_PROMPT.md` contains separate initial and
 continuation prompts. Review the scope and commit permissions before using them.
 
+### Keeping the served UI current
+
+The gateway serves `frontend/dist` from disk, so an edited UI stays invisible
+until it is rebuilt. Two supported ways to keep it fresh:
+
+- `./powershell/dev/dev-web.ps1` - gateway plus the Vite dev server on `:3000`
+  with hot reload (best while changing UI code).
+- `bun run build:watch` in `frontend/` - rebuilds `dist` on every change so the
+  gateway on `:8181` always serves the latest UI.
+
+`bun run verify` runs `bun run check:dist`, which fails loudly when `dist` is
+older than its inputs (it passes when no `dist` exists, as in CI).
+
 ## Verification gates
 
 CI (`.github/workflows/production-verification.yml` + `hardcode-check.yml`) runs:

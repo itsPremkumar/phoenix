@@ -189,7 +189,11 @@ test("malformed runtime data emits a gap frame rather than vanishing", () => {
   const src = read("src/lib/phoenix/sse.ts");
   assert.match(src, /event: "gap"/);
   assert.match(src, /Malformed runtime frame/);
-  assert.match(src, /state\.ended \|\| state\.gapEmitted/);
+  // The relay must stop translating after the run ended and after the one
+  // gap disclosure; both guards are pinned individually because the
+  // implementation splits them into separate early returns.
+  assert.match(src, /if \(state\.ended\) return \[\];/);
+  assert.match(src, /if \(state\.gapEmitted\) return \[\];/);
 });
 
 /* ── FE-07/08/11/14: source wiring ─────────────────────────────────────── */
