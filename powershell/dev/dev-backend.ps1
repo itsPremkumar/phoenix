@@ -31,6 +31,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot '../shared/Phoenix.Build.ps1')
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR }
     elseif ($env:PHOENIX_TARGET_DIR) { $env:PHOENIX_TARGET_DIR }
     else { Join-Path $repoRoot 'target' }
@@ -41,8 +42,8 @@ $ownedGateway = $null
 function Stop-OwnedGateway {
     if ($ownedGateway -and -not $ownedGateway.HasExited) {
         Write-Host "[backend-watch] stopping owned gateway (PID $($ownedGateway.Id))" -ForegroundColor Yellow
-        Stop-Process -Id $ownedGateway.Id -ErrorAction SilentlyContinue
-        $ownedGateway.WaitForExit(10000) | Out-Null
+        Stop-Process -InputObject $ownedGateway
+        if (!$ownedGateway.WaitForExit(10000)) { throw "Gateway shutdown timed out." }
     }
     $script:ownedGateway = $null
 }
@@ -83,21 +84,18 @@ function Start-OwnedGateway {
 
 function Invoke-Rebuild {
     Write-Host "[backend-watch] change detected - rebuilding phoenix-cli (-j 1)" -ForegroundColor Cyan
-    Push-Location $repoRoot
+    $oldTarget = $env:CARGO_TARGET_DIR
     try {
-        $env:CARGO_INCREMENTAL = '0'
-        cargo build -p phoenix-cli --bin phoenix -j 1 2>&1 | Select-Object -Last 12
-        $exit = $LASTEXITCODE
-    } finally {
-        Pop-Location
-    }
-    if ($exit -ne 0) {
-        Write-Host "[backend-watch] build failed (exit $exit); keeping the previous gateway running" -ForegroundColor Red
+        $env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir -Candidates @($targetDir)
+        Invoke-PhoenixDevBuild { Invoke-PhoenixCliBuild } | Out-Host
+        return $true
+    } catch {
+        Write-Warning "Build failed. Keeping the previous gateway running. $($_.Exception.Message)"
         return $false
+    } finally {
+        $env:CARGO_TARGET_DIR = $oldTarget
     }
-    return $true
 }
-
 if (-not $SkipInitialBuild) {
     if (-not (Invoke-Rebuild)) { throw "initial build failed" }
 }
@@ -110,30 +108,25 @@ try {
     throw
 }
 
-$watchers = @()
+$subscriptions = @()
+$watcher = $null
 try {
-    $dirty = $false
-    $onEvent = {
-        param($sender, $eventArgs)
-        $name = $eventArgs.Name
-        if ($name -like '*.rs' -or $name -eq 'Cargo.toml' -or $name -eq 'Cargo.lock') {
-            $script:dirty = $true
-        }
-    }
-    $watcher = [System.IO.FileSystemWatcher]::new($repoRoot)
+    $watcher = [IO.FileSystemWatcher]::new($repoRoot)
     $watcher.IncludeSubdirectories = $true
-    $watcher.NotifyFilter = [System.IO.NotifyFilters]'FileName, LastWrite'
+    $watcher.NotifyFilter = [IO.NotifyFilters]'FileName, LastWrite'
+    foreach ($filter in '*.rs','Cargo.toml','Cargo.lock') { $watcher.Filters.Add($filter) }
+    foreach ($kind in 'Changed','Created','Deleted','Renamed') {
+        $id = "phoenix-watch-$([guid]::NewGuid())"
+        Register-ObjectEvent -InputObject $watcher -EventName $kind -SourceIdentifier $id
+        $subscriptions += $id
+    }
     $watcher.EnableRaisingEvents = $true
-    Register-ObjectEvent -InputObject $watcher -EventName Changed -Action $onEvent | Out-Null
-    Register-ObjectEvent -InputObject $watcher -EventName Created -Action $onEvent | Out-Null
-    $watchers += $watcher
-
-    Write-Host "[backend-watch] watching for .rs / Cargo.toml / Cargo.lock changes - Ctrl+C to stop" -ForegroundColor Green
+    Write-Host '[backend-watch] Watching Rust sources and Cargo manifests. Ctrl+C to stop.'
     while ($true) {
         Start-Sleep -Seconds 2
-        if ($script:dirty) {
-            Start-Sleep -Seconds 4   # debounce a burst of saves
-            $script:dirty = $false
+        if (Get-Event | Where-Object SourceIdentifier -In $subscriptions) {
+            Start-Sleep -Seconds 4
+            Get-Event | Where-Object SourceIdentifier -In $subscriptions | Remove-Event
             if (Invoke-Rebuild) {
                 Stop-OwnedGateway
                 Start-OwnedGateway
@@ -141,7 +134,8 @@ try {
         }
     }
 } finally {
-    foreach ($w in $watchers) { $w.Dispose() }
-    Get-EventSubscriber | Unregister-Event -ErrorAction SilentlyContinue
+    if ($watcher) { $watcher.Dispose() }
+    foreach ($id in $subscriptions) { Unregister-Event -SourceIdentifier $id }
+    Get-Event | Where-Object SourceIdentifier -In $subscriptions | Remove-Event
     Stop-OwnedGateway
 }

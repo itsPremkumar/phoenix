@@ -51,13 +51,14 @@ function Add-Check([object]$list, [string]$name, [bool]$ok, [string]$detail) {
     [void]$list.Add([pscustomobject]@{ Name = $name; Ok = $ok; Detail = $detail })
 }
 function Get-ToolVersion([string]$exe, [string[]]$arguments) {
-    $cmd = Get-Command $exe -ErrorAction SilentlyContinue
+    $cmd = $ExecutionContext.InvokeCommand.GetCommand($exe, 'Application')
     if (-not $cmd) { return $null }
     return ((& $exe @arguments 2>&1 | Out-String).Trim() -split "`n")[0]
 }
 
 # ---- toolchain ---------------------------------------------------------------
-Add-Check $required 'git' ([bool](Get-Command git -ErrorAction SilentlyContinue)) ((& git --version 2>&1) -join ' ')
+$gitVersion = Get-ToolVersion 'git' @('--version')
+Add-Check $required 'git' ([bool]$gitVersion) "$gitVersion"
 $rustc = Get-ToolVersion 'rustc' @('-vV')
 $rustOk = $rustc -and $rustc.Contains(" $($versions.rust) ")
 Add-Check $required 'rustc' ([bool]$rustOk) ($(if ($rustc) { $rustc } else { 'missing' }) + " (pin $($versions.rust))")
@@ -118,12 +119,13 @@ $freshness = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Pat
 Add-Check $required 'backend binary freshness' ($LASTEXITCODE -eq 0) (($freshness | Where-Object { $_ -match 'backend-freshness|STALE|current' } | Select-Object -First 1) -join ' ')
 
 # ---- advanced / optional -----------------------------------------------------
-$sccache = Get-Command sccache -ErrorAction SilentlyContinue
-$sccacheActive = [bool]$env:RUSTC_WRAPPER
+if ($EnableSccache) { & (Join-Path $repoRoot 'powershell/build/Enable-Sccache.ps1') }
+$sccache = $ExecutionContext.InvokeCommand.GetCommand('sccache', 'Application')
+$sccacheActive = $env:RUSTC_WRAPPER -eq 'sccache' -or ($sccache -and $env:RUSTC_WRAPPER -eq $sccache.Source)
 Add-Check $advanced 'sccache wrapper' ([bool]$sccache) "$(if (-not $sccache) { 'not installed' } elseif ($sccacheActive) { "active: $env:RUSTC_WRAPPER" } else { 'installed, session opt-in: . ./powershell/build/Enable-Sccache.ps1' })"
 $playwright = Test-Path (Join-Path $frontend 'node_modules/@playwright/test')
 Add-Check $advanced 'Playwright' $playwright "$(if ($playwright) { 'installed' } else { 'bun install in frontend' })"
-$tauri = Get-Command cargo-tauri -ErrorAction SilentlyContinue
+$tauri = $ExecutionContext.InvokeCommand.GetCommand('cargo-tauri', 'Application')
 Add-Check $advanced 'Tauri CLI' ([bool]$tauri) "$(if ($tauri) { 'installed' } else { 'cargo install tauri-cli' })"
 $chrome = @(
     "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
@@ -131,10 +133,6 @@ $chrome = @(
     "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 Add-Check $advanced 'Chrome for E2E' ([bool]$chrome) "$(if ($chrome) { $chrome } else { 'install Chrome or use Playwright browsers' })"
-
-if ($EnableSccache -and $sccache) {
-    . (Join-Path $repoRoot 'powershell/build/Enable-Sccache.ps1')
-}
 
 # ---- report ------------------------------------------------------------------
 function Show-Table([object]$checks, [string]$title, [string]$color) {

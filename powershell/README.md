@@ -25,6 +25,49 @@ environment changes cannot leak into a developer shell. Check `$LASTEXITCODE`
 after each command. Stop on failure. Run only one Cargo operation at a time,
 including background builds and watchers.
 
+### Development compiler cache
+
+PowerShell 7.2+ on Windows uses sccache automatically for build-fast (including
+-Release), dev-backend (check, test and serve) and the local dev-web build.
+Each invocation restores the previous compiler environment in a finally block.
+The production build and detached start keep their existing wrapper exclusions.
+Direct Cargo, editor tasks and desktop development commands inherit the shell
+environment. Run the following in the same shell before launching those tools.
+
+```powershell
+# Install only if missing
+cargo install sccache --locked
+
+# Enable for this shell and its children
+& ./powershell/build/Enable-Sccache.ps1
+sccache --show-stats
+# Exercise real rustc with a temporary independent cache
+pwsh -NoProfile -File powershell/tests/Test-Sccache.ps1
+```
+
+Set PHOENIX_SCCACHE to auto (default), required (fail on missing tool or
+failed probe) or off (bypass the development wrapper). The explicit enable
+command always requests required mode. Close the shell to undo session setup.
+Auto warns on unavailable tools and runs Cargo once. Conflicting wrappers
+must be resolved explicitly. A failed Cargo or test command is never replayed.
+For Windows error 206 use a short writable Cargo target and retry with off.
+The wrapper sets CARGO_INCREMENTAL=0 while caching. Linking, compiler queries
+and some crate types can remain uncached. A Cargo fresh build can skip rustc
+entirely. Compare Rust hits and misses, read/write errors and compilation
+counts before and after the same workload. The isolated test expects two
+misses and two hits across two versions of one library.
+
+For an explicit local cache use Enable-Sccache.ps1 -CacheDir C:\phx-cache
+-CacheSize 10G with a writable directory. Server settings take effect at
+startup. On Windows a read-only default cache triggers a per-user temporary
+phoenix-sccache directory, which may be reclaimed by disk cleanup. A custom
+directory selects a stable local server port unless explicitly configured.
+Set SCCACHE_SERVER_PORT to an available loopback port if Windows reserves
+the selected one. Check the reported location and size in the enabled shell.
+Do not stop a shared server or reset shared counters during other builds.
+Use the explicit enable command to inspect the development server because
+an unconfigured shell may report statistics for a different server.
+
 ### 1. Verify the scripts
 
 ```powershell

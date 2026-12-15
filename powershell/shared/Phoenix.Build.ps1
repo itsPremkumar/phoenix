@@ -93,3 +93,74 @@ function Disable-PhoenixSccache {
     $env:RUSTC_WRAPPER = ""
     $env:CARGO_BUILD_RUSTC_WRAPPER = ""
 }
+
+# Only development builds opt in automatically. Never retry a failed Cargo
+# command here, since test or build scripts may have already had side effects.
+function Enable-PhoenixDevCache {
+    param([ValidateSet('auto','required','off')][string]$Mode = 'auto')
+    if ($Mode -eq 'off') { Disable-PhoenixSccache; return }
+    $tool = $ExecutionContext.InvokeCommand.GetCommand('sccache','Application')
+    foreach ($wrapper in @($env:RUSTC_WRAPPER,$env:CARGO_BUILD_RUSTC_WRAPPER)) {
+        if ($wrapper -and $wrapper -notin @('sccache','sccache.exe',$tool.Source)) {
+            throw 'Conflicting Rust wrapper. Clear the wrapper before enabling Phoenix sccache.'
+        }
+    }
+    if ($env:RUSTC_WORKSPACE_WRAPPER -or $env:CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER) {
+        throw 'Nested workspace wrappers are unsupported. Use off mode for a custom workspace wrapper.'
+    }
+    try {
+        if (!$tool) { throw 'Install sccache with cargo install sccache --locked.' }
+        $compiler = $ExecutionContext.InvokeCommand.GetCommand('rustc','Application')
+        if (!$compiler) { throw 'rustc is unavailable.' }
+        # A read-only Windows profile permits compilation but loses every cache write.
+        # Leave explicit server settings and configured backends under operator control.
+        if ($env:LOCALAPPDATA -and !$env:SCCACHE_SERVER_PORT -and !$env:SCCACHE_SERVER_UDS -and !$env:SCCACHE_CONF) {
+            if (!$env:SCCACHE_DIR) {
+                $defaultCache = Join-Path $env:LOCALAPPDATA 'Mozilla/sccache/cache'
+                try {
+                    [void][IO.Directory]::CreateDirectory($defaultCache)
+                    $probeFile = Join-Path $defaultCache ([IO.Path]::GetRandomFileName())
+                    $handle = [IO.File]::Open($probeFile,'CreateNew','Write','None')
+                    $handle.Dispose()
+                    [IO.File]::Delete($probeFile)
+                } catch {
+                    $env:SCCACHE_DIR = Join-Path ([IO.Path]::GetTempPath()) 'phoenix-sccache'
+                    Write-Host "Default cache unavailable. Using $env:SCCACHE_DIR"
+                }
+            }
+            if ($env:SCCACHE_DIR) {
+                # Separate each cache directory from the default daemon. Choose a
+                # stable port in the dynamic range so separate shells share it.
+                $bytes = [Text.Encoding]::UTF8.GetBytes($env:SCCACHE_DIR)
+                $digest = [Security.Cryptography.SHA256]::HashData($bytes)
+                $env:SCCACHE_SERVER_PORT = [string](49152 + ([BitConverter]::ToUInt16($digest,0) % 16384))
+            }
+        }
+        # Stats alone can return zeros even if the daemon cannot start.
+        $probe = & $tool.Source $compiler.Source -vV
+        if ($LASTEXITCODE -ne 0 -or !($probe -match '^rustc ')) { throw "Compiler probe failed (exit $LASTEXITCODE)." }
+    } catch {
+        if ($Mode -eq 'required') { throw }
+        Disable-PhoenixSccache
+        Write-Warning "Development build continuing without sccache. $($_.Exception.Message)"
+        return
+    }
+    $env:RUSTC_WRAPPER = $tool.Source
+    $env:CARGO_INCREMENTAL = '0'
+    Write-Host "Development cache enabled ($Mode) - $($tool.Source)"
+}
+
+function Invoke-PhoenixDevBuild {
+    param([Parameter(Mandatory)][scriptblock]$Action)
+    $saved = @{}
+    foreach ($key in 'RUSTC_WRAPPER','CARGO_BUILD_RUSTC_WRAPPER','CARGO_INCREMENTAL','SCCACHE_DIR','SCCACHE_SERVER_PORT') {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+    }
+    try {
+        $mode = if ($env:PHOENIX_SCCACHE) { $env:PHOENIX_SCCACHE } else { 'auto' }
+        Enable-PhoenixDevCache -Mode $mode
+        & $Action
+    } finally {
+        foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key,$saved[$key]) }
+    }
+}

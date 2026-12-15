@@ -40,8 +40,8 @@ if (-not (Test-Path -LiteralPath $binary)) {
 }
 $builtAt = (Get-Item -LiteralPath $binary).LastWriteTimeUtc
 
-$inputs = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'crates') -Recurse -File -Filter '*.rs' -ErrorAction SilentlyContinue
-$inputs += Get-Item -LiteralPath (Join-Path $repoRoot 'Cargo.toml'), (Join-Path $repoRoot 'Cargo.lock'), (Join-Path $repoRoot 'rust-toolchain.toml') -ErrorAction SilentlyContinue
+$inputs = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'crates') -Recurse -File -Filter '*.rs'
+$inputs += Get-Item -LiteralPath (Join-Path $repoRoot 'Cargo.toml'), (Join-Path $repoRoot 'Cargo.lock'), (Join-Path $repoRoot 'rust-toolchain.toml')
 $newest = $inputs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 
 if (-not $newest -or $newest.LastWriteTimeUtc -le $builtAt) {

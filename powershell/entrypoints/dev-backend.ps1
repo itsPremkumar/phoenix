@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Watch Rust backend files and automatically check, test, or restart `phoenix serve`.
 
@@ -79,11 +79,6 @@ if (-not $PSBoundParameters.ContainsKey('Port') -or $Port -le 0) {
 $env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir
 Write-Host "Dev target directory: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray
 
-# sccache is deliberately not used: its own dep-info re-spawn overflows the
-# Windows command line on the hub crates, and it dies under this machine's
-# memory pressure, after which cargo recompiles locally anyway.
-Disable-PhoenixSccache
-
 # Write-DevStep (timestamped) comes from powershell/shared/Phoenix.Console.ps1;
 # Stop-BackendOnPort comes from powershell/shared/Phoenix.Process.ps1.
 
@@ -93,7 +88,7 @@ function Invoke-BackendCycle {
     Push-Location -LiteralPath $repoRoot
     try {
         if ($Mode -eq 'check') {
-            & cargo check --locked -p $Crate --offline -j 1 --keep-going
+            Invoke-PhoenixDevBuild { & cargo check --locked -p $Crate --offline -j 1 --keep-going }
             $script:cycleExit = $LASTEXITCODE
         } elseif ($Mode -eq 'test') {
             # Pass values as arguments, never interpolate user filters into executable code.
@@ -101,7 +96,7 @@ function Invoke-BackendCycle {
             $testArgs = @('test','--locked','-p',$Crate,'--offline','-j','1')
             if ($TestFilter) { $testArgs += $TestFilter }
             $summary = @()
-            & $runner -Command '& cargo @testArgs' | ForEach-Object {
+            Invoke-PhoenixDevBuild { & $runner -Command '& cargo @testArgs' } | ForEach-Object {
                 Write-Output $_
                 if ("$_" -match '^test result: ok\. (\d+) passed;') { $summary += [int]$Matches[1] }
             }
@@ -110,7 +105,7 @@ function Invoke-BackendCycle {
                 throw "No passing tests found for $Crate. Check the test filter."
             }
         } else {
-            Invoke-PhoenixCliBuild -Offline
+            Invoke-PhoenixDevBuild { Invoke-PhoenixCliBuild -Offline }
             $exe = Join-Path $env:CARGO_TARGET_DIR 'debug/phoenix.exe'
             if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing $exe" }
             Stop-BackendOnPort -listenPort $Port -OwnedProcess $script:serveProc

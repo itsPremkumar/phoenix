@@ -22,7 +22,7 @@ try {
     $arguments = @('build','--locked','-p',$Package,'--bin',$Binary,'-j',"$Jobs")
     if ($Release) { $arguments += '--release' }
     if ($AllFeatures) { $arguments += '--all-features' }
-    & cargo @arguments @ExtraArgs
+    Invoke-PhoenixDevBuild { & cargo @arguments @ExtraArgs }
     $code = $LASTEXITCODE
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget

@@ -68,7 +68,7 @@ try {
         if (-not $health.status -or -not $health.version) { throw 'Unrecognized Phoenix health response.' }
     } else {
         $env:CARGO_TARGET_DIR = Resolve-PhoenixBuildTargetDir
-        if (-not $SkipBuild) { Invoke-PhoenixCliBuild }
+        if (-not $SkipBuild) { Invoke-PhoenixDevBuild { Invoke-PhoenixCliBuild } }
         $binary = Join-Path $env:CARGO_TARGET_DIR 'debug/phoenix.exe'
         if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing $binary. Run without -SkipBuild." }
         $env:PHOENIX_PORT = "$($apiUri.Port)"
