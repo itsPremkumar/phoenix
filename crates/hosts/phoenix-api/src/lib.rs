@@ -8440,7 +8440,9 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&cancel_body)
         );
-        gate.notify_one();
+        // The provider stays gated: cancellation is observed at the model-call
+        // boundary, so the run must terminate as cancelled rather than racing a
+        // released provider to a normal completion.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let run = store.get_run(run_id).await.unwrap().unwrap();
