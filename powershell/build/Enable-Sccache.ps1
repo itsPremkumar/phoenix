@@ -1,4 +1,21 @@
 # Session-only setup for direct cargo commands. Use a fresh shell to undo.
+#
+# Sets RUSTC_WRAPPER (sccache is the only approved compiler wrapper) and
+# CARGO_INCREMENTAL=0 through the shared policy in Phoenix.Build.ps1. Nothing
+# is written machine-wide or user-wide.
+#
+#   . .\powershell\build\Enable-Sccache.ps1
+#   . .\powershell\build\Enable-Sccache.ps1 -CacheSize 20G
+#   . .\powershell\build\Enable-Sccache.ps1 -CacheDir D:\sccache
+#
+# Prove that the cache actually produces hits (isolated target and server):
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\build\Verify-Sccache.ps1
+#
+# Server settings (SCCACHE_DIR, SCCACHE_CACHE_SIZE, SCCACHE_IDLE_TIMEOUT, ...)
+# are read when the server starts. An already running server keeps its startup
+# settings: run `sccache --stop-server` before changing them. A long build can
+# outlive the default 10-minute idle shutdown; set $env:SCCACHE_IDLE_TIMEOUT =
+# '0' before enabling to keep the server alive.
 [CmdletBinding()]
 param([ValidatePattern('^[1-9][0-9]*[KMGT]$')][string]$CacheSize, [string]$CacheDir)
 
