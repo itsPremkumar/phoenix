@@ -36,6 +36,10 @@ futures-util.workspace = true
 async-stream.workspace = true
 parking_lot.workspace = true
 tower-http = { workspace = true, optional = true }
+# The SurrealDB-backed stores open the external SurrealDB service through the
+# shared engine (SurrealEngine::open_isolated() in tests, never an embedded
+# engine); the engine is lib code, not a test-only dependency.
+phoenix-surreal-engine.workspace = true
 
 [features]
 default = ["surrealdb", "server"]
@@ -51,6 +55,3 @@ http = ["dep:reqwest"]
 [dev-dependencies]
 tempfile.workspace = true
 tower = { workspace = true, features = ["util"] }
-# DB-backed tests open one isolated database on the external test service via
-# SurrealEngine::open_isolated() (never an embedded engine).
-phoenix-surreal-engine.workspace = true

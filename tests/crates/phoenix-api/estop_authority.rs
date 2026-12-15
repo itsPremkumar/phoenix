@@ -14,8 +14,8 @@ use phoenix_config::Config;
 use phoenix_plugins::{FilePluginStateStore, PluginActivation, PluginHost, Registry};
 use phoenix_storage_surrealdb::{
     estop::{SCOPE_GLOBAL, SCOPE_OWNER},
-    ConversationRepository, EstopRepository, RunRepository, SurrealEstopRepository,
-    SurrealPluginStateStore, SurrealRepositories, LOCAL_OWNER_SCOPE,
+    EstopRepository, RunRepository, SurrealEstopRepository, SurrealPluginStateStore,
+    SurrealRepositories, LOCAL_OWNER_SCOPE,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -170,6 +170,18 @@ async fn estop_engaged_through_governance_plugin_route_blocks_agent_turn() {
     let app = application(&repositories, repositories.estops.clone()).await;
     let thread_id = seed_thread(&repositories).await;
 
+    // No anonymous stop toggling: without a credential the API layer refuses
+    // the request before the handler runs.
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("{GOVERNANCE_NAMESPACE}/estop/engage"),
+        None,
+        Some(json!({"reason": "anonymous attempt"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
     let (status, body) = engage_through_plugin_route(&app, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["engaged"], true);
@@ -248,10 +260,16 @@ async fn estop_does_not_admit_new_turns_while_one_run_is_in_flight() {
         .create_run_with_parent(run_id, thread_id, "an in-flight run", None)
         .await
         .expect("the in-flight run is created");
-    store
-        .transition_state(run_id, phoenix_core::RunState::Running, None)
-        .await
-        .expect("the in-flight run is running");
+    for next in [
+        phoenix_core::RunState::Planning,
+        phoenix_core::RunState::Ready,
+        phoenix_core::RunState::Running,
+    ] {
+        store
+            .transition_state(run_id, next, None)
+            .await
+            .expect("the in-flight run advances");
+    }
 
     let (status, _) = engage_through_plugin_route(&app, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -302,14 +320,15 @@ async fn owner_scoped_stop_blocks_agent_turn() {
     assert_turn_refused_by_stop(status, &body);
 }
 
-fn write_package(directory: &std::path::Path) {
+fn write_package(directory: &std::path::Path, id: &str) {
     std::fs::create_dir_all(directory).expect("the package directory is created");
     std::fs::write(
         directory.join(phoenix_plugins::registry::MANIFEST_FILE),
         serde_json::to_string_pretty(&json!({
-            "id": "acme.status",
+            "id": id,
             "version": "1.0.0",
             "description": "a test package",
+            "requested_permissions": ["tools.register"],
             "tools": []
         }))
         .expect("the manifest encodes"),
@@ -322,7 +341,7 @@ async fn plugin_enablement_written_by_standalone_cli_is_visible_to_the_server_re
     let repositories = isolated_repositories().await;
     let root = tempfile::tempdir().expect("a registry root");
     let source = tempfile::tempdir().expect("a package source");
-    write_package(source.path());
+    write_package(source.path(), "acme.status");
 
     // The standalone CLI (`phoenix plugins enable`) builds its registry from
     // the Surreal-backed store (phoenix-cli/src/config/plugins.rs::open_registry).
@@ -368,12 +387,12 @@ async fn plugin_enablement_written_by_standalone_cli_is_visible_to_the_server_re
         Arc::new(FilePluginStateStore::new(file_root.path())),
     );
     let file_source = tempfile::tempdir().expect("a second package source");
-    write_package(file_source.path());
+    write_package(file_source.path(), "acme.fileonly");
     file_registry
         .install(file_source.path())
         .expect("the package installs in the file registry");
     file_registry
-        .set_enabled("acme.status", true)
+        .set_enabled("acme.fileonly", true)
         .expect("the package enables in the file registry");
     assert!(file_root
         .path()
@@ -389,7 +408,7 @@ async fn plugin_enablement_written_by_standalone_cli_is_visible_to_the_server_re
     );
     assert!(
         surreal_view
-            .activation("acme.status")
+            .activation("acme.fileonly")
             .expect("the server registry reads")
             .is_none(),
         "a file-backed write is not visible to the server registry"

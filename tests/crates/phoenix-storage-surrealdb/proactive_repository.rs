@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     ProactiveCandidateDecision, ProactiveCandidateInput, ProactiveCandidateRepository,
 };
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealProactiveCandidateRepository};

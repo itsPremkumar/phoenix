@@ -12,6 +12,7 @@ use phoenix_storage_surrealdb::{
 };
 
 use phoenix_api_kernel::AppState;
+use phoenix_api_kernel::workflow_admission::dispatch_run;
 use phoenix_core::PhoenixError;
 
 use crate::execution::workflow_approvals;
@@ -352,36 +353,24 @@ async fn start_run(State(state): State<AppState>, Json(body): Json<Value>) -> Re
     else {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     };
-    let plan_version = body
-        .get("plan_version")
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    let run = WorkflowRunRow {
-        id: format!("wfr_{}", uuid::Uuid::now_v7().simple()),
-        workflow_id: workflow.id.clone(),
-        plan_version,
-        project_id: body
-            .get("project_id")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        state: "created".into(),
-        current_node: None,
-        results: "{}".into(),
-        signals: "[]".into(),
-        events: "[]".into(),
-        drift: "{}".into(),
-        error: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        started_at: None,
-        ended_at: None,
-    };
-    if let Err(error) = state.workflows().insert_workflow_run(&run).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    let requested_version = body.get("plan_version").and_then(Value::as_i64);
+    let project_id = body
+        .get("project_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    match phoenix_api_kernel::workflow_admission::admit_run(
+        &state,
+        &workflow.id,
+        requested_version,
+        project_id,
+        "[]".into(),
+    )
+    .await
+    {
+        // admit_run dispatches the created run when an executor is wired.
+        Ok(run) => (StatusCode::CREATED, Json(run_json(&run))).into_response(),
+        Err(error) => workflow_error(error),
     }
-    // A created run with an executor wired starts executing immediately.
-    maybe_advance(&state, &run.id);
-    (StatusCode::CREATED, Json(run_json(&run))).into_response()
 }
 
 async fn get_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
@@ -447,7 +436,7 @@ async fn step_run(
                 })
                 .await;
             // The posted result may unblock downstream nodes.
-            maybe_advance(&state, &run.id);
+            dispatch_run(&state, &run.id);
             Json(json!({"id": run.id, "node": node, "state": "running"})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -516,7 +505,7 @@ async fn signal_run(
                 })
                 .await;
             // A signal may satisfy a wait/signal-gated node.
-            maybe_advance(&state, &run.id);
+            dispatch_run(&state, &run.id);
             Json(json!({"id": run.id, "signals": signals.len()})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -641,7 +630,7 @@ async fn fork_run(
     }
     let _ = body;
     // A fork is a fresh run of the same graph — it executes like one.
-    maybe_advance(&state, &fork.id);
+    dispatch_run(&state, &fork.id);
     (StatusCode::CREATED, Json(run_json(&fork))).into_response()
 }
 
@@ -823,7 +812,7 @@ async fn approve_node(
     {
         Ok(outcome) => {
             if outcome.decision.approved() {
-                maybe_advance(&state, &outcome.run_id);
+                dispatch_run(&state, &outcome.run_id);
             }
             Json(json!({
                 "id": outcome.run_id,
@@ -842,6 +831,19 @@ async fn approve_node(
 /// unknown runs are 404, a decision that no longer applies is 409, a malformed
 /// decision is 400, and everything else is a server failure.
 fn approval_error(error: PhoenixError) -> Response {
+    let status = match &error {
+        PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
+        PhoenixError::Conflict(_) => StatusCode::CONFLICT,
+        PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    api_error(status, error.to_string())
+}
+
+/// Map a run-admission failure to the same `{"error": ...}` contract: an
+/// unknown workflow plan is 404, a workflow without a plan or a trigger that
+/// can no longer admit is 409, and storage failures are 500.
+fn workflow_error(error: PhoenixError) -> Response {
     let status = match &error {
         PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
         PhoenixError::Conflict(_) => StatusCode::CONFLICT,
@@ -1052,34 +1054,16 @@ async fn fire_trigger(State(state): State<AppState>, Path(trigger_id): Path<Stri
     else {
         return api_error(StatusCode::NOT_FOUND, "trigger not found");
     };
+    // The atomic admission below re-checks this inside its transaction; the
+    // early check only keeps the common refusal from doing that work.
     if !trigger.enabled {
         return api_error(StatusCode::CONFLICT, "the trigger is disabled");
     }
-    let _ = state
-        .workflows()
-        .mark_workflow_trigger_fired(&trigger_id, None)
-        .await;
-    let run = WorkflowRunRow {
-        id: format!("wfr_{}", uuid::Uuid::now_v7().simple()),
-        workflow_id: trigger.workflow_id.clone(),
-        plan_version: 1,
-        project_id: None,
-        state: "created".into(),
-        current_node: None,
-        results: "{}".into(),
-        signals: "[]".into(),
-        events: "[]".into(),
-        drift: "{}".into(),
-        error: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        started_at: None,
-        ended_at: None,
-    };
-    if let Err(error) = state.workflows().insert_workflow_run(&run).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    match phoenix_api_kernel::workflow_admission::admit_trigger_run(&state, &trigger).await {
+        // admit_trigger_run dispatches the admitted occurrence.
+        Ok(run) => Json(json!({"trigger": trigger_id, "run": run_json(&run)})).into_response(),
+        Err(error) => workflow_error(error),
     }
-    Json(json!({"trigger": trigger_id, "run": run_json(&run)})).into_response()
 }
 
 async fn list_quarantine(State(state): State<AppState>) -> Response {
@@ -1313,14 +1297,6 @@ async fn turns(State(state): State<AppState>, Json(body): Json<Value>) -> Respon
     .into_response()
 }
 
-/// Kick the executor for a run that may now be able to advance. A no-op when
-/// no executor is wired (ledger-only mode, e.g. unit-test assemblies).
-fn maybe_advance(state: &AppState, run_id: &str) {
-    if let Some(executor) = state.workflow_executor.as_ref() {
-        phoenix_api_kernel::workflow_executor::spawn_advance(executor, run_id);
-    }
-}
-
 async fn set_run_state(
     state: &AppState,
     run_id: &str,
@@ -1365,7 +1341,7 @@ async fn set_run_state(
             // A run set back to "running" (resume/recover) may now be able to
             // make progress on its own.
             if new_state == "running" {
-                maybe_advance(state, &run.id);
+                dispatch_run(state, &run.id);
             }
             Json(json!({"id": run.id, "state": new_state})).into_response()
         }

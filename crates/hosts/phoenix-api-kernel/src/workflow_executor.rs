@@ -70,6 +70,14 @@ pub fn is_terminal_run_state(state: &str) -> bool {
     phoenix_core::RunState::parse(state).is_some_and(|state| state.is_terminal())
 }
 
+/// Whether a run is re-dispatched after a restart. Only work that was admitted
+/// or in flight resumes: deliberate holds (a parked approval, a suspension, a
+/// reconciliation) are left for their owner.
+#[must_use]
+pub fn is_resumable_run_state(state: &str) -> bool {
+    matches!(state, "created" | "ready" | "running")
+}
+
 fn run_event(
     run_id: &str,
     kind: &str,
@@ -767,20 +775,34 @@ impl WorkflowExecutor {
         if is_terminal_run_state(&initial.state) {
             return initial.state;
         }
-        let Some(workflow) = self
+        // The run executes the immutable plan it was admitted with, never the
+        // workflow's current graph: a plan edit after admission cannot change
+        // what an admitted run executes.
+        let plan = match self
             .workflows
-            .get_workflow(&initial.workflow_id)
+            .get_workflow_plan(&initial.workflow_id, initial.plan_version)
             .await
-            .ok()
-            .flatten()
-        else {
-            return self
-                .fail_run(run_id, "the workflow definition no longer exists")
-                .await;
+        {
+            Ok(Some(plan)) => plan,
+            Ok(None) => {
+                return self
+                    .fail_run(
+                        run_id,
+                        &format!(
+                            "the run pins plan version {} of workflow `{}`, which no longer exists",
+                            initial.plan_version, initial.workflow_id
+                        ),
+                    )
+                    .await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, run = %run_id, "could not read the pinned workflow plan; leaving the run unchanged");
+                return initial.state;
+            }
         };
-        let (nodes, edges) = parse_graph(&workflow.graph);
+        let (nodes, edges) = parse_graph(&plan.graph);
         if nodes.is_empty() {
-            return self.fail_run(run_id, "the workflow graph has no nodes").await;
+            return self.fail_run(run_id, "the pinned workflow plan has no nodes").await;
         }
         let node_ids: Vec<String> = nodes.keys().cloned().collect();
         let iteration_cap = node_ids.len() * 2 + 4;
@@ -871,6 +893,28 @@ impl WorkflowExecutor {
         // that keeps producing "ready" nodes) terminate honestly.
         self.fail_run(run_id, "the graph did not settle within its node budget (a cycle?)")
             .await
+    }
+
+    /// Re-dispatch every resumable run: a crash between the run insert and its
+    /// spawn would otherwise orphan the run forever. Returns the ids it
+    /// re-dispatched, bounded by `limit`.
+    pub async fn sweep_resumable_runs(self: &Arc<Self>, limit: usize) -> Vec<String> {
+        let runs = match self.workflows.list_workflow_runs(None, limit).await {
+            Ok(runs) => runs,
+            Err(error) => {
+                tracing::warn!(%error, "could not list workflow runs for the recovery sweep");
+                return Vec::new();
+            }
+        };
+        let mut dispatched = Vec::new();
+        for run in runs
+            .into_iter()
+            .filter(|run| is_resumable_run_state(&run.state))
+        {
+            spawn_advance(self, &run.id);
+            dispatched.push(run.id);
+        }
+        dispatched
     }
 }
 
@@ -993,6 +1037,18 @@ pub fn spawn_advance(executor: &Arc<WorkflowExecutor>, run_id: &str) {
     tokio::spawn(async move {
         let state = executor.advance_run(&run_id).await;
         tracing::info!(run = %run_id, state = %state, "workflow executor advance finished");
+    });
+}
+
+/// Fire-and-forget recovery sweep for the server's startup path.
+pub fn spawn_recovery_sweep(executor: &Arc<WorkflowExecutor>, limit: usize) {
+    let executor = executor.clone();
+    tokio::spawn(async move {
+        let recovered = executor.sweep_resumable_runs(limit).await;
+        tracing::info!(
+            runs = recovered.len(),
+            "workflow recovery sweep re-dispatched admitted runs"
+        );
     });
 }
 
@@ -1154,5 +1210,16 @@ mod tests {
         assert!(is_terminal_run_state("cancelled"));
         assert!(!is_terminal_run_state(RECONCILIATION_STATE));
         assert!(!is_terminal_run_state(AWAITING_APPROVAL_STATE));
+    }
+
+    #[test]
+    fn the_recovery_sweep_resumes_admitted_work_but_not_holds() {
+        assert!(is_resumable_run_state("created"));
+        assert!(is_resumable_run_state("ready"));
+        assert!(is_resumable_run_state("running"));
+        assert!(!is_resumable_run_state(AWAITING_APPROVAL_STATE));
+        assert!(!is_resumable_run_state(RECONCILIATION_STATE));
+        assert!(!is_resumable_run_state("suspended"));
+        assert!(!is_resumable_run_state("completed"));
     }
 }

@@ -105,6 +105,10 @@ path = "../../../../tests/crates/phoenix-storage-surrealdb/schema_invariants.rs"
 name = "evolution_repository"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/evolution_repository.rs"
 
+[[test]]
+name = "proactive_repository"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/proactive_repository.rs"
+
 [dependencies]
 anyhow.workspace = true
 aes-gcm.workspace = true

@@ -27,6 +27,7 @@ pub mod http_security;
 pub mod model_support;
 pub mod ownership;
 pub mod runtime_config_state;
+pub mod workflow_admission;
 pub mod workflow_executor;
 
 pub use runtime_config_state::{LegacyConfigUnavailable, RuntimeConfigState};

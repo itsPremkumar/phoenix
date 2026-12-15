@@ -219,8 +219,10 @@ pub async fn decide_approval(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_api_kernel::workflow_executor::AWAITING_APPROVAL_EVENT;
     use phoenix_storage_surrealdb::{
-        WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowTriggerRow, WorkflowWorktreeRow,
+        WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunRow, WorkflowTriggerRow,
+        WorkflowWorktreeRow,
     };
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

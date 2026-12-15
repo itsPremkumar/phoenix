@@ -43,24 +43,17 @@ async fn start_run(
         Ok(None) => return not_found(format!("workflow `{workflow_id}`")),
         Err(error) => return map_error(error),
     }
-    let version = match body.get("plan_version").and_then(Value::as_i64) {
-        Some(version) => version,
-        None => {
-            let plans = match repository.list_workflow_plans(&workflow_id).await {
-                Ok(plans) => plans,
-                Err(error) => return map_error(error),
-            };
-            match plans.iter().map(|plan| plan.version).max() {
-                Some(version) => version,
-                None => return conflict("the workflow has no plan; add a plan version first"),
-            }
-        }
-    };
-    match repository.get_workflow_plan(&workflow_id, version).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return not_found(format!("plan v{version} of workflow `{workflow_id}`")),
+    let requested = body.get("plan_version").and_then(Value::as_i64);
+    let version = match phoenix_api_kernel::workflow_admission::resolve_plan_version(
+        repository.as_ref(),
+        &workflow_id,
+        requested,
+    )
+    .await
+    {
+        Ok(version) => version,
         Err(error) => return map_error(error),
-    }
+    };
     let run_id = body
         .get("run_id")
         .and_then(Value::as_str)
@@ -88,13 +81,17 @@ async fn start_run(
         ended_at: None,
     };
     match repository.insert_workflow_run(&run).await {
-        Ok(()) => created(json!({
-            "run_id": run_id,
-            "workflow_id": workflow_id,
-            "plan_version": version,
-            "state": "created",
-            "detail": "the run exists in the runtime's own run table; the runtime advances it",
-        })),
+        Ok(()) => {
+            // The run exists durably; hand it to the executor so it advances.
+            phoenix_api_kernel::workflow_admission::dispatch_run(&state, &run_id);
+            created(json!({
+                "run_id": run_id,
+                "workflow_id": workflow_id,
+                "plan_version": version,
+                "state": "created",
+                "detail": "the run exists in the runtime's own run table; the runtime advances it",
+            }))
+        }
         Err(error) => map_error(error),
     }
 }

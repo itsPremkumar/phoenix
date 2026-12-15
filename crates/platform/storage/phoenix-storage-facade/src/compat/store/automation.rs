@@ -42,14 +42,69 @@ impl Store {
         self.repositories.automations.delete_automation(id).await
     }
 
-    pub async fn claim_due_automations(
+    pub async fn list_due_automations(
         &self,
         now: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::automations::AutomationRow>> {
         self.repositories
             .automations
-            .claim_due_automations(now, limit)
+            .list_due_automations(now, limit)
+            .await
+    }
+
+    pub async fn claim_automation_occurrence(
+        &self,
+        request: crate::automations::AutomationClaimRequest<'_>,
+    ) -> phoenix_core::Result<Option<crate::automations::AutomationClaim>> {
+        self.repositories
+            .automations
+            .claim_automation_occurrence(request)
+            .await
+    }
+
+    pub async fn recover_automation_occurrences(
+        &self,
+        now: &str,
+        older_than: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::automations::ClaimedAutomationOccurrence>> {
+        self.repositories
+            .automations
+            .recover_automation_occurrences(now, older_than, limit)
+            .await
+    }
+
+    pub async fn renew_automation_occurrence(
+        &self,
+        run_id: &str,
+        receipt_id: &str,
+        fence: &str,
+        now: &str,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .automations
+            .renew_automation_occurrence(run_id, receipt_id, fence, now)
+            .await
+    }
+
+    pub async fn complete_automation_occurrence(
+        &self,
+        completion: &crate::automations::AutomationRunCompletion,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .automations
+            .complete_automation_occurrence(completion)
+            .await
+    }
+
+    pub async fn find_in_flight_automation_run(
+        &self,
+        job_id: &str,
+    ) -> phoenix_core::Result<Option<crate::automations::AutomationRunRow>> {
+        self.repositories
+            .automations
+            .find_in_flight_automation_run(job_id)
             .await
     }
 
@@ -659,14 +714,64 @@ impl crate::AutomationRepository for Store {
     async fn delete_automation(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.automations.delete_automation(id).await
     }
-    async fn claim_due_automations(
+    async fn list_due_automations(
         &self,
         now: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::automations::AutomationRow>> {
         self.repositories
             .automations
-            .claim_due_automations(now, limit)
+            .list_due_automations(now, limit)
+            .await
+    }
+    async fn claim_automation_occurrence(
+        &self,
+        request: crate::automations::AutomationClaimRequest<'_>,
+    ) -> phoenix_core::Result<Option<crate::automations::AutomationClaim>> {
+        self.repositories
+            .automations
+            .claim_automation_occurrence(request)
+            .await
+    }
+    async fn recover_automation_occurrences(
+        &self,
+        now: &str,
+        older_than: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::automations::ClaimedAutomationOccurrence>> {
+        self.repositories
+            .automations
+            .recover_automation_occurrences(now, older_than, limit)
+            .await
+    }
+    async fn renew_automation_occurrence(
+        &self,
+        run_id: &str,
+        receipt_id: &str,
+        fence: &str,
+        now: &str,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .automations
+            .renew_automation_occurrence(run_id, receipt_id, fence, now)
+            .await
+    }
+    async fn complete_automation_occurrence(
+        &self,
+        completion: &crate::automations::AutomationRunCompletion,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .automations
+            .complete_automation_occurrence(completion)
+            .await
+    }
+    async fn find_in_flight_automation_run(
+        &self,
+        job_id: &str,
+    ) -> phoenix_core::Result<Option<crate::automations::AutomationRunRow>> {
+        self.repositories
+            .automations
+            .find_in_flight_automation_run(job_id)
             .await
     }
     async fn insert_automation_run(
@@ -1023,6 +1128,16 @@ impl crate::WorkflowRepository for Store {
         self.repositories
             .workflows
             .mark_workflow_trigger_fired(id, due_at)
+            .await
+    }
+    async fn admit_trigger_occurrence(
+        &self,
+        trigger_id: &str,
+        run: &crate::WorkflowRunRow,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .workflows
+            .admit_trigger_occurrence(trigger_id, run)
             .await
     }
     async fn delete_workflow_trigger(&self, id: &str) -> phoenix_core::Result<bool> {
