@@ -94,8 +94,6 @@ pub use repositories::workflow_repository::SurrealWorkflowRepository;
 pub use repositories::worktree::SurrealWorktreeRepository;
 pub use runtime::SurrealRepositories;
 
-pub const ENGINE_VERSION: &str = "4.0.0";
-
 pub use phoenix_storage_facade::compat;
 pub mod contracts_cron_repository;
 
