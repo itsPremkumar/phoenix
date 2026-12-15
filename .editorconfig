@@ -1,0 +1,27 @@
+# Editor defaults for the Phoenix repository. Editors apply these through
+# their EditorConfig support; no CI gate enforces them.
+#
+# Line endings follow .gitattributes: text files are stored and checked out as
+# LF, so new files are written LF here too.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+# Web assets, JSON and generated data use two spaces.
+[*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css,scss,html,vue,svelte,yml,yaml}]
+indent_size = 2
+
+# Markdown keeps trailing whitespace: two trailing spaces are a hard break.
+[*.{md,markdown}]
+indent_size = 2
+trim_trailing_whitespace = false
+
+# SurrealQL and SQL migrations are Rust-adjacent, four spaces.
+[*.{rs,sql,surql,toml}]
+indent_size = 4

@@ -2,6 +2,8 @@ import { defineConfig, loadEnv, type PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { readFileSync } from "node:fs";
 import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/packaging/frontend-artifact.mjs";
 import { inspectRepository } from "../scripts/inventory/production-inventory.mjs";
@@ -43,16 +45,41 @@ export default defineConfig(({ command, mode }) => {
   resolve: {
     alias: { "@": path.resolve(frontend, "src") },
   },
+  optimizeDeps: {
+    // Pre-bundle the runtime dependencies the app imports on first paint (or
+    // from lazy routes) so a dev-server start does not re-optimize and reload
+    // the page when they are discovered late.
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react-router-dom",
+      "react-markdown",
+      "remark-gfm",
+      "lucide-react",
+      "class-variance-authority",
+      "clsx",
+      "tailwind-merge",
+      "qrcode",
+      "jsqr",
+    ],
+  },
   server: {
     host: endpoints.host,
     port: endpoints.dev_ui,
     strictPort: true,
+    warmup: {
+      // Transform the entry graph before the first request arrives.
+      clientFiles: ["./src/main.tsx", "./src/App.tsx"],
+    },
     watch: {
       // Playwright writes browser profiles, screenshots and reports into the
       // frontend tree, and tooling drops typecheck logs there too. Watching a
       // locked generated file crashes Vite with EBUSY, so those are excluded.
       ignored: [
+        "**/.pw-cache/**",
         "**/.pw-tmp/**",
+        "**/.verification/**",
         "**/test-results/**",
         "**/playwright-report/**",
         "**/*.log",
@@ -66,6 +93,18 @@ export default defineConfig(({ command, mode }) => {
         target,
         changeOrigin: true,
         ws: true,
+        configure: (proxy) => {
+          // The dev backend restarts on every Rust rebuild. A request that
+          // lands in that window is refused, and the default handler dumps an
+          // unhandled proxy error; answer 503 instead so the UI can show an
+          // unavailable state and retry on the next poll.
+          proxy.on("error", (error: Error, _request: IncomingMessage, response: ServerResponse | Socket) => {
+            if ("writeHead" in response && !response.headersSent) {
+              response.writeHead(503, { "Content-Type": "application/json" });
+              response.end(JSON.stringify({ error: "phoenix_api_unavailable", detail: error.message }));
+            }
+          });
+        },
       },
     },
   },

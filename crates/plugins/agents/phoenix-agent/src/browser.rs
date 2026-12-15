@@ -85,14 +85,7 @@ impl AgentRunner {
                 descriptor.provider
             )));
         }
-        let run_permit = self
-            .run_admission
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| phoenix_core::PhoenixError::RateLimited {
-                provider: "gateway_run_capacity_exhausted".into(),
-                retry_after_ms: 1_000,
-            })?;
+        let run_permit = self.admit_turn()?;
         self.runs()
             .create_run_with_parent(run_id, thread_id, content, None)
             .await?;
@@ -232,14 +225,7 @@ impl AgentRunner {
         }
         let streaming = descriptor.kind != phoenix_core::ProviderKind::Gemini
             && descriptor.capabilities.streaming != phoenix_core::CapabilityState::Unsupported;
-        let run_permit = self
-            .run_admission
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| phoenix_core::PhoenixError::RateLimited {
-                provider: "gateway_run_capacity_exhausted".into(),
-                retry_after_ms: 1_000,
-            })?;
+        let run_permit = self.admit_turn()?;
         if !self
             .store
             .prepare_browser_run(run_id, thread_id, &content, &model_id)
@@ -300,14 +286,7 @@ impl AgentRunner {
     }
 
     pub async fn resume_browser_approval(&self, approval_id: ApprovalId) -> Result<(RunId, bool)> {
-        let run_permit = self
-            .run_admission
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| PhoenixError::RateLimited {
-                provider: "gateway_run_capacity_exhausted".into(),
-                retry_after_ms: 1_000,
-            })?;
+        let run_permit = self.admit_turn()?;
         let (run_id, claimed) = self.store.prepare_browser_resume(approval_id).await?;
         if !claimed {
             return Ok((run_id, false));

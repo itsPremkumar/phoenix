@@ -33,6 +33,9 @@ phoenix doctor
 phoenix capabilities --deep
 ```
 
+Mutating probes (store round-trips, a live agent turn) are skipped unless you
+pass `--allow-mutating-probes`; use it only against disposable staging.
+
 ## 4. Open the interfaces
 
 - Web UI: `http://127.0.0.1:8181`

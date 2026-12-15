@@ -302,6 +302,7 @@ async fn a_commit_publishes_the_version_and_the_audit_together() {
                 candidate_id: "candidate-commit".into(),
                 expected_state: "approved".into(),
                 next_state: "promoted".into(),
+                rejection_reason: None,
             }),
             expected_live_version: Some(1),
         })
@@ -376,4 +377,125 @@ async fn a_stale_baseline_commit_writes_nothing() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn an_audit_only_decision_guards_the_live_baseline() {
+    let repositories = SurrealRepositories::open_isolated("evolution-approve-guard-test")
+        .await
+        .unwrap();
+    let repository = repositories.evolution.scoped_to("owner-approve");
+    repository
+        .create_evolution_experiment("exp-approve", "prompt", "approve", "{}", None, None)
+        .await
+        .unwrap();
+    repository
+        .push_evolution_version("version-1", "prompt", "approve", "v1", None, None)
+        .await
+        .unwrap();
+
+    let spec = |id: &str, expected: i64| EvolutionCommitSpec {
+        decision: EvolutionDecisionSpec {
+            id: id.into(),
+            experiment_id: "exp-approve".into(),
+            candidate_id: None,
+            decision: "approved".into(),
+            reason: None,
+            decided_by: Some("usr_reviewer".into()),
+            actor_role: Some("operator".into()),
+            baseline_version: Some(0),
+            candidate_digest: None,
+        },
+        version_change: None,
+        candidate: None,
+        expected_live_version: Some(expected),
+    };
+    let error = repository
+        .commit_evolution_decision(spec("decision-approve-stale", 0))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("moved from 0 to 1"), "{error}");
+    assert!(repository
+        .list_evolution_decisions("exp-approve")
+        .await
+        .unwrap()
+        .is_empty());
+
+    let outcome = repository
+        .commit_evolution_decision(spec("decision-approve-ok", 1))
+        .await
+        .unwrap();
+    assert_eq!(outcome.decision.decided_by.as_deref(), Some("usr_reviewer"));
+    assert_eq!(outcome.decision.result_version, None);
+    assert_eq!(
+        repository
+            .list_evolution_decisions("exp-approve")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_rejection_commit_persists_the_reason_on_the_candidate() {
+    let repositories = SurrealRepositories::open_isolated("evolution-reject-test")
+        .await
+        .unwrap();
+    let repository = repositories.evolution.scoped_to("owner-reject");
+    repository
+        .create_evolution_experiment("exp-reject", "prompt", "reject", "{}", None, None)
+        .await
+        .unwrap();
+    repository
+        .insert_evolution_candidate(EvolutionCandidateSpec {
+            id: "candidate-reject",
+            experiment_id: "exp-reject",
+            iteration: 1,
+            target_kind: "prompt",
+            target_name: "reject",
+            body: "the candidate",
+            parent_id: None,
+            state: "approved",
+            score_json: None,
+            composite: None,
+            constraints_json: "[]",
+            rejection_reason: None,
+            rationale: None,
+        })
+        .await
+        .unwrap();
+
+    let outcome = repository
+        .commit_evolution_decision(EvolutionCommitSpec {
+            decision: EvolutionDecisionSpec {
+                id: "decision-reject".into(),
+                experiment_id: "exp-reject".into(),
+                candidate_id: Some("candidate-reject".into()),
+                decision: "rejected".into(),
+                reason: Some("it regressed".into()),
+                decided_by: Some("usr_reviewer".into()),
+                actor_role: Some("operator".into()),
+                baseline_version: Some(0),
+                candidate_digest: Some("digest".into()),
+            },
+            version_change: None,
+            candidate: Some(EvolutionCandidateTransition {
+                candidate_id: "candidate-reject".into(),
+                expected_state: "approved".into(),
+                next_state: "rejected".into(),
+                rejection_reason: Some("it regressed".into()),
+            }),
+            expected_live_version: Some(0),
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome.decision.decision, "rejected");
+    let candidate = repository
+        .list_evolution_candidates("exp-reject")
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(candidate.state, "rejected");
+    assert_eq!(candidate.rejection_reason.as_deref(), Some("it regressed"));
 }

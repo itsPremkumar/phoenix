@@ -26,4 +26,13 @@ try {
     $result = Invoke-PhoenixDevBuild { 'fallback' }
     if ($result -ne 'fallback') { throw 'Auto fallback failed' }
 } finally { $env:PATH = $originalPath }
-Write-Host 'Cache modes, conflict handling, exit propagation and restoration passed.'
+
+# Server-port derivation is pure. Windows PowerShell 5.1 runs on .NET Framework
+# (no static SHA256.HashData), so this also guards that compatibility path.
+$portA = Get-PhoenixSccachePort -CacheDir 'phoenix-cache-a'
+$portB = Get-PhoenixSccachePort -CacheDir 'phoenix-cache-a'
+$portC = Get-PhoenixSccachePort -CacheDir 'phoenix-cache-b'
+if ($portA -ne $portB) { throw 'Server-port derivation is not deterministic' }
+if ($portA -lt 49152 -or $portA -gt 65535) { throw "Server port $portA is outside the dynamic range" }
+if ($portA -eq $portC) { throw 'Different cache directories derived the same server port' }
+Write-Host 'Cache modes, conflict handling, exit propagation, restoration and port derivation passed.'

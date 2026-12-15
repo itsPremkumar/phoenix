@@ -9,13 +9,14 @@
 
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::{
-    WorkflowRepository, WorkflowRunEventRow, WorkflowRunUpdate,
+    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowRepository, WorkflowRunEventRow,
+    WorkflowRunUpdate,
 };
 use serde_json::{json, Value};
 
 use phoenix_api_kernel::workflow_executor::{
-    is_terminal_run_state, RunApprovalLedger, AWAITING_APPROVAL_STATE, APPROVED_EVENT,
-    REJECTED_EVENT, RUN_EVENT_READ_LIMIT,
+    is_terminal_run_state, RunApprovalLedger, APPROVED_EVENT, AWAITING_APPROVAL_EVENT,
+    AWAITING_APPROVAL_STATE, REJECTED_EVENT, RUN_EVENT_READ_LIMIT,
 };
 
 /// A node approval decision. Anything else is a request error.
@@ -72,10 +73,12 @@ pub fn parse_decision(body: &Value) -> Result<ApprovalDecision> {
 
 /// Decide the run's current waiting step.
 ///
-/// The decision is appended as a durable event first; only then does the run
-/// move (to `running` when approved, to `failed` when rejected), fenced on the
-/// revision that was read. A failed event write returns an error and leaves
-/// the run untouched.
+/// The decision event and the run move (to `running` when approved, to
+/// `failed` when rejected) are committed together by
+/// [`WorkflowRepository::commit_workflow_approval`], fenced on the revision
+/// that was read: either both are durable or neither is. The reason recorded
+/// on a rejection is the same string stored in the decision event, so the
+/// executor's approval ledger and the run error agree.
 ///
 /// # Errors
 /// Returns [`PhoenixError::NotFound`] for an unknown run,
@@ -147,9 +150,16 @@ pub async fn decide_approval(
         )));
     }
     let rejected = decision == ApprovalDecision::Rejected;
-    let reason = match note.map(str::trim).filter(|note| !note.is_empty()) {
-        Some(note) => format!("node `{node_id}` was rejected by the owner: {note}"),
-        None => format!("node `{node_id}` was rejected by the owner"),
+    // One canonical reason string: the run error and the decision event carry
+    // the same value, so the executor's ledger and the run never disagree.
+    let trimmed_note = note.map(str::trim).filter(|note| !note.is_empty());
+    let reason = if rejected {
+        Some(match trimmed_note {
+            Some(note) => format!("node `{node_id}` was rejected by the owner: {note}"),
+            None => format!("node `{node_id}` was rejected by the owner"),
+        })
+    } else {
+        trimmed_note.map(str::to_owned)
     };
     let event = WorkflowRunEventRow {
         // Deterministic: a concurrent second decision for the same waiting
@@ -157,69 +167,81 @@ pub async fn decide_approval(
         id: format!("wre_appr_{run_id}_{awaiting_seq}"),
         run_id: run_id.to_string(),
         seq: 0,
-        kind: if rejected { REJECTED_EVENT } else { APPROVED_EVENT }.to_string(),
+        kind: if rejected {
+            REJECTED_EVENT
+        } else {
+            APPROVED_EVENT
+        }
+        .to_string(),
         node: Some(node_id.to_string()),
-        message: note.map(str::to_owned),
+        message: reason.clone(),
         payload: json!({
             "node": node_id,
             "decision": decision.as_str(),
             "awaiting_seq": awaiting_seq,
-            "note": note,
+            "reason": reason,
         })
         .to_string(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = workflows.append_workflow_run_event(&event).await {
-        // Distinguish a lost race (another decision landed first) from a real
-        // storage failure.
-        let raced = workflows
-            .list_workflow_run_events(run_id, RUN_EVENT_READ_LIMIT)
-            .await
-            .map(|events| RunApprovalLedger::from_events(&events).decision(awaiting_seq).is_some())
-            .unwrap_or(false);
-        return Err(if raced {
-            PhoenixError::Conflict(format!(
-                "the waiting step {awaiting_seq} was already decided"
-            ))
-        } else {
-            PhoenixError::Storage(format!("could not record the approval decision: {error}"))
-        });
-    }
     let now = chrono::Utc::now().to_rfc3339();
-    let applied = workflows
-        .update_workflow_run(WorkflowRunUpdate {
-            id: run_id,
-            state: Some(if rejected { "failed" } else { "running" }),
-            current_node: Some(node_id),
-            error: if rejected {
-                Some(Some(reason.as_str()))
-            } else {
-                None
+    let outcome = workflows
+        .commit_workflow_approval(WorkflowApprovalCommit {
+            run_id,
+            expected_run_revision: run.revision(),
+            expected_state: AWAITING_APPROVAL_STATE,
+            node: node_id,
+            awaiting_seq,
+            waiting_kind: AWAITING_APPROVAL_EVENT,
+            event,
+            update: WorkflowRunUpdate {
+                id: run_id,
+                state: Some(if rejected { "failed" } else { "running" }),
+                current_node: Some(node_id),
+                error: if rejected {
+                    reason.as_deref().map(Some)
+                } else {
+                    None
+                },
+                ended_at: if rejected {
+                    Some(Some(now.as_str()))
+                } else {
+                    None
+                },
+                ..Default::default()
             },
-            ended_at: if rejected { Some(Some(now.as_str())) } else { None },
-            expected_updated_at: Some(run.revision()),
-            ..Default::default()
         })
-        .await
-        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-    if !applied {
-        return Err(PhoenixError::Conflict(
+        .await?;
+    match outcome {
+        WorkflowApprovalCommitOutcome::Applied { .. } => Ok(ApprovalOutcome {
+            run_id: run_id.to_string(),
+            node: node_id.to_string(),
+            decision,
+            awaiting_seq,
+        }),
+        WorkflowApprovalCommitOutcome::RunNotFound => Err(PhoenixError::NotFound {
+            entity: "workflow run",
+            id: run_id.to_string(),
+        }),
+        WorkflowApprovalCommitOutcome::StaleRevision => Err(PhoenixError::Conflict(
             "the run changed while the approval was being recorded; the decision was not applied"
                 .to_string(),
-        ));
+        )),
+        WorkflowApprovalCommitOutcome::NotWaiting => Err(PhoenixError::Conflict(
+            "the run is no longer waiting for this approval".to_string(),
+        )),
+        WorkflowApprovalCommitOutcome::WaitingStepChanged => Err(PhoenixError::Conflict(
+            "the waiting step changed; the decision was not applied".to_string(),
+        )),
+        WorkflowApprovalCommitOutcome::AlreadyDecided => Err(PhoenixError::Conflict(format!(
+            "the waiting step {awaiting_seq} was already decided"
+        ))),
     }
-    Ok(ApprovalOutcome {
-        run_id: run_id.to_string(),
-        node: node_id.to_string(),
-        decision,
-        awaiting_seq,
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_api_kernel::workflow_executor::AWAITING_APPROVAL_EVENT;
     use phoenix_storage_surrealdb::{
         WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunRow, WorkflowTriggerRow,
         WorkflowWorktreeRow,
@@ -294,6 +316,46 @@ mod tests {
         fn next_revision(&self) -> String {
             format!("rev-{}", self.revisions.fetch_add(1, Ordering::SeqCst))
         }
+
+        /// Apply the configured concurrent writer to `id`, if any.
+        fn race_if_configured(&self, runs: &mut HashMap<String, WorkflowRunRow>, id: &str) {
+            let raced = self
+                .race_on_update
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let (Some(state), Some(run)) = (raced, runs.get_mut(id)) {
+                run.state = state;
+                run.updated_at = Some(self.next_revision());
+            }
+        }
+    }
+
+    fn apply_update(run: &mut WorkflowRunRow, update: WorkflowRunUpdate<'_>) {
+        if let Some(state) = update.state {
+            run.state = state.into();
+        }
+        if let Some(node) = update.current_node {
+            run.current_node = Some(node.into());
+        }
+        if let Some(results) = update.results {
+            run.results = results.into();
+        }
+        if let Some(signals) = update.signals {
+            run.signals = signals.into();
+        }
+        if let Some(events) = update.events {
+            run.events = events.into();
+        }
+        if let Some(drift) = update.drift {
+            run.drift = drift.into();
+        }
+        if let Some(error) = update.error {
+            run.error = error.map(str::to_owned);
+        }
+        if let Some(ended_at) = update.ended_at {
+            run.ended_at = ended_at.map(str::to_owned);
+        }
     }
 
     fn unmodelled<T>() -> Result<T> {
@@ -356,15 +418,7 @@ mod tests {
                 .runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let raced = self
-                .race_on_update
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let (Some(state), Some(run)) = (raced, runs.get_mut(update.id)) {
-                run.state = state;
-                run.updated_at = Some(self.next_revision());
-            }
+            self.race_if_configured(&mut runs, update.id);
             let Some(run) = runs.get_mut(update.id) else {
                 return Ok(false);
             };
@@ -373,32 +427,65 @@ mod tests {
                     return Ok(false);
                 }
             }
-            if let Some(state) = update.state {
-                run.state = state.into();
-            }
-            if let Some(node) = update.current_node {
-                run.current_node = Some(node.into());
-            }
-            if let Some(results) = update.results {
-                run.results = results.into();
-            }
-            if let Some(signals) = update.signals {
-                run.signals = signals.into();
-            }
-            if let Some(events) = update.events {
-                run.events = events.into();
-            }
-            if let Some(drift) = update.drift {
-                run.drift = drift.into();
-            }
-            if let Some(error) = update.error {
-                run.error = error.map(str::to_owned);
-            }
-            if let Some(ended_at) = update.ended_at {
-                run.ended_at = ended_at.map(str::to_owned);
-            }
+            apply_update(run, update);
             run.updated_at = Some(self.next_revision());
             Ok(true)
+        }
+        async fn commit_workflow_approval(
+            &self,
+            commit: WorkflowApprovalCommit<'_>,
+        ) -> Result<WorkflowApprovalCommitOutcome> {
+            if self.fail_appends.load(Ordering::SeqCst) {
+                return Err(PhoenixError::Storage(
+                    "injected approval write failure".into(),
+                ));
+            }
+            let mut runs = self
+                .runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A concurrent writer (a cancel) landing between the caller's read
+            // and this commit.
+            self.race_if_configured(&mut runs, commit.run_id);
+            let Some(run) = runs.get_mut(commit.run_id) else {
+                return Ok(WorkflowApprovalCommitOutcome::RunNotFound);
+            };
+            if run.revision() != commit.expected_run_revision {
+                return Ok(WorkflowApprovalCommitOutcome::StaleRevision);
+            }
+            if run.state != commit.expected_state
+                || run.current_node.as_deref() != Some(commit.node)
+            {
+                return Ok(WorkflowApprovalCommitOutcome::NotWaiting);
+            }
+            let mut events = self
+                .events
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if events.iter().any(|event| event.id == commit.event.id) {
+                return Ok(WorkflowApprovalCommitOutcome::AlreadyDecided);
+            }
+            if !events.iter().any(|event| {
+                event.run_id == commit.run_id
+                    && event.seq == commit.awaiting_seq
+                    && event.kind == commit.waiting_kind
+            }) {
+                return Ok(WorkflowApprovalCommitOutcome::WaitingStepChanged);
+            }
+            let seq = events
+                .iter()
+                .filter(|event| event.run_id == commit.run_id)
+                .map(|event| event.seq)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            events.push(WorkflowRunEventRow {
+                seq,
+                ..commit.event.clone()
+            });
+            apply_update(run, commit.update);
+            run.updated_at = Some(self.next_revision());
+            Ok(WorkflowApprovalCommitOutcome::Applied { seq })
         }
         async fn bind_run_project(&self, _id: &str, _project_id: &str) -> Result<bool> {
             unmodelled()
@@ -662,5 +749,46 @@ mod tests {
         assert_eq!(run.state, "failed");
         assert!(run.error.unwrap_or_default().contains("rejected"));
         assert!(run.ended_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_rejection_records_one_reason_on_the_run_and_the_decision_event() {
+        let repository = parked_repository();
+        let decision = parse_decision(&json!({"decision": "rejected"})).expect("a known decision");
+        decide_approval(
+            &repository,
+            "run-1",
+            "node-a",
+            decision,
+            None,
+            Some("  too risky  "),
+        )
+        .await
+        .expect("the rejection is applied");
+        let run = repository.run("run-1");
+        assert_eq!(run.state, "failed");
+        let recorded = run.error.expect("the rejection reason is on the run");
+        assert_eq!(
+            recorded,
+            "node `node-a` was rejected by the owner: too risky"
+        );
+        let events = repository.events_for("run-1");
+        let decision_event = events.last().expect("the decision event");
+        let payload: Value =
+            serde_json::from_str(&decision_event.payload).expect("the payload is JSON");
+        assert_eq!(
+            payload["reason"],
+            json!(recorded),
+            "the event carries the same reason as the run"
+        );
+        assert!(
+            payload.get("note").is_none(),
+            "the decision payload has one reason key"
+        );
+        let ledger = RunApprovalLedger::from_events(&events);
+        let record = ledger
+            .current_decision("node-a")
+            .expect("the executor can observe the decision");
+        assert_eq!(record.reason.as_deref(), Some(recorded.as_str()));
     }
 }

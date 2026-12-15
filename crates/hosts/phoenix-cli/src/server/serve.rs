@@ -810,7 +810,11 @@ async fn run_startup(
     host_plugins.push(Arc::new(
         phoenix_groupchat::GroupChatPlugin::new().with_repository(repos.group_graph()),
     ));
-    host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
+    host_plugins.push(Arc::new(
+        phoenix_fleet::FleetPlugin::new()
+            .with_batch_repository(store.repositories().batches.clone())
+            .with_policy(phoenix_api::auth::build_policy(&config)?),
+    ));
     host_plugins.push(company_plugin);
     host_plugins.push(Arc::new(
         phoenix_graph_engine::codeintel::CodeIntelPlugin::new(),
@@ -1630,6 +1634,9 @@ async fn run_startup(
             tools.clone(),
         ),
     ));
+    if let Some(executor) = extras.workflow_executor.as_ref() {
+        phoenix_api::workflow_executor::spawn_recovery_sweep(executor, 10_000);
+    }
 
     setup::mount_additional_plugin(
         &mut plugin_host,
@@ -1753,18 +1760,25 @@ async fn run_startup(
                         _ = cancel.cancelled() => break,
                         _ = ticker.tick() => {
                             if let Err(error) = worker
-                                .step(32, |batches| async move {
-                                    if !batches.is_empty() {
-                                        tracing::debug!(
-                                            batch_count = batches.len(),
-                                            "processed memory_item changefeed batches"
-                                        );
-                                    }
-                                    Ok(())
-                                })
+                                .catch_up(
+                                    phoenix_storage_surrealdb::changefeed::CatchUpBudget {
+                                        page_limit: 32,
+                                        ..Default::default()
+                                    },
+                                    cancel.cancelled(),
+                                    |batches| async move {
+                                        if !batches.is_empty() {
+                                            tracing::debug!(
+                                                batch_count = batches.len(),
+                                                "processed memory_item changefeed batches"
+                                            );
+                                        }
+                                        Ok(())
+                                    },
+                                )
                                 .await
                             {
-                                tracing::debug!(%error, "memory changefeed step skipped or failed");
+                                tracing::error!(%error, "memory changefeed catch-up failed");
                             }
                             if let Err(error) = community_worker
                                 .step(32, |dirty_count| async move {
@@ -1776,7 +1790,7 @@ async fn run_startup(
                                 })
                                 .await
                             {
-                                tracing::debug!(%error, "graph community changefeed step skipped or failed");
+                                tracing::error!(%error, "graph community changefeed step failed");
                             }
                         }
                     }

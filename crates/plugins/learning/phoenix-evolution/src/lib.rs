@@ -131,7 +131,8 @@ pub use self_tuning::{
     decide as decide_tuning, Observation, TuningAction, TuningDecision, TuningInputs, TuningPolicy,
 };
 pub use service::{
-    ApprovalResult, DecisionActor, EvolutionService, PromotionResult, RollbackResult,
+    ApprovalResult, DecisionActor, EvolutionService, PromotionResult, RejectionResult,
+    RollbackResult,
 };
 pub use skill::{SkillDocument, SkillParseError};
 pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};
@@ -141,10 +142,13 @@ mod plugin_tests {
     use super::*;
     use crate::registry::CandidateRegistry;
     use phoenix_storage_surrealdb::Store;
-    use tempfile::tempdir;
 
-    fn test_service(directory: &tempfile::TempDir) -> Arc<EvolutionService> {
-        let store = Arc::new(Store::new(&directory.path().join("plugin.db")).unwrap());
+    /// One isolated database on the external SurrealDB test service.
+    fn test_service() -> Arc<EvolutionService> {
+        let store = Arc::new(
+            Store::new(std::path::Path::new(":memory:"))
+                .expect("the isolated external test store opens"),
+        );
         Arc::new(EvolutionService::new(
             CandidateRegistry::new(store),
             EvolutionConfig::default(),
@@ -162,8 +166,7 @@ mod plugin_tests {
 
     #[test]
     fn with_service_binds_the_router_to_a_real_service() {
-        let directory = tempdir().unwrap();
-        let service = test_service(&directory);
+        let service = test_service();
         let plugin = EvolutionPlugin::new().with_service(service.clone());
         let bound = plugin
             .service

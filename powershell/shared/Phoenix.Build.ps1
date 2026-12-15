@@ -94,6 +94,18 @@ function Disable-PhoenixSccache {
     $env:CARGO_BUILD_RUSTC_WRAPPER = ""
 }
 
+# Stable sccache server port for one cache directory, so separate shells that
+# share a cache also share its daemon. Windows PowerShell 5.1 runs on .NET
+# Framework, which lacks the static SHA256.HashData; Create/ComputeHash works on
+# both runtimes. The dynamic port range is 49152..65535.
+function Get-PhoenixSccachePort {
+    param([Parameter(Mandatory)][string]$CacheDir)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($CacheDir)) }
+    finally { $sha.Dispose() }
+    return 49152 + ([BitConverter]::ToUInt16($digest,0) % 16384)
+}
+
 # Only development builds opt in automatically. Never retry a failed Cargo
 # command here, since test or build scripts may have already had side effects.
 function Enable-PhoenixDevCache {
@@ -131,9 +143,7 @@ function Enable-PhoenixDevCache {
             if ($env:SCCACHE_DIR) {
                 # Separate each cache directory from the default daemon. Choose a
                 # stable port in the dynamic range so separate shells share it.
-                $bytes = [Text.Encoding]::UTF8.GetBytes($env:SCCACHE_DIR)
-                $digest = [Security.Cryptography.SHA256]::HashData($bytes)
-                $env:SCCACHE_SERVER_PORT = [string](49152 + ([BitConverter]::ToUInt16($digest,0) % 16384))
+                $env:SCCACHE_SERVER_PORT = [string](Get-PhoenixSccachePort -CacheDir $env:SCCACHE_DIR)
             }
         }
         # Stats alone can return zeros even if the daemon cannot start.

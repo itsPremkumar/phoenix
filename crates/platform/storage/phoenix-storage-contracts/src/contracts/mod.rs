@@ -283,7 +283,9 @@ pub use self::workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,
 };
-pub use self::workflow_repository::{WorkflowRepository, WorkflowRunUpdate};
+pub use self::workflow_repository::{
+    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowRepository, WorkflowRunUpdate,
+};
 pub use self::workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow,

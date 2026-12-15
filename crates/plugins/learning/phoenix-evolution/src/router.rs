@@ -82,7 +82,6 @@ mod tests {
     use crate::config::{EvolutionConfig, EvolutionTarget, TargetKind};
     use crate::registry::CandidateRegistry;
     use phoenix_storage_surrealdb::Store;
-    use tempfile::tempdir;
 
     #[tokio::test]
     async fn unbound_generations_summary_is_an_explicit_501() {
@@ -92,8 +91,10 @@ mod tests {
 
     #[tokio::test]
     async fn bound_generations_summary_returns_real_registry_values() {
-        let directory = tempdir().unwrap();
-        let store = Arc::new(Store::new(&directory.path().join("router-summary.db")).unwrap());
+        let store = Arc::new(
+            Store::new(std::path::Path::new(":memory:"))
+                .expect("the isolated external test store opens"),
+        );
         let registry = CandidateRegistry::new(store);
         let target = EvolutionTarget::new(TargetKind::Prompt, "route");
         registry

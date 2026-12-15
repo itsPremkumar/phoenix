@@ -1,6 +1,7 @@
 use crate::{
-    WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow,
-    WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
+    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanRow, WorkflowQuarantineRow,
+    WorkflowRepository, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow, WorkflowRunUpdate,
+    WorkflowTriggerRow, WorkflowWorktreeRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -35,6 +36,18 @@ struct SeqRecord {
     seq: i64,
 }
 
+/// Minimal projection of an optionally-sequenced event column.
+#[derive(Debug, Clone, SurrealValue)]
+struct SeqOnly {
+    seq: Option<i64>,
+}
+
+/// Minimal projection of a record id.
+#[derive(Debug, Clone, SurrealValue)]
+struct IdRecord {
+    record_id: String,
+}
+
 #[derive(Clone)]
 pub struct SurrealWorkflowRepository {
     engine: SurrealEngine,
@@ -43,6 +56,10 @@ pub struct SurrealWorkflowRepository {
 impl SurrealWorkflowRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
+    }
+
+    fn query_error(error: impl std::fmt::Display) -> crate::SurrealError {
+        crate::SurrealError::Query(error.to_string())
     }
 
     fn storage(error: impl std::fmt::Display) -> PhoenixError {
@@ -373,6 +390,81 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         Err(PhoenixError::Storage(
             "the workflow run kept changing while it was being updated".into(),
         ))
+    }
+    async fn commit_workflow_approval(
+        &self,
+        commit: WorkflowApprovalCommit<'_>,
+    ) -> Result<WorkflowApprovalCommitOutcome> {
+        let WorkflowApprovalCommit {
+            run_id,
+            expected_run_revision,
+            expected_state,
+            node,
+            awaiting_seq,
+            waiting_kind,
+            event,
+            update,
+        } = commit;
+        let event_envelope = Self::envelope(
+            &event.id,
+            &event,
+            None,
+            Some(event.run_id.clone()),
+            Some(event.created_at.clone()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let input = ApprovalCommitInput {
+            run_id: run_id.to_owned(),
+            expected_run_revision: expected_run_revision.to_owned(),
+            expected_state: expected_state.to_owned(),
+            node: node.to_owned(),
+            awaiting_seq,
+            waiting_kind: waiting_kind.to_owned(),
+            event_id: event.id,
+            event_node: event.node,
+            event_created_at: event.created_at,
+            event_payload: event_envelope.payload,
+            update_state: update.state.map(str::to_owned),
+            update_node: update.current_node.map(str::to_owned),
+            update_results: update.results.map(str::to_owned),
+            update_signals: update.signals.map(str::to_owned),
+            update_events: update.events.map(str::to_owned),
+            update_drift: update.drift.map(str::to_owned),
+            update_error: update.error.map(|error| error.map(str::to_owned)),
+            update_ended_at: update.ended_at.map(|ended| ended.map(str::to_owned)),
+        };
+        self.engine
+            .transaction_with_retry(move || {
+                let input = input.clone();
+                move |transaction| {
+                    let input = input.clone();
+                    Box::pin(async move {
+                        let (mut run, previous_payload) =
+                            match guard_approval_run(transaction, &input).await? {
+                                ApprovalGuard::Proceed {
+                                    run,
+                                    previous_payload,
+                                } => (run, previous_payload),
+                                ApprovalGuard::Refused(outcome) => return Ok(outcome),
+                            };
+                        if let Some(outcome) =
+                            check_approval_waiting_step(transaction, &input).await?
+                        {
+                            return Ok(outcome);
+                        }
+                        apply_approval_commit(transaction, &input, &mut run, previous_payload).await
+                    })
+                }
+            })
+            .await
+            .map_err(Self::storage)
     }
     async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool> {
         let Some(mut r) = self.get_workflow_run(id).await? else {
@@ -763,6 +855,234 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let updated:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_worktree SET payload=$payload,state='released' WHERE record_id=$id AND state='held' RETURN AFTER;",vec![("payload",value(env.payload)),("id",value(r.id))]).await.map_err(Self::storage)?;
         Ok(!updated.is_empty())
     }
+}
+
+/// Owned form of one approval commit: the transaction factory clones it per
+/// attempt, so it carries no borrows.
+#[derive(Clone)]
+struct ApprovalCommitInput {
+    run_id: String,
+    expected_run_revision: String,
+    expected_state: String,
+    node: String,
+    awaiting_seq: i64,
+    waiting_kind: String,
+    event_id: String,
+    event_node: Option<String>,
+    event_created_at: String,
+    event_payload: String,
+    update_state: Option<String>,
+    update_node: Option<String>,
+    update_results: Option<String>,
+    update_signals: Option<String>,
+    update_events: Option<String>,
+    update_drift: Option<String>,
+    update_error: Option<Option<String>>,
+    update_ended_at: Option<Option<String>>,
+}
+
+/// The run an approval commit guards, or the outcome that refused it.
+enum ApprovalGuard {
+    Proceed {
+        run: WorkflowRunRow,
+        previous_payload: String,
+    },
+    Refused(WorkflowApprovalCommitOutcome),
+}
+
+/// Re-read the run inside the transaction: the guards and the writes of one
+/// approval cannot be split by a cancel, a re-park or a second decision.
+async fn guard_approval_run(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    input: &ApprovalCommitInput,
+) -> crate::SurrealResult<ApprovalGuard> {
+    let query_error = SurrealWorkflowRepository::query_error;
+    let mut response = transaction
+        .query("SELECT * FROM phoenix_workflow_run WHERE record_id = $id LIMIT 1;")
+        .bind(("id", value(input.run_id.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let runs: Vec<Envelope> = response.take(0).map_err(query_error)?;
+    let Some(envelope) = runs.into_iter().next() else {
+        return Ok(ApprovalGuard::Refused(
+            WorkflowApprovalCommitOutcome::RunNotFound,
+        ));
+    };
+    let previous_payload = envelope.payload;
+    let run: WorkflowRunRow = serde_json::from_str(&previous_payload).map_err(|error| {
+        crate::SurrealError::Record(format!("cannot decode the workflow run: {error}"))
+    })?;
+    if run.revision() != input.expected_run_revision.as_str() {
+        return Ok(ApprovalGuard::Refused(
+            WorkflowApprovalCommitOutcome::StaleRevision,
+        ));
+    }
+    if run.state != input.expected_state || run.current_node.as_deref() != Some(input.node.as_str())
+    {
+        return Ok(ApprovalGuard::Refused(
+            WorkflowApprovalCommitOutcome::NotWaiting,
+        ));
+    }
+    Ok(ApprovalGuard::Proceed {
+        run,
+        previous_payload,
+    })
+}
+
+/// Verify the waiting step the decision binds to is still current, and that
+/// no decision exists for it yet. `None` means the commit may proceed.
+async fn check_approval_waiting_step(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    input: &ApprovalCommitInput,
+) -> crate::SurrealResult<Option<WorkflowApprovalCommitOutcome>> {
+    let query_error = SurrealWorkflowRepository::query_error;
+    let mut response = transaction
+        .query(
+            "SELECT * FROM phoenix_workflow_event \
+             WHERE run_id = $run AND seq = $seq LIMIT 1;",
+        )
+        .bind(("run", value(input.run_id.clone())))
+        .bind(("seq", value(input.awaiting_seq)))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let waiting: Vec<Envelope> = response.take(0).map_err(query_error)?;
+    let Some(waiting) = waiting.into_iter().next() else {
+        return Ok(Some(WorkflowApprovalCommitOutcome::WaitingStepChanged));
+    };
+    let waiting_event: WorkflowRunEventRow =
+        serde_json::from_str(&waiting.payload).map_err(|error| {
+            crate::SurrealError::Record(format!("cannot decode the waiting event: {error}"))
+        })?;
+    if waiting_event.kind != input.waiting_kind {
+        return Ok(Some(WorkflowApprovalCommitOutcome::WaitingStepChanged));
+    }
+    // One decision per waiting step: the deterministic event id is the guard.
+    let mut response = transaction
+        .query("SELECT record_id FROM phoenix_workflow_event WHERE record_id = $id LIMIT 1;")
+        .bind(("id", value(input.event_id.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let decided: Vec<IdRecord> = response.take(0).map_err(query_error)?;
+    if decided.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(WorkflowApprovalCommitOutcome::AlreadyDecided))
+    }
+}
+
+/// Apply the decision to the run and append its event in the same
+/// transaction, allocating the next run sequence inside it.
+async fn apply_approval_commit(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    input: &ApprovalCommitInput,
+    run: &mut WorkflowRunRow,
+    previous_payload: String,
+) -> crate::SurrealResult<WorkflowApprovalCommitOutcome> {
+    let query_error = SurrealWorkflowRepository::query_error;
+    let mut response = transaction
+        .query(
+            "SELECT seq FROM phoenix_workflow_event \
+             WHERE run_id = $run ORDER BY seq DESC LIMIT 1;",
+        )
+        .bind(("run", value(input.run_id.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let previous: Vec<SeqOnly> = response.take(0).map_err(query_error)?;
+    let next_seq = previous.first().and_then(|record| record.seq).unwrap_or(0) + 1;
+    if let Some(state) = &input.update_state {
+        run.state = state.clone();
+    }
+    if let Some(node) = &input.update_node {
+        run.current_node = Some(node.clone());
+    }
+    if let Some(results) = &input.update_results {
+        run.results = results.clone();
+    }
+    if let Some(signals) = &input.update_signals {
+        run.signals = signals.clone();
+    }
+    if let Some(events) = &input.update_events {
+        run.events = events.clone();
+    }
+    if let Some(drift) = &input.update_drift {
+        run.drift = drift.clone();
+    }
+    if let Some(error) = &input.update_error {
+        run.error = error.clone();
+    }
+    if let Some(ended_at) = &input.update_ended_at {
+        run.ended_at = ended_at.clone();
+    }
+    run.updated_at = Some(chrono::Utc::now().to_rfc3339());
+    let workflow = run.workflow_id.clone();
+    let created = run.created_at.clone();
+    let version = run.plan_version;
+    let state_column = run.state.clone();
+    let run_envelope = SurrealWorkflowRepository::envelope(
+        &input.run_id,
+        run,
+        Some(workflow),
+        None,
+        Some(created),
+        Some(version),
+        None,
+        None,
+        Some(state_column.clone()),
+        None,
+        None,
+        None,
+        None,
+    )
+    .map_err(|error| crate::SurrealError::Record(error.to_string()))?;
+    let mut response = transaction
+        .query(
+            "UPDATE phoenix_workflow_run SET payload = $payload, state = $state \
+             WHERE record_id = $id AND payload = $previous RETURN AFTER;",
+        )
+        .bind(("payload", value(run_envelope.payload)))
+        .bind(("state", value(state_column)))
+        .bind(("id", value(input.run_id.clone())))
+        .bind(("previous", value(previous_payload)))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let updated: Vec<Envelope> = response.take(0).map_err(query_error)?;
+    if updated.is_empty() {
+        return Ok(WorkflowApprovalCommitOutcome::StaleRevision);
+    }
+    let mut response = transaction
+        .query(
+            "CREATE type::record('phoenix_workflow_event', $id) CONTENT { \
+             record_id: $id, payload: $payload, workflow_id: NONE, run_id: $run, \
+             created_at: $created, version: NONE, seq: $next, name: NONE, state: NONE, \
+             due_at: NONE, enabled: NONE, node: $node, path: NONE };",
+        )
+        .bind(("id", value(input.event_id.clone())))
+        .bind(("payload", value(input.event_payload.clone())))
+        .bind(("run", value(input.run_id.clone())))
+        .bind(("created", value(input.event_created_at.clone())))
+        .bind(("next", value(next_seq)))
+        .bind(("node", crate::engine::optional(input.event_node.clone())))
+        .await
+        .map_err(query_error)?
+        .check()
+        .map_err(query_error)?;
+    let created_events: Vec<Envelope> = response.take(0).map_err(query_error)?;
+    if created_events.is_empty() {
+        return Err(crate::SurrealError::Record(
+            "the approval decision event was not created".into(),
+        ));
+    }
+    Ok(WorkflowApprovalCommitOutcome::Applied { seq: next_seq })
 }
 
 #[cfg(test)]

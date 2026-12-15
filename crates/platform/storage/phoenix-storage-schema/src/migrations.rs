@@ -412,6 +412,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 114, name: "0114_subagent_tables", content: include_str!("../migrations/0114_subagent_tables.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 115, name: "0115_swarm_tables", content: include_str!("../migrations/0115_swarm_tables.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 116, name: "0116_evolution_decision_audit", content: include_str!("../migrations/0116_evolution_decision_audit.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 117, name: "0117_reapply_deferred_schema_ddl", content: include_str!("../migrations/0117_reapply_deferred_schema_ddl.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1054,7 +1055,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 247 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 250 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1064,7 +1065,8 @@ mod tests {
     /// schema typing groups, the 0111 search_text redefinition plus backfill,
     /// the 0112 memory_fact schemafull repair, the 0113 memory_item
     /// defaults backfill, the three 0114 subagent plus three 0115 swarm
-    /// table groups and the 0116 evolution decision audit columns) plus one
+    /// table groups, the 0116 evolution decision audit columns and the three
+    /// 0117 reissued-DDL groups) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1074,7 +1076,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 247);
+        assert_eq!(migration_statements().len(), 250);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1145,7 +1147,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1154,6 +1156,178 @@ mod tests {
         }
         assert_eq!(migration_statements(), migration_statements());
         assert_eq!(server_permissions_statements(), server_permissions_statements());
+    }
+
+    /// 0117 reissues the schema DDL of the three mixed groups that a normal
+    /// boot defers wholesale because they also carry reviewed data UPDATEs.
+    /// It must stay pure, idempotent DDL: applying it to an already-migrated
+    /// database may never rewrite a row or clobber a later definition.
+    #[test]
+    fn reapply_deferred_schema_ddl_is_embedded_idempotent_and_complete() {
+        const DEFERRED_ARTIFACT_TABLES: [&str; 21] = [
+            "artifact_lineage_guard",
+            "artifact_lineage",
+            "file_write_intent",
+            "file_write_intent_resolution",
+            "plan_revision",
+            "assessment",
+            "assessment_iteration",
+            "scope_grant",
+            "worktree",
+            "worktree_change",
+            "worktree_integration",
+            "session_snapshot",
+            "snapshot_import",
+            "provider_diagnostic",
+            "provider_route",
+            "run_recovery",
+            "ambiguous_outcome",
+            "background_run",
+            "run_progress",
+            "capability_doc",
+            "capability_doc_event",
+        ];
+
+        let all = migrations(OwnerConfig::defaults());
+        let versions: Vec<u32> = all.iter().map(|migration| migration.version).collect();
+        let reapply = all
+            .iter()
+            .find(|migration| migration.name == "0117_reapply_deferred_schema_ddl")
+            .expect("0117 is embedded");
+        assert_eq!(reapply.version, 117);
+        assert_eq!(reapply.kind, MigrationKind::Base);
+        assert_eq!(reapply.statements.len(), 3, "one group per reissued source group");
+        assert_eq!(latest_base_migration_version(), 117);
+        assert_eq!(
+            versions.last().copied(),
+            Some(117),
+            "117 is the highest boot migration"
+        );
+        assert!(
+            versions.contains(&99),
+            "the server-permissions file stays in the boot set"
+        );
+        // No deferred data group may start pointing at 0117.
+        assert!(DATA_BACKFILL_GROUPS.iter().all(|(version, _)| *version != 117));
+
+        let mut ddl_statements = Vec::new();
+        for statement in &reapply.statements {
+            for fragment in statement.split(';') {
+                let ddl: String = fragment
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with("--") && !line.starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if ddl.is_empty() {
+                    continue;
+                }
+                assert!(
+                    ddl.starts_with("DEFINE TABLE IF NOT EXISTS")
+                        || ddl.starts_with("DEFINE FIELD IF NOT EXISTS")
+                        || ddl.starts_with("DEFINE INDEX IF NOT EXISTS"),
+                    "0117 contains a non-idempotent statement: {ddl}"
+                );
+                ddl_statements.push(ddl);
+            }
+        }
+
+        let statements = ddl_statements.join("\n");
+        for forbidden in [
+            "OVERWRITE",
+            "UPDATE ",
+            "DELETE ",
+            "CREATE ",
+            "INSERT ",
+            "UPSERT ",
+            "RELATE ",
+            "REMOVE ",
+        ] {
+            assert!(
+                !statements.contains(forbidden),
+                "0117 must stay pure additive DDL, found `{forbidden}`"
+            );
+        }
+        // The UPDATEs stay deferred in their original groups.
+        for deferred in [
+            "UPDATE thread SET",
+            "UPDATE mcp_task SET",
+            "UPDATE capability_doc SET",
+        ] {
+            assert!(!statements.contains(deferred));
+        }
+
+        // thread group 1: table, every field and the session-name index.
+        assert!(statements.contains("DEFINE TABLE IF NOT EXISTS thread SCHEMAFULL"));
+        for field in [
+            "record_id",
+            "owner_id",
+            "title",
+            "workspace",
+            "mode",
+            "session_name",
+            "forked_from",
+            "forked_at_message_id",
+            "bot_id",
+            "chat_scope",
+            "created_at",
+            "updated_at",
+            "history_seq",
+        ] {
+            assert!(
+                statements.contains(&format!("DEFINE FIELD IF NOT EXISTS {field} ON TABLE thread ")),
+                "0117 is missing thread field {field}"
+            );
+        }
+        assert!(statements.contains(
+            "DEFINE INDEX IF NOT EXISTS thread_session_name ON TABLE thread FIELDS session_name UNIQUE"
+        ));
+
+        // mcp_task group 35: table, the fields around both deferred UPDATEs and indexes.
+        assert!(statements.contains("DEFINE TABLE IF NOT EXISTS mcp_task"));
+        for field in [
+            "notification_dispatch_attempt",
+            "notification_capacity_wait_count",
+            "notification_lease_owner",
+            "lease_expires_at",
+            "completed_at",
+        ] {
+            assert!(
+                statements.contains(&format!("DEFINE FIELD IF NOT EXISTS {field} ON TABLE mcp_task ")),
+                "0117 is missing mcp_task field {field}"
+            );
+        }
+        for index in [
+            "mcp_task_owner_record",
+            "mcp_task_poll_due",
+            "mcp_task_cancel_scan",
+            "mcp_task_notification_due",
+        ] {
+            assert!(
+                statements.contains(&format!("DEFINE INDEX IF NOT EXISTS {index} ON TABLE mcp_task ")),
+                "0117 is missing mcp_task index {index}"
+            );
+        }
+
+        // artifact group 0: all 21 tables plus representative fields/indexes.
+        for table in DEFERRED_ARTIFACT_TABLES {
+            assert!(
+                statements.contains(&format!("DEFINE TABLE IF NOT EXISTS {table} ")),
+                "0117 is missing artifact table {table}"
+            );
+        }
+        for definition in [
+            "DEFINE FIELD IF NOT EXISTS sequence ON TABLE artifact_lineage_guard ",
+            "DEFINE INDEX IF NOT EXISTS artifact_lineage_guard_owner_path ON TABLE artifact_lineage_guard ",
+            "DEFINE INDEX IF NOT EXISTS plan_revision_goal ON TABLE plan_revision ",
+            "DEFINE INDEX IF NOT EXISTS capability_doc_recovery ON TABLE capability_doc ",
+            "DEFINE INDEX IF NOT EXISTS capability_doc_event_seq ON TABLE capability_doc_event ",
+        ] {
+            assert!(
+                statements.contains(definition),
+                "0117 is missing `{definition}`"
+            );
+        }
     }
 
     #[test]

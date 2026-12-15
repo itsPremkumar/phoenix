@@ -15,14 +15,15 @@ use serde_json::{json, Value};
 use crate::AppState;
 
 /// Resolve the plan version a new run executes: the explicit version when
-/// given, otherwise the latest approved plan, falling back to the latest plan
-/// while plans have no approval flow. An unknown explicit version is refused
-/// here, so a run is never admitted against a plan that cannot execute.
+/// given, otherwise the latest approved plan. An unknown explicit version is
+/// refused here, so a run is never admitted against a plan that cannot
+/// execute, and an unapproved plan is never executed by default - a caller
+/// that wants one must request its version explicitly.
 ///
 /// # Errors
 /// [`PhoenixError::NotFound`] for an unknown explicit version,
-/// [`PhoenixError::Conflict`] when the workflow has no plan at all, and the
-/// repository's storage error when plans cannot be read.
+/// [`PhoenixError::Conflict`] when the workflow has no plan at all or none is
+/// approved, and the repository's storage error when plans cannot be read.
 pub async fn resolve_plan_version(
     workflows: &dyn WorkflowRepository,
     workflow_id: &str,
@@ -40,20 +41,19 @@ pub async fn resolve_plan_version(
     let plans = workflows.list_workflow_plans(workflow_id).await?;
     let latest = latest_plan(&plans).ok_or_else(|| {
         PhoenixError::Conflict(format!(
-            "workflow `{workflow_id}` has no plan; add a plan version first"
+            "workflow `{workflow_id}` has no approved plan; approve a plan version or request one explicitly"
         ))
     })?;
     Ok(latest.version)
 }
 
-/// The plan a run defaults to: the newest approved plan, or the newest plan
-/// while no approval flow marks plans approved.
+/// The plan a run defaults to: the newest approved plan. A plan that was never
+/// approved is not executable by default.
 fn latest_plan(plans: &[WorkflowPlanRow]) -> Option<&WorkflowPlanRow> {
     plans
         .iter()
         .filter(|plan| plan.state == "approved")
         .max_by_key(|plan| plan.version)
-        .or_else(|| plans.iter().max_by_key(|plan| plan.version))
 }
 
 /// Build the durable run row for an admitted occurrence.

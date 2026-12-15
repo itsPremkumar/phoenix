@@ -126,6 +126,19 @@ pub fn adapter_capabilities(kind: ProviderKind, wire_api: phoenix_config::WireAp
             CapabilityState::Unsupported
         }
     };
+    // Image parts survive only on the encoders that carry them. The Anthropic
+    // encoder and the Responses encoder flatten a message to its text parts,
+    // so an image would be dropped silently; refuse it instead. The
+    // chat-completions, Gemini and Ollama encoders do carry images, but
+    // whether a model understands them is model-specific, so the transport
+    // makes no positive claim there.
+    caps.image_input = match (kind, wire_api) {
+        (ProviderKind::Anthropic, _) => CapabilityState::Unsupported,
+        (ProviderKind::OpenAiCompatible, phoenix_config::WireApi::Responses) => {
+            CapabilityState::Unsupported
+        }
+        _ => CapabilityState::NotVerified,
+    };
     caps
 }
 
@@ -2767,6 +2780,107 @@ mod tests {
             phoenix_core::PhoenixError::Provider { .. }
         ));
         assert!(error.to_string().contains("streaming"), "{error}");
+    }
+
+    // ---------- F16a: image input truth ----------
+
+    fn image_message() -> Message {
+        let mut message = Message::user("describe");
+        message.parts.push(phoenix_core::ContentPart::Image {
+            media_type: "image/png".into(),
+            url: Some("https://example.com/a.png".into()),
+            data_base64: None,
+        });
+        message
+    }
+
+    #[test]
+    fn transports_that_discard_images_do_not_advertise_image_input() {
+        let cases = [
+            (
+                ProviderKind::Anthropic,
+                phoenix_config::WireApi::ChatCompletions,
+                CapabilityState::Unsupported,
+            ),
+            (
+                ProviderKind::Anthropic,
+                phoenix_config::WireApi::Responses,
+                CapabilityState::Unsupported,
+            ),
+            (
+                ProviderKind::OpenAiCompatible,
+                phoenix_config::WireApi::Responses,
+                CapabilityState::Unsupported,
+            ),
+            (
+                ProviderKind::OpenAiCompatible,
+                phoenix_config::WireApi::ChatCompletions,
+                CapabilityState::NotVerified,
+            ),
+            (
+                ProviderKind::Gemini,
+                phoenix_config::WireApi::ChatCompletions,
+                CapabilityState::NotVerified,
+            ),
+            (
+                ProviderKind::Ollama,
+                phoenix_config::WireApi::ChatCompletions,
+                CapabilityState::NotVerified,
+            ),
+        ];
+        for (kind, wire_api, expected) in cases {
+            assert_eq!(
+                adapter_capabilities(kind, wire_api).image_input,
+                expected,
+                "{kind:?}/{wire_api:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_anthropic_encoder_drops_image_parts() {
+        let (system, converted) = to_anthropic_messages(&[image_message()]);
+        assert_eq!(system, None);
+        assert_eq!(converted[0]["content"], json!("describe"));
+    }
+
+    #[test]
+    fn the_responses_encoder_flattens_messages_to_text() {
+        let adapter = an_adapter(
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::Responses,
+        );
+        let request = ChatRequest::new("gpt-4o", vec![image_message()]);
+        let body = adapter
+            .to_responses_request(&request, false)
+            .expect("the request builds");
+        let content = body["input"][0]["content"]
+            .as_array()
+            .expect("the input content is an array");
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["type"], json!("input_text"));
+        assert_eq!(content[0]["text"], json!("describe"));
+    }
+
+    #[test]
+    fn the_chat_completions_encoder_keeps_image_parts() {
+        let adapter = an_adapter(
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+        );
+        let request = ChatRequest::new("gpt-4o", vec![image_message()]);
+        let body = adapter
+            .to_openai_request(&request, false)
+            .expect("the request builds");
+        let content = body["messages"][0]["content"]
+            .as_array()
+            .expect("the image-carrying message keeps its parts");
+        assert!(content
+            .iter()
+            .any(|part| part["type"] == json!("image_url")));
+        assert!(content
+            .iter()
+            .any(|part| part["image_url"]["url"] == json!("https://example.com/a.png")));
     }
 
     /// `reqwest::Error` cannot be built in a unit test, so the call sites are

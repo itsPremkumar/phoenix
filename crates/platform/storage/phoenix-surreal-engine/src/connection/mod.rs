@@ -596,6 +596,20 @@ impl SurrealEngine {
     }
 
     async fn read_applied_migrations(&self) -> SurrealResult<Vec<migrations::AppliedMigration>> {
+        // A brand-new database has no ledger table at all; SurrealDB errors on
+        // SELECT from a missing table, so check first (the same guard
+        // `pending_data_backfills` uses). This keeps the read-only
+        // `open_for_verification` path working on an empty database without
+        // creating anything. An unreadable schema or a malformed row below
+        // still fails closed.
+        if !self
+            .table_names()
+            .await?
+            .iter()
+            .any(|name| name == "schema_version")
+        {
+            return Ok(Vec::new());
+        }
         let rows: Vec<SchemaVersionRecord> = self
             .query("SELECT version, name, checksum FROM schema_version ORDER BY version;")
             .await?;
@@ -3138,6 +3152,66 @@ mod tests {
         engine
     }
 
+    /// One `INFO FOR ...` lookup: the definition text, or `None` when the
+    /// table/field/index does not exist.
+    async fn info_definition(engine: &SurrealEngine, statement: &str) -> Option<String> {
+        let rows: Vec<serde_json::Value> =
+            engine.query(statement).await.expect("the info query runs");
+        rows.into_iter()
+            .next()
+            .and_then(|value| value.as_str().map(str::to_string))
+    }
+
+    /// Apply exactly the boot migrations up to `version` (the previous
+    /// release), optionally running the reviewed data groups.
+    async fn apply_migrations_through(
+        engine: &SurrealEngine,
+        version: u32,
+        data_backfills: bool,
+    ) {
+        let owners = resolve_owner_values();
+        for migration in migrations::migrations(owners.as_config())
+            .iter()
+            .filter(|migration| migration.version <= version)
+        {
+            engine
+                .apply_migration(migration, data_backfills)
+                .await
+                .expect("the previous release applies");
+        }
+    }
+
+    /// The full `schema_version` ledger as `(version, name, checksum)`.
+    async fn ledger_rows(engine: &SurrealEngine) -> Vec<(i64, String, String)> {
+        let rows: Vec<SchemaVersionRecord> = engine
+            .query("SELECT version, name, checksum FROM schema_version ORDER BY version;")
+            .await
+            .expect("schema_version is readable");
+        rows.into_iter()
+            .map(|row| (row.version, row.name, row.checksum))
+            .collect()
+    }
+
+    /// The deferred data groups recorded in `schema_backfill`, in ledger order.
+    async fn backfill_rows(engine: &SurrealEngine) -> Vec<BackfillRow> {
+        engine
+            .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
+            .await
+            .expect("schema_backfill is readable")
+    }
+
+    fn reviewed_backfill_groups() -> Vec<(i64, i64)> {
+        migrations::DATA_BACKFILL_GROUPS
+            .iter()
+            .map(|(version, group)| {
+                (
+                    i64::from(*version),
+                    i64::try_from(*group).expect("a group index fits in i64"),
+                )
+            })
+            .collect()
+    }
+
     /// Boot must not mutate schema or data outside the ledger: every version
     /// is recorded, the reviewed data groups are recorded as pending instead
     /// of executed, and a second boot changes nothing.
@@ -3157,15 +3231,14 @@ mod tests {
             "the former boot repairs are ledgered migrations now"
         );
 
-        let backfills_before: Vec<BackfillRow> = engine
-            .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
-            .await
-            .expect("schema_backfill is readable");
-        assert!(
+        let backfills_before: Vec<BackfillRow> = backfill_rows(&engine).await;
+        assert_eq!(
             backfills_before
                 .iter()
-                .any(|row| row.version == 106 && row.group_index == 0),
-            "0106's defaults fill is a data group"
+                .map(|row| (row.version, row.group_index))
+                .collect::<Vec<_>>(),
+            reviewed_backfill_groups(),
+            "a boot defers exactly the reviewed data groups"
         );
         assert!(
             backfills_before.iter().all(|row| row.status == "pending"),
@@ -3199,21 +3272,24 @@ mod tests {
         );
     }
 
-    /// A database one release behind must boot without executing any data
-    /// backfill: the UPDATE groups are recorded and left for the release step.
+    /// A database one release behind (through 116) must boot without executing
+    /// any data backfill: the reviewed UPDATE groups stay recorded as pending
+    /// and 0117's reissued DDL applies exactly once.
     #[tokio::test]
     async fn a_database_at_the_previous_ledger_version_boots_without_running_data_backfills() {
         let engine = bootstrapped_uninitialized_engine().await;
-        let owners = resolve_owner_values();
-        for migration in migrations::migrations(owners.as_config())
-            .iter()
-            .filter(|migration| migration.version <= 104)
-        {
-            engine
-                .apply_migration(migration, true)
-                .await
-                .expect("the previous release applies");
-        }
+        apply_migrations_through(&engine, 116, false).await;
+
+        let pending_before = backfill_rows(&engine).await;
+        assert_eq!(
+            pending_before
+                .iter()
+                .map(|row| (row.version, row.group_index))
+                .collect::<Vec<_>>(),
+            reviewed_backfill_groups(),
+            "the previous release defers exactly the reviewed data groups"
+        );
+        assert!(pending_before.iter().all(|row| row.status == "pending"));
 
         engine
             .apply_versioned_migrations_with_options(SchemaBootPolicy {
@@ -3223,25 +3299,39 @@ mod tests {
             .await
             .expect("a boot from the previous ledger version succeeds");
 
-        let backfills: Vec<BackfillRow> = engine
-            .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
-            .await
-            .expect("schema_backfill is readable");
+        let status = engine.migration_status().await.expect("status is readable");
+        assert!(status.drift.is_none(), "0117 is an append-only addition");
         assert_eq!(
-            backfills.len(),
-            1,
-            "only 0106's data group is new: {backfills:?}"
+            status.database_latest(),
+            117,
+            "the boot applies the new DDL migration"
         );
-        assert_eq!((backfills[0].version, backfills[0].group_index), (106, 0));
-        assert_eq!(backfills[0].status, "pending");
+        assert_eq!(
+            backfill_rows(&engine).await,
+            pending_before,
+            "applying 0117 neither runs nor rewrites a deferred data group"
+        );
 
-        // The explicit release step runs it exactly once.
+        // A second boot is a no-op: neither the version ledger nor the
+        // backfill ledger changes.
+        let ledger_after_upgrade = ledger_rows(&engine).await;
+        engine
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
+            .await
+            .expect("a second boot succeeds");
+        assert_eq!(ledger_rows(&engine).await, ledger_after_upgrade);
+        assert_eq!(backfill_rows(&engine).await, pending_before);
+
+        // The explicit release step runs the deferred groups exactly once.
         assert_eq!(
             engine
                 .apply_pending_data_backfills()
                 .await
                 .expect("the release step runs"),
-            1
+            pending_before.len()
         );
         assert_eq!(
             engine
@@ -3250,11 +3340,280 @@ mod tests {
                 .expect("a second release step is a no-op"),
             0
         );
-        let applied: Vec<BackfillRow> = engine
-            .query("SELECT version, group_index, status FROM schema_backfill WHERE version = 106;")
+        assert!(
+            backfill_rows(&engine)
+                .await
+                .iter()
+                .all(|row| row.status == "applied")
+        );
+    }
+
+    /// The same upgrade when the previous release already executed the data
+    /// groups: 0117 applies, every ledger row keeps its applied status and
+    /// nothing is re-run.
+    #[tokio::test]
+    async fn upgrading_a_database_that_ran_backfills_applies_117_without_new_ledger_rows() {
+        let engine = bootstrapped_uninitialized_engine().await;
+        apply_migrations_through(&engine, 116, true).await;
+
+        let backfills_before = backfill_rows(&engine).await;
+        assert_eq!(
+            backfills_before
+                .iter()
+                .map(|row| (row.version, row.group_index))
+                .collect::<Vec<_>>(),
+            reviewed_backfill_groups()
+        );
+        assert!(backfills_before.iter().all(|row| row.status == "applied"));
+
+        engine
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
-            .expect("schema_backfill is readable");
-        assert_eq!(applied[0].status, "applied");
+            .expect("the upgrade boot succeeds");
+
+        let status = engine.migration_status().await.expect("status is readable");
+        assert!(status.drift.is_none());
+        assert!(status.pending.is_empty(), "every embedded migration is applied");
+        assert!(
+            status.pending_data_backfills.is_empty(),
+            "nothing is re-deferred after a completed release step"
+        );
+        assert_eq!(
+            backfill_rows(&engine).await,
+            backfills_before,
+            "0117 never re-runs or downgrades an applied data group"
+        );
+        assert_eq!(
+            engine
+                .apply_pending_data_backfills()
+                .await
+                .expect("the release step is a no-op"),
+            0
+        );
+    }
+
+    /// A normal boot must apply the schema DDL of the mixed groups even though
+    /// their data UPDATEs are deferred. Before 0117 the whole group was
+    /// skipped, so thread/mcp_task/artifact tables were incomplete on a fresh
+    /// database while versions 4 and 16 were recorded as applied.
+    #[tokio::test]
+    async fn a_normal_boot_applies_the_schema_ddl_mixed_into_data_groups() {
+        let engine = SurrealEngine::open_uninitialized(&isolated_config())
+            .await
+            .expect("engine opens without applying a schema");
+        engine
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
+            .await
+            .expect("normal migrations apply");
+
+        // 0004_core group 1: thread table, fields and the session-name index.
+        for field in ["session_name", "forked_from", "chat_scope", "history_seq"] {
+            assert!(
+                info_definition(
+                    &engine,
+                    &format!("RETURN (INFO FOR TABLE thread).fields.{field};")
+                )
+                .await
+                .is_some(),
+                "thread.{field} is missing after a normal boot"
+            );
+        }
+        assert!(
+            info_definition(
+                &engine,
+                "RETURN (INFO FOR TABLE thread).indexes.thread_session_name;"
+            )
+            .await
+            .is_some(),
+            "thread_session_name is missing after a normal boot"
+        );
+
+        // 0004_core group 35: mcp_task fields around both deferred UPDATEs.
+        for field in [
+            "notification_dispatch_attempt",
+            "notification_capacity_wait_count",
+            "notification_lease_owner",
+            "completed_at",
+        ] {
+            assert!(
+                info_definition(
+                    &engine,
+                    &format!("RETURN (INFO FOR TABLE mcp_task).fields.{field};")
+                )
+                .await
+                .is_some(),
+                "mcp_task.{field} is missing after a normal boot"
+            );
+        }
+        for index in ["mcp_task_owner_record", "mcp_task_notification_due"] {
+            assert!(
+                info_definition(
+                    &engine,
+                    &format!("RETURN (INFO FOR TABLE mcp_task).indexes.{index};")
+                )
+                .await
+                .is_some(),
+                "mcp_task index {index} is missing after a normal boot"
+            );
+        }
+
+        // 0016_artifact group 0: representative tables and the index that only
+        // that group defines.
+        for table in [
+            "artifact_lineage_guard",
+            "plan_revision",
+            "worktree_integration",
+            "provider_route",
+            "background_run",
+            "capability_doc",
+            "capability_doc_event",
+        ] {
+            assert!(
+                info_definition(&engine, &format!("RETURN (INFO FOR DB).tables.{table};"))
+                    .await
+                    .is_some(),
+                "artifact table {table} is missing after a normal boot"
+            );
+        }
+        assert!(
+            info_definition(
+                &engine,
+                "RETURN (INFO FOR TABLE capability_doc).indexes.capability_doc_recovery;"
+            )
+            .await
+            .is_some(),
+            "capability_doc_recovery is missing after a normal boot"
+        );
+
+        // The data groups stay deferred: the reissued DDL never runs them.
+        let backfills = backfill_rows(&engine).await;
+        assert_eq!(
+            backfills
+                .iter()
+                .map(|row| (row.version, row.group_index))
+                .collect::<Vec<_>>(),
+            reviewed_backfill_groups()
+        );
+        assert!(backfills.iter().all(|row| row.status == "pending"));
+    }
+
+    /// The read-only preflight must work on a brand-new database without
+    /// creating the ledger tables, and the explicit migration step then
+    /// completes it.
+    #[tokio::test]
+    async fn empty_database_status_is_read_only_and_migration_completes_it() {
+        let config = isolated_config();
+        {
+            let inspection = SurrealEngine::open_for_verification(&config)
+                .await
+                .expect("read-only verification opens an empty database");
+            let status = inspection
+                .migration_status()
+                .await
+                .expect("an empty database has a readable migration status");
+            assert!(status.applied.is_empty());
+            assert!(status.drift.is_none());
+            assert!(!status.pending.is_empty(), "every migration is pending");
+            assert!(status.pending_data_backfills.is_empty());
+            assert_eq!(
+                status.supported_latest,
+                migrations::latest_base_migration_version()
+            );
+            let tables = inspection.table_names().await.expect("schema is readable");
+            assert!(
+                !tables.iter().any(|name| name == "schema_version"),
+                "the read-only path never creates the version ledger: {tables:?}"
+            );
+            assert!(
+                !tables.iter().any(|name| name == "schema_backfill"),
+                "the read-only path never creates the backfill ledger: {tables:?}"
+            );
+        }
+
+        let engine = SurrealEngine::open_for_migration(&config)
+            .await
+            .expect("the explicit migration step completes an empty database");
+        let status = engine.migration_status().await.expect("status is readable");
+        assert!(status.drift.is_none());
+        assert!(status.pending.is_empty());
+        assert!(status.pending_data_backfills.is_empty());
+        assert_eq!(status.database_latest(), 117);
+        assert_eq!(
+            status.applied.len(),
+            migrations::migrations(resolve_owner_values().as_config()).len()
+        );
+    }
+
+    /// A changed base checksum is still drift: the status reports it and the
+    /// boot refuses before applying anything.
+    #[tokio::test]
+    async fn a_changed_base_checksum_is_fail_closed_drift() {
+        let engine = bootstrapped_uninitialized_engine().await;
+        let first = migrations::migrations(OwnerConfig::defaults())
+            .into_iter()
+            .find(|migration| migration.version == 1)
+            .expect("0001 is embedded");
+        let _: Option<SchemaVersionRow> = engine
+            .db()
+            .upsert(record_id("schema_version", "1"))
+            .content(SchemaVersionRow {
+                version: 1,
+                name: first.name.to_string(),
+                checksum: "deadbeef".into(),
+                applied_at: epoch_millis_string(),
+            })
+            .await
+            .expect("a tampered row can be recorded");
+
+        let status = engine.migration_status().await.expect("status is readable");
+        assert!(matches!(
+            status.drift,
+            Some(migrations::MigrationDrift::ChecksumChanged { version: 1, .. })
+        ));
+        let error = engine
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
+            .await
+            .expect_err("drift refuses the boot");
+        assert!(
+            error.to_string().contains("drift detected"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            ledger_rows(&engine).await.len(),
+            1,
+            "nothing is applied after a drift refusal"
+        );
+    }
+
+    /// A malformed ledger row is an error, never an empty ledger: the missing
+    /// table guard must not swallow genuine read failures.
+    #[tokio::test]
+    async fn migration_status_does_not_swallow_a_malformed_ledger_row() {
+        let engine = bootstrapped_uninitialized_engine().await;
+        engine
+            .execute(
+                "CREATE schema_version:bad SET version = -1, name = 'bad', \
+                 checksum = 'x', applied_at = '0';",
+            )
+            .await
+            .expect("a malformed row can be written");
+        let error = engine
+            .migration_status()
+            .await
+            .expect_err("a malformed ledger row fails the read");
+        assert!(
+            error.to_string().contains("out of range"),
+            "unexpected error: {error}"
+        );
     }
 
     /// Idempotency-by-invariant is the accepted atomicity design (statement

@@ -55,6 +55,7 @@ Running `phoenix` with no subcommand starts `serve`.
 ```powershell
 phoenix doctor
 phoenix capabilities --deep
+phoenix capabilities --deep --allow-mutating-probes  # disposable staging only
 phoenix config validate
 phoenix config dump
 phoenix config models status

@@ -69,6 +69,9 @@ impl PhoenixPlugin for ModelCatalogPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        self.router
+            .verify_capabilities()
+            .map_err(|mismatch| mismatch.to_string())?;
         context
             .register_service(Self::SERVICE, Arc::new(self.router.registry().clone()))
             .map_err(|error| error.to_string())?;
@@ -311,5 +314,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn activation_refuses_a_registry_claim_the_adapter_refuses() {
+        let mut config = phoenix_config::Config::default();
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "google".into(),
+            kind: phoenix_core::ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "gemini".into(),
+            provider: "google".into(),
+            model: "gemini-2.0-flash".into(),
+            // The registry keeps this configured streaming claim, but the
+            // native Gemini adapter paired below has no streaming path.
+            capabilities: Some(phoenix_core::Capabilities {
+                streaming: phoenix_core::CapabilityState::Supported,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let adapter = crate::adapters::ProviderAdapter::new(
+            crate::adapters::AdapterConfig::from_parts(
+                "google",
+                phoenix_core::ProviderKind::Gemini,
+                phoenix_config::WireApi::ChatCompletions,
+                "http://127.0.0.1:9",
+                phoenix_security::Secret::new(""),
+                1_000,
+                0,
+                std::collections::HashMap::new(),
+            ),
+        )
+        .expect("the adapter builds without a network");
+        let router = Arc::new(ModelRouter::new(vec![Arc::new(adapter)], registry, None, None));
+        let plugin = ModelCatalogPlugin::new(&config, router, RbacPolicy::default_policy())
+            .expect("the plugin builds");
+
+        let mut grants = BTreeSet::new();
+        grants.insert("services.register".to_string());
+        grants.insert("routes.register".to_string());
+        let error = plugin
+            .activate(PluginContext::for_test(ModelCatalogPlugin::ID, grants))
+            .await
+            .expect_err("activation must refuse the contradiction");
+        assert!(error.contains("streaming"), "{error}");
+        assert!(error.contains("google"), "{error}");
     }
 }

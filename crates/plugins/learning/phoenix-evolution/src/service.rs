@@ -104,6 +104,15 @@ pub struct RollbackResult {
     pub decided_by: String,
 }
 
+/// Outcome of a reviewer rejection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RejectionResult {
+    pub candidate_id: String,
+    pub decided_by: String,
+    /// Digest of the exact candidate content the decision was made about.
+    pub candidate_digest: String,
+}
+
 /// Real counts for the generations surface. Every field is read from the
 /// registry or the scheduler; no placeholder numbers are invented.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -137,8 +146,10 @@ struct RunningJob {
     scheduler: Arc<EvolutionScheduler>,
     id: String,
     target: String,
-    handle: JobHandle,
-    permit: OwnedSemaphorePermit,
+    /// Held for its RAII effect: the job handle is released on drop.
+    _handle: JobHandle,
+    /// Held for its RAII effect: the concurrency slot is released on drop.
+    _permit: OwnedSemaphorePermit,
     finished: bool,
 }
 
@@ -277,8 +288,8 @@ impl EvolutionService {
             scheduler: self.scheduler.clone(),
             id,
             target: job_target,
-            handle,
-            permit,
+            _handle: handle,
+            _permit: permit,
             finished: false,
         })
     }
@@ -475,6 +486,19 @@ impl EvolutionService {
                 chosen.id
             )));
         }
+        if !matches!(
+            chosen.state,
+            CandidateState::Proposed
+                | CandidateState::Evaluated
+                | CandidateState::Selected
+                | CandidateState::Approved
+        ) {
+            return Err(EvolutionError::InvalidTransition(format!(
+                "the candidate {} is {} and cannot be approved",
+                chosen.id,
+                chosen.state.as_str()
+            )));
+        }
         let versions = self.registry.versions(&experiment.target).await?;
         let baseline = live_version(&versions);
         require_expected_baseline(expected_version, baseline)?;
@@ -498,11 +522,92 @@ impl EvolutionService {
                     candidate_id: chosen.id.clone(),
                     expected_state: chosen.state.as_str().into(),
                     next_state: CandidateState::Approved.as_str().into(),
+                    rejection_reason: None,
                 }),
-                expected_live_version: None,
+                expected_live_version: Some(baseline),
             })
             .await?;
         Ok(ApprovalResult {
+            candidate_id: chosen.id.clone(),
+            decided_by: actor.id.clone(),
+            candidate_digest: digest,
+        })
+    }
+
+    /// Reject a candidate and record the authenticated reviewer.
+    ///
+    /// The candidate-state transition, the rejection reason and the decision
+    /// audit row commit together, guarded by the live version and the
+    /// candidate state the caller observed. A rejected candidate is never
+    /// promoted or approved afterwards.
+    pub async fn reject(
+        &self,
+        experiment_id: &str,
+        candidate_id: Option<&str>,
+        actor: &DecisionActor,
+        reason: Option<&str>,
+        expected_version: Option<i64>,
+        expected_digest: Option<&str>,
+    ) -> Result<RejectionResult> {
+        let experiment = self.experiment(experiment_id).await?;
+        let candidates = self.registry.candidates(experiment_id).await?;
+        if candidates.is_empty() {
+            return Err(EvolutionError::TargetNotFound(format!(
+                "the experiment {experiment_id} produced no candidates"
+            )));
+        }
+        let chosen: &Candidate = match candidate_id {
+            Some(id) => candidates
+                .iter()
+                .find(|candidate| candidate.id == id)
+                .ok_or_else(|| {
+                    EvolutionError::TargetNotFound(format!("the candidate {id} does not exist"))
+                })?,
+            None => select_best(&candidates).ok_or_else(|| {
+                EvolutionError::InvalidCandidate(
+                    "there is no valid candidate to reject; every candidate was rejected".into(),
+                )
+            })?,
+        };
+        if matches!(
+            chosen.state,
+            CandidateState::Rejected | CandidateState::Promoted | CandidateState::RolledBack
+        ) {
+            return Err(EvolutionError::InvalidTransition(format!(
+                "the candidate {} is {} and cannot be rejected",
+                chosen.id,
+                chosen.state.as_str()
+            )));
+        }
+        let versions = self.registry.versions(&experiment.target).await?;
+        let baseline = live_version(&versions);
+        require_expected_baseline(expected_version, baseline)?;
+        let digest = candidate_digest(chosen);
+        require_expected_digest(expected_digest, &digest)?;
+        self.registry
+            .commit_decision(EvolutionCommitSpec {
+                decision: EvolutionDecisionSpec {
+                    id: format!("dec_{}", phoenix_core::EventId::new().simple()),
+                    experiment_id: experiment_id.to_owned(),
+                    candidate_id: Some(chosen.id.clone()),
+                    decision: "rejected".into(),
+                    reason: reason.map(str::to_owned),
+                    decided_by: Some(actor.id.clone()),
+                    actor_role: Some(actor.role.as_str().into()),
+                    baseline_version: Some(baseline),
+                    candidate_digest: Some(digest.clone()),
+                },
+                version_change: None,
+                candidate: Some(EvolutionCandidateTransition {
+                    candidate_id: chosen.id.clone(),
+                    expected_state: chosen.state.as_str().into(),
+                    next_state: CandidateState::Rejected.as_str().into(),
+                    rejection_reason: reason.map(str::to_owned),
+                }),
+                expected_live_version: Some(baseline),
+            })
+            .await?;
+        Ok(RejectionResult {
             candidate_id: chosen.id.clone(),
             decided_by: actor.id.clone(),
             candidate_digest: digest,
@@ -601,6 +706,7 @@ impl EvolutionService {
                     candidate_id: chosen.id.clone(),
                     expected_state: chosen.state.as_str().into(),
                     next_state: CandidateState::Promoted.as_str().into(),
+                    rejection_reason: None,
                 }),
                 expected_live_version: Some(baseline),
             })
@@ -789,18 +895,15 @@ pub fn service_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage_surrealdb::Store;
-    use tempfile::tempdir;
 
     #[tokio::test]
     async fn a_run_is_refused_when_the_configured_job_slots_are_held() {
-        let directory = tempdir().unwrap();
-        let store = Arc::new(Store::new(&directory.path().join("service-limit.db")).unwrap());
+        let registry = isolated_registry().await;
         let config = EvolutionConfig {
             max_concurrent_jobs: 1,
             ..EvolutionConfig::default()
         };
-        let service = EvolutionService::new(CandidateRegistry::new(store), config, None);
+        let service = EvolutionService::new(registry, config, None);
         let _slot = service.scheduler().try_acquire().unwrap();
         let target = EvolutionTarget::new(TargetKind::Prompt, "bounded");
         let error = service
@@ -820,9 +923,7 @@ mod tests {
 
     #[tokio::test]
     async fn generations_summary_reports_registry_counts() {
-        let directory = tempdir().unwrap();
-        let store = Arc::new(Store::new(&directory.path().join("service-summary.db")).unwrap());
-        let registry = CandidateRegistry::new(store);
+        let registry = isolated_registry().await;
         let target = EvolutionTarget::new(TargetKind::Prompt, "summary");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)
@@ -945,9 +1046,10 @@ mod tests {
             .unwrap();
         let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
 
+        let actor = actor();
         let (left, right) = tokio::join!(
-            service.promote("exp-race", Some("cand-a"), &actor(), None, Some(1), None),
-            service.promote("exp-race", Some("cand-b"), &actor(), None, Some(1), None),
+            service.promote("exp-race", Some("cand-a"), &actor, None, Some(1), None),
+            service.promote("exp-race", Some("cand-b"), &actor, None, Some(1), None),
         );
         let winners = [&left, &right].iter().filter(|result| result.is_ok()).count();
         assert_eq!(winners, 1, "left: {left:?}, right: {right:?}");
@@ -1048,6 +1150,177 @@ mod tests {
         assert_eq!(
             registry.candidates("exp-digest").await.unwrap()[0].state,
             CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_is_refused_when_the_live_baseline_moved() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "approve-stale");
+        approved_candidate(
+            &registry,
+            "exp-approve-stale",
+            &target,
+            "cand-approve-stale",
+        )
+        .await;
+        registry
+            .push_version("ver-1", &target, "one", None, None)
+            .await
+            .unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .approve(
+                "exp-approve-stale",
+                Some("cand-approve-stale"),
+                &actor(),
+                None,
+                Some(0),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                EvolutionError::StaleBaseline {
+                    expected: 0,
+                    actual: 1
+                }
+            ),
+            "{error}"
+        );
+        assert!(registry
+            .decisions("exp-approve-stale")
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            registry.candidates("exp-approve-stale").await.unwrap()[0].state,
+            CandidateState::Approved
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejection_records_the_reviewer_reason_and_state() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "reject");
+        approved_candidate(&registry, "exp-reject", &target, "cand-reject").await;
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let result = service
+            .reject(
+                "exp-reject",
+                Some("cand-reject"),
+                &actor(),
+                Some("it regressed"),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.candidate_id, "cand-reject");
+        assert_eq!(result.decided_by, "usr_reviewer");
+
+        let decisions = registry.decisions("exp-reject").await.unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].decision, "rejected");
+        assert_eq!(decisions[0].reason.as_deref(), Some("it regressed"));
+        assert_eq!(decisions[0].decided_by.as_deref(), Some("usr_reviewer"));
+        assert_eq!(decisions[0].actor_role.as_deref(), Some("operator"));
+        assert_eq!(decisions[0].baseline_version, Some(0));
+        assert_eq!(
+            decisions[0].candidate_digest.as_deref(),
+            Some(result.candidate_digest.as_str())
+        );
+
+        let candidate = registry.candidates("exp-reject").await.unwrap().remove(0);
+        assert_eq!(candidate.state, CandidateState::Rejected);
+        assert_eq!(candidate.rejection_reason.as_deref(), Some("it regressed"));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_candidate_cannot_be_approved_or_promoted() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "rejected-next");
+        approved_candidate(&registry, "exp-rejected-next", &target, "cand-next").await;
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+        service
+            .reject(
+                "exp-rejected-next",
+                Some("cand-next"),
+                &actor(),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+
+        let approved = service
+            .approve(
+                "exp-rejected-next",
+                Some("cand-next"),
+                &actor(),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(approved, EvolutionError::InvalidCandidate(_)),
+            "{approved}"
+        );
+        let promoted = service
+            .promote(
+                "exp-rejected-next",
+                Some("cand-next"),
+                &actor(),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(promoted, EvolutionError::InvalidTransition(_)),
+            "{promoted}"
+        );
+        assert_eq!(
+            registry.candidates("exp-rejected-next").await.unwrap()[0].state,
+            CandidateState::Rejected
+        );
+        assert_eq!(
+            registry.decisions("exp-rejected-next").await.unwrap().len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_promoted_candidate_cannot_be_approved_again() {
+        let registry = isolated_registry().await;
+        let target = EvolutionTarget::new(TargetKind::Prompt, "approve-promoted");
+        approved_candidate(&registry, "exp-promoted", &target, "cand-promoted").await;
+        registry
+            .set_candidate_state("cand-promoted", CandidateState::Promoted, None, None)
+            .await
+            .unwrap();
+        let service = EvolutionService::new(registry.clone(), EvolutionConfig::default(), None);
+
+        let error = service
+            .approve("exp-promoted", Some("cand-promoted"), &actor(), None, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, EvolutionError::InvalidTransition(_)),
+            "{error}"
+        );
+        assert!(registry.decisions("exp-promoted").await.unwrap().is_empty());
+        assert_eq!(
+            registry.candidates("exp-promoted").await.unwrap()[0].state,
+            CandidateState::Promoted
         );
     }
 

@@ -1,5 +1,14 @@
 # Fast local feedback. All Cargo commands stay serial on Phoenix's low-memory
 # development machines. Run `bacon` and select a job, or use `bacon clippy`.
+#
+# The shared target directory comes from the shell, never from this file:
+#   $env:CARGO_TARGET_DIR = '<short, space-free path>'   # e.g. C:\phx-t
+# bacon and every cargo it starts inherit it, so the loop reuses the same warm
+# build as the gates. Without it Cargo uses the checkout's target/, which a
+# spaced checkout path can fail to build (Windows command-line limit).
+#
+# When sccache is enabled in this shell (powershell/build/Enable-Sccache.ps1),
+# the jobs inherit RUSTC_WRAPPER and CARGO_INCREMENTAL=0 as well.
 default_job = "check"
 env.CARGO_BUILD_JOBS = "1"
 
@@ -19,8 +28,19 @@ need_stdout = false
 command = ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "-j", "1"]
 need_stdout = false
 
+# The CI gate: the strict-clippy alias from .cargo/config.toml denies warnings.
+# `clippy` above stays the faster non-denying loop used during development.
+[jobs.strict_clippy]
+command = ["cargo", "strict-clippy"]
+need_stdout = false
+
 [jobs.test]
 command = ["cargo", "nextest", "run", "--profile", "ci", "--workspace", "--locked", "-j", "1"]
+need_stdout = false
+
+# nextest does not run doctests, so they get their own job.
+[jobs.test_doc]
+command = ["cargo", "test", "--workspace", "--doc", "--locked", "-j", "1"]
 need_stdout = false
 
 [jobs.doc]

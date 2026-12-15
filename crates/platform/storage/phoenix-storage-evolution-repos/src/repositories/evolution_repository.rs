@@ -3,8 +3,8 @@ use crate::{
         EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,
         EvolutionExperimentRow, EvolutionVersionRow,
     },
-    EvolutionCandidateSpec, EvolutionCandidateTransition, EvolutionCommitOutcome,
-    EvolutionCommitSpec, EvolutionEvaluationSpec, EvolutionRepository, EvolutionVersionChange,
+    EvolutionCandidateSpec, EvolutionCommitOutcome, EvolutionCommitSpec, EvolutionEvaluationSpec,
+    EvolutionRepository, EvolutionVersionChange,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -706,6 +706,14 @@ enum VersionGuard {
     Conflict(String),
 }
 
+/// The target of an experiment, read when an audit-only decision guards the
+/// live-version pointer.
+#[derive(Debug, Clone, SurrealValue)]
+struct ExperimentTarget {
+    target_kind: String,
+    target_name: String,
+}
+
 /// The body of [`EvolutionRepository::commit_evolution_decision`], run inside
 /// one retrying SurrealDB transaction. Nothing is written before every guard
 /// passes, and the guards re-run on retry, so a concurrent promotion is either
@@ -740,23 +748,51 @@ async fn guard_version(
     spec: &EvolutionCommitSpec,
     owner: &surrealdb::types::Value,
 ) -> crate::SurrealResult<VersionGuard> {
-    let Some(change) = &spec.version_change else {
-        return Ok(VersionGuard::Ready {
-            next_version: 0,
-            result_version: None,
-        });
-    };
-    let (kind, name) = match change {
-        EvolutionVersionChange::Publish {
-            target_kind,
-            target_name,
-            ..
+    // The target whose live pointer is guarded: the version change's target
+    // when there is one, else the experiment's target for an audit-only
+    // decision that still supplied an expected baseline.
+    let (kind, name) = match &spec.version_change {
+        Some(change) => match change {
+            EvolutionVersionChange::Publish {
+                target_kind,
+                target_name,
+                ..
+            }
+            | EvolutionVersionChange::Activate {
+                target_kind,
+                target_name,
+                ..
+            } => (target_kind.clone(), target_name.clone()),
+        },
+        None if spec.expected_live_version.is_some() => {
+            let mut response = transaction
+                .query(
+                    "SELECT target_kind, target_name FROM evolution_experiment \
+                     WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) LIMIT 1;",
+                )
+                .bind(("id", value(spec.decision.experiment_id.clone())))
+                .bind(("owner", owner.clone()))
+                .await
+                .map_err(query_error)?
+                .check()
+                .map_err(query_error)?;
+            let rows: Vec<ExperimentTarget> = response.take(0).map_err(query_error)?;
+            match rows.into_iter().next() {
+                Some(row) => (row.target_kind, row.target_name),
+                None => {
+                    return Ok(VersionGuard::Conflict(format!(
+                        "the experiment `{}` has no target to guard",
+                        spec.decision.experiment_id
+                    )))
+                }
+            }
         }
-        | EvolutionVersionChange::Activate {
-            target_kind,
-            target_name,
-            ..
-        } => (target_kind.as_str(), target_name.as_str()),
+        None => {
+            return Ok(VersionGuard::Ready {
+                next_version: 0,
+                result_version: None,
+            });
+        }
     };
     let mut response = transaction
         .query(
@@ -765,8 +801,8 @@ async fn guard_version(
              ORDER BY version DESC;",
         )
         .bind(("owner", owner.clone()))
-        .bind(("kind", value(kind.to_owned())))
-        .bind(("name", value(name.to_owned())))
+        .bind(("kind", value(kind.clone())))
+        .bind(("name", value(name.clone())))
         .await
         .map_err(query_error)?
         .check()
@@ -785,12 +821,13 @@ async fn guard_version(
             )));
         }
     }
-    let next_version = versions
-        .iter()
-        .map(|row| row.version)
-        .max()
-        .unwrap_or(0)
-        + 1;
+    let Some(change) = &spec.version_change else {
+        return Ok(VersionGuard::Ready {
+            next_version: 0,
+            result_version: None,
+        });
+    };
+    let next_version = versions.iter().map(|row| row.version).max().unwrap_or(0) + 1;
     let result_version = match change {
         EvolutionVersionChange::Publish { .. } => Some(next_version),
         EvolutionVersionChange::Activate { version, .. } => {
@@ -978,16 +1015,27 @@ async fn write_candidate_state(
     let Some(transition) = &spec.candidate else {
         return Ok(());
     };
-    transaction
-        .query(
-            "UPDATE evolution_candidate SET state = $next \
-             WHERE record_id = $id AND state = $expected \
-             AND ($owner = NONE OR owner_id = $owner);",
-        )
+    // The guarded update runs in the same transaction as the state guard, so a
+    // rejection reason is committed with the decision that recorded it.
+    let query = if transition.rejection_reason.is_some() {
+        "UPDATE evolution_candidate SET state = $next, rejection_reason = $reason \
+         WHERE record_id = $id AND state = $expected \
+         AND ($owner = NONE OR owner_id = $owner);"
+    } else {
+        "UPDATE evolution_candidate SET state = $next \
+         WHERE record_id = $id AND state = $expected \
+         AND ($owner = NONE OR owner_id = $owner);"
+    };
+    let mut request = transaction
+        .query(query)
         .bind(("next", value(transition.next_state.to_owned())))
         .bind(("id", value(transition.candidate_id.to_owned())))
         .bind(("expected", value(transition.expected_state.to_owned())))
-        .bind(("owner", owner.clone()))
+        .bind(("owner", owner.clone()));
+    if let Some(reason) = &transition.rejection_reason {
+        request = request.bind(("reason", value(reason.clone())));
+    }
+    request
         .await
         .map_err(query_error)?
         .check()

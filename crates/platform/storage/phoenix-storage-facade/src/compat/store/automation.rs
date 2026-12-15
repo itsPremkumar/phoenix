@@ -1061,6 +1061,15 @@ impl crate::WorkflowRepository for Store {
             .update_workflow_run(update)
             .await
     }
+    async fn commit_workflow_approval(
+        &self,
+        commit: crate::WorkflowApprovalCommit<'_>,
+    ) -> phoenix_core::Result<crate::WorkflowApprovalCommitOutcome> {
+        self.repositories
+            .workflows
+            .commit_workflow_approval(commit)
+            .await
+    }
     async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .workflows

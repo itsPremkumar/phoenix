@@ -81,6 +81,9 @@ phoenix capabilities --deep
 phoenix exec "Say hello and list the tools you have"
 ```
 
+Mutating probes (store round-trips, a live agent turn) are skipped unless you
+pass `--allow-mutating-probes`; use it only against disposable staging.
+
 ## Service management
 
 ```powershell

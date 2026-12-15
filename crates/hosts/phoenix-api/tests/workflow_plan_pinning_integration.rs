@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::Router;
 use phoenix_storage_surrealdb::{
-    SurrealRepositories, WorkflowRunRow, LOCAL_OWNER_SCOPE,
+    SurrealRepositories, WorkflowPlanRow, WorkflowRunRow, LOCAL_OWNER_SCOPE,
 };
 use serde_json::{json, Value};
 
@@ -124,6 +124,29 @@ impl Fixture {
         response_json(response).await["version"]
             .as_i64()
             .expect("plan version")
+    }
+
+    /// Insert an approved plan directly: the workflow API has no plan
+    /// approval route yet, so a test that needs an approved plan writes the
+    /// durable record the approval flow would write.
+    async fn insert_approved_plan(&self, workflow_id: &str, version: i64, graph: Value) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let plan = WorkflowPlanRow {
+            id: format!("wpl_{}", uuid::Uuid::now_v7().simple()),
+            workflow_id: workflow_id.to_string(),
+            version,
+            graph: graph.to_string(),
+            criteria: "[]".into(),
+            state: "approved".into(),
+            author: None,
+            created_at: now.clone(),
+            approved_at: Some(now),
+        };
+        self.repositories
+            .workflows
+            .insert_workflow_plan(&plan)
+            .await
+            .expect("insert the approved plan");
     }
 
     async fn start_run(&self, workflow_id: &str, plan_version: Option<i64>) -> Value {
@@ -326,6 +349,66 @@ async fn a_fired_trigger_admits_and_dispatches_its_occurrence() {
     )
     .await;
     assert_eq!(again.status(), StatusCode::CONFLICT);
+    fixture.cleanup().await;
+}
+
+/// F02: with only draft plans, a run started without an explicit version is
+/// refused instead of executing an unapproved plan.
+#[tokio::test]
+async fn starting_without_a_version_requires_an_approved_plan() {
+    let fixture = fixture_without_dispatch().await;
+    let workflow = fixture
+        .create_workflow(json!({"nodes": {"current": {"type": "pass"}}, "edges": []}))
+        .await;
+    fixture
+        .create_plan(
+            &workflow,
+            json!({"nodes": {"draft": {"type": "pass"}}, "edges": []}),
+        )
+        .await;
+    let response = request(
+        &fixture.app,
+        "POST",
+        "/api/workflows/runs",
+        Some(json!({"workflow_id": workflow})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    fixture.cleanup().await;
+}
+
+/// F02: without an explicit version the run pins the latest approved plan,
+/// never the newest unapproved one.
+#[tokio::test]
+async fn starting_without_a_version_pins_the_latest_approved_plan() {
+    let fixture = fixture_without_dispatch().await;
+    let workflow = fixture
+        .create_workflow(json!({"nodes": {"current": {"type": "pass"}}, "edges": []}))
+        .await;
+    // v1 stays a draft; v2 is approved.
+    assert_eq!(
+        fixture
+            .create_plan(
+                &workflow,
+                json!({"nodes": {"draft": {"type": "pass"}}, "edges": []})
+            )
+            .await,
+        1
+    );
+    fixture
+        .insert_approved_plan(
+            &workflow,
+            2,
+            json!({"nodes": {"approved": {"type": "pass"}}, "edges": []}),
+        )
+        .await;
+    let run = fixture.start_run(&workflow, None).await;
+    assert_eq!(run["plan_version"], json!(2));
+    let run_id = run["id"].as_str().expect("run id").to_string();
+    assert_eq!(fixture.executor.advance_run(&run_id).await, "completed");
+    let results = fixture.results(&run_id).await;
+    assert!(results.get("approved").is_some(), "{results}");
+    assert!(results.get("draft").is_none(), "{results}");
     fixture.cleanup().await;
 }
 

@@ -14,7 +14,7 @@ use crate::auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 use crate::capabilities;
 use crate::circuit::CircuitBreaker;
 use crate::provider::{ChatProvider, UsageRecord, UsageSink};
-use crate::registry::ModelRegistry;
+use crate::registry::{CapabilityMismatch, ModelRegistry};
 use crate::retry::RetryPolicy;
 use crate::types::{ChatRequest, ChatResponse, ChatStream, UpstreamModel};
 
@@ -51,6 +51,21 @@ impl RouterTrace {
             .iter()
             .filter(|attempt| attempt.model_id == model_id)
             .count()
+    }
+}
+
+/// Turns a registration mismatch into the typed error a failed boot or
+/// activation reports, naming the model, the capability and both sides.
+fn capability_registration_error(mismatch: CapabilityMismatch) -> PhoenixError {
+    PhoenixError::UnsupportedCapability {
+        model: mismatch.model_id,
+        capability: mismatch.capability.to_owned(),
+        detail: format!(
+            "provider `{}` adapter declares {} but the registry advertises {}",
+            mismatch.provider_id,
+            mismatch.adapter.as_str(),
+            mismatch.registry.as_str()
+        ),
     }
 }
 
@@ -209,7 +224,7 @@ impl ModelRouter {
             breakers.insert(id, CircuitBreaker::new(3, Duration::from_secs(30)));
         }
         let registry = Arc::new(ModelRegistry::build(&config.models, &resolved));
-        Ok(Self {
+        let router = Self {
             providers: Arc::new(providers),
             registry,
             breakers: Arc::new(breakers),
@@ -235,7 +250,11 @@ impl ModelRouter {
                 fallback_model: config.auxiliary.fallback_model.clone(),
             }),
             capture: retained_capture,
-        })
+        };
+        router
+            .verify_capabilities()
+            .map_err(capability_registration_error)?;
+        Ok(router)
     }
 
     pub fn with_runtime_config(&self, config: &phoenix_config::Config) -> PResult<Self> {
@@ -303,7 +322,7 @@ impl ModelRouter {
                     .unwrap_or_else(|| CircuitBreaker::new(3, Duration::from_secs(30))),
             );
         }
-        Ok(Self {
+        let router = Self {
             providers: Arc::new(providers),
             registry: Arc::new(ModelRegistry::build(&config.models, &resolved)),
             breakers: Arc::new(breakers),
@@ -316,9 +335,20 @@ impl ModelRouter {
             scoped_budget: self.scoped_budget.clone(),
             auxiliary: self.auxiliary.clone(),
             capture: self.capture.clone(),
-        })
+        };
+        router
+            .verify_capabilities()
+            .map_err(capability_registration_error)?;
+        Ok(router)
     }
 
+    /// Builds a router from adapters and a registry supplied by the caller.
+    ///
+    /// This constructor does not cross-check the two: an adapter paired with a
+    /// registry that advertises something it refuses is caught only when the
+    /// caller invokes [`ModelRouter::verify_capabilities`]. [`ModelRouter::build`]
+    /// and [`ModelRouter::with_runtime_config`] derive both sides from one
+    /// configuration and verify before returning.
     pub fn new(
         providers: Vec<Arc<dyn ChatProvider>>,
         registry: ModelRegistry,
@@ -367,6 +397,31 @@ impl ModelRouter {
 
     pub fn registry(&self) -> &ModelRegistry {
         &self.registry
+    }
+
+    /// Cross-checks every registered adapter against the capability claims of
+    /// the registry it serves.
+    ///
+    /// [`ModelRouter::build`] and [`ModelRouter::with_runtime_config`] call this
+    /// before returning, and model catalog activation calls it before publishing
+    /// the registry. [`ModelRouter::new`] does not: it takes adapters and a
+    /// registry from its caller, so a caller that pairs them out of band must
+    /// call this itself.
+    ///
+    /// Only registered adapters are checked. A provider that is absent or
+    /// disabled has no adapter and stays a request-time
+    /// [`PhoenixError::Unavailable`], never a boot failure.
+    pub fn verify_capabilities(&self) -> Result<(), CapabilityMismatch> {
+        let mut provider_ids: Vec<&String> = self.providers.keys().collect();
+        // Deterministic diagnostics: the first mismatch must not depend on
+        // hash-map iteration order.
+        provider_ids.sort();
+        for provider_id in provider_ids {
+            if let Some(entry) = self.providers.get(provider_id) {
+                self.registry.verify_adapter(entry.adapter.as_ref())?;
+            }
+        }
+        Ok(())
     }
 
     pub fn with_tier_selection(mut self, selection: crate::smart_routing::TierSelection) -> Self {
@@ -1428,5 +1483,78 @@ mod tests {
         assert!(router.registry().get("echo:owner-model").is_none());
         assert!(request_router.registry().get("echo:owner-model").is_some());
         assert!(request_router.registry().get("m1").is_some());
+    }
+
+    fn native_adapter(id: &str, kind: ProviderKind) -> ProviderAdapter {
+        ProviderAdapter::new(AdapterConfig::from_parts(
+            id,
+            kind,
+            phoenix_config::WireApi::ChatCompletions,
+            "http://127.0.0.1:9",
+            phoenix_security::Secret::new(""),
+            1_000,
+            0,
+            HashMap::new(),
+        ))
+        .expect("the native adapter builds without a network")
+    }
+
+    #[test]
+    fn a_registration_that_contradicts_the_registry_is_refused() {
+        let mut cfg = test_config();
+        // The registry advertises streaming from the OpenAI-compatible
+        // transport configured above, but the adapter paired below is native
+        // Gemini, which has no streaming path.
+        cfg.models[0].capabilities = Some(Capabilities {
+            streaming: CapabilityState::Supported,
+            tool_calling: CapabilityState::Supported,
+            structured_output: CapabilityState::Supported,
+            ..Capabilities::default()
+        });
+        let registry = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let adapter = native_adapter("echo", ProviderKind::Gemini);
+        let router = ModelRouter::new(vec![Arc::new(adapter)], registry, None, None);
+
+        let mismatch = router
+            .verify_capabilities()
+            .expect_err("a contradictory registration is refused");
+        assert_eq!(mismatch.model_id, "m1");
+        assert_eq!(mismatch.provider_id, "echo");
+        assert_eq!(mismatch.capability, "streaming");
+
+        let error = capability_registration_error(mismatch);
+        assert!(matches!(error, PhoenixError::UnsupportedCapability { .. }));
+        assert!(error.to_string().contains("streaming"), "{error}");
+        assert!(error.to_string().contains("echo"), "{error}");
+    }
+
+    #[test]
+    fn a_registration_that_matches_the_registry_verifies() {
+        let cfg = test_config();
+        let registry = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let router = ModelRouter::new(
+            vec![Arc::new(EchoProvider::new("echo"))],
+            registry,
+            None,
+            None,
+        );
+        router
+            .verify_capabilities()
+            .expect("the registry only advertises what the adapter backs");
+    }
+
+    #[tokio::test]
+    async fn a_model_without_a_registered_provider_fails_typed_at_request_time() {
+        let cfg = test_config();
+        let registry = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let router = ModelRouter::new(Vec::new(), registry, None, None);
+        router
+            .verify_capabilities()
+            .expect("there is no adapter to contradict the registry");
+        let error = router
+            .complete(&ChatRequest::new("m1", vec![]))
+            .await
+            .expect_err("an unconfigured provider cannot serve");
+        assert!(matches!(error, PhoenixError::Unavailable(_)), "{error}");
     }
 }

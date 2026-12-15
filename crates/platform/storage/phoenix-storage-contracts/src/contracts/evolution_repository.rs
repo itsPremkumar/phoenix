@@ -86,6 +86,9 @@ pub struct EvolutionCandidateTransition {
     pub candidate_id: String,
     pub expected_state: String,
     pub next_state: String,
+    /// Written to the candidate's `rejection_reason` in the same guarded
+    /// update when present (a reviewer rejection); untouched otherwise.
+    pub rejection_reason: Option<String>,
 }
 
 /// One atomic evolution decision: the audit row, the optional candidate-state

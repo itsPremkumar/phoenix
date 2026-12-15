@@ -25,6 +25,12 @@ param([ValidatePattern('^[1-9][0-9]*[KMGT]$')][string]$CacheSize, [string]$Cache
     $oldSize = $env:SCCACHE_CACHE_SIZE
     $oldPort = $env:SCCACHE_SERVER_PORT
     $oldDir = $env:SCCACHE_DIR
+    # sccache's own default cache limit is 10 GiB; set the session value
+    # explicitly so the limit is documented and visible in the shell. An
+    # explicit -CacheSize or an operator-set variable still wins, and an
+    # already running server keeps its startup settings (see above).
+    $defaultCacheSize = '10G'
+    if (-not $CacheSize -and -not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = $defaultCacheSize }
     try {
         if ($CacheDir) { $env:SCCACHE_DIR = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir) }
         if ($CacheSize) { $env:SCCACHE_CACHE_SIZE = $CacheSize }

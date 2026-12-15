@@ -61,6 +61,7 @@ const HEURISTIC_SCORE_TAG: &str = "confidence:heuristic";
 const HEURISTIC_ELEVATED_SALIENCE: f64 = 0.7;
 
 mod approvals;
+mod admission;
 mod browser;
 mod cognition;
 pub mod compaction;
@@ -79,12 +80,14 @@ pub mod middleware_builtins;
 pub mod middleware_plugins;
 pub mod personality;
 pub mod presets;
+mod profile;
 pub mod recipes;
 pub mod roles;
 pub mod runs_surface;
 mod scoped;
 pub mod scorecard;
 pub mod selfheal;
+pub use admission::RunAdmission;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -99,6 +102,7 @@ pub use loop_contract::{
     AgentLoop, AgentLoopService, AgentRunnerPlugin, AgentTurnOutput, AgentTurnRequest,
     AGENT_LOOP_SERVICE, AGENT_LOOP_SERVICE_KEY,
 };
+pub use profile::RunnerProfile;
 pub use middleware::AgentMiddlewareRegistry;
 pub use middleware::{
     AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate,
@@ -395,7 +399,7 @@ pub struct AgentRunner {
     assembler: Option<ContextAssembler>,
     preferences: Option<PreferenceService>,
     active_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
-    run_admission: Arc<Semaphore>,
+    run_admission: RunAdmission,
     identity: Option<TaskIdentity>,
     bot_behavior_modes: Option<Arc<BotFocusModeRegistry>>,
     subagent_extensions: Arc<SubagentExtensionRegistry>,
@@ -667,7 +671,7 @@ impl AgentRunner {
             .map(|registry| registry.build_stack())
             .unwrap_or_default();
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
-        let run_admission = Arc::new(Semaphore::new(config.server.max_in_flight_runs));
+        let run_admission = RunAdmission::from_config(&config);
         let audit = tools
             .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
             .map(|service| (*service).clone())
@@ -774,6 +778,29 @@ impl AgentRunner {
         let allowed = self.config.orchestrator.enable_subagents;
         self.autonomous_override
             .map_or(allowed, |requested| requested && allowed)
+    }
+
+    /// Share one admission authority with another runner (or replace this
+    /// runner's own).
+    #[must_use]
+    pub fn with_run_admission(mut self, admission: RunAdmission) -> Self {
+        self.run_admission = admission;
+        self
+    }
+
+    /// The admission authority this runner (and every clone) uses.
+    #[must_use]
+    pub fn run_admission(&self) -> &RunAdmission {
+        &self.run_admission
+    }
+
+    /// Acquire the one permit of an outermost turn entry point.
+    ///
+    /// The permit belongs to the outermost entry point and is held until the
+    /// turn (or the spawned run) ends; `execute_turn_inner` never re-acquires
+    /// it.
+    fn admit_turn(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        self.run_admission.try_acquire()
     }
 
     pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Result<Self> {
@@ -4931,14 +4958,7 @@ impl AgentRunner {
     }
 
     pub async fn execute_turn(&self, thread_id: ThreadId, content: &str) -> Result<MessageRow> {
-        let _run_permit = self
-            .run_admission
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| PhoenixError::RateLimited {
-                provider: "gateway_run_capacity_exhausted".into(),
-                retry_after_ms: 1_000,
-            })?;
+        let _run_permit = self.admit_turn()?;
         let mut content = content.to_string();
         let mut last: Option<MessageRow> = None;
         let goal_loop_max_turns =
@@ -6148,39 +6168,107 @@ impl AgentRunner {
         self.execute_turn_stream_cancellable(thread_id, content, CancellationToken::new())
     }
 
+    /// Admit and start one streamed turn.
+    ///
+    /// # Errors
+    /// Returns `RateLimited` (provider `gateway_run_capacity_exhausted`) when
+    /// every admission permit is in use.
+    pub fn try_execute_turn_stream_cancellable(
+        &self,
+        thread_id: ThreadId,
+        content: String,
+        cancellation: CancellationToken,
+    ) -> Result<mpsc::Receiver<AgentStreamEvent>> {
+        self.try_execute_turn_stream_cancellable_with_attachments(
+            thread_id,
+            content,
+            Vec::new(),
+            cancellation,
+        )
+    }
+
+    fn try_execute_turn_stream_cancellable_with_attachments(
+        &self,
+        thread_id: ThreadId,
+        content: String,
+        attachments: Vec<phoenix_core::ContentPart>,
+        cancellation: CancellationToken,
+    ) -> Result<mpsc::Receiver<AgentStreamEvent>> {
+        let run_permit = self.admit_turn()?;
+        let (tx, rx) = mpsc::channel(32);
+        let runner = self.clone();
+        tokio::spawn(async move {
+            let _run_permit = run_permit;
+            let result = if attachments.is_empty() {
+                runner
+                    .execute_turn_with_task_link_stream(
+                        thread_id,
+                        &content,
+                        tx.clone(),
+                        cancellation,
+                    )
+                    .await
+            } else {
+                runner
+                    .execute_turn_inner(
+                        thread_id,
+                        &content,
+                        attachments,
+                        None,
+                        cancellation,
+                        Some(tx.clone()),
+                        None,
+                        None,
+                        false,
+                    )
+                    .await
+            };
+            Self::finish_stream_turn(&tx, result).await;
+        });
+        Ok(rx)
+    }
+
     pub fn execute_turn_stream_cancellable(
         &self,
         thread_id: ThreadId,
         content: String,
         cancellation: CancellationToken,
     ) -> mpsc::Receiver<AgentStreamEvent> {
-        let (tx, rx) = mpsc::channel(32);
-        let runner = self.clone();
-        tokio::spawn(async move {
-            let result = runner
-                .execute_turn_with_task_link_stream(thread_id, &content, tx.clone(), cancellation)
-                .await;
-            match result {
-                Ok(row) => {
-                    let _ = tx
-                        .send(AgentStreamEvent::Completed {
-                            message_id: row.id,
-                            run_id: row.run_id.unwrap_or_default(),
-                        })
-                        .await;
-                }
-                Err(error) => {
-                    let cancelled = matches!(&error, PhoenixError::Cancelled);
-                    let _ = tx
-                        .send(AgentStreamEvent::Error {
-                            message: error.public_message(),
-                            cancelled,
-                        })
-                        .await;
-                }
-            }
-        });
+        self.try_execute_turn_stream_cancellable(thread_id, content, cancellation)
+            .unwrap_or_else(Self::failed_stream)
+    }
+
+    /// A one-event stream for a turn that could not be admitted: the first
+    /// event is terminal, keeping the `execute_turn_stream` contract.
+    fn failed_stream(error: PhoenixError) -> mpsc::Receiver<AgentStreamEvent> {
+        let (tx, rx) = mpsc::channel(1);
+        let event = AgentStreamEvent::Error {
+            message: error.public_message(),
+            cancelled: matches!(error, PhoenixError::Cancelled),
+        };
+        if tx.try_send(event).is_err() {
+            tracing::debug!("the stream failure event could not be queued");
+        }
         rx
+    }
+
+    async fn finish_stream_turn(
+        tx: &mpsc::Sender<AgentStreamEvent>,
+        result: Result<MessageRow>,
+    ) {
+        let terminal = match result {
+            Ok(row) => AgentStreamEvent::Completed {
+                message_id: row.id,
+                run_id: row.run_id.unwrap_or_default(),
+            },
+            Err(error) => AgentStreamEvent::Error {
+                message: error.public_message(),
+                cancelled: matches!(error, PhoenixError::Cancelled),
+            },
+        };
+        if tx.send(terminal).await.is_err() {
+            tracing::debug!("the stream consumer was gone before the terminal event");
+        }
     }
 
     async fn execute_turn_with_task_link_stream(
@@ -6238,6 +6326,7 @@ impl AgentRunner {
         attachments: Vec<phoenix_core::ContentPart>,
         cancellation: CancellationToken,
     ) -> Result<MessageRow> {
+        let _run_permit = self.admit_turn()?;
         self.execute_turn_inner(
             thread_id,
             content,
@@ -6273,42 +6362,13 @@ impl AgentRunner {
         attachments: Vec<phoenix_core::ContentPart>,
         cancellation: CancellationToken,
     ) -> mpsc::Receiver<AgentStreamEvent> {
-        let (tx, rx) = mpsc::channel(32);
-        let runner = self.clone();
-        tokio::spawn(async move {
-            let result = runner
-                .execute_turn_inner(
-                    thread_id,
-                    &content,
-                    attachments,
-                    None,
-                    cancellation,
-                    Some(tx.clone()),
-                    None,
-                    None,
-                    false,
-                )
-                .await;
-            match result {
-                Ok(row) => {
-                    let _ = tx
-                        .send(AgentStreamEvent::Completed {
-                            message_id: row.id,
-                            run_id: row.run_id.unwrap_or_default(),
-                        })
-                        .await;
-                }
-                Err(error) => {
-                    let _ = tx
-                        .send(AgentStreamEvent::Error {
-                            message: error.public_message(),
-                            cancelled: matches!(error, PhoenixError::Cancelled),
-                        })
-                        .await;
-                }
-            }
-        });
-        rx
+        self.try_execute_turn_stream_cancellable_with_attachments(
+            thread_id,
+            content,
+            attachments,
+            cancellation,
+        )
+        .unwrap_or_else(Self::failed_stream)
     }
 
     pub async fn execute_claimed_task(

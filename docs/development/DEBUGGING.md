@@ -5,7 +5,7 @@
 | Tool | Use |
 |---|---|
 | `phoenix doctor` | Validate configuration, database connectivity, model reachability |
-| `phoenix capabilities --deep` | Probe CLI surfaces, API families, store round-trips and a live agent turn |
+| `phoenix capabilities --deep` | Probe CLI surfaces and API families; add `--allow-mutating-probes` on disposable staging for store round-trips and a live agent turn |
 | `phoenix service logs` | Supervised service and server logs |
 | `phoenix service status` / `health` | Process state and `/api/health` |
 | `phoenix db status` / `phoenix db migrate` | Migration state and pending data backfills |

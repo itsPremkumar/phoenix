@@ -45,6 +45,10 @@ pub fn router() -> Router<AppState> {
             post(approve_candidate),
         )
         .route(
+            "/api/evolution/{experiment_id}/reject",
+            post(reject_candidate),
+        )
+        .route(
             "/api/evolution/{experiment_id}/promote",
             post(promote_candidate),
         )
@@ -90,6 +94,20 @@ pub struct ListQuery {
 /// simply never read.
 #[derive(Debug, Deserialize)]
 pub struct ApproveBody {
+    #[serde(default)]
+    pub candidate_id: Option<String>,
+    /// The live version the caller observed; a stale value is refused.
+    #[serde(default)]
+    pub expected_version: Option<i64>,
+    /// The candidate digest the caller reviewed; changed content is refused.
+    #[serde(default)]
+    pub candidate_digest: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RejectBody {
     #[serde(default)]
     pub candidate_id: Option<String>,
     /// The live version the caller observed; a stale value is refused.
@@ -173,6 +191,31 @@ fn reviewer(policy: &RbacPolicy, principal: &Principal) -> Result<DecisionActor,
             )
         })?;
     Ok(DecisionActor::new(principal.id.to_string(), role))
+}
+
+/// Truthful HTTP status for a failed evolution decision.
+///
+/// The decision routes used to answer every service error with 409, which
+/// reported "conflict" for a missing experiment, a malformed request or a
+/// storage outage. Each error class now maps to what actually happened.
+fn evolution_error_response(error: EvolutionError) -> Response {
+    let status = match &error {
+        EvolutionError::TargetNotFound(_) => StatusCode::NOT_FOUND,
+        EvolutionError::StaleBaseline { .. }
+        | EvolutionError::DecisionConflict(_)
+        | EvolutionError::InvalidTransition(_)
+        | EvolutionError::TargetBusy { .. } => StatusCode::CONFLICT,
+        EvolutionError::InvalidCandidate(_)
+        | EvolutionError::Constraint { .. }
+        | EvolutionError::Regression { .. }
+        | EvolutionError::Config(_)
+        | EvolutionError::PathTraversal(_) => StatusCode::BAD_REQUEST,
+        EvolutionError::PolicyViolation(_) => StatusCode::FORBIDDEN,
+        EvolutionError::BudgetExhausted(_) => StatusCode::TOO_MANY_REQUESTS,
+        EvolutionError::Provider(_) => StatusCode::BAD_GATEWAY,
+        EvolutionError::Cancelled | EvolutionError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    api_error(status, error.to_string())
 }
 
 fn run_config(state: &AppState, body: &StartEvolution) -> Result<EvolutionConfig, String> {
@@ -633,7 +676,40 @@ async fn approve_candidate(
             "candidate_digest": result.candidate_digest,
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::CONFLICT, &error.to_string()),
+        Err(error) => evolution_error_response(error),
+    }
+}
+
+async fn reject_candidate(
+    State(state): State<AppState>,
+    Path(experiment_id): Path<String>,
+    principal: Principal,
+    Json(body): Json<RejectBody>,
+) -> Response {
+    let actor = match reviewer(state.auth.policy(), &principal) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    match service(&state, &principal)
+        .reject(
+            &experiment_id,
+            body.candidate_id.as_deref(),
+            &actor,
+            body.reason.as_deref(),
+            body.expected_version,
+            body.candidate_digest.as_deref(),
+        )
+        .await
+    {
+        Ok(result) => Json(json!({
+            "experiment_id": experiment_id,
+            "candidate_id": result.candidate_id,
+            "state": "rejected",
+            "decided_by": result.decided_by,
+            "candidate_digest": result.candidate_digest,
+        }))
+        .into_response(),
+        Err(error) => evolution_error_response(error),
     }
 }
 
@@ -668,7 +744,7 @@ async fn promote_candidate(
             "candidate_digest": result.candidate_digest,
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::CONFLICT, &error.to_string()),
+        Err(error) => evolution_error_response(error),
     }
 }
 
@@ -694,7 +770,7 @@ async fn rollback_target(
             "decided_by": result.decided_by,
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::CONFLICT, &error.to_string()),
+        Err(error) => evolution_error_response(error),
     }
 }
 
@@ -816,11 +892,74 @@ mod tests {
         let rollback: RollbackBody =
             serde_json::from_value(json!({"decided_by": "attacker"})).expect("body parses");
         assert!(rollback.version.is_none());
+        let reject: RejectBody = serde_json::from_value(
+            json!({"candidate_id": "cand-2", "reason": "regressed", "decided_by": "attacker"}),
+        )
+        .expect("body parses");
+        assert_eq!(reject.candidate_id.as_deref(), Some("cand-2"));
+        assert_eq!(reject.reason.as_deref(), Some("regressed"));
 
         let actor = reviewer(&RbacPolicy::default_policy(), &principal_with(Role::Operator))
             .ok()
             .expect("the reviewer comes from the principal");
         assert!(!actor.id.contains("attacker"));
         assert_eq!(actor.role, Role::Operator);
+    }
+
+    #[test]
+    fn decision_errors_map_to_truthful_statuses() {
+        let cases = [
+            (
+                EvolutionError::TargetNotFound("experiment".into()),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                EvolutionError::StaleBaseline {
+                    expected: 1,
+                    actual: 2,
+                },
+                StatusCode::CONFLICT,
+            ),
+            (
+                EvolutionError::DecisionConflict("the candidate moved".into()),
+                StatusCode::CONFLICT,
+            ),
+            (
+                EvolutionError::InvalidTransition("already promoted".into()),
+                StatusCode::CONFLICT,
+            ),
+            (
+                EvolutionError::InvalidCandidate("every candidate was rejected".into()),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                EvolutionError::Constraint {
+                    constraint: "size".into(),
+                    message: "too large".into(),
+                },
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                EvolutionError::Storage("the store is unreachable".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (EvolutionError::Cancelled, StatusCode::INTERNAL_SERVER_ERROR),
+            (
+                EvolutionError::PolicyViolation("automatic promotion is not permitted".into()),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                EvolutionError::BudgetExhausted("the run spent its budget".into()),
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
+        ];
+        for (error, expected) in cases {
+            let label = error.to_string();
+            assert_eq!(
+                evolution_error_response(error).status(),
+                expected,
+                "{label}"
+            );
+        }
     }
 }

@@ -25,11 +25,27 @@ pub struct ScopedAgentTurnRequest {
     pub allow_delegation: bool,
 }
 
+impl ScopedAgentTurnRequest {
+    /// The turn envelope this host-scoped request expresses: the scoped owner,
+    /// bot and model override whatever the inner turn carried.
+    #[must_use]
+    pub fn envelope(&self) -> AgentTurnRequest {
+        AgentTurnRequest {
+            owner_id: Some(self.owner_id.clone()),
+            bot: self.bot.clone(),
+            model: self.model.clone(),
+            ..self.turn.clone()
+        }
+    }
+}
+
 impl AgentRunner {
     pub async fn scope_for_host_turn(&self, request: &ScopedAgentTurnRequest) -> Result<Self> {
-        if request.owner_id.trim().is_empty()
-            || request.owner_id.len() > 128
-            || request.owner_id.chars().any(char::is_control)
+        let envelope = request.envelope();
+        let owner_id = envelope.owner_id.as_deref().unwrap_or_default();
+        if owner_id.trim().is_empty()
+            || owner_id.len() > 128
+            || owner_id.chars().any(char::is_control)
             || request.instructions.len() > 32 * 1024
             || request.turn.thread_id == phoenix_core::ThreadId::nil()
         {
@@ -45,7 +61,7 @@ impl AgentRunner {
                 "host-scoped workspace is not a directory".into(),
             ));
         }
-        let mut runner = self.clone().with_memory_owner(&request.owner_id);
+        let mut runner = self.clone().with_memory_owner(owner_id);
         if let Some(memory) = &runner.memory {
             let memory = Arc::new(memory.for_local_retrieval());
             runner.retriever = runner
@@ -97,7 +113,7 @@ impl AgentRunner {
                 .map_err(PhoenixError::PermissionDenied)?;
         }
         runner.config.security.workspace_roots = vec![root];
-        if let Some(reference) = request.bot.as_deref() {
+        if let Some(reference) = envelope.bot.as_deref() {
             if reference.trim().is_empty() || reference.len() > 256 {
                 return Err(PhoenixError::Invalid("invalid scoped bot reference".into()));
             }
@@ -130,7 +146,7 @@ impl AgentRunner {
             observer.check()?;
             runner = runner.with_budget_observer(observer.clone());
         }
-        if let Some(model) = request.model.as_deref() {
+        if let Some(model) = envelope.model.as_deref() {
             runner = runner.with_model_override(model)?;
         }
         let profile_budget = Arc::new(BudgetTracker::new(runner.config.agent.budget));
@@ -205,14 +221,7 @@ impl AgentRunner {
                 parts: row.parts,
             });
         }
-        let _permit = runner
-            .run_admission
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| PhoenixError::RateLimited {
-                provider: "gateway_run_capacity_exhausted".into(),
-                retry_after_ms: 1_000,
-            })?;
+        let _permit = runner.admit_turn()?;
         let cancellation = request
             .turn
             .cancellation

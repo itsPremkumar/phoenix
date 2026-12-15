@@ -25,6 +25,53 @@ pub struct WorkflowRunUpdate<'a> {
     pub expected_updated_at: Option<&'a str>,
 }
 
+/// One approval decision to commit atomically against a waiting run.
+///
+/// The commit is bound to the exact state the caller read: the run's
+/// revision, its waiting state and node, and the waiting-step revision (the
+/// sequence number of the waiting event). A decision that no longer matches
+/// is refused without writing anything.
+#[derive(Debug, Clone)]
+pub struct WorkflowApprovalCommit<'a> {
+    /// The run being decided (`update.id` and `event.run_id` must match it).
+    pub run_id: &'a str,
+    /// The run revision the caller read.
+    pub expected_run_revision: &'a str,
+    /// The run state the caller saw (the waiting state).
+    pub expected_state: &'a str,
+    /// The node whose waiting step is decided.
+    pub node: &'a str,
+    /// The waiting-step revision: the sequence number of the waiting event.
+    pub awaiting_seq: i64,
+    /// The event kind that opened the waiting step.
+    pub waiting_kind: &'a str,
+    /// The decision event to append. Its id is deterministic per waiting
+    /// step, so a second decision for the same step can never be stored.
+    pub event: WorkflowRunEventRow,
+    /// The run fields the decision applies.
+    pub update: WorkflowRunUpdate<'a>,
+}
+
+/// What an atomic approval commit did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowApprovalCommitOutcome {
+    /// The decision event was appended as `seq` and the run was updated.
+    Applied { seq: i64 },
+    /// The run no longer exists.
+    RunNotFound,
+    /// The run revision changed since the caller read it (a cancel, a newer
+    /// park, or another decision landed first).
+    StaleRevision,
+    /// The run is no longer in the expected waiting state on the expected
+    /// node.
+    NotWaiting,
+    /// The waiting step is no longer current (its event is gone or is not
+    /// the waiting event the caller bound to).
+    WaitingStepChanged,
+    /// A decision was already recorded for this waiting step.
+    AlreadyDecided,
+}
+
 #[async_trait]
 pub trait WorkflowRepository: Send + Sync {
     async fn insert_workflow(&self, row: &WorkflowRow) -> Result<()>;
@@ -46,6 +93,18 @@ pub trait WorkflowRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<WorkflowRunRow>>;
     async fn update_workflow_run(&self, update: WorkflowRunUpdate<'_>) -> Result<bool>;
+    /// Commit one approval decision atomically: in ONE transaction re-read
+    /// the run and its waiting step, refuse a stale revision, an
+    /// already-decided step or a run that is no longer waiting, append the
+    /// decision event and update the run together.
+    ///
+    /// A failure (guard or storage error) leaves both the event log and the
+    /// run unchanged - unlike two separate writes, where a durable decision
+    /// event could be left behind for a run that never moved.
+    async fn commit_workflow_approval(
+        &self,
+        commit: WorkflowApprovalCommit<'_>,
+    ) -> Result<WorkflowApprovalCommitOutcome>;
     /// Bind a run to a project (persists run.project_id).
     async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool>;
     async fn append_workflow_run_event(&self, event: &WorkflowRunEventRow) -> Result<i64>;

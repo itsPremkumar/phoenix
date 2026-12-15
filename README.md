@@ -168,7 +168,7 @@ to cargo commands.
 |---|---|
 | `phoenix service install` / `status` / `restart` | manage the always-on supervised service (gateway + SurrealDB) |
 | `phoenix doctor` | validate configuration, connectivity and model reachability |
-| `phoenix capabilities --deep` | probe CLI surfaces, API families, store round-trips and a live agent turn |
+| `phoenix capabilities --deep` | probe CLI surfaces and API families read-only; store round-trips and a live agent turn run only with `--allow-mutating-probes` on disposable staging |
 | `phoenix exec "<task>"` | run one agent turn from the shell |
 | `phoenix tui` | terminal UI |
 | `powershell/dev/dev-web.ps1` | build the debug binary into repo `target/debug`, reuse a healthy gateway, start the Vite UI on `:3000` (note: it does not honour `CARGO_TARGET_DIR`/`PHOENIX_TARGET_DIR`; with a custom target dir pass `-SkipBuild` with a prebuilt binary or set the target dir to the repo-local `target`) |

@@ -4,7 +4,9 @@ $ErrorActionPreference = 'Stop'
 $compilerPath = & rustup which rustc
 if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the active Rust compiler.' }
 $base = [IO.Path]::GetTempPath()
-$fixture = [IO.Directory]::CreateTempSubdirectory('phx-cache-')
+# CreateTempSubdirectory is .NET 6+; Windows PowerShell 5.1 runs on .NET
+# Framework, so create the uniquely named directory explicitly.
+$fixture = [IO.Directory]::CreateDirectory((Join-Path $base ('phx-cache-' + [Guid]::NewGuid().ToString('N'))))
 $started = $false
 $before = @{}
 foreach ($key in 'PHOENIX_SCCACHE','SCCACHE_SERVER_PORT','SCCACHE_DIR','SCCACHE_SERVER_UDS','SCCACHE_CONF','SCCACHE_RECACHE') {

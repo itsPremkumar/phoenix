@@ -688,6 +688,40 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_image_claim_cannot_outlive_an_adapter_that_drops_images() {
+        let mut model = mc("claude", "anthropic", "claude-sonnet-4-5");
+        model.capabilities = Some(Capabilities {
+            image_input: CapabilityState::Supported,
+            ..Capabilities::default()
+        });
+        let providers = vec![provider(
+            "anthropic",
+            ProviderKind::Anthropic,
+            phoenix_config::WireApi::ChatCompletions,
+        )];
+        let registry = ModelRegistry::build(&[model], &providers);
+        let descriptor = registry.get("claude").expect("the model is registered");
+        assert_eq!(
+            descriptor.capabilities.image_input,
+            CapabilityState::Unsupported,
+            "the anthropic adapter drops images, so a configured claim cannot stand"
+        );
+        let mut message = phoenix_core::Message::user("what is this?");
+        message.parts.push(phoenix_core::ContentPart::Image {
+            media_type: "image/png".into(),
+            url: Some("https://example.com/a.png".into()),
+            data_base64: None,
+        });
+        let request = crate::types::ChatRequest::new("claude", vec![message]);
+        let error = crate::capabilities::enforce(descriptor, &request, true)
+            .expect_err("an image request must be refused");
+        assert!(matches!(
+            error,
+            phoenix_core::PhoenixError::UnsupportedCapability { .. }
+        ));
+    }
+
+    #[test]
     fn configured_capabilities_are_never_widened_by_the_adapter() {
         // Strict mode enforces the operator's unverified claim; transport
         // evidence must not silently promote it.

@@ -1967,7 +1967,7 @@ mod tests {
             "max_output_tokens": 16384,
             "enabled": true,
             "cost_per_million": {"input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0.0},
-            "capabilities": [{"text_input": "supported"}],
+            "capabilities": {"text_input": "supported"},
             "tags": ["chat", "vision"]
         }],
         "aliases": {"chat": "openai/gpt-4o-mini"},
@@ -2188,7 +2188,7 @@ input = 0.15
 output = 0.6
 cache_read = 0.075
 cache_write = 0.0
-[[models.capabilities]]
+[models.capabilities]
 text_input = "supported"
 [aliases]
 chat = "openai/gpt-4o-mini"
