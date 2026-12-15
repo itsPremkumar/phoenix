@@ -9035,6 +9035,7 @@ dependencies = [
  "surrealdb",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -9054,6 +9055,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "surrealdb",
+ "tokio",
  "uuid",
 ]
 

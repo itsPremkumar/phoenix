@@ -3,6 +3,25 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 
+/// Revokes a partially established pairing after a later pairing step failed.
+///
+/// The revoke is compensating cleanup, so its own failure must never replace
+/// the error that caused it. It is not silent either: when it fails, both
+/// errors are reported because a pairing that could not be revoked leaves
+/// inconsistent peer state behind.
+async fn revoke_failed_pairing<R: PeerRepository + ?Sized>(
+    repository: &R,
+    peer_id: &str,
+    cause: PhoenixError,
+) -> PhoenixError {
+    match repository.revoke_peer_pairing(peer_id).await {
+        Ok(_) => cause,
+        Err(revoke_error) => PhoenixError::Internal(format!(
+            "outbound pairing failed: {cause}; revoking the partial pairing also failed: {revoke_error}"
+        )),
+    }
+}
+
 #[async_trait]
 pub trait PeerRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn PeerRepository>;
@@ -90,15 +109,13 @@ pub trait PeerRepository: Send + Sync {
             .await?;
         self.pair_with_peer(peer_id, scope, hide_from_ui).await?;
         if let Err(error) = self.bind_peer_inbound_token(peer_id, bearer).await {
-            let _ = self.revoke_peer_pairing(peer_id).await;
-            return Err(error);
+            return Err(revoke_failed_pairing(self, peer_id, error).await);
         }
         if let Err(error) = self
             .bind_peer_conversation_owner(peer_id, conversation_owner)
             .await
         {
-            let _ = self.revoke_peer_pairing(peer_id).await;
-            return Err(error);
+            return Err(revoke_failed_pairing(self, peer_id, error).await);
         }
         self.peer_pairing(peer_id).await?.ok_or_else(|| {
             PhoenixError::Internal("the accepted peer pairing was not readable".into())
