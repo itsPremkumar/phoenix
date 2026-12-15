@@ -9,6 +9,9 @@ pub mod ops;
 pub mod server;
 pub mod workspace;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use self::cognitive::*;
 pub use self::config::*;
 pub use self::governance::*;

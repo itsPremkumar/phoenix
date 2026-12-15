@@ -1329,6 +1329,10 @@ pub struct CapabilitiesArgs {
     pub json: bool,
     #[arg(long)]
     pub deep: bool,
+    /// Acknowledge that the mutating probes may write to the target service;
+    /// use it only against a disposable staging instance
+    #[arg(long)]
+    pub allow_mutating_probes: bool,
 }
 
 #[derive(Debug, Args)]

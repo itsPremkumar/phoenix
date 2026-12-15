@@ -9,6 +9,9 @@ pub mod ops;
 pub mod server;
 pub mod workspace;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use self::cognitive::*;
 pub use self::config::*;
 pub use self::governance::*;
@@ -132,7 +135,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Some(cli::Command::Capabilities(args)) => {
-            match ops::capabilities::run(args.json, args.deep).await {
+            match ops::capabilities::run(args.json, args.deep, args.allow_mutating_probes).await {
                 Ok(0) => Ok(()),
                 Ok(code) => std::process::exit(code),
                 Err(error) => {

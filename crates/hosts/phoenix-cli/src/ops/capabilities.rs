@@ -19,6 +19,7 @@ const AUTOMATION_WINDOW: Duration = Duration::from_secs(60);
 enum Status {
     Ok,
     Off,
+    Skip,
     Fail,
 }
 
@@ -27,6 +28,7 @@ impl Status {
         match self {
             Status::Ok => "working",
             Status::Off => "off",
+            Status::Skip => "skipped",
             Status::Fail => "FAIL",
         }
     }
@@ -158,6 +160,10 @@ const DELIBERATE_OFF: &[(&str, &str)] = &[
 struct Service {
     base: String,
     client: reqwest::Client,
+    /// Bearer credential resolved through the CLI's existing mechanism
+    /// (`server.api_token`, else the stored `phoenix auth login` session).
+    credential: Option<String>,
+    auth_required: bool,
 }
 
 impl Service {
@@ -165,9 +171,17 @@ impl Service {
         format!("{}{}", self.base, path)
     }
 
+    /// Every request goes through here so no probe can bypass the credential.
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let request = self.client.request(method, self.api(path));
+        match self.credential.as_deref() {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        }
+    }
+
     async fn get_json(&self, path: &str) -> Option<serde_json::Value> {
-        self.client
-            .get(self.api(path))
+        self.request(reqwest::Method::GET, path)
             .send()
             .await
             .ok()?
@@ -179,20 +193,58 @@ impl Service {
     }
 }
 
-async fn live_service(config: &Config) -> Option<Service> {
+/// Why the HTTP-backed probes can or cannot run, kept distinct so an
+/// authentication refusal is never reported as an unreachable service.
+enum ServiceDiscovery {
+    Answering(Service),
+    Unauthorized,
+    Unreachable(String),
+}
+
+async fn discover_service(config: &Config) -> ServiceDiscovery {
     let base = format!("http://{}:{}", config.server.bind, config.server.port);
-    let client = reqwest::Client::builder()
+    let credential = crate::login::api_credential();
+    let client = match reqwest::Client::builder()
         .timeout(API_PROBE_TIMEOUT)
         .build()
-        .ok()?;
-    client
-        .get(format!("{base}/api/ops/status"))
+    {
+        Ok(client) => client,
+        Err(error) => {
+            return ServiceDiscovery::Unreachable(format!("cannot build the HTTP client: {error}"))
+        }
+    };
+    let service = Service {
+        base,
+        client,
+        credential,
+        auth_required: config.auth.enabled,
+    };
+    match service
+        .request(reqwest::Method::GET, "/api/ops/status")
         .send()
         .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    Some(Service { base, client })
+    {
+        Ok(response) if response.status().is_success() => ServiceDiscovery::Answering(service),
+        Ok(response) if matches!(response.status().as_u16(), 401 | 403) => {
+            ServiceDiscovery::Unauthorized
+        }
+        Ok(response) => ServiceDiscovery::Unreachable(format!(
+            "the service answered HTTP {}",
+            response.status()
+        )),
+        Err(error) => ServiceDiscovery::Unreachable(error.to_string()),
+    }
+}
+
+fn service_auth_note(service: &Service) -> String {
+    if service.credential.is_some() {
+        "the always-on service answers (the CLI sent its resolved credential)".to_string()
+    } else if service.auth_required {
+        "the always-on service answers but this CLI holds no credential".to_string()
+    } else {
+        "the always-on service answers ([auth] is disabled, so no credential was needed)"
+            .to_string()
+    }
 }
 
 async fn newest_thread_from_store(config: &Config) -> Option<String> {
@@ -208,27 +260,82 @@ async fn newest_thread_from_store(config: &Config) -> Option<String> {
     threads.into_iter().next().map(|thread| thread.id)
 }
 
-pub async fn run(json: bool, deep: bool) -> Result<i32> {
+/// Names of the probes that write to the target service. They only run when
+/// the operator acknowledges that the target is disposable staging.
+const MUTATING_PROBES: &[&str] = &[
+    "memory-roundtrip",
+    "memory-reinforcement",
+    "thread-roundtrip",
+];
+
+const MUTATING_DEEP_PROBES: &[&str] = &["automation-fires", "agent-turn"];
+
+/// The board probe writes through the shared datastore, so it is gated by the
+/// same acknowledgement but reported by `probe_store_and_board`.
+const MUTATING_BOARD_PROBE: &str = "board-roundtrip";
+
+const MUTATING_ACK: &str = "mutating probe; pass --allow-mutating-probes after confirming the target is disposable staging";
+
+/// Record one SKIPPED row per mutating probe instead of running it.
+fn skip_mutating_probes(rows: &mut Vec<Row>, names: &[&str]) {
+    for name in names {
+        rows.push(Row::new(
+            "probe",
+            *name,
+            Status::Skip,
+            MUTATING_ACK,
+            Duration::ZERO,
+        ));
+    }
+}
+
+pub async fn run(json: bool, deep: bool, allow_mutating_probes: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let mut rows: Vec<Row> = Vec::new();
 
-    let service = live_service(&config).await;
-    match &service {
-        Some(_) => rows.push(Row::new(
-            "api",
-            "service",
-            Status::Ok,
-            "the always-on service answers",
-            Duration::ZERO,
-        )),
-        None => rows.push(Row::new(
-            "api",
-            "service",
-            Status::Fail,
-            "the always-on service is not answering; start it with `phoenix service start`",
-            Duration::ZERO,
-        )),
-    }
+    let service = match discover_service(&config).await {
+        ServiceDiscovery::Answering(service) => {
+            let note = service_auth_note(&service);
+            rows.push(Row::new("api", "service", Status::Ok, note, Duration::ZERO));
+            Some(service)
+        }
+        ServiceDiscovery::Unauthorized => {
+            rows.push(Row::new(
+                "api",
+                "service",
+                Status::Skip,
+                "the service answers but refused this CLI (HTTP 401/403): run `phoenix auth login` or configure server.api_token",
+                Duration::ZERO,
+            ));
+            rows.push(Row::new(
+                "api",
+                "http-probes",
+                Status::Skip,
+                "the service requires a credential this CLI does not hold",
+                Duration::ZERO,
+            ));
+            None
+        }
+        ServiceDiscovery::Unreachable(reason) => {
+            rows.push(Row::new(
+                "api",
+                "service",
+                Status::Fail,
+                format!(
+                    "the always-on service is not answering ({reason}); start it with `phoenix service start`"
+                ),
+                Duration::ZERO,
+            ));
+            rows.push(Row::new(
+                "api",
+                "http-probes",
+                Status::Skip,
+                "the service is not answering, so no HTTP probe could run",
+                Duration::ZERO,
+            ));
+            None
+        }
+    };
 
     let probe_thread = newest_thread_from_store(&config).await;
 
@@ -237,23 +344,33 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
         probe_api_families(service, &mut rows).await;
         probe_tool_families(service, &config, &mut rows).await;
         probe_feature_report(service, &config, &mut rows).await;
-        probe_memory_roundtrip(service, &mut rows).await;
-        probe_memory_reinforcement(service, &mut rows).await;
-        probe_thread_roundtrip(service, &mut rows).await;
+        if allow_mutating_probes {
+            probe_memory_roundtrip(service, &mut rows).await;
+            probe_memory_reinforcement(service, &mut rows).await;
+            probe_thread_roundtrip(service, &mut rows).await;
+        } else {
+            skip_mutating_probes(&mut rows, MUTATING_PROBES);
+        }
         if deep {
-            probe_automation_fires(service, &mut rows).await;
-            probe_agent_turn(service, &mut rows).await;
+            if allow_mutating_probes {
+                probe_automation_fires(service, &mut rows).await;
+                probe_agent_turn(service, &mut rows).await;
+            } else {
+                skip_mutating_probes(&mut rows, MUTATING_DEEP_PROBES);
+            }
         }
     }
-    probe_store_and_board(&config, &mut rows).await;
+    probe_store_and_board(&config, allow_mutating_probes, &mut rows).await;
 
     let failed = rows.iter().filter(|row| row.status == Status::Fail).count();
     let off = rows.iter().filter(|row| row.status == Status::Off).count();
+    let skipped = rows.iter().filter(|row| row.status == Status::Skip).count();
 
     if json {
         let payload = json!({
             "probes": rows.len(),
             "failed": failed,
+            "skipped": skipped,
             "off": off,
             "rows": rows.iter().map(Row::json).collect::<Vec<_>>(),
         });
@@ -263,9 +380,10 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
             row.print();
         }
         println!(
-            "\n{} probes, {} failed, {} off on purpose",
+            "\n{} probes, {} failed, {} skipped, {} off on purpose",
             rows.len(),
             failed,
+            skipped,
             off
         );
     }
@@ -436,10 +554,49 @@ fn readiness_failure(body: &str) -> Option<String> {
     })
 }
 
+/// Classify a non-2xx answer. An authentication refusal means the probe could
+/// not run at all, so it is SKIPPED with a reason, never counted as a failure
+/// of the feature or as a pass.
+fn classify_http_failure(status: u16, body: &str) -> (Status, String) {
+    if matches!(status, 401 | 403) {
+        return (
+            Status::Skip,
+            format!(
+                "authentication required (HTTP {status}); run `phoenix auth login` or configure server.api_token"
+            ),
+        );
+    }
+    if body.contains("not enabled") {
+        (Status::Off, format!("HTTP {status}: {}", first_line(body)))
+    } else {
+        (Status::Fail, format!("HTTP {status}: {}", first_line(body)))
+    }
+}
+
+/// Row for a refused mutating request: an authentication refusal is SKIPPED
+/// (the probe could not run), other refusals are FAIL or a deliberate OFF.
+fn http_refusal_row(
+    layer: &'static str,
+    name: &str,
+    elapsed: Duration,
+    status: u16,
+    body: &str,
+    context: &str,
+) -> Row {
+    let (outcome, detail) = classify_http_failure(status, body);
+    Row::new(
+        layer,
+        name,
+        outcome,
+        format!("{context}: {detail}"),
+        elapsed,
+    )
+}
+
 async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
     for path in API_PROBES {
         let started = Instant::now();
-        let result = service.client.get(service.api(path)).send().await;
+        let result = service.request(reqwest::Method::GET, path).send().await;
         let elapsed = started.elapsed();
         match result {
             Ok(response) if response.status().is_success() => {
@@ -471,18 +628,8 @@ async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
             Ok(response) => {
                 let status = response.status();
                 let body = response.text().await.unwrap_or_default();
-                let row_status = if body.contains("not enabled") {
-                    Status::Off
-                } else {
-                    Status::Fail
-                };
-                rows.push(Row::new(
-                    "api",
-                    path,
-                    row_status,
-                    format!("HTTP {status}: {}", first_line(&body)),
-                    elapsed,
-                ));
+                let (row_status, detail) = classify_http_failure(status.as_u16(), &body);
+                rows.push(Row::new("api", path, row_status, detail, elapsed));
             }
             Err(error) => {
                 rows.push(Row::new(
@@ -707,8 +854,7 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         .map(|since| since.as_millis())
         .unwrap_or(0);
     let created = service
-        .client
-        .post(service.api("/api/memory/records"))
+        .request(reqwest::Method::POST, "/api/memory/records")
         .json(&json!({
             "type": "note",
             "content": format!("The capabilities probe wrote this record ({token})."),
@@ -725,17 +871,15 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
                 .map(str::to_owned)
         }
         Ok(response) => {
-            let status = response.status();
+            let status = response.status().as_u16();
             let body = response.text().await.unwrap_or_default();
-            rows.push(Row::new(
+            rows.push(http_refusal_row(
                 "probe",
                 "memory-roundtrip",
-                Status::Fail,
-                format!(
-                    "the write was refused: HTTP {status}: {}",
-                    first_line(&body)
-                ),
                 elapsed,
+                status,
+                &body,
+                "the write was refused",
             ));
             return;
         }
@@ -774,8 +918,10 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         })
         .unwrap_or(false);
     let _ = service
-        .client
-        .delete(service.api(&format!("/api/memory/records/{id}")))
+        .request(
+            reqwest::Method::DELETE,
+            &format!("/api/memory/records/{id}"),
+        )
         .send()
         .await;
     if found {
@@ -844,24 +990,24 @@ async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
     let mut reinforced = 0usize;
     for id in ids.iter().take(25) {
         let result = service
-            .client
-            .post(service.api(&format!("/api/memory/records/{id}/reinforce")))
+            .request(
+                reqwest::Method::POST,
+                &format!("/api/memory/records/{id}/reinforce"),
+            )
             .send()
             .await;
         match result {
             Ok(response) if response.status().is_success() => reinforced += 1,
             Ok(response) => {
-                let status = response.status();
+                let status = response.status().as_u16();
                 let body = response.text().await.unwrap_or_default();
-                rows.push(Row::new(
+                rows.push(http_refusal_row(
                     "probe",
                     "memory-reinforcement",
-                    Status::Fail,
-                    format!(
-                        "the record {id} could not be reinforced: HTTP {status}: {}",
-                        first_line(&body)
-                    ),
                     started.elapsed(),
+                    status,
+                    &body,
+                    &format!("the record {id} could not be reinforced"),
                 ));
                 return;
             }
@@ -887,8 +1033,7 @@ async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
 async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let thread_id = match service
-        .client
-        .post(service.api("/api/threads"))
+        .request(reqwest::Method::POST, "/api/threads")
         .json(&json!({"title": "capabilities probe"}))
         .send()
         .await
@@ -916,8 +1061,10 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     };
     let elapsed = started.elapsed();
     let _ = service
-        .client
-        .post(service.api(&format!("/api/threads/{thread_id}/messages")))
+        .request(
+            reqwest::Method::POST,
+            &format!("/api/threads/{thread_id}/messages"),
+        )
         .json(&json!({"content": "The capabilities probe appended this message."}))
         .send()
         .await;
@@ -939,8 +1086,10 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         })
         .unwrap_or(false);
     let _ = service
-        .client
-        .delete(service.api(&format!("/api/threads/{thread_id}")))
+        .request(
+            reqwest::Method::DELETE,
+            &format!("/api/threads/{thread_id}"),
+        )
         .send()
         .await;
     if read_back {
@@ -966,8 +1115,7 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let fire_at = (chrono::Utc::now() + chrono::Duration::seconds(8)).to_rfc3339();
     let created = service
-        .client
-        .post(service.api("/api/automations"))
+        .request(reqwest::Method::POST, "/api/automations")
         .json(&json!({
             "name": "capabilities-probe",
             "schedule": {"kind": "at", "at": fire_at},
@@ -1043,8 +1191,10 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
         }
     }
     let _ = service
-        .client
-        .delete(service.api(&format!("/api/automations/{automation_id}")))
+        .request(
+            reqwest::Method::DELETE,
+            &format!("/api/automations/{automation_id}"),
+        )
         .send()
         .await;
     rows.push(Row::new(
@@ -1059,8 +1209,7 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
 async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let thread_id = match service
-        .client
-        .post(service.api("/api/threads"))
+        .request(reqwest::Method::POST, "/api/threads")
         .json(&json!({"title": "capabilities agent probe"}))
         .send()
         .await
@@ -1087,8 +1236,10 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
         return;
     };
     let run = service
-        .client
-        .post(service.api(&format!("/api/threads/{thread_id}/runs/wait")))
+        .request(
+            reqwest::Method::POST,
+            &format!("/api/threads/{thread_id}/runs/wait"),
+        )
         .timeout(DEEP_PROBE_TIMEOUT)
         .json(&json!({"content": "Reply with exactly the single word: ACK"}))
         .send()
@@ -1113,8 +1264,10 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
         },
     };
     let _ = service
-        .client
-        .delete(service.api(&format!("/api/threads/{thread_id}")))
+        .request(
+            reqwest::Method::DELETE,
+            &format!("/api/threads/{thread_id}"),
+        )
         .send()
         .await;
     match turn {
@@ -1166,7 +1319,7 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
     }
 }
 
-async fn probe_store_and_board(config: &Config, rows: &mut Vec<Row>) {
+async fn probe_store_and_board(config: &Config, allow_mutating: bool, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let surreal =
         match phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal) {
@@ -1214,6 +1367,10 @@ async fn probe_store_and_board(config: &Config, rows: &mut Vec<Row>) {
     ));
 
     let started = Instant::now();
+    if !allow_mutating {
+        skip_mutating_probes(rows, &[MUTATING_BOARD_PROBE]);
+        return;
+    }
     let board = phoenix_storage_surrealdb::SurrealBoardRepository::new(engine);
     let marker = started.elapsed().as_millis();
     let posted = board
@@ -1336,5 +1493,95 @@ mod tests {
         let row = reinforcement_outcome(2, 2, Duration::ZERO);
         assert_eq!(row.status, Status::Ok);
         assert!(row.detail.contains("2 record(s) were reinforced"));
+    }
+
+    /// A minimal HTTP/1.1 host: answers the scripted responses in order and
+    /// returns the raw requests it received.
+    fn spawn_fake_http(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        crate::test_support::spawn_fake_http(responses)
+    }
+
+    fn probe_service(base: String, credential: Option<String>) -> Service {
+        Service {
+            base,
+            client: reqwest::Client::new(),
+            credential,
+            auth_required: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_probe_client_sends_the_resolved_credential() {
+        let (authority, worker) = spawn_fake_http(vec![(200, "{\"data\":[]}")]);
+        let service = probe_service(
+            format!("http://{authority}"),
+            Some("probe-token".to_string()),
+        );
+
+        let body = service.get_json("/api/tools").await;
+
+        assert!(body.is_some(), "the authenticated read must succeed");
+        let requests = worker.join().expect("the fake server finishes");
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer probe-token"),
+            "the probe client must present the resolved credential: {}",
+            requests[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unauthenticated_rejection_is_skipped_not_failed_or_passed() {
+        let (authority, worker) =
+            spawn_fake_http(vec![(401, "{\"error\":\"authentication required\"}")]);
+        let service = probe_service(format!("http://{authority}"), None);
+
+        let response = service
+            .request(reqwest::Method::GET, "/api/tools")
+            .send()
+            .await
+            .expect("the fake server answers");
+        assert_eq!(response.status().as_u16(), 401);
+        let body = response.text().await.unwrap_or_default();
+        let (status, detail) = classify_http_failure(401, &body);
+
+        assert_eq!(status, Status::Skip);
+        assert!(detail.contains("authentication required"), "{detail}");
+        let requests = worker.join().expect("the fake server finishes");
+        assert!(
+            !requests[0].to_ascii_lowercase().contains("authorization:"),
+            "no credential means no authorization header is invented: {}",
+            requests[0]
+        );
+    }
+
+    #[test]
+    fn http_failures_are_classified_by_cause() {
+        let (status, detail) = classify_http_failure(403, "denied");
+        assert_eq!(status, Status::Skip);
+        assert!(detail.contains("HTTP 403"), "{detail}");
+
+        let (status, detail) = classify_http_failure(500, "boom");
+        assert_eq!(status, Status::Fail);
+        assert!(detail.contains("HTTP 500"), "{detail}");
+
+        let (status, _) = classify_http_failure(503, "feature not enabled");
+        assert_eq!(status, Status::Off);
+    }
+
+    #[test]
+    fn mutating_probes_are_skipped_without_the_acknowledgement() {
+        let mut rows = Vec::new();
+        skip_mutating_probes(&mut rows, MUTATING_PROBES);
+
+        assert_eq!(rows.len(), MUTATING_PROBES.len());
+        for row in &rows {
+            assert_eq!(row.status, Status::Skip);
+            assert!(row.detail.contains("--allow-mutating-probes"));
+        }
+        assert_ne!(Status::Skip.label(), Status::Ok.label());
     }
 }

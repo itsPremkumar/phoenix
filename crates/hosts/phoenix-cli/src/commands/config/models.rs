@@ -8,8 +8,11 @@
 //! same scripts, unchanged from Wave 1.
 //!
 //! Host-facing operations (`status`, `reload`) use a bounded, synchronous HTTP
-//! request against the running host. When no host answers they say so plainly
-//! and fall back to local file inspection; they never claim a live service.
+//! request against the running host, carrying the CLI's resolved bearer
+//! credential. When no host answers they say so plainly and fall back to local
+//! file inspection; a host that answers is never silently downgraded to local
+//! validation, and `reload` only claims "applied" after reading the effective
+//! generation back and seeing it advance.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
@@ -1245,20 +1248,42 @@ fn decode_chunked(body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn http_json(method: &str, route: &str, body: &str, timeout: Duration) -> Option<(u16, Value)> {
+/// Authority (`host:port`) of the local Phoenix API, read from the same
+/// endpoint configuration the service uses.
+fn host_authority() -> String {
     let host = phoenix_config::ports::host();
     let host = if host == "0.0.0.0" || host == "::" {
         "127.0.0.1"
     } else {
         host
     };
-    let authority = format!("{host}:{}", phoenix_config::ports::phoenix_port());
+    format!("{host}:{}", phoenix_config::ports::phoenix_port())
+}
+
+/// A bearer token is written into a raw HTTP header, so control characters
+/// (which could inject another header) disqualify it.
+fn header_safe(token: &str) -> bool {
+    !token.is_empty() && token.chars().all(|ch| ch.is_ascii_graphic() || ch == ' ')
+}
+
+fn http_json_with(
+    authority: &str,
+    credential: Option<&str>,
+    method: &str,
+    route: &str,
+    body: &str,
+    timeout: Duration,
+) -> Option<(u16, Value)> {
     let address = authority.parse().ok()?;
     let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
     stream.set_read_timeout(Some(timeout)).ok()?;
     stream.set_write_timeout(Some(timeout)).ok()?;
+    let authorization = credential
+        .filter(|token| header_safe(token))
+        .map(|token| format!("Authorization: Bearer {token}\r\n"))
+        .unwrap_or_default();
     let request = format!(
-        "{method} {route} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {route} HTTP/1.1\r\nHost: {authority}\r\n{authorization}Connection: close\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(request.as_bytes()).ok()?;
@@ -1289,9 +1314,7 @@ fn http_json(method: &str, route: &str, body: &str, timeout: Duration) -> Option
     }) {
         let decoded = decode_chunked(payload);
         // Keep the decoded bytes alive for the borrow below.
-        return serde_json::from_slice(&decoded)
-            .ok()
-            .map(|value| (status, value));
+        return Some((status, serde_json::from_slice(&decoded).unwrap_or(Value::Null)));
     }
     if let Some(start) = payload
         .iter()
@@ -1299,7 +1322,9 @@ fn http_json(method: &str, route: &str, body: &str, timeout: Duration) -> Option
     {
         payload = &payload[start..];
     }
-    let value = serde_json::from_slice(payload).ok()?;
+    // A non-JSON error page still proves the host answered: keep the status and
+    // report a null body instead of pretending no host was reached.
+    let value = serde_json::from_slice(payload).unwrap_or(Value::Null);
     Some((status, value))
 }
 
@@ -1337,9 +1362,16 @@ fn field_u64(value: &Value, keys: &[&str]) -> Option<u64> {
     None
 }
 
-fn host_report() -> Option<(String, Value)> {
+fn host_report_at(authority: &str, credential: Option<&str>) -> Option<(String, Value)> {
     for route in HEALTH_ROUTES {
-        if let Some((status, value)) = http_json("GET", route, "", Duration::from_millis(900)) {
+        if let Some((status, value)) = http_json_with(
+            authority,
+            credential,
+            "GET",
+            route,
+            "",
+            Duration::from_millis(900),
+        ) {
             if (200..300).contains(&status) && value.is_object() {
                 return Some((route.to_string(), value));
             }
@@ -1360,7 +1392,8 @@ fn status_label(status: &str) -> String {
 
 fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
     let base = phoenix_config::ports::phoenix_base_url();
-    match host_report() {
+    let credential = crate::login::api_credential();
+    match host_report_at(&host_authority(), credential.as_deref()) {
         Some((route, report)) => {
             let status = field_text(&report, &["status", "state", "health", "load_status"])
                 .unwrap_or_else(|| "unknown".to_string());
@@ -1486,38 +1519,222 @@ fn status(args: ConfigModelsJsonArgs) -> Result<i32> {
     }
 }
 
-fn reload(args: ConfigModelsReloadArgs) -> Result<i32> {
-    let base = phoenix_config::ports::phoenix_base_url();
-    let body = r#"{"dry_run":false}"#;
-    let timeout = Duration::from_millis(args.wait_ms.max(1));
-    for route in RELOAD_ROUTES {
-        if let Some((status, value)) = http_json("POST", route, body, timeout) {
+/// The generation the host currently serves, read from the model-config read
+/// routes. The plugin health route and the canonical `/api/config/models`
+/// alias report the same handle generation, so either answer is accepted.
+fn host_generation(authority: &str, credential: Option<&str>) -> Option<u64> {
+    for route in HEALTH_ROUTES {
+        if let Some((status, value)) = http_json_with(
+            authority,
+            credential,
+            "GET",
+            route,
+            "",
+            Duration::from_millis(900),
+        ) {
             if (200..300).contains(&status) {
-                // Print selected fields only: the response may carry config data.
-                let accepted = field_text(&value, &["status", "state"]);
-                let generation = field_u64(&value, &["generation", "config_generation"]);
-                println!("Phoenix model config: reload");
-                println!("  live host: {base} ({route}) — HTTP {status}");
-                if let Some(accepted) = accepted {
-                    println!("  status: {}", status_label(&accepted));
+                if let Some(generation) = field_u64(&value, &["generation", "config_generation"]) {
+                    return Some(generation);
                 }
-                if let Some(generation) = generation {
-                    println!("  generation: {generation}");
-                }
-                return Ok(0);
             }
         }
     }
+    None
+}
+
+/// What a reload attempt actually achieved, in operator terms. A transport
+/// 200 alone is never `AppliedLive`: the effective generation must be read
+/// back and compared with the pre-reload generation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReloadOutcome {
+    /// The generation read back from the host advanced past the pre-reload one.
+    AppliedLive { previous: u64, generation: u64 },
+    /// The host accepted the request but the effective generation did not
+    /// advance (or could not be read back), so "applied" is not claimed.
+    AcceptedNotApplied { status: u16, detail: String },
+    /// The host refused the candidate; the issues say why.
+    Rejected { status: u16, issues: Vec<String> },
+    /// The host serves the read route but no reload route answered.
+    Unavailable { detail: String },
+    /// No host answered the model-config routes.
+    NoHost,
+}
+
+impl ReloadOutcome {
+    fn exit_code(&self) -> i32 {
+        match self {
+            Self::AppliedLive { .. } => 0,
+            Self::AcceptedNotApplied { .. }
+            | Self::Rejected { .. }
+            | Self::Unavailable { .. }
+            | Self::NoHost => 1,
+        }
+    }
+}
+
+fn reload_issues(status: u16, value: &Value) -> Vec<String> {
+    let mut issues = Vec::new();
+    for key in ["issues", "errors"] {
+        if let Some(items) = value.get(key).and_then(Value::as_array) {
+            for item in items {
+                issues.push(match item {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                });
+            }
+        }
+    }
+    for key in ["detail", "error", "message", "last_error"] {
+        if let Some(text) = value.get(key).and_then(Value::as_str) {
+            if !text.trim().is_empty() {
+                issues.push(text.to_string());
+            }
+        }
+    }
+    if issues.is_empty() {
+        issues.push(format!(
+            "the host answered HTTP {status} without an issue list"
+        ));
+    }
+    issues
+}
+
+fn reload_outcome(
+    previous: Option<u64>,
+    status: u16,
+    response: &Value,
+    effective: Option<u64>,
+) -> ReloadOutcome {
+    let state = field_text(response, &["state"]).unwrap_or_default();
+    let reported = field_text(response, &["status"]).unwrap_or_default();
+    let refused = !(200..300).contains(&status)
+        || state.eq_ignore_ascii_case("rejected")
+        || state.eq_ignore_ascii_case("restart_required")
+        || reported.eq_ignore_ascii_case("rejected")
+        || reported.eq_ignore_ascii_case("error");
+    if refused {
+        return ReloadOutcome::Rejected {
+            status,
+            issues: reload_issues(status, response),
+        };
+    }
+    let applied = state.eq_ignore_ascii_case("applied") || reported.eq_ignore_ascii_case("applied");
+    let state_text = if state.is_empty() { reported } else { state };
+    match (previous, effective) {
+        (Some(previous), Some(effective)) if applied && effective > previous => {
+            ReloadOutcome::AppliedLive {
+                previous,
+                generation: effective,
+            }
+        }
+        (Some(previous), Some(effective)) if effective > previous => {
+            ReloadOutcome::AcceptedNotApplied {
+                status,
+                detail: format!(
+                    "the host reported `{state_text}` although the generation advanced ({previous} -> {effective}); applied is not claimed"
+                ),
+            }
+        }
+        (Some(previous), Some(effective)) => ReloadOutcome::AcceptedNotApplied {
+            status,
+            detail: format!(
+                "the host reported `{state_text}`; the effective generation did not advance (was {previous}, still {effective})"
+            ),
+        },
+        (None, Some(effective)) => ReloadOutcome::AcceptedNotApplied {
+            status,
+            detail: format!(
+                "the pre-reload generation could not be read, so the advance to {effective} cannot be asserted"
+            ),
+        },
+        (_, None) => ReloadOutcome::AcceptedNotApplied {
+            status,
+            detail: "the effective generation could not be read back from the host".to_string(),
+        },
+    }
+}
+
+fn reload_host(authority: &str, credential: Option<&str>, timeout: Duration) -> ReloadOutcome {
+    let previous = host_generation(authority, credential);
+    let host_seen = previous.is_some();
+
+    let mut answered: Option<(u16, Value)> = None;
+    for route in RELOAD_ROUTES {
+        if let Some((status, value)) = http_json_with(
+            authority,
+            credential,
+            "POST",
+            route,
+            r#"{"dry_run":false}"#,
+            timeout,
+        ) {
+            // Only a missing route justifies trying the alias; retrying after a
+            // 5xx could apply the candidate twice.
+            let missing_route = matches!(status, 404 | 405);
+            answered = Some((status, value));
+            if !missing_route {
+                break;
+            }
+        }
+    }
+    let Some((status, response)) = answered else {
+        return if host_seen {
+            ReloadOutcome::Unavailable {
+                detail: "the host serves the model-config read route but no reload route answered"
+                    .to_string(),
+            }
+        } else {
+            ReloadOutcome::NoHost
+        };
+    };
+    let effective = host_generation(authority, credential);
+    reload_outcome(previous, status, &response, effective)
+}
+
+fn print_reload_outcome(base: &str, outcome: &ReloadOutcome) {
     println!("Phoenix model config: reload");
-    println!("  [INFO] no running host at {base}; validating local authority files instead");
-    let mut counts = (0usize, 0usize, 0usize);
-    let code = delegate(CHECK_SCRIPT, &[], &mut counts)?;
-    println!("  [INFO] no host; validated locally only");
-    println!(
-        "Summary: {} passed, {} failed, {} skipped",
-        counts.0, counts.1, counts.2
-    );
-    Ok(code)
+    println!("  live host: {base}");
+    match outcome {
+        ReloadOutcome::AppliedLive {
+            previous,
+            generation,
+        } => println!("  outcome: applied live (generation {previous} -> {generation})"),
+        ReloadOutcome::AcceptedNotApplied { status, detail } => {
+            println!("  outcome: accepted by the server (HTTP {status}) but NOT applied: {detail}")
+        }
+        ReloadOutcome::Rejected { status, issues } => {
+            println!("  outcome: rejected (HTTP {status})");
+            for issue in issues {
+                println!("    - {issue}");
+            }
+        }
+        ReloadOutcome::Unavailable { detail } => {
+            println!("  outcome: not attempted: {detail}");
+        }
+        ReloadOutcome::NoHost => println!("  outcome: no host answered"),
+    }
+}
+
+fn reload(args: ConfigModelsReloadArgs) -> Result<i32> {
+    let base = phoenix_config::ports::phoenix_base_url();
+    let authority = host_authority();
+    let credential = crate::login::api_credential();
+    let timeout = Duration::from_millis(args.wait_ms.max(1));
+    let outcome = reload_host(&authority, credential.as_deref(), timeout);
+    if outcome == ReloadOutcome::NoHost {
+        println!("Phoenix model config: reload");
+        println!("  [INFO] no running host at {base}; validating local authority files instead");
+        let mut counts = (0usize, 0usize, 0usize);
+        let code = delegate(CHECK_SCRIPT, &[], &mut counts)?;
+        println!("  [INFO] no host; validated locally only");
+        println!(
+            "Summary: {} passed, {} failed, {} skipped",
+            counts.0, counts.1, counts.2
+        );
+        return Ok(code);
+    }
+    print_reload_outcome(&base, &outcome);
+    Ok(outcome.exit_code())
 }
 
 fn doctor(args: ConfigModelsJsonArgs) -> Result<i32> {
@@ -2259,5 +2476,203 @@ default_model = "chat"
             .collect();
         assert_eq!(ids, vec!["openai/gpt-4o-mini"]);
         assert_eq!(scoped["alias_count"], 1);
+    }
+
+    fn spawn_fake_http(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        crate::test_support::spawn_fake_http(responses)
+    }
+
+    #[test]
+    fn a_200_without_a_generation_change_is_never_applied() {
+        let response = json!({"status": "applied", "state": "applied", "generation": 3});
+        let outcome = reload_outcome(Some(3), 200, &response, Some(3));
+        assert!(matches!(outcome, ReloadOutcome::AcceptedNotApplied { .. }));
+        assert_ne!(
+            outcome,
+            ReloadOutcome::AppliedLive {
+                previous: 3,
+                generation: 3
+            }
+        );
+        assert_eq!(outcome.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_generation_advance_is_applied_live() {
+        let response = json!({"status": "applied", "state": "applied", "generation": 4});
+        let outcome = reload_outcome(Some(3), 200, &response, Some(4));
+        assert_eq!(
+            outcome,
+            ReloadOutcome::AppliedLive {
+                previous: 3,
+                generation: 4
+            }
+        );
+        assert_eq!(outcome.exit_code(), 0);
+    }
+
+    #[test]
+    fn a_missing_read_back_cannot_be_called_applied() {
+        let response = json!({"status": "applied", "state": "applied", "generation": 4});
+        let outcome = reload_outcome(Some(3), 200, &response, None);
+        match outcome {
+            ReloadOutcome::AcceptedNotApplied { detail, .. } => {
+                assert!(detail.contains("could not be read back"), "{detail}");
+            }
+            other => panic!("a missing read-back must not be applied: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_rejected_candidate_reports_its_issues() {
+        let response =
+            json!({"status": "rejected", "state": "pending", "issues": ["alias collision"]});
+        let outcome = reload_outcome(Some(3), 200, &response, Some(3));
+        match outcome {
+            ReloadOutcome::Rejected { issues, .. } => {
+                assert!(
+                    issues.iter().any(|issue| issue.contains("alias collision")),
+                    "{issues:?}"
+                );
+            }
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_http_error_is_a_rejection_with_the_body_reason() {
+        let response = json!({"error": "boom"});
+        let outcome = reload_outcome(Some(3), 500, &response, Some(3));
+        match outcome {
+            ReloadOutcome::Rejected { status, issues } => {
+                assert_eq!(status, 500);
+                assert!(issues.iter().any(|issue| issue == "boom"), "{issues:?}");
+            }
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_host_request_carries_the_credential() {
+        let (authority, worker) = spawn_fake_http(vec![(200, "{\"generation\":3}")]);
+        let (status, value) = http_json_with(
+            &authority,
+            Some("reload-token"),
+            "GET",
+            "/api/config/models",
+            "",
+            Duration::from_secs(2),
+        )
+        .expect("the fake host answers");
+
+        assert_eq!(status, 200);
+        assert_eq!(value["generation"], 3);
+        let requests = worker.join().expect("the fake host finishes");
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer reload-token"),
+            "{}",
+            requests[0]
+        );
+    }
+
+    #[test]
+    fn a_reload_through_the_host_is_applied_only_when_the_read_back_advances() {
+        let (authority, worker) = spawn_fake_http(vec![
+            (200, "{\"generation\":3}"),
+            (
+                200,
+                "{\"status\":\"applied\",\"state\":\"applied\",\"generation\":4,\"previous_generation\":3}",
+            ),
+            (200, "{\"generation\":4}"),
+        ]);
+
+        let outcome = reload_host(&authority, Some("reload-token"), Duration::from_secs(2));
+
+        assert_eq!(
+            outcome,
+            ReloadOutcome::AppliedLive {
+                previous: 3,
+                generation: 4
+            }
+        );
+        let requests = worker.join().expect("the fake host finishes");
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests.iter().all(|request| request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer reload-token")),
+            "every host request must carry the credential"
+        );
+    }
+
+    #[test]
+    fn a_transport_200_without_a_generation_advance_is_never_applied() {
+        let (authority, worker) = spawn_fake_http(vec![
+            (200, "{\"generation\":3}"),
+            (
+                200,
+                "{\"status\":\"applied\",\"state\":\"applied\",\"generation\":3,\"previous_generation\":3}",
+            ),
+            (200, "{\"generation\":3}"),
+        ]);
+
+        let outcome = reload_host(&authority, None, Duration::from_secs(2));
+
+        assert!(
+            matches!(outcome, ReloadOutcome::AcceptedNotApplied { .. }),
+            "a 200 that did not advance the generation must not be applied: {outcome:?}"
+        );
+        worker.join().expect("the fake host finishes");
+    }
+
+    #[test]
+    fn a_rejected_reload_reports_issues_instead_of_falling_back_to_local_validation() {
+        let (authority, worker) = spawn_fake_http(vec![
+            (200, "{\"generation\":3}"),
+            (
+                200,
+                "{\"status\":\"rejected\",\"state\":\"pending\",\"issues\":[\"alias collision\"]}",
+            ),
+            (200, "{\"generation\":3}"),
+        ]);
+
+        let outcome = reload_host(&authority, None, Duration::from_secs(2));
+
+        match outcome {
+            ReloadOutcome::Rejected { issues, .. } => assert!(
+                issues.iter().any(|issue| issue.contains("alias collision")),
+                "{issues:?}"
+            ),
+            other => panic!("a rejected reload must not become a local validation: {other:?}"),
+        }
+        worker.join().expect("the fake host finishes");
+    }
+
+    #[test]
+    fn an_anonymous_request_is_refused_by_an_authenticated_host() {
+        let (authority, worker) =
+            spawn_fake_http(vec![(401, "{\"error\":\"authentication required\"}")]);
+        let (status, value) = http_json_with(
+            &authority,
+            None,
+            "GET",
+            "/api/config/models",
+            "",
+            Duration::from_secs(2),
+        )
+        .expect("the fake host answers");
+
+        assert_eq!(status, 401);
+        assert_eq!(value["error"], "authentication required");
+        let requests = worker.join().expect("the fake host finishes");
+        assert!(
+            !requests[0].to_ascii_lowercase().contains("authorization:"),
+            "{}",
+            requests[0]
+        );
     }
 }

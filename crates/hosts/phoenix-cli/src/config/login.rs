@@ -78,6 +78,28 @@ fn write_store(store: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Bearer credential the CLI presents to the local Phoenix API.
+///
+/// The machine token configured on the server (`[server] api_token`, usually
+/// fed by `PHOENIX_API_TOKEN`) wins; otherwise the session stored by
+/// `phoenix auth login` is used. `None` means this CLI holds no credential:
+/// callers must say so instead of pretending an anonymous request is
+/// authenticated.
+pub fn api_credential() -> Option<String> {
+    let configured = crate::config::load_config()
+        .ok()
+        .and_then(|config| config.server.api_token)
+        .map(|token| token.expose().trim().to_string())
+        .filter(|token| !token.is_empty());
+    configured.or_else(|| {
+        load_session()
+            .ok()
+            .flatten()
+            .map(|(_, token)| token)
+            .filter(|token| !token.trim().is_empty())
+    })
+}
+
 pub fn store_session(email: &str, token: &str) -> Result<()> {
     let mut store = read_store();
     let sessions = store
