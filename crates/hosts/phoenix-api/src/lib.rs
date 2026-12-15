@@ -2,11 +2,13 @@
 
 pub use phoenix_api_kernel::{auth, ownership};
 pub mod plugin;
+pub mod route_origin;
 pub mod routes;
 pub mod runtime_config_state;
 pub mod server;
 
 pub use plugin::ApiPlugin;
+pub use route_origin::{RouteAssemblyReport, RouteOrigin};
 
 pub use phoenix_company::{self as company_plugin, CompanyPlugin};
 pub use phoenix_evolution::{self as evolution_plugin, EvolutionPlugin};
@@ -25,7 +27,7 @@ pub use phoenix_api_kernel::http_security;
 pub use phoenix_api_kernel::workflow_executor;
 
 use axum::{
-    extract::{FromRequestParts, Path, Query, Request, State},
+    extract::{Extension, FromRequestParts, Path, Query, Request, State},
     http::{header, HeaderMap, Method, StatusCode},
     middleware::{self, Next},
     response::{
@@ -321,24 +323,36 @@ pub fn router_with_extras(
                     && status.state == phoenix_plugins::PluginState::Active
             })
     };
+    // Registration-origin and collision bookkeeping for this assembly. Every
+    // host family merge and plugin contribution records itself here; the
+    // report is exposed on `/api/plugins` and consumed by `ApiPlugin` health
+    // when an embedder passes it in.
+    let mut route_report = RouteAssemblyReport::new();
+    // The `.route(...)` calls in the chain below are mounted one by one; axum
+    // does not expose them for enumeration, so they are recorded as one
+    // host-direct family rather than misreporting them as plugin surfaces.
+    route_report.mount_family("host.inline", "/", RouteOrigin::HostDirect);
     let memory_routes_started_at = std::time::Instant::now();
-    let memory_routes = Router::new()
-        .route("/api/memory", get(search_memory).post(create_memory))
-        .route(
-            "/api/memory/{memory_id}",
-            axum::routing::delete(delete_memory),
-        )
-        .merge(routes::memory::router())
-        .merge(routes::models::router())
-        .merge(routes::mcp_tasks::router())
-        .merge(routes::agent_memory::router())
-        .merge(routes::experience::router())
-        .merge(routes::world::router())
-        .merge(routes::projects::memory_router())
-        .route_layer(middleware::from_fn_with_state(
-            memory_plugin_available,
-            require_memory_plugin,
-        ));
+    let memory_routes = route_report.mount_host_family(
+        "memory",
+        Router::new()
+            .route("/api/memory", get(search_memory).post(create_memory))
+            .route(
+                "/api/memory/{memory_id}",
+                axum::routing::delete(delete_memory),
+            )
+            .merge(routes::memory::router())
+            .merge(routes::models::router())
+            .merge(routes::mcp_tasks::router())
+            .merge(routes::agent_memory::router())
+            .merge(routes::experience::router())
+            .merge(routes::world::router())
+            .merge(routes::projects::memory_router())
+            .route_layer(middleware::from_fn_with_state(
+                memory_plugin_available,
+                require_memory_plugin,
+            )),
+    );
     tracing::info!(
         elapsed_ms = memory_routes_started_at.elapsed().as_millis() as u64,
         "API startup phase: memory routes built"
@@ -553,13 +567,28 @@ pub fn router_with_extras(
             "/api/threads/{thread_id}/runs/stream",
             axum::routing::post(stream_message),
         )
-        .merge(routes::core::router())
-        .merge(routes::company::router())
-        .merge(routes::collaboration::router())
-        .merge(routes::cognitive::router())
-        .merge(routes::governance::router())
-        .merge(routes::integrations::router())
-        .merge(routes::execution::router())
+        .merge(route_report.mount_host_family("core", routes::core::router()))
+        .merge(route_report.mount_host_family("company", routes::company::router()))
+        .merge(route_report.mount_host_family(
+            "collaboration",
+            routes::collaboration::router(),
+        ))
+        .merge(route_report.mount_host_family(
+            "cognitive",
+            routes::cognitive::router(),
+        ))
+        .merge(route_report.mount_host_family(
+            "governance",
+            routes::governance::router(),
+        ))
+        .merge(route_report.mount_host_family(
+            "integrations",
+            routes::integrations::router(),
+        ))
+        .merge(route_report.mount_host_family(
+            "execution",
+            routes::execution::router(),
+        ))
         // The parity surface composes HERE — inside the layer stack — because
         // the auth middleware below only wraps routes added BEFORE it. Merging
         // it after `router_with_extras` returned left every parity route
@@ -569,14 +598,26 @@ pub fn router_with_extras(
         // the in-crate parity router directly. It is the same route surface and
         // keeps endpoints such as /api/multimodal/* and /api/peers/* reachable
         // under the auth + security layers.
-        .merge(routes::parity::router())
-        .merge(routes::models_quota_claims::router())
-        .merge(routes::admin_config::router())
+        .merge(route_report.mount_host_family(
+            "parity",
+            routes::parity::router(),
+        ))
+        .merge(route_report.mount_host_family(
+            "models_quota_claims",
+            routes::models_quota_claims::router(),
+        ))
+        .merge(route_report.mount_host_family(
+            "admin_config",
+            routes::admin_config::router(),
+        ))
 
         .merge(memory_routes)
-        .merge(workforce::router())
-        .merge(bot_settings::router())
-        .merge(bot_roster::router())
+        .merge(route_report.mount_host_family("workforce", workforce::router()))
+        .merge(route_report.mount_host_family(
+            "bot_settings",
+            bot_settings::router(),
+        ))
+        .merge(route_report.mount_host_family("bot_roster", bot_roster::router()))
         .layer(auth_middleware.clone());
     tracing::info!(
         elapsed_ms = api_routes_started_at.elapsed().as_millis() as u64,
@@ -771,8 +812,11 @@ pub fn router_with_extras(
         elapsed_ms = state_build_started_at.elapsed().as_millis() as u64,
         "API startup phase: application state constructed"
     );
-    let app =
-        app.merge(routes::evolution::router(app_state.clone()).layer(auth_middleware.clone()));
+    let app = app.merge(
+        route_report
+            .mount_host_family("evolution", routes::evolution::router(app_state.clone()))
+            .layer(auth_middleware.clone()),
+    );
     tracing::info!("API startup phase: evolution routes merged");
     let frontend_dir = frontend_directory();
     let frontend_path = std::path::Path::new(&frontend_dir);
@@ -829,6 +873,16 @@ pub fn router_with_extras(
 
     let plugin_routes_started_at = std::time::Instant::now();
     let app = plugin_routes.into_iter().fold(app, |app, contribution| {
+        let origin = RouteOrigin::Plugin {
+            plugin_id: contribution.plugin_id.clone(),
+        };
+        if !route_report.register_namespace(&contribution.namespace, origin.clone()) {
+            // A duplicate registration is a deployment error. Keep the first
+            // surface (already mounted), log the collision with both origins
+            // and let health report it instead of panicking inside axum.
+            return app;
+        }
+        route_report.mount_family(&contribution.plugin_id, &contribution.namespace, origin);
         let surface = contribution
             .router
             .layer(auth_middleware.clone())
@@ -837,12 +891,22 @@ pub fn router_with_extras(
     });
     let app = self_authed_routes
         .into_iter()
-        .fold(app, |app, contribution| app.merge(contribution.router));
+        .fold(app, |app, contribution| {
+            let origin = RouteOrigin::Plugin {
+                plugin_id: contribution.plugin_id.clone(),
+            };
+            if !route_report.register_namespace(&contribution.namespace, origin.clone()) {
+                return app;
+            }
+            route_report.mount_family(&contribution.plugin_id, &contribution.namespace, origin);
+            app.merge(contribution.router)
+        });
     tracing::info!(
         elapsed_ms = plugin_routes_started_at.elapsed().as_millis() as u64,
         "API startup phase: plugin routes merged"
     );
-    app.layer(cors)
+    app.layer(Extension(route_report))
+        .layer(cors)
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,
         ))
@@ -1098,6 +1162,130 @@ mod plugin_route_seam_e2e_tests {
         assert_eq!(
             app.oneshot(request).await.unwrap().status(),
             axum::http::StatusCode::NOT_FOUND
+        );
+    }
+
+    async fn plugins_payload(app: &Router) -> serde_json::Value {
+        let request = axum::http::Request::get("/api/plugins")
+            .header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {API_TOKEN}"),
+            )
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_route_report_publishes_host_and_plugin_origins_without_collisions() {
+        let mut host = phoenix_plugins::PluginHost::new();
+        let config = BTreeMap::from([(
+            "phoenix.test.seam".into(),
+            phoenix_plugins::PluginActivation {
+                grants: BTreeSet::from(["routes.register".into()]),
+                ..Default::default()
+            },
+        )]);
+        host.mount(vec![Arc::new(SeamProbePlugin)], &config)
+            .await
+            .unwrap();
+        let mut extras = Extras::default();
+        for contribution in host.route_contributions() {
+            extras
+                .register_plugin_routes(PluginApiRoutes::from_contribution(contribution).unwrap())
+                .unwrap();
+        }
+        let app = application(extras).await;
+
+        let value = plugins_payload(&app).await;
+        assert_eq!(value["routes"]["available"], true);
+        assert_eq!(value["routes"]["production_collision_count"], 0);
+        assert_eq!(value["routes"]["origin_counts"]["plugin"], 1);
+        assert!(
+            value["routes"]["origin_counts"]["host_direct"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        let families = value["routes"]["families"].as_array().unwrap();
+        assert!(families.iter().any(|family| {
+            family["family"] == "phoenix.test.seam" && family["namespace"] == NAMESPACE
+        }));
+        assert!(families.iter().any(|family| {
+            family["family"] == "core" && family["origin"] == "host direct chain"
+        }));
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_plugin_namespace_is_reported_with_both_origins_instead_of_crashing() {
+        let namespace = "/api/plugins/phoenix.test.shared/v1";
+        let extras = Extras {
+            plugin_routes: vec![
+                PluginApiRoutes::new(
+                    "phoenix.test.first",
+                    namespace,
+                    Router::new().route("/alpha", get(|| async { "alpha" })),
+                )
+                .unwrap(),
+                PluginApiRoutes::new(
+                    "phoenix.test.second",
+                    namespace,
+                    Router::new().route("/beta", get(|| async { "beta" })),
+                )
+                .unwrap(),
+            ],
+            ..Default::default()
+        };
+        let app = application(extras).await;
+
+        let value = plugins_payload(&app).await;
+        assert_eq!(value["routes"]["production_collision_count"], 1);
+        let collision = &value["routes"]["collisions"][0];
+        assert_eq!(collision["method"], "NEST");
+        assert_eq!(collision["path"], namespace);
+        assert!(collision["first"]
+            .as_str()
+            .unwrap()
+            .contains("phoenix.test.first"));
+        assert!(collision["second"]
+            .as_str()
+            .unwrap()
+            .contains("phoenix.test.second"));
+
+        // The first contribution stays mounted; the duplicate is not nested twice.
+        let request = axum::http::Request::get(format!("{namespace}/alpha"))
+            .header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {API_TOKEN}"),
+            )
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(request).await.unwrap().status(),
+            axum::http::StatusCode::OK
+        );
+        // The duplicate surface was not nested: `/beta` is not served. The
+        // unmatched-path status depends on whether a frontend build is
+        // installed (404 with a shell, 503 without), so assert the contract
+        // that matters: the duplicate never answers successfully.
+        let request = axum::http::Request::get(format!("{namespace}/beta"))
+            .header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {API_TOKEN}"),
+            )
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert!(
+            !response.status().is_success(),
+            "the duplicate contribution must not be mounted: {}",
+            response.status()
         );
     }
 
@@ -2445,7 +2633,10 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"data": graph}))
 }
 
-async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
+async fn list_plugins(
+    State(state): State<AppState>,
+    route_report: Option<Extension<RouteAssemblyReport>>,
+) -> Json<Value> {
     let (health, health_available, seams, seams_available) =
         match state.plugin_health_checker.clone() {
             Some(checker) => (
@@ -2456,12 +2647,20 @@ async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
             ),
             None => (Vec::new(), false, Vec::new(), false),
         };
+    let routes = match route_report {
+        Some(Extension(report)) => report.to_json(),
+        None => json!({
+            "available": false,
+            "reason": "the router was assembled outside the recording path",
+        }),
+    };
     Json(json!({
         "data": state.plugin_statuses,
         "health": health,
         "health_available": health_available,
         "seams": seams,
         "seams_available": seams_available,
+        "routes": routes,
     }))
 }
 
