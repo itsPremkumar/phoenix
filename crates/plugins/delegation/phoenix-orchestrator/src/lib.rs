@@ -41,7 +41,10 @@ pub mod swarm_benefit;
 pub mod topology;
 pub mod transfer;
 
-pub use claim_service::{ClaimLease, ClaimRequest, ClaimResolution, ClaimService};
+pub use claim_service::{
+    ClaimAttempt, ClaimError, ClaimFence, ClaimLease, ClaimRequest, ClaimResolution, ClaimService,
+    OwnedClaimRequest, TaskClaimService,
+};
 pub use collaboration::{CollaborationError, CollaborationMode};
 pub use control_plane::{ControlPlane, ReconciliationSummary};
 pub use execution_hooks::{
@@ -744,6 +747,7 @@ fn auto_review_attempts(events: &[phoenix_storage_surrealdb::TaskEventRow]) -> u
 #[derive(Clone)]
 pub struct TaskScheduler {
     tasks: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
+    claims: TaskClaimService,
     store: Option<Store>,
     max_concurrency: usize,
     lease_duration: Duration,
@@ -769,8 +773,11 @@ impl TaskScheduler {
                     .into(),
             ));
         }
+        let tasks: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> =
+            std::sync::Arc::new(store.clone());
         Ok(Self {
-            tasks: std::sync::Arc::new(store.clone()),
+            claims: TaskClaimService::new(tasks.clone()),
+            tasks,
             store: Some(store),
             max_concurrency,
             lease_duration,
@@ -797,6 +804,7 @@ impl TaskScheduler {
             ));
         }
         Ok(Self {
+            claims: TaskClaimService::new(repository.clone()),
             tasks: repository,
             store: None,
             max_concurrency,
@@ -856,7 +864,7 @@ impl TaskScheduler {
         #[cfg(test)]
         if self
             .claim_failures
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
                 |remaining| remaining.checked_sub(1),
@@ -867,24 +875,24 @@ impl TaskScheduler {
                 "injected transient claim_next_task failure".into(),
             ));
         }
-        self.tasks
-            .claim_next_task(
+        self.claims
+            .claim_owned(&OwnedClaimRequest::new(
                 worker_id,
                 self.max_concurrency,
                 self.lease_duration.as_secs(),
-            )
+            ))
             .await
     }
 
     pub async fn heartbeat(&self, task_id: TaskId, worker_id: &str) -> Result<Option<String>> {
-        self.tasks
-            .renew_task_lease(task_id, worker_id, self.lease_duration.as_secs())
+        self.claims
+            .renew_lease(task_id, worker_id, self.lease_duration.as_secs())
             .await
     }
 
     pub async fn fail(&self, task_id: TaskId, worker_id: &str, reason: &str) -> Result<()> {
-        self.tasks
-            .fail_task_claim(task_id, worker_id, reason)
+        self.claims
+            .fail(task_id, worker_id, reason)
             .await
             .map(|_| ())
     }
@@ -896,8 +904,8 @@ impl TaskScheduler {
         result: &str,
         verification_evidence: serde_json::Value,
     ) -> Result<()> {
-        self.tasks
-            .complete_task_claim(task_id, worker_id, result, &verification_evidence)
+        self.claims
+            .complete(task_id, worker_id, result, &verification_evidence)
             .await
     }
 
@@ -1057,8 +1065,8 @@ impl TaskScheduler {
         loop {
             tokio::select! {
                 result = &mut execution => {
-                    if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
-                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                    if self.claims.cancellation_requested(task_id, worker_id, attempt).await? {
+                        self.claims.finish_cancellation(task_id, worker_id, attempt).await?;
                         return Err(PhoenixError::Cancelled);
                     }
                     return match result {
@@ -1077,10 +1085,10 @@ impl TaskScheduler {
                     };
                 }
                 _ = cancel_poll.tick() => {
-                    if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                    if self.claims.cancellation_requested(task_id, worker_id, attempt).await? {
                         cancellation.cancel();
                         let _ = tokio::time::timeout(Duration::from_secs(5), &mut execution).await;
-                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        self.claims.finish_cancellation(task_id, worker_id, attempt).await?;
                         return Err(PhoenixError::Cancelled);
                     }
                 }
@@ -1088,11 +1096,11 @@ impl TaskScheduler {
                     match self.heartbeat(task_id, worker_id).await {
                         Ok(Some(_)) => {}
                         Ok(None) => {
-                            let cancel_requested = self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await?;
+                            let cancel_requested = self.claims.cancellation_requested(task_id, worker_id, attempt).await?;
                             cancellation.cancel();
                             let _ = execution.await;
                             if cancel_requested {
-                                self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                                self.claims.finish_cancellation(task_id, worker_id, attempt).await?;
                                 return Err(PhoenixError::Cancelled);
                             }
                             return Err(PhoenixError::PermissionDenied(
@@ -1325,8 +1333,8 @@ impl TaskScheduler {
                                 ))
                             });
                         if let GuardianDecision::Rejected(reason) = decision {
-                            self.tasks
-                                .park_task_claim_for_verification(
+                            self.claims
+                                .park_for_verification(
                                     task_id,
                                     worker_id,
                                     &verified.result,
@@ -1344,8 +1352,8 @@ impl TaskScheduler {
                     Ok(ClaimOutcome::Completed)
                 }
                 TaskExecutionOutcome::AwaitingVerification { result, report } => {
-                    self.tasks
-                        .park_task_claim_for_verification(task_id, worker_id, &result, &report)
+                    self.claims
+                        .park_for_verification(task_id, worker_id, &result, &report)
                         .await?;
                     Ok(ClaimOutcome::AwaitingVerification)
                 }
@@ -1362,17 +1370,17 @@ impl TaskScheduler {
         let work_result = loop {
             tokio::select! {
                 result = &mut work => {
-                    if result.is_err() && self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
-                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                    if result.is_err() && self.claims.cancellation_requested(task_id, worker_id, attempt).await? {
+                        self.claims.finish_cancellation(task_id, worker_id, attempt).await?;
                         break Ok(ClaimOutcome::Cancelled);
                     }
                     break result;
                 }
                 _ = cancel_poll.tick() => {
-                    if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                    if self.claims.cancellation_requested(task_id, worker_id, attempt).await? {
                         cancellation.cancel();
                         let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
-                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        self.claims.finish_cancellation(task_id, worker_id, attempt).await?;
                         break Ok(ClaimOutcome::Cancelled);
                     }
                 }
@@ -1387,14 +1395,14 @@ impl TaskScheduler {
                     match self.heartbeat(task_id, worker_id).await {
                         Ok(Some(_)) => {}
                         Ok(None) => {
-                            if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                            if self.claims.cancellation_requested(task_id, worker_id, attempt).await? {
                                 cancellation.cancel();
                                 let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
-                                self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                                self.claims.finish_cancellation(task_id, worker_id, attempt).await?;
                                 break Ok(ClaimOutcome::Cancelled);
                             }
                             cancellation.cancel();
-                            if let Some(task) = self.tasks.get_task(task_id).await? {
+                            if let Some(task) = self.claims.task_state(task_id).await? {
                                 match task.state.as_str() {
                                     "completed" => return Ok(ClaimOutcome::Completed),
                                     "verifying" if task.owner_agent.is_none() => {
@@ -1476,6 +1484,18 @@ mod tests {
     use phoenix_storage_surrealdb::{GoalRow, TaskGraphRow, TaskRow};
     use phoenix_tools::ToolRegistry;
     use std::sync::Arc;
+
+    /// One isolated database on the external test service. Unlike the
+    /// synchronous `Store::new(":memory:")`, opening it inside the test runtime
+    /// keeps the connection owned by that runtime.
+    async fn test_store() -> Store {
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("the isolated SurrealDB test store is configured")
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+    }
 
     #[test]
     fn persisted_plan_inspection_maps_routes_onto_edges() {
@@ -1784,16 +1804,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scheduler_rejects_unbounded_or_too_short_lease_configuration() {
-        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+    #[tokio::test]
+    async fn scheduler_rejects_unbounded_or_too_short_lease_configuration() {
+        let store = test_store().await;
         assert!(TaskScheduler::new(store.clone(), 0, Duration::from_secs(60)).is_err());
         assert!(TaskScheduler::new(store, 2, Duration::from_secs(1)).is_err());
     }
 
-    #[test]
-    fn scheduler_holds_the_canonical_execution_hooks_as_a_read_only_profile() {
-        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+    #[tokio::test]
+    async fn scheduler_holds_the_canonical_execution_hooks_as_a_read_only_profile() {
+        let store = test_store().await;
         let scheduler = TaskScheduler::new(store, 1, Duration::from_secs(6)).unwrap();
         assert_eq!(scheduler.execution_hooks(), &ExecutionHooks::default());
         // The opt-in legacy profile is only a holder until a future cutover.
@@ -1806,9 +1826,19 @@ mod tests {
 
     #[tokio::test]
     async fn expired_task_lease_is_reclaimed_after_store_and_scheduler_restart() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("phoenix-recovery.db");
-        let store = Store::new(&database).unwrap();
+        // One isolated external database, reused across the simulated restart.
+        let config = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
+            .expect("the isolated SurrealDB test store is configured");
+        let open_store = || async {
+            phoenix_storage_surrealdb::SurrealRepositories::open(
+                &config,
+                phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+            )
+            .await
+            .expect("the isolated store opens")
+            .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+        };
+        let store = open_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -1863,7 +1893,7 @@ mod tests {
         drop(store);
 
         tokio::time::sleep(Duration::from_millis(5_200)).await;
-        let restarted_store = Store::new(&database).unwrap();
+        let restarted_store = open_store().await;
         let restarted_scheduler =
             TaskScheduler::new(restarted_store.clone(), 1, Duration::from_secs(5)).unwrap();
         let retry_claim = restarted_scheduler
@@ -1890,8 +1920,7 @@ mod tests {
 
     #[tokio::test]
     async fn autonomous_worker_polls_executes_verifies_and_completes_sqlite_task() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix-worker.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -1977,8 +2006,7 @@ mod tests {
 
     #[tokio::test]
     async fn live_swarm_budget_is_shared_with_the_agent_loop_and_stops_further_model_calls() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix-swarm-budget.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -2111,8 +2139,7 @@ mod tests {
 
     #[tokio::test]
     async fn task_cancel_request_stops_active_executor_without_retrying() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix-worker-cancel.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -2206,8 +2233,7 @@ mod tests {
 
     #[tokio::test]
     async fn autonomous_worker_retries_rejected_task_within_attempt_budget() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix-worker-retry.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -2290,8 +2316,7 @@ mod tests {
 
     #[tokio::test]
     async fn unverified_task_is_parked_without_spending_retries_or_claiming_success() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix-worker-unverified.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -2387,8 +2412,7 @@ mod tests {
 
     #[tokio::test]
     async fn agent_execution_renews_task_lease_past_its_initial_expiry() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -2560,8 +2584,7 @@ mod tests {
 
     #[tokio::test]
     async fn executor_reads_prerequisite_context_through_injected_repository() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("executor-runtime.db")).unwrap();
+        let store = test_store().await;
         let engine = phoenix_storage_surrealdb::SurrealEngine::open_isolated()
             .await
             .unwrap();
@@ -2704,8 +2727,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_transient_claim_error_does_not_cancel_the_global_token() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("transient-claim.db")).unwrap();
+        let store = test_store().await;
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -2877,8 +2899,7 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_low_risk_auto_review_completes_an_old_parked_task() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("auto-review-eligible.db")).unwrap();
+        let store = test_store().await;
         let task_id = parked_verifying_task(
             &store,
             serde_json::json!({
@@ -2912,8 +2933,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_acceptance_without_eligibility_is_never_auto_accepted() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("auto-review-ineligible.db")).unwrap();
+        let store = test_store().await;
         let task_id = parked_verifying_task(
             &store,
             serde_json::json!({
@@ -2942,8 +2962,7 @@ mod tests {
 
     #[tokio::test]
     async fn auto_review_respects_the_age_window_and_retry_budget() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("auto-review-bounds.db")).unwrap();
+        let store = test_store().await;
         let eligible = serde_json::json!({"auto_review": {"eligible": true, "risk": "low"}});
         let recent =
             parked_verifying_task(&store, eligible.clone(), &chrono::Utc::now().to_rfc3339()).await;
@@ -2989,8 +3008,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_worker_loop_runs_the_policy_gated_auto_review_sweep() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("auto-review-worker.db")).unwrap();
+        let store = test_store().await;
         let task_id = parked_verifying_task(
             &store,
             serde_json::json!({"auto_review": {"eligible": true, "risk": "low"}}),

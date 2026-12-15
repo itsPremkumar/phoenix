@@ -119,6 +119,7 @@ pub use self::automations::{
     AutomationClaim, AutomationClaimRequest, AutomationReceiptRow, AutomationRepository,
     AutomationRow, AutomationRunCompletion, AutomationRunRow, ClaimedAutomationOccurrence,
 };
+pub use self::batches::{BatchRepository, BatchStateCounts, SubagentBatch, SubagentBatchTask};
 pub use self::board::BoardMessage;
 pub use self::bot_config_repository::BotConfigRepository;
 pub use self::bot_repository::{BotRepository, BotSpec, SwarmRepository, SwarmSpec};

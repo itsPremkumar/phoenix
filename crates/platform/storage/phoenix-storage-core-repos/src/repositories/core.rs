@@ -1210,7 +1210,13 @@ impl SurrealCoreStore {
         let task_id = Self::id("task", task_record_id);
         let owner_id = owner_id.to_string();
         let worker_id = worker_id.to_string();
-        self.engine.transaction(move |transaction| {
+        // A concurrent completion of the same claim is a retryable write
+        // conflict, not a lost lease.
+        self.engine.transaction_with_retry(move || {
+            let task_id = task_id.clone();
+            let owner_id = owner_id.clone();
+            let worker_id = worker_id.clone();
+            move |transaction| {
             Box::pin(async move {
                 let until = Datetime::from(chrono::Utc::now() + chrono::Duration::seconds(lease_seconds as i64));
                 let mut response = transaction.query(
@@ -1222,6 +1228,7 @@ impl SurrealCoreStore {
                 let updated: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode renewed task lease: {error}")))?;
                 Ok((!updated.is_empty()).then_some(until))
             })
+            }
         }).await
     }
 
@@ -1361,7 +1368,15 @@ impl SurrealCoreStore {
         let owner_id = owner_id.to_string();
         let worker_id = worker_id.to_string();
         let reason = reason.to_string();
-        self.engine.transaction(move |transaction| {
+        // A heartbeat renewal can commit while this transaction reads and
+        // writes the same task row; a retryable write conflict must not be
+        // reported as a failed attempt.
+        self.engine.transaction_with_retry(move || {
+            let task_id = task_id.clone();
+            let owner_id = owner_id.clone();
+            let worker_id = worker_id.clone();
+            let reason = reason.clone();
+            move |transaction| {
             Box::pin(async move {
                 let mut response = transaction.query(
                     "SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now();"
@@ -1397,7 +1412,120 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot journal failed task attempt: {error}")))?;
                 Ok(Some(next.as_str().to_string()))
             })
+            }
         }).await
+    }
+
+    /// Return an owned lease to the queue without a terminal outcome.
+    ///
+    /// The attempt counter is deliberately not decremented: it is the fence,
+    /// and a released attempt must never be reusable. A pending cancellation
+    /// request settles the task as cancelled instead of making it claimable
+    /// again.
+    pub async fn release_task_claim_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+    ) -> SurrealResult<()> {
+        if worker_id.trim().is_empty() || worker_id.len() > 128 {
+            return Err(SurrealError::Record("worker id is required".into()));
+        }
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
+        self.engine
+            .transaction_with_retry(move || {
+                let task_id = task_id.clone();
+                let owner_id = owner_id.clone();
+                let worker_id = worker_id.clone();
+                move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction.query(
+                        "SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running';",
+                    )
+                    .bind(("id", value(task_id.clone())))
+                    .bind(("owner", value(owner_id.clone())))
+                    .bind(("worker", value(worker_id.clone())))
+                    .await
+                    .map_err(|error| SurrealError::Query(format!("cannot verify task lease: {error}")))?
+                    .check()
+                    .map_err(|error| SurrealError::Query(format!("cannot verify task lease: {error}")))?;
+                    let rows: Vec<TaskRecord> = response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode claimed task: {error}"))
+                    })?;
+                    let Some(task) = rows.into_iter().next() else {
+                        return Err(SurrealError::Record(
+                            "task lease is stale or owned by another worker".into(),
+                        ));
+                    };
+                    let from = phoenix_core::TaskState::parse(&task.state)
+                        .ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                    let next = if task.cancel_requested {
+                        phoenix_core::TaskState::Cancelled
+                    } else {
+                        phoenix_core::TaskState::Retrying
+                    };
+                    from.transition_to(next)
+                        .map_err(|error| SurrealError::Record(error.to_string()))?;
+                    let message = if task.cancel_requested {
+                        "cancelled by operator"
+                    } else {
+                        "claim released by worker"
+                    };
+                    transaction.query(
+                        "UPDATE $id SET state = $state, lease_owner = NONE, lease_expires = NONE, error = $message, updated_at = time::now(), ended_at = IF $state = 'cancelled' THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND lease_owner = $worker;",
+                    )
+                    .bind(("id", value(task_id.clone())))
+                    .bind(("state", value(next.as_str())))
+                    .bind(("message", value(message)))
+                    .bind(("owner", value(owner_id.clone())))
+                    .bind(("worker", value(worker_id.clone())))
+                    .await
+                    .map_err(|error| SurrealError::Query(format!("cannot release task claim: {error}")))?
+                    .check()
+                    .map_err(|error| SurrealError::Query(format!("cannot release task claim: {error}")))?;
+                    let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                    let mut cursor = transaction
+                        .query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                        .bind(("task", value(task_id.clone())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                    let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode task event cursor: {error}"))
+                    })?;
+                    let event = TaskEventRecord {
+                        id: Self::id("task_event", &event_id),
+                        record_id: event_id,
+                        owner_id,
+                        task_id,
+                        seq: prior.first().map_or(0, |event| event.seq + 1),
+                        kind: if next == phoenix_core::TaskState::Cancelled {
+                            "task.cancelled".into()
+                        } else {
+                            "task.released".into()
+                        },
+                        from_state: Some(from.as_str().into()),
+                        to_state: Some(next.as_str().into()),
+                        worker_id: Some(worker_id),
+                        detail: serde_json::json!({"attempt": task.attempt, "max_attempts": task.max_attempts}).to_string(),
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(event.id.clone())))
+                        .bind(("event", value(event)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot journal claim release: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot journal claim release: {error}")))?;
+                    Ok(())
+                })
+                }
+            })
+            .await
     }
 
     pub async fn park_task_claim_for_verification_for_owner(
@@ -1425,7 +1553,16 @@ impl SurrealCoreStore {
         let worker_id = worker_id.to_string();
         let result = result.to_string();
         let report = report.clone();
-        self.engine.transaction(move |transaction| {
+        // A heartbeat renewal can commit while this transaction reads and
+        // writes the same task row; a retryable write conflict must not be
+        // reported as a failed attempt.
+        self.engine.transaction_with_retry(move || {
+            let task_id = task_id.clone();
+            let owner_id = owner_id.clone();
+            let worker_id = worker_id.clone();
+            let result = result.clone();
+            let report = report.clone();
+            move |transaction| {
             Box::pin(async move {
                 let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now();")
                     .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
@@ -1456,6 +1593,7 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot journal verification request: {error}")))?;
                 Ok(())
             })
+            }
         }).await
     }
 
@@ -1484,7 +1622,16 @@ impl SurrealCoreStore {
         let worker_id = worker_id.to_string();
         let result = result.to_string();
         let evidence = evidence.clone();
-        self.engine.transaction(move |transaction| {
+        // A heartbeat renewal can commit while this transaction reads and
+        // writes the same task row; a retryable write conflict must not be
+        // reported as a failed attempt.
+        self.engine.transaction_with_retry(move || {
+            let task_id = task_id.clone();
+            let owner_id = owner_id.clone();
+            let worker_id = worker_id.clone();
+            let result = result.clone();
+            let evidence = evidence.clone();
+            move |transaction| {
             Box::pin(async move {
                 let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now();")
                     .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
@@ -1521,6 +1668,7 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot journal task completion: {error}")))?;
                 Ok(())
             })
+            }
         }).await
     }
 
@@ -1596,7 +1744,12 @@ impl SurrealCoreStore {
     ) -> SurrealResult<String> {
         let task_id = Self::id("task", task_record_id);
         let owner_id = owner_id.to_string();
-        self.engine.transaction(move |transaction| {
+        // A live worker renews its lease while the cascade reads the task
+        // table, so a commit conflict is an expected transient outcome here.
+        self.engine.transaction_with_retry(move || {
+            let task_id = task_id.clone();
+            let owner_id = owner_id.clone();
+            move |transaction| {
             Box::pin(async move {
                 let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner;")
                     .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).await
@@ -1617,6 +1770,90 @@ impl SurrealCoreStore {
                     .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("state", value(next.as_str()))).await
                     .map_err(|error| SurrealError::Query(format!("cannot persist task cancellation: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot persist task cancellation: {error}")))?;
+                // A cancelled parent must not leave claimable descendants.
+                // Running children keep their lease but get a cancellation
+                // request so the fenced worker poll settles them; every other
+                // non-terminal child transitions to cancelled now. The walk is
+                // bounded in depth and total rows so a corrupt cycle cannot
+                // spin, and compare-and-set updates never clobber a worker
+                // that moved the row concurrently.
+                const CASCADE_MAX_DEPTH: usize = 64;
+                const CASCADE_MAX_TASKS: usize = 10_000;
+                let mut frontier = vec![task.id.clone()];
+                let mut seen = vec![task.record_id.clone()];
+                let mut visited = 0usize;
+                for _depth in 0..CASCADE_MAX_DEPTH {
+                    if frontier.is_empty() || visited >= CASCADE_MAX_TASKS { break; }
+                    let mut children_response = transaction.query(
+                        "SELECT * FROM task WHERE owner_id = $owner AND parent_id IN $parents;",
+                    )
+                    .bind(("owner", value(owner_id.clone())))
+                    .bind(("parents", value(frontier.clone())))
+                    .await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task descendants: {error}")))?
+                    .check()
+                    .map_err(|error| SurrealError::Query(format!("cannot read task descendants: {error}")))?;
+                    let children: Vec<TaskRecord> = children_response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode task descendants: {error}"))
+                    })?;
+                    let mut next_frontier = Vec::new();
+                    for child in children {
+                        if visited >= CASCADE_MAX_TASKS { break; }
+                        if seen.iter().any(|id| id == &child.record_id) { continue; }
+                        seen.push(child.record_id.clone());
+                        next_frontier.push(child.id.clone());
+                        visited = visited.saturating_add(1);
+                        let from = phoenix_core::TaskState::parse(&child.state)
+                            .ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                        if from.is_terminal() { continue; }
+                        let (to, kind, status) = if from == phoenix_core::TaskState::Running {
+                            (from, "task.cancel_requested", "requested")
+                        } else {
+                            (
+                                from.transition_to(phoenix_core::TaskState::Cancelled)
+                                    .map_err(|error| SurrealError::Record(error.to_string()))?,
+                                "task.cancelled",
+                                "cancelled_by_parent",
+                            )
+                        };
+                        transaction.query(
+                            "UPDATE $id SET state = $state, cancel_requested = true, error = IF $state = 'cancelled' THEN 'cancelled by parent task' ELSE error END, lease_owner = IF $state = 'cancelled' THEN NONE ELSE lease_owner END, lease_expires = IF $state = 'cancelled' THEN NONE ELSE lease_expires END, updated_at = time::now(), ended_at = IF $state = 'cancelled' THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND state = $from;",
+                        )
+                        .bind(("id", value(child.id.clone())))
+                        .bind(("state", value(to.as_str())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("from", value(from.as_str())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot cascade task cancellation: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot cascade task cancellation: {error}")))?;
+                        let cascade_event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                        let mut cascade_cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                            .bind(("task", value(child.id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                        let cascade_prior: Vec<RunEventCursor> = cascade_cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                        let cascade_event = TaskEventRecord {
+                            id: Self::id("task_event", &cascade_event_id),
+                            record_id: cascade_event_id,
+                            owner_id: owner_id.clone(),
+                            task_id: child.id.clone(),
+                            seq: cascade_prior.first().map_or(0, |event| event.seq + 1),
+                            kind: kind.into(),
+                            from_state: Some(from.as_str().into()),
+                            to_state: Some(to.as_str().into()),
+                            worker_id: None,
+                            detail: serde_json::json!({"status": status, "cascade_from": task.record_id}).to_string(),
+                            created_at: Datetime::now(),
+                        };
+                        transaction.query("CREATE $id CONTENT $event;")
+                            .bind(("id", value(cascade_event.id.clone())))
+                            .bind(("event", value(cascade_event))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot journal cascaded task cancellation: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot journal cascaded task cancellation: {error}")))?;
+                    }
+                    frontier = next_frontier;
+                }
                 let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
                 let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
                     .bind(("task", value(task_id.clone()))).await
@@ -1629,6 +1866,7 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot journal task cancellation: {error}")))?;
                 Ok(status.into())
             })
+            }
         }).await
     }
 

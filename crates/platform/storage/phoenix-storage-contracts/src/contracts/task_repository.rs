@@ -102,6 +102,9 @@ pub trait TaskRepository: Send + Sync {
         worker_id: &str,
         error: &str,
     ) -> Result<phoenix_core::TaskState>;
+    /// Return an owned lease to the queue without recording a terminal
+    /// outcome. A cancellation request settles the task as cancelled instead.
+    async fn release_task_claim(&self, task_id: TaskId, worker_id: &str) -> Result<()>;
     async fn park_task_claim_for_verification(
         &self,
         task_id: TaskId,

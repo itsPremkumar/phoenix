@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 phoenix-plugins.workspace = true
 phoenix-core.workspace = true
+phoenix-security.workspace = true
 phoenix-storage-surrealdb.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -19,3 +20,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

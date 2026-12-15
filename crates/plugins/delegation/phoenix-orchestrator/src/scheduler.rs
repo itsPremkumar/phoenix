@@ -295,7 +295,6 @@ async fn create_thread(store: &Store, job: &CronJobRow) -> Result<ThreadId> {
 mod tests {
     use super::*;
     use phoenix_storage_surrealdb::NewCronJob;
-    use tempfile::tempdir;
 
     fn settings() -> SchedulerSettings {
         SchedulerSettings {
@@ -307,6 +306,15 @@ mod tests {
         }
     }
 
+    async fn test_store() -> Store {
+        phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("the isolated SurrealDB test store is configured")
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+    }
+
     #[test]
     fn the_default_settings_are_bounded() {
         let defaults = SchedulerSettings::default();
@@ -316,8 +324,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_is_due_only_after_its_next_run_time() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("cron.db")).unwrap();
+        let store = test_store().await;
         let schedule = CronSchedule::parse("0 3 * * *", "UTC").unwrap();
         let next = schedule.next_after(Utc::now()).unwrap();
         store
@@ -339,8 +346,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_past_job_is_due() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("cron.db")).unwrap();
+        let store = test_store().await;
         store
             .create_cron_job(NewCronJob {
                 name: "nightly".into(),

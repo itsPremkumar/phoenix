@@ -1228,6 +1228,16 @@ impl crate::TaskRepository for Store {
             .fail_task_claim(task_id, worker_id, error)
             .await
     }
+    async fn release_task_claim(
+        &self,
+        task_id: phoenix_core::TaskId,
+        worker_id: &str,
+    ) -> phoenix_core::Result<()> {
+        self.repositories
+            .tasks
+            .release_task_claim(task_id, worker_id)
+            .await
+    }
     async fn park_task_claim_for_verification(
         &self,
         task_id: phoenix_core::TaskId,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::batches::{BatchRepository, SubagentBatch, SubagentBatchTask};
+use crate::batches::{BatchRepository, BatchStateCounts, SubagentBatch, SubagentBatchTask};
 use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result};
 use surrealdb::types::{RecordId, SurrealValue};
@@ -83,6 +83,12 @@ struct Count {
     total: i64,
 }
 
+#[derive(SurrealValue)]
+struct StateCount {
+    state: String,
+    total: i64,
+}
+
 fn query_error(error: impl std::fmt::Display) -> SurrealError {
     SurrealError::Query(error.to_string())
 }
@@ -147,6 +153,23 @@ impl SurrealBatchRepository {
 impl BatchRepository for SurrealBatchRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn BatchRepository> {
         Arc::new(Self::new(self.engine.clone(), owner_id))
+    }
+
+    async fn state_counts(&self) -> Result<BatchStateCounts> {
+        let rows: Vec<StateCount> = self
+            .engine
+            .query_with(
+                "SELECT state, count() AS total FROM subagent_batch WHERE owner_id = $owner GROUP BY state;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await?;
+        let mut counts = BatchStateCounts::default();
+        for row in rows {
+            counts.add_state(&row.state, row.total).map_err(|error| {
+                PhoenixError::Storage(format!("cannot summarize durable batches: {error}"))
+            })?;
+        }
+        Ok(counts)
     }
 
     async fn create(

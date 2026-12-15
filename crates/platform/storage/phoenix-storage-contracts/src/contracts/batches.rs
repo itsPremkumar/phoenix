@@ -26,9 +26,43 @@ pub struct SubagentBatchTask {
     pub ended_at: Option<String>,
 }
 
+/// Durable batch rows grouped by their persisted state. Every field is a
+/// measured count from the owner-scoped store, never a default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BatchStateCounts {
+    pub planning: i64,
+    pub running: i64,
+    pub completed: i64,
+    pub failed: i64,
+    pub cancelled: i64,
+}
+
+impl BatchStateCounts {
+    pub fn total(&self) -> i64 {
+        self.planning + self.running + self.completed + self.failed + self.cancelled
+    }
+
+    /// Add one persisted state name. Unknown states are a storage error, not
+    /// silently dropped: a count that hides rows would be a lie.
+    pub fn add_state(&mut self, state: &str, total: i64) -> Result<(), String> {
+        let field = match state {
+            "planning" => &mut self.planning,
+            "running" => &mut self.running,
+            "completed" => &mut self.completed,
+            "failed" => &mut self.failed,
+            "cancelled" => &mut self.cancelled,
+            other => return Err(format!("unknown persisted batch state `{other}`")),
+        };
+        *field = field.saturating_add(total);
+        Ok(())
+    }
+}
+
 #[async_trait::async_trait]
 pub trait BatchRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn BatchRepository>;
+    /// Count the owner's batches by persisted state in one durable query.
+    async fn state_counts(&self) -> phoenix_core::Result<BatchStateCounts>;
     async fn create(
         &self,
         goal_id: Option<phoenix_core::GoalId>,

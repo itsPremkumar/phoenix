@@ -940,6 +940,13 @@ impl TaskRepository for SurrealTaskRepository {
         })
     }
 
+    async fn release_task_claim(&self, task_id: TaskId, worker_id: &str) -> Result<()> {
+        self.core
+            .release_task_claim_for_owner(&task_id.to_string(), &self.owner_id, worker_id)
+            .await
+            .map_err(Self::error)
+    }
+
     async fn park_task_claim_for_verification(
         &self,
         task_id: TaskId,
