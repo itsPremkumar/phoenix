@@ -9,6 +9,23 @@ pub trait ChatProvider: Send + Sync {
 
     fn kind(&self) -> phoenix_core::ProviderKind;
 
+    /// The capabilities this adapter actually implements on its transport.
+    ///
+    /// This is the adapter's own declaration, not a second registry list: the
+    /// model registry derives its advertised set from it (see
+    /// [`crate::adapters::adapter_capabilities`]), so a model entry cannot
+    /// claim a capability the adapter refuses. `NotVerified` means "the
+    /// adapter makes no claim" and leaves model-specific curation in place.
+    ///
+    /// The default claims nothing beyond plain text, so a new adapter or a
+    /// test double never advertises streaming or tool calling by accident.
+    fn capabilities(&self) -> phoenix_core::Capabilities {
+        phoenix_core::Capabilities {
+            streaming: phoenix_core::CapabilityState::NotVerified,
+            ..phoenix_core::Capabilities::default()
+        }
+    }
+
     async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse>;
 
     async fn stream(&self, req: ChatRequest) -> PResult<ChatStream>;

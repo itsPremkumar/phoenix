@@ -9,7 +9,8 @@ use async_stream::stream;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use phoenix_core::{
-    FinishReason, Message, ProviderKind, Result as PResult, Role, ToolCall, ToolSpec, Usage,
+    Capabilities, CapabilityState, FinishReason, Message, ProviderKind, Result as PResult, Role,
+    ToolCall, ToolSpec, Usage,
 };
 use phoenix_model_providers::providers::api_client::DEFAULT_CONNECT_TIMEOUT_SECS;
 use phoenix_security::Secret as SecretType;
@@ -74,6 +75,58 @@ impl AdapterConfig {
 /// timeout, and a shorter request budget still wins.
 fn bounded_connect_timeout(request_timeout: Duration) -> Duration {
     request_timeout.min(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
+}
+
+/// The capabilities the native adapter implements for one transport.
+///
+/// This table is the single source of transport capability truth:
+/// [`ProviderAdapter`] answers [`ChatProvider::capabilities`] from it, and
+/// [`crate::registry::ModelRegistry`] derives its advertised set from it, so
+/// the registry cannot claim something the adapter refuses. A field left
+/// `NotVerified` is not a transport claim; model-specific curation decides it.
+///
+/// Native Gemini has no streaming path yet (`stream` returns a provider
+/// error), so it is `Unsupported`, never `Supported`.
+pub fn adapter_capabilities(kind: ProviderKind, wire_api: phoenix_config::WireApi) -> Capabilities {
+    let mut caps = Capabilities {
+        text_input: CapabilityState::Supported,
+        text_output: CapabilityState::Supported,
+        tool_calling: CapabilityState::Supported,
+        ..Capabilities::default()
+    };
+    caps.streaming = match kind {
+        ProviderKind::OpenAiCompatible | ProviderKind::Anthropic | ProviderKind::Ollama => {
+            CapabilityState::Supported
+        }
+        ProviderKind::Gemini => CapabilityState::Unsupported,
+    };
+    caps.structured_output = match kind {
+        ProviderKind::OpenAiCompatible => match wire_api {
+            phoenix_config::WireApi::ChatCompletions | phoenix_config::WireApi::Responses => {
+                CapabilityState::Supported
+            }
+        },
+        ProviderKind::Gemini => CapabilityState::Supported,
+        // `to_ollama_request` sends no response format, so a structured
+        // request cannot be honoured on this transport.
+        ProviderKind::Ollama => CapabilityState::Unsupported,
+        // The Anthropic request carries a response-format field that the
+        // provider contract does not document; do not assert it.
+        ProviderKind::Anthropic => CapabilityState::NotVerified,
+    };
+    caps.embeddings = match kind {
+        ProviderKind::OpenAiCompatible | ProviderKind::Gemini | ProviderKind::Ollama => {
+            CapabilityState::Supported
+        }
+        ProviderKind::Anthropic => CapabilityState::Unsupported,
+    };
+    caps.image_output = match kind {
+        ProviderKind::OpenAiCompatible => CapabilityState::Supported,
+        ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Ollama => {
+            CapabilityState::Unsupported
+        }
+    };
+    caps
 }
 
 struct AdapterInner {
@@ -412,6 +465,10 @@ impl ChatProvider for ProviderAdapter {
 
     fn kind(&self) -> ProviderKind {
         self.inner.kind
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        adapter_capabilities(self.inner.kind, self.inner.wire_api)
     }
 
     async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
@@ -2620,6 +2677,96 @@ mod tests {
             bounded_connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS)),
             Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS)
         );
+    }
+
+    // ---------- F16a: adapter capability declaration ----------
+
+    fn an_adapter(kind: ProviderKind, wire_api: phoenix_config::WireApi) -> ProviderAdapter {
+        ProviderAdapter::new(AdapterConfig::from_parts(
+            "native",
+            kind,
+            wire_api,
+            "http://127.0.0.1:9",
+            SecretType::new(""),
+            1_000,
+            0,
+            HashMap::new(),
+        ))
+        .expect("the adapter builds without a network")
+    }
+
+    #[test]
+    fn every_native_transport_declares_what_it_implements() {
+        for kind in [
+            ProviderKind::OpenAiCompatible,
+            ProviderKind::Anthropic,
+            ProviderKind::Gemini,
+            ProviderKind::Ollama,
+        ] {
+            for wire_api in [
+                phoenix_config::WireApi::ChatCompletions,
+                phoenix_config::WireApi::Responses,
+            ] {
+                let adapter = an_adapter(kind, wire_api);
+                assert_eq!(adapter.capabilities(), adapter_capabilities(kind, wire_api));
+                assert_eq!(
+                    adapter.capabilities().text_input,
+                    CapabilityState::Supported
+                );
+                assert_eq!(
+                    adapter.capabilities().text_output,
+                    CapabilityState::Supported
+                );
+                assert_eq!(
+                    adapter.capabilities().tool_calling,
+                    CapabilityState::Supported
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gemini_is_the_only_native_stream_without_a_streaming_path() {
+        for wire_api in [
+            phoenix_config::WireApi::ChatCompletions,
+            phoenix_config::WireApi::Responses,
+        ] {
+            assert_eq!(
+                adapter_capabilities(ProviderKind::Gemini, wire_api).streaming,
+                CapabilityState::Unsupported,
+                "the native Gemini adapter has no streaming path"
+            );
+            for kind in [
+                ProviderKind::OpenAiCompatible,
+                ProviderKind::Anthropic,
+                ProviderKind::Ollama,
+            ] {
+                assert_eq!(
+                    adapter_capabilities(kind, wire_api).streaming,
+                    CapabilityState::Supported,
+                    "{kind:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_gemini_streaming_refusal_matches_its_declaration() {
+        let adapter = an_adapter(
+            ProviderKind::Gemini,
+            phoenix_config::WireApi::ChatCompletions,
+        );
+        let request = ChatRequest::new("gemini-2.0-flash", vec![Message::user("hello")]);
+        let error = adapter
+            .stream(request)
+            .await
+            .err()
+            .expect("gemini has no streaming path");
+        assert!(matches!(
+            &error,
+            phoenix_core::PhoenixError::Provider { .. }
+        ));
+        assert!(error.to_string().contains("streaming"), "{error}");
     }
 
     /// `reqwest::Error` cannot be built in a unit test, so the call sites are

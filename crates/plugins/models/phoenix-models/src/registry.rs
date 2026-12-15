@@ -7,42 +7,34 @@ use phoenix_core::{
     Capabilities, CapabilitySource, CapabilityState, ModelDescriptor, Pricing, ProviderKind, Usage,
 };
 
-use crate::adapters::AdapterConfig;
+use crate::adapters::{adapter_capabilities, AdapterConfig};
+use crate::provider::ChatProvider;
 
 struct Curated {
     provider: &'static str,
     upstream: &'static str,
     display: &'static str,
-    kind: ProviderKind,
     caps: Capabilities,
     pricing: Pricing,
 }
 
 fn curated_table() -> Vec<Curated> {
     use CapabilityState as C;
-    let tool = |tool_calling: C, structured: C, reasoning: C, streaming: C| Capabilities {
-        text_input: C::Supported,
-        text_output: C::Supported,
-        image_input: C::NotVerified,
-        image_output: C::NotVerified,
-        audio_input: C::NotVerified,
-        audio_output: C::NotVerified,
-        video_input: C::NotVerified,
-        file_input: C::NotVerified,
-        tool_calling,
-        structured_output: structured,
-        embeddings: C::NotVerified,
-        rerank: C::NotVerified,
+    // Model-specific claims only. Transport capabilities (streaming, tool
+    // calling, structured output, embeddings, image output) are declared by
+    // the adapter in `crate::adapters::adapter_capabilities`, the single
+    // source of truth; the curated entry must not keep a second copy.
+    let model = |reasoning: C| Capabilities {
         reasoning,
-        streaming,
+        streaming: C::NotVerified,
+        ..Capabilities::default()
     };
     vec![
         Curated {
             provider: "openai",
             upstream: "gpt-4o",
             display: "GPT-4o",
-            kind: ProviderKind::OpenAiCompatible,
-            caps: tool(C::Supported, C::Supported, C::Unsupported, C::Supported),
+            caps: model(C::Unsupported),
             pricing: Pricing {
                 input_per_million: 2.5,
                 output_per_million: 10.0,
@@ -53,8 +45,7 @@ fn curated_table() -> Vec<Curated> {
             provider: "openai",
             upstream: "gpt-4o-mini",
             display: "GPT-4o mini",
-            kind: ProviderKind::OpenAiCompatible,
-            caps: tool(C::Supported, C::Supported, C::Unsupported, C::Supported),
+            caps: model(C::Unsupported),
             pricing: Pricing {
                 input_per_million: 0.15,
                 output_per_million: 0.6,
@@ -65,8 +56,7 @@ fn curated_table() -> Vec<Curated> {
             provider: "anthropic",
             upstream: "claude-sonnet-4-5",
             display: "Claude Sonnet 4.5",
-            kind: ProviderKind::Anthropic,
-            caps: tool(C::Supported, C::Supported, C::Supported, C::Supported),
+            caps: model(C::Supported),
             pricing: Pricing {
                 input_per_million: 3.0,
                 output_per_million: 15.0,
@@ -77,8 +67,7 @@ fn curated_table() -> Vec<Curated> {
             provider: "anthropic",
             upstream: "claude-3-5-haiku",
             display: "Claude 3.5 Haiku",
-            kind: ProviderKind::Anthropic,
-            caps: tool(C::Supported, C::Supported, C::Unsupported, C::Supported),
+            caps: model(C::Unsupported),
             pricing: Pricing {
                 input_per_million: 0.8,
                 output_per_million: 4.0,
@@ -89,8 +78,7 @@ fn curated_table() -> Vec<Curated> {
             provider: "deepseek",
             upstream: "deepseek-chat",
             display: "DeepSeek Chat",
-            kind: ProviderKind::OpenAiCompatible,
-            caps: tool(C::Supported, C::Supported, C::Supported, C::Supported),
+            caps: model(C::Supported),
             pricing: Pricing {
                 input_per_million: 0.27,
                 output_per_million: 1.10,
@@ -101,8 +89,7 @@ fn curated_table() -> Vec<Curated> {
             provider: "google",
             upstream: "gemini-2.0-flash",
             display: "Gemini 2.0 Flash",
-            kind: ProviderKind::Gemini,
-            caps: tool(C::Supported, C::Supported, C::Supported, C::Supported),
+            caps: model(C::Supported),
             pricing: Pricing {
                 input_per_million: 0.10,
                 output_per_million: 0.40,
@@ -113,8 +100,7 @@ fn curated_table() -> Vec<Curated> {
             provider: "ollama",
             upstream: "llama3.1",
             display: "Llama 3.1 (local)",
-            kind: ProviderKind::Ollama,
-            caps: tool(C::Supported, C::Supported, C::Unsupported, C::Supported),
+            caps: model(C::Unsupported),
             pricing: Pricing::default(),
         },
     ]
@@ -135,9 +121,11 @@ impl ModelRegistry {
         let mut aliases: HashMap<String, String> = HashMap::new();
         let curated = curated_table();
         let mut provider_kind: HashMap<String, ProviderKind> = HashMap::new();
+        let mut provider_wire: HashMap<String, phoenix_config::WireApi> = HashMap::new();
         let mut provider_base: HashMap<String, String> = HashMap::new();
         for p in provider_configs {
             provider_kind.insert(p.id.clone(), p.kind);
+            provider_wire.insert(p.id.clone(), p.wire_api);
             provider_base.insert(p.id.clone(), p.base_url.clone());
         }
         for m in model_configs {
@@ -145,13 +133,17 @@ impl ModelRegistry {
                 .get(&m.provider)
                 .copied()
                 .unwrap_or(ProviderKind::OpenAiCompatible);
+            let wire_api = provider_wire.get(&m.provider).copied().unwrap_or_default();
+            // The adapter for this provider is the transport evidence; its
+            // declaration is the only source for transport capabilities.
+            let evidence = adapter_capabilities(kind, wire_api);
             let curated_caps = curated
                 .iter()
                 .find(|c| c.provider == m.provider && c.upstream == m.model)
-                .map(|c| (c.caps.clone(), c.pricing.clone(), c.display, c.kind));
-            let (caps, pricing, display, kind) = match curated_caps {
-                Some((caps, pricing, display, ckind)) => {
-                    let caps = m.capabilities.clone().unwrap_or(caps);
+                .map(|c| (c.caps.clone(), c.pricing, c.display));
+            let (claimed, pricing, display) = match curated_caps {
+                Some((caps, pricing, display)) => {
+                    let claimed = m.capabilities.clone().unwrap_or(caps);
                     let pricing = if m.pricing.is_zero() {
                         pricing
                     } else {
@@ -162,7 +154,7 @@ impl ModelRegistry {
                     } else {
                         m.display_name.clone()
                     };
-                    (caps, pricing, display, ckind)
+                    (claimed, pricing, display)
                 }
                 None => (
                     m.capabilities.clone().unwrap_or_default(),
@@ -172,9 +164,9 @@ impl ModelRegistry {
                     } else {
                         m.display_name.clone()
                     },
-                    kind,
                 ),
             };
+            let configured = m.capabilities.is_some();
             let descriptor = ModelDescriptor {
                 id: m.id.clone(),
                 provider: m.provider.clone(),
@@ -197,8 +189,8 @@ impl ModelRegistry {
                         .metadata()
                         .map(|metadata| metadata.max_output_tokens),
                 },
-                capabilities: caps,
-                capability_source: if m.capabilities.is_some() {
+                capabilities: reconcile(claimed, &evidence, configured),
+                capability_source: if configured {
                     CapabilitySource::Configured
                 } else {
                     CapabilitySource::Curated
@@ -271,6 +263,148 @@ impl ModelRegistry {
                 cache_write: 0,
             },
         )))
+    }
+
+    /// Registration guard for an adapter that joins the registry after
+    /// [`ModelRegistry::build`] (custom providers, test doubles, future
+    /// plugin adapters).
+    ///
+    /// `build` derives its advertised set from the same declaration, so a
+    /// contradiction can only come from an adapter supplied out of band; it
+    /// is rejected here with the model, the capability and both states named
+    /// rather than silently advertising something the adapter refuses.
+    pub fn verify_adapter(&self, adapter: &dyn ChatProvider) -> Result<(), CapabilityMismatch> {
+        let evidence = adapter.capabilities();
+        let provider_id = adapter.id();
+        let mut models: Vec<&ModelDescriptor> = self
+            .models
+            .values()
+            .filter(|model| model.provider == provider_id)
+            .collect();
+        models.sort_by(|left, right| left.id.cmp(&right.id));
+        for model in models {
+            if let Some(mismatch) = first_contradiction(model, &evidence) {
+                return Err(mismatch);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A registry capability claim that exceeds what the adapter implements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityMismatch {
+    pub model_id: String,
+    pub provider_id: String,
+    pub capability: &'static str,
+    pub registry: CapabilityState,
+    pub adapter: CapabilityState,
+}
+
+impl std::fmt::Display for CapabilityMismatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "model `{}` on provider `{}` advertises {} as {}, but its adapter declares {}",
+            self.model_id,
+            self.provider_id,
+            self.capability,
+            self.registry.as_str(),
+            self.adapter.as_str()
+        )
+    }
+}
+
+impl std::error::Error for CapabilityMismatch {}
+
+/// The first advertised claim the adapter does not back, in a stable order.
+fn first_contradiction(
+    model: &ModelDescriptor,
+    evidence: &Capabilities,
+) -> Option<CapabilityMismatch> {
+    let claimed = &model.capabilities;
+    let states = [
+        ("text input", claimed.text_input, evidence.text_input),
+        ("text output", claimed.text_output, evidence.text_output),
+        ("image input", claimed.image_input, evidence.image_input),
+        ("image output", claimed.image_output, evidence.image_output),
+        ("audio input", claimed.audio_input, evidence.audio_input),
+        ("audio output", claimed.audio_output, evidence.audio_output),
+        ("video input", claimed.video_input, evidence.video_input),
+        ("file input", claimed.file_input, evidence.file_input),
+        ("tool calling", claimed.tool_calling, evidence.tool_calling),
+        (
+            "structured output",
+            claimed.structured_output,
+            evidence.structured_output,
+        ),
+        ("embeddings", claimed.embeddings, evidence.embeddings),
+        ("rerank", claimed.rerank, evidence.rerank),
+        ("reasoning", claimed.reasoning, evidence.reasoning),
+        ("streaming", claimed.streaming, evidence.streaming),
+    ];
+    states
+        .into_iter()
+        .find_map(|(capability, registry, adapter)| {
+            // `NotVerified`/`Unknown` on the adapter side is "no claim", not a
+            // refusal; only an explicit `Unsupported` contradicts a `Supported`
+            // registry claim.
+            (registry.is_supported() && adapter == CapabilityState::Unsupported).then(|| {
+                CapabilityMismatch {
+                    model_id: model.id.clone(),
+                    provider_id: model.provider.clone(),
+                    capability,
+                    registry,
+                    adapter,
+                }
+            })
+        })
+}
+
+/// Overlays the adapter's declaration on a registry claim.
+///
+/// An explicit adapter refusal always wins: a model entry can never advertise
+/// streaming an adapter cannot deliver. `configured` marks a claim the
+/// operator wrote down deliberately - it is never widened, because strict mode
+/// exists to enforce exactly those statements. A curated (or default) claim
+/// that is merely unverified adopts what the adapter implements, so the
+/// registry advertises the same transport set as the adapter. Fields the
+/// adapter leaves `NotVerified` keep the registry's claim.
+fn reconcile(mut claimed: Capabilities, evidence: &Capabilities, configured: bool) -> Capabilities {
+    claimed.text_input = narrower(claimed.text_input, evidence.text_input, configured);
+    claimed.text_output = narrower(claimed.text_output, evidence.text_output, configured);
+    claimed.image_input = narrower(claimed.image_input, evidence.image_input, configured);
+    claimed.image_output = narrower(claimed.image_output, evidence.image_output, configured);
+    claimed.audio_input = narrower(claimed.audio_input, evidence.audio_input, configured);
+    claimed.audio_output = narrower(claimed.audio_output, evidence.audio_output, configured);
+    claimed.video_input = narrower(claimed.video_input, evidence.video_input, configured);
+    claimed.file_input = narrower(claimed.file_input, evidence.file_input, configured);
+    claimed.tool_calling = narrower(claimed.tool_calling, evidence.tool_calling, configured);
+    claimed.structured_output = narrower(
+        claimed.structured_output,
+        evidence.structured_output,
+        configured,
+    );
+    claimed.embeddings = narrower(claimed.embeddings, evidence.embeddings, configured);
+    claimed.rerank = narrower(claimed.rerank, evidence.rerank, configured);
+    claimed.reasoning = narrower(claimed.reasoning, evidence.reasoning, configured);
+    claimed.streaming = narrower(claimed.streaming, evidence.streaming, configured);
+    claimed
+}
+
+fn narrower(
+    claimed: CapabilityState,
+    evidence: CapabilityState,
+    configured: bool,
+) -> CapabilityState {
+    match evidence {
+        CapabilityState::Unsupported => CapabilityState::Unsupported,
+        CapabilityState::Supported
+            if !configured && claimed == CapabilityState::NotVerified =>
+        {
+            CapabilityState::Supported
+        }
+        _ => claimed,
     }
 }
 
@@ -394,5 +528,310 @@ mod tests {
         }];
         let reg = ModelRegistry::build(&models, &providers);
         assert_eq!(reg.get("mystery").unwrap().context_window, None);
+    }
+
+    // ---------- F16a: capabilities derive from adapter evidence ----------
+
+    fn provider(
+        id: &str,
+        kind: ProviderKind,
+        wire_api: phoenix_config::WireApi,
+    ) -> phoenix_config::ProviderConfig {
+        phoenix_config::ProviderConfig {
+            id: id.into(),
+            kind,
+            wire_api,
+            ..Default::default()
+        }
+    }
+
+    fn native_adapter(
+        id: &str,
+        kind: ProviderKind,
+        wire_api: phoenix_config::WireApi,
+    ) -> crate::adapters::ProviderAdapter {
+        crate::adapters::ProviderAdapter::new(crate::adapters::AdapterConfig::from_parts(
+            id,
+            kind,
+            wire_api,
+            "http://127.0.0.1:9",
+            phoenix_security::Secret::new(""),
+            1_000,
+            0,
+            std::collections::HashMap::new(),
+        ))
+        .expect("the native adapter builds without a network")
+    }
+
+    /// Every field the adapter actually claims must be advertised verbatim;
+    /// `not_verified` on the adapter side is "no claim", so the registry may
+    /// keep model-specific curation there.
+    fn assert_claims_match(model: &str, advertised: &Capabilities, declared: &Capabilities) {
+        let advertised = serde_json::to_value(advertised).expect("the advertised set serializes");
+        let declared = serde_json::to_value(declared).expect("the declared set serializes");
+        for (field, state) in declared.as_object().expect("a capability object") {
+            let authoritative = matches!(state.as_str(), Some("supported" | "unsupported"));
+            if authoritative {
+                assert_eq!(
+                    advertised.get(field).and_then(|value| value.as_str()),
+                    state.as_str(),
+                    "model `{model}`: registry and adapter disagree on {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_native_adapter_matches_the_registry_it_serves() {
+        let cases = [
+            (
+                "openai",
+                "gpt-4o",
+                ProviderKind::OpenAiCompatible,
+                phoenix_config::WireApi::ChatCompletions,
+            ),
+            (
+                "openai",
+                "gpt-4o",
+                ProviderKind::OpenAiCompatible,
+                phoenix_config::WireApi::Responses,
+            ),
+            (
+                "anthropic",
+                "claude-sonnet-4-5",
+                ProviderKind::Anthropic,
+                phoenix_config::WireApi::ChatCompletions,
+            ),
+            (
+                "google",
+                "gemini-2.0-flash",
+                ProviderKind::Gemini,
+                phoenix_config::WireApi::ChatCompletions,
+            ),
+            (
+                "ollama",
+                "llama3.1",
+                ProviderKind::Ollama,
+                phoenix_config::WireApi::ChatCompletions,
+            ),
+        ];
+        for (provider_id, upstream, kind, wire_api) in cases {
+            let models = vec![mc("model", provider_id, upstream)];
+            let providers = vec![provider(provider_id, kind, wire_api)];
+            let registry = ModelRegistry::build(&models, &providers);
+            let adapter = native_adapter(provider_id, kind, wire_api);
+            if let Err(mismatch) = registry.verify_adapter(&adapter) {
+                panic!("{provider_id}/{upstream} ({kind:?}, {wire_api:?}): {mismatch}");
+            }
+            let descriptor = registry.get("model").expect("the model is registered");
+            assert_claims_match(
+                &descriptor.id,
+                &descriptor.capabilities,
+                &adapter.capabilities(),
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_streaming_is_advertised_as_unsupported() {
+        let models = vec![mc("gemini", "google", "gemini-2.0-flash")];
+        let native = vec![provider(
+            "google",
+            ProviderKind::Gemini,
+            phoenix_config::WireApi::ChatCompletions,
+        )];
+        let registry = ModelRegistry::build(&models, &native);
+        let descriptor = registry.get("gemini").expect("the model is registered");
+        assert_eq!(
+            descriptor.capabilities.streaming,
+            CapabilityState::Unsupported,
+            "the native Gemini adapter has no streaming path"
+        );
+
+        // The same provider family over an OpenAI-compatible transport can
+        // stream: the claim is per adapter, never provider-wide.
+        let compatible = vec![provider(
+            "google",
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+        )];
+        let registry = ModelRegistry::build(&models, &compatible);
+        let descriptor = registry.get("gemini").expect("the model is registered");
+        assert_eq!(
+            descriptor.capabilities.streaming,
+            CapabilityState::Supported
+        );
+    }
+
+    #[test]
+    fn adapter_evidence_narrows_even_a_configured_streaming_claim() {
+        let mut model = mc("gemini", "google", "gemini-2.0-flash");
+        model.capabilities = Some(Capabilities {
+            streaming: CapabilityState::Supported,
+            ..Capabilities::default()
+        });
+        let providers = vec![provider(
+            "google",
+            ProviderKind::Gemini,
+            phoenix_config::WireApi::ChatCompletions,
+        )];
+        let registry = ModelRegistry::build(&[model], &providers);
+        assert_eq!(
+            registry
+                .get("gemini")
+                .expect("the model is registered")
+                .capabilities
+                .streaming,
+            CapabilityState::Unsupported,
+            "a configured claim cannot outlive the adapter that refuses it"
+        );
+    }
+
+    #[test]
+    fn configured_capabilities_are_never_widened_by_the_adapter() {
+        // Strict mode enforces the operator's unverified claim; transport
+        // evidence must not silently promote it.
+        let mut model = mc("gpt", "openai", "gpt-4o");
+        model.capabilities = Some(Capabilities::default());
+        let providers = vec![provider(
+            "openai",
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+        )];
+        let registry = ModelRegistry::build(&[model], &providers);
+        let advertised = &registry
+            .get("gpt")
+            .expect("the model is registered")
+            .capabilities;
+        assert_eq!(advertised.tool_calling, CapabilityState::NotVerified);
+        assert_eq!(advertised.structured_output, CapabilityState::NotVerified);
+    }
+
+    #[test]
+    fn model_specific_curation_survives_the_adapter_evidence() {
+        // The adapter makes no reasoning claim, so the curated per-model
+        // value decides.
+        let openai = ModelRegistry::build(
+            &[mc("gpt", "openai", "gpt-4o")],
+            &[provider(
+                "openai",
+                ProviderKind::OpenAiCompatible,
+                phoenix_config::WireApi::ChatCompletions,
+            )],
+        );
+        assert_eq!(
+            openai
+                .get("gpt")
+                .expect("the model is registered")
+                .capabilities
+                .reasoning,
+            CapabilityState::Unsupported
+        );
+
+        let anthropic = ModelRegistry::build(
+            &[mc("claude", "anthropic", "claude-sonnet-4-5")],
+            &[provider(
+                "anthropic",
+                ProviderKind::Anthropic,
+                phoenix_config::WireApi::ChatCompletions,
+            )],
+        );
+        assert_eq!(
+            anthropic
+                .get("claude")
+                .expect("the model is registered")
+                .capabilities
+                .reasoning,
+            CapabilityState::Supported
+        );
+    }
+
+    struct ContradictingAdapter {
+        id: String,
+        capabilities: Capabilities,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatProvider for ContradictingAdapter {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            self.capabilities.clone()
+        }
+
+        async fn complete(
+            &self,
+            _request: &crate::types::ChatRequest,
+        ) -> phoenix_core::Result<crate::types::ChatResponse> {
+            Err(phoenix_core::PhoenixError::provider(
+                &self.id,
+                "test double",
+            ))
+        }
+
+        async fn stream(
+            &self,
+            _request: crate::types::ChatRequest,
+        ) -> phoenix_core::Result<crate::types::ChatStream> {
+            Err(phoenix_core::PhoenixError::provider(
+                &self.id,
+                "test double",
+            ))
+        }
+
+        async fn list_models(&self) -> phoenix_core::Result<Vec<crate::types::UpstreamModel>> {
+            Ok(Vec::new())
+        }
+
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Err(phoenix_core::PhoenixError::provider(
+                &self.id,
+                "test double",
+            ))
+        }
+    }
+
+    #[test]
+    fn a_contradictory_adapter_registration_is_rejected() {
+        let models = vec![mc("gpt", "openai", "gpt-4o")];
+        let providers = vec![provider(
+            "openai",
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+        )];
+        let registry = ModelRegistry::build(&models, &providers);
+        let advertised = registry
+            .get("gpt")
+            .expect("the model is registered")
+            .capabilities
+            .clone();
+        let mut declared = advertised.clone();
+        declared.streaming = CapabilityState::Unsupported;
+        let adapter = ContradictingAdapter {
+            id: "openai".into(),
+            capabilities: declared,
+        };
+        let mismatch = registry
+            .verify_adapter(&adapter)
+            .expect_err("the contradictory registration is rejected");
+        assert_eq!(mismatch.model_id, "gpt");
+        assert_eq!(mismatch.provider_id, "openai");
+        assert_eq!(mismatch.capability, "streaming");
+        assert_eq!(mismatch.registry, CapabilityState::Supported);
+        assert_eq!(mismatch.adapter, CapabilityState::Unsupported);
+        let message = mismatch.to_string();
+        for needle in ["openai", "streaming", "supported", "unsupported"] {
+            assert!(message.contains(needle), "{message}");
+        }
     }
 }

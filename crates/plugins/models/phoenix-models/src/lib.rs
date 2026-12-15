@@ -29,7 +29,7 @@ pub mod structured;
 pub mod types;
 mod usage_plugin;
 
-pub use adapters::{AdapterConfig, ProviderAdapter};
+pub use adapters::{adapter_capabilities, AdapterConfig, ProviderAdapter};
 pub use auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 pub use capabilities::{
     enforce as enforce_capabilities, inspect as inspect_capabilities, CapabilityIssue,
@@ -56,7 +56,7 @@ pub use phoenix_config::{
     AuthType, ProfileWireApi, ProviderProfile, ProviderProfileRegistry, BUILTIN_PROFILES,
 };
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
-pub use registry::{adapter_configs, ModelRegistry};
+pub use registry::{adapter_configs, CapabilityMismatch, ModelRegistry};
 pub use retry::RetryPolicy;
 pub use router::{ModelRouter, ProviderModelDiscovery, RouterAttempt, RouterTrace};
 pub use schema::{normalize as normalize_tool_schema, NormalizationReport};
