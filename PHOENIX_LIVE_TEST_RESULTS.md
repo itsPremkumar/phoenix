@@ -36,6 +36,11 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | CLI probe and reload truthfulness | capabilities suite; models module; `cargo check -p phoenix-cli` and `--no-default-features` | capabilities 7/7; models 17 pass / 14 pre-existing fail; both checks exit 0 |
 | 2026-12-15 | Project collaboration + modes | `cargo test -p phoenix-api-execution --lib --features phoenix-tools/multimodal`; `bun run typecheck`; `bun run test` | 18 passed / 0 failed; typecheck exit 0; frontend 3989 passed / 4 pre-existing route pins |
 | 2026-12-15 | Desktop gateway identity | src-tauri: `cargo test --lib -j 1`; `cargo check -j 1`; `cargo clippy --all-targets -j 1` | 23 passed / 0 failed; check exit 0; clippy exit 0 (9 pre-existing warnings) |
+| 2026-12-15 | Bounded changefeed catch-up + retention recovery | `Run-IsolatedDbTests.ps1` + `cargo test -p phoenix-storage-live -j 1`, then `cargo test -p phoenix-storage-company-repos --lib company_doc_changefeed -j 1` | exit 0; storage-live 26 passed / 0 failed (230.65s); company-doc changefeed 2 passed / 0 failed (150.44s) |
+| 2026-12-15 | F04b clippy | `cargo clippy -p phoenix-storage-live --all-targets --no-deps -j 1 -- -D warnings`; combined command with company-repos | storage-live exit 0 (6.91s); company-repos exit 101 with 4 pre-existing findings outside the change (`conversation.rs:9`, `conversation.rs:1237`, `agent_message_repository.rs:153`, `create_guarded_handoff` too_many_arguments) |
+| 2026-12-15 | F16b / F16 admitted-run path | `cargo check -p phoenix-api --all-targets`; `cargo check -p phoenix-cli --all-targets` (reported by U lane, `-j 1`) | exit 0 both |
+| 2026-12-15 | F16b admitted SSE replay/cancel + automation model truth | isolated wrapper `cargo test -p phoenix-api --lib admitted_sse -j 1` (final test code, log `C:\phx-t\f16b-api-tests10.log`); wrapper `cargo test -p phoenix-cli --lib automation_payload_model_is_the_model_that_runs_and_is_recorded_on_the_attempt -j 1` | 3 passed / 0 failed (224.26s); 1 passed / 0 failed (94.06s) |
+| 2026-12-15 | F16b clippy | NOT RUN | Lane did not run clippy on touched crates; workspace clippy baseline is red in untouched code; not claimed as passed |
 
 ## Blocked / unrun (with the exact reason)
 
