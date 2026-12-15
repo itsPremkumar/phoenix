@@ -430,6 +430,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 113, name: "0113_memory_item_defaults", content: include_str!("../migrations/0113_memory_item_defaults.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 114, name: "0114_subagent_tables", content: include_str!("../migrations/0114_subagent_tables.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 115, name: "0115_swarm_tables", content: include_str!("../migrations/0115_swarm_tables.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 116, name: "0116_remove_unused_computed_fields", content: include_str!("../migrations/0116_remove_unused_computed_fields.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1072,7 +1073,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `.surql` files replaced the old Rust literals one-for-one: 246 base
+    /// The `.surql` files replaced the old Rust literals one-for-one: 247 base
     /// statement groups (of which five are the former `SUBSTRATE_SCHEMA`, plus
     /// the additive 0100 cost field redefinition, the 0102 bot settings
     /// table, the 0103 runtime configuration tables, the 0104 index
@@ -1081,8 +1082,8 @@ mod tests {
     /// 0108 gap fill, the four 0109 permission-hardening groups, the 0110
     /// schema typing groups, the 0111 search_text redefinition plus backfill,
     /// the 0112 memory_fact schemafull repair, the 0113 memory_item
-    /// defaults backfill and the three 0114 subagent plus three 0115 swarm
-    /// table groups) plus one
+    /// defaults backfill, the three 0114 subagent plus three 0115 swarm
+    /// table groups and the 0116 computed-field removal) plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1092,7 +1093,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 246);
+        assert_eq!(migration_statements().len(), 247);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1103,6 +1104,146 @@ mod tests {
         assert_eq!(
             migrations(OwnerConfig::defaults()).len(),
             MIGRATION_FILES.len() + 2
+        );
+    }
+
+    /// `(table, field)` from one `DEFINE FIELD` or `REMOVE FIELD` DDL line.
+    ///
+    /// Handles the optional `IF [NOT] EXISTS` / `OVERWRITE` clause and the
+    /// optional `TABLE` keyword, so it reads both the historical definition
+    /// and the removal statements.
+    fn field_target(line: &str, keyword: &str) -> Option<(String, String)> {
+        let rest = line.trim().strip_prefix(keyword)?.trim();
+        let rest = rest
+            .strip_prefix("IF NOT EXISTS")
+            .or_else(|| rest.strip_prefix("IF EXISTS"))
+            .or_else(|| rest.strip_prefix("OVERWRITE"))
+            .map(str::trim)
+            .unwrap_or(rest);
+        let (field, location) = rest.split_once(" ON ")?;
+        let table = location
+            .trim()
+            .strip_prefix("TABLE ")
+            .unwrap_or(location.trim());
+        let table = table.split_whitespace().next()?.trim_end_matches(';');
+        Some((table.to_string(), field.trim().to_string()))
+    }
+
+    /// Computed fields defined by one embedded migration, as `(table, field)`.
+    fn computed_fields(version: u32) -> BTreeSet<(String, String)> {
+        let mut fields = BTreeSet::new();
+        for statement in statements_for_version(version) {
+            // One field definition per `;`-terminated chunk: a chunk is
+            // computed only when its own DDL carries the COMPUTED clause.
+            for chunk in statement.split(';') {
+                if !chunk.contains("COMPUTED") {
+                    continue;
+                }
+                for line in chunk.lines() {
+                    if let Some(target) = field_target(line, "DEFINE FIELD") {
+                        fields.insert(target);
+                    }
+                }
+            }
+        }
+        fields
+    }
+
+    /// Fields removed by one embedded migration, as `(table, field)`.
+    fn removed_fields(version: u32) -> BTreeSet<(String, String)> {
+        statements_for_version(version)
+            .iter()
+            .flat_map(|statement| statement.lines())
+            .filter_map(|line| field_target(line, "REMOVE FIELD"))
+            .collect()
+    }
+
+    /// Every `(relative file, field)` mention of `fields` in the `.rs` and
+    /// `.surql` files under `root`. Paths use `/` separators so assertions are
+    /// platform independent.
+    fn field_name_mentions(
+        root: &std::path::Path,
+        fields: &BTreeSet<(String, String)>,
+    ) -> BTreeSet<(String, String)> {
+        let mut mentions = BTreeSet::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).expect("scan the source tree") {
+                let entry = entry.expect("read a directory entry");
+                let path = entry.path();
+                if path.is_dir() {
+                    let name = entry.file_name();
+                    if name == "target" || name == "node_modules" || name == ".git" {
+                        continue;
+                    }
+                    pending.push(path);
+                    continue;
+                }
+                let scanned = path
+                    .extension()
+                    .is_some_and(|extension| extension == "rs" || extension == "surql");
+                if !scanned {
+                    continue;
+                }
+                let content = std::fs::read_to_string(&path).expect("read a UTF-8 source file");
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("walked path is under the scan root")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                for (_, field) in fields {
+                    if content.contains(field.as_str()) {
+                        mentions.insert((relative.clone(), field.clone()));
+                    }
+                }
+            }
+        }
+        mentions
+    }
+
+    #[test]
+    fn no_query_reads_a_computed_field_the_schema_does_not_define() {
+        // 0020 is the historical definition of every COMPUTED field.
+        let defined = computed_fields(20);
+        assert_eq!(defined.len(), 3, "0020 defines three computed fields");
+
+        // The append-only removal must drop exactly those fields, and only
+        // through idempotent REMOVE FIELD IF EXISTS statements.
+        let removal = statements_for_version(116);
+        assert!(!removal.is_empty(), "0116 is embedded");
+        assert!(
+            removal
+                .iter()
+                .all(|statement| statement.contains("REMOVE FIELD IF EXISTS")),
+            "0116 only removes fields idempotently"
+        );
+        assert_eq!(
+            removed_fields(116),
+            defined,
+            "0116 removes every computed field"
+        );
+
+        // Nothing under crates/ may name a removed field again: a query left
+        // behind would silently read NONE from the dropped field. The only
+        // allowed mentions are the historical definition and the removal.
+        let crates = std::fs::canonicalize(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        )
+        .expect("the crates directory exists");
+        let mentions = field_name_mentions(&crates, &defined);
+        let allowed_files = [
+            "platform/storage/phoenix-storage-schema/migrations/0020_surrealdb4_agentic.surql",
+            "platform/storage/phoenix-storage-schema/migrations/0116_remove_unused_computed_fields.surql",
+        ];
+        let mut allowed = BTreeSet::new();
+        for file in allowed_files {
+            for (_, field) in &defined {
+                allowed.insert((file.to_string(), field.clone()));
+            }
+        }
+        assert_eq!(
+            mentions, allowed,
+            "a removed computed field is still named outside its definition and removal"
         );
     }
 
@@ -1163,7 +1304,10 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115])
+                .chain([
+                    99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
+                    115, 116
+                ])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
