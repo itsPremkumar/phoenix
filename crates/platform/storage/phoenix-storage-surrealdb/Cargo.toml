@@ -241,6 +241,26 @@ path = "../../../../tests/crates/phoenix-storage-surrealdb/usage_repository.rs"
 name = "workflow_repository"
 path = "../../../../tests/crates/phoenix-storage-surrealdb/workflow_repository.rs"
 
+[[test]]
+name = "worktree"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/worktree.rs"
+
+[[test]]
+name = "war_room"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/war_room.rs"
+
+[[test]]
+name = "session_snapshot"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/session_snapshot.rs"
+
+[[test]]
+name = "delegation"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/delegation.rs"
+
+[[test]]
+name = "unification"
+path = "../../../../tests/crates/phoenix-storage-surrealdb/unification.rs"
+
 [dependencies]
 anyhow.workspace = true
 aes-gcm.workspace = true
