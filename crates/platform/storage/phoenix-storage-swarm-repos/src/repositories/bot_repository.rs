@@ -590,8 +590,12 @@ impl BotRepository for SurrealBotRepository {
         let soul_changed = values.contains(&"soul");
         let event_id = uuid::Uuid::new_v4().to_string();
         let assignments = assignments.join(", ");
-        let update_sql =
-            format!("UPDATE $id SET {assignments} WHERE owner_id = $owner RETURN AFTER;");
+        // Compare-and-set on the version read inside the transaction: a
+        // concurrent patch that committed after our pre-transaction read
+        // leaves the row untouched instead of overwriting its fields.
+        let update_sql = format!(
+            "UPDATE $id SET {assignments} WHERE owner_id = $owner AND version = $expected RETURN AFTER;"
+        );
         let event_record_id = RecordId::new("workforce_event", event_id);
         let revision_record_id =
             RecordId::new("bot_profile_revision", uuid::Uuid::new_v4().to_string());
@@ -600,94 +604,176 @@ impl BotRepository for SurrealBotRepository {
         let actor = actor.to_string();
         let payload = serde_json::to_string(&serde_json::json!({"changed": values}))
             .map_err(Self::storage_error)?;
-        let updated = self
-            .core
-            .engine()
-            .transaction(move |transaction| {
-                Box::pin(async move {
-                    let mut query = transaction.query(&update_sql);
-                    for (key, parameter) in params {
-                        query = query.bind((key, parameter));
-                    }
-                    let mut response = query
-                        .await
-                        .map_err(|error| SurrealError::Query(format!("cannot patch bot: {error}")))?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot patch bot: {error}"))
-                        })?;
-                    let mut rows: Vec<BotRecord> = response.take(0).map_err(|error| {
-                        SurrealError::Query(format!("cannot decode patched bot: {error}"))
-                    })?;
-                    let updated = rows.pop().ok_or_else(|| {
-                        SurrealError::Record("bot does not exist for owner".into())
-                    })?;
+        // A guarded miss aborts the transaction with `SurrealError::Transaction`;
+        // retrying it here re-runs the transaction against the committed row.
+        let attempts = self.core.engine().connection_tuning().max_conflict_attempts;
+        let mut attempt = 1;
+        loop {
+            let update_sql = update_sql.clone();
+            let params = params.clone();
+            let event_record_id = event_record_id.clone();
+            let revision_record_id = revision_record_id.clone();
+            let owner_id = owner_id.clone();
+            let bot_id = bot_id.clone();
+            let actor = actor.clone();
+            let payload = payload.clone();
+            let outcome = self
+                .core
+                .engine()
+                .transaction_with_retry(move || {
+                    let update_sql = update_sql.clone();
+                    let params = params.clone();
+                    let event_record_id = event_record_id.clone();
+                    let revision_record_id = revision_record_id.clone();
+                    let owner_id = owner_id.clone();
+                    let bot_id = bot_id.clone();
+                    let actor = actor.clone();
+                    let payload = payload.clone();
+                    move |transaction| {
+                        Box::pin(async move {
+                            // Read the expected version under the transaction so
+                            // the guard compares against the committed row, not
+                            // the earlier read that built this patch.
+                            let mut version_response = transaction
+                                .query(
+                                    "SELECT VALUE version FROM $id WHERE owner_id = $owner LIMIT 1;",
+                                )
+                                .bind(("id", value(Self::id(&bot_id))))
+                                .bind(("owner", value(owner_id.clone())))
+                                .await
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot read the bot version: {error}"
+                                    ))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot read the bot version: {error}"
+                                    ))
+                                })?;
+                            let versions: Vec<Option<i64>> = version_response.take(0).map_err(
+                                |error| {
+                                    SurrealError::Query(format!(
+                                        "cannot decode the bot version: {error}"
+                                    ))
+                                },
+                            )?;
+                            let expected = versions.into_iter().next().flatten().ok_or_else(
+                                || SurrealError::Record("bot does not exist for owner".into()),
+                            )?;
 
-                    let event = WorkforceEventRecord {
-                        id: event_record_id.clone(),
-                        record_id: Self::key(&event_record_id),
-                        owner_id: owner_id.clone(),
-                        entity_kind: "bot".into(),
-                        entity_id: bot_id,
-                        seq: updated.event_seq.unwrap_or(1),
-                        kind: "bot.updated".into(),
-                        from_state: None,
-                        to_state: None,
-                        actor: Some(actor.clone()),
-                        message: None,
-                        payload,
-                        created_at: Datetime::now(),
-                    };
-                    transaction
-                        .query("CREATE $id CONTENT $event;")
-                        .bind(("id", value(event.id.clone())))
-                        .bind(("event", value(event)))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot append bot event: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot append bot event: {error}"))
-                        })?;
-
-                    if soul_changed {
-                        let revision = ProfileRevisionRecord {
-                            id: revision_record_id.clone(),
-                            record_id: Self::key(&revision_record_id),
-                            owner_id,
-                            bot_id: updated.id.clone(),
-                            revision: updated.version,
-                            soul: updated.soul.clone(),
-                            source: "operator".into(),
-                            author: actor,
-                            note: None,
-                            created_at: Datetime::now(),
-                        };
-                        transaction
-                            .query("CREATE $id CONTENT $revision;")
-                            .bind(("id", value(revision.id.clone())))
-                            .bind(("revision", value(revision)))
-                            .await
-                            .map_err(|error| {
+                            let mut query = transaction.query(&update_sql);
+                            for (key, parameter) in params {
+                                query = query.bind((key, parameter));
+                            }
+                            let mut response = query
+                                .bind(("expected", value(expected)))
+                                .await
+                                .map_err(|error| {
+                                    SurrealError::Query(format!("cannot patch bot: {error}"))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    SurrealError::Query(format!("cannot patch bot: {error}"))
+                                })?;
+                            let mut rows: Vec<BotRecord> = response.take(0).map_err(|error| {
                                 SurrealError::Query(format!(
-                                    "cannot append bot profile revision: {error}"
-                                ))
-                            })?
-                            .check()
-                            .map_err(|error| {
-                                SurrealError::Query(format!(
-                                    "cannot append bot profile revision: {error}"
+                                    "cannot decode patched bot: {error}"
                                 ))
                             })?;
-                    }
+                            let updated = match rows.pop() {
+                                Some(updated) => updated,
+                                None => {
+                                    return Err(SurrealError::Transaction(format!(
+                                        "bot `{bot_id}` changed while it was being patched"
+                                    )));
+                                }
+                            };
 
-                    Ok(updated)
+                            let event = WorkforceEventRecord {
+                                id: event_record_id.clone(),
+                                record_id: Self::key(&event_record_id),
+                                owner_id: owner_id.clone(),
+                                entity_kind: "bot".into(),
+                                entity_id: bot_id,
+                                seq: updated.event_seq.unwrap_or(1),
+                                kind: "bot.updated".into(),
+                                from_state: None,
+                                to_state: None,
+                                actor: Some(actor.clone()),
+                                message: None,
+                                payload,
+                                created_at: Datetime::now(),
+                            };
+                            transaction
+                                .query("CREATE $id CONTENT $event;")
+                                .bind(("id", value(event.id.clone())))
+                                .bind(("event", value(event)))
+                                .await
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot append bot event: {error}"
+                                    ))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot append bot event: {error}"
+                                    ))
+                                })?;
+
+                            if soul_changed {
+                                let revision = ProfileRevisionRecord {
+                                    id: revision_record_id.clone(),
+                                    record_id: Self::key(&revision_record_id),
+                                    owner_id,
+                                    bot_id: updated.id.clone(),
+                                    revision: updated.version,
+                                    soul: updated.soul.clone(),
+                                    source: "operator".into(),
+                                    author: actor,
+                                    note: None,
+                                    created_at: Datetime::now(),
+                                };
+                                transaction
+                                    .query("CREATE $id CONTENT $revision;")
+                                    .bind(("id", value(revision.id.clone())))
+                                    .bind(("revision", value(revision)))
+                                    .await
+                                    .map_err(|error| {
+                                        SurrealError::Query(format!(
+                                            "cannot append bot profile revision: {error}"
+                                        ))
+                                    })?
+                                    .check()
+                                    .map_err(|error| {
+                                        SurrealError::Query(format!(
+                                            "cannot append bot profile revision: {error}"
+                                        ))
+                                    })?;
+                            }
+
+                            Ok(updated)
+                        })
+                    }
                 })
-            })
-            .await
-            .map_err(Self::storage_error)?;
-        Ok(Self::row(updated))
+                .await;
+            match outcome {
+                Ok(updated) => return Ok(Self::row(updated)),
+                Err(SurrealError::Transaction(_)) if attempt < attempts => {
+                    tokio::time::sleep(std::time::Duration::from_millis(u64::from(attempt) * 10))
+                        .await;
+                    attempt += 1;
+                }
+                Err(SurrealError::Transaction(message)) => {
+                    return Err(PhoenixError::Conflict(format!(
+                        "bot `{id}` could not be patched after {attempts} attempt(s): {message}"
+                    )));
+                }
+                Err(error) => return Err(Self::storage_error(error)),
+            }
+        }
     }
 
     async fn heartbeat_bot(
@@ -1386,5 +1472,98 @@ mod tests {
             .set_kill_switch(false, None, "operator")
             .await
             .unwrap();
+    }
+
+    /// Two tasks patch different fields of the same bot at the same time.
+    /// Both build their patch from the same read, so without a version guard
+    /// the losing write conflicts and its patch is dropped; with the guarded
+    /// update the loser retries, re-reads and merges, and every patch bumps
+    /// the version once.
+    #[tokio::test]
+    async fn concurrent_bot_patches_do_not_drop_fields() {
+        let engine = crate::SurrealEngine::open_isolated().await.unwrap();
+        let owner = SurrealBotRepository::new(SurrealCoreStore::new(engine), "local");
+        let bot = owner
+            .create_bot(BotSpec {
+                name: "concurrent",
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: None,
+                actor: "operator",
+            })
+            .await
+            .unwrap();
+
+        for round in 0..10i64 {
+            let soul = format!("soul-round-{round}");
+            let model = format!("model-round-{round}");
+            let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+            let first = {
+                let owner = owner.clone();
+                let barrier = barrier.clone();
+                let id = bot.id.clone();
+                let soul = soul.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    owner
+                        .patch_bot(
+                            &id,
+                            BotPatch {
+                                soul: Some(soul),
+                                ..BotPatch::default()
+                            },
+                            "operator",
+                        )
+                        .await
+                })
+            };
+            let second = {
+                let owner = owner.clone();
+                let barrier = barrier.clone();
+                let id = bot.id.clone();
+                let model = model.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    owner
+                        .patch_bot(
+                            &id,
+                            BotPatch {
+                                model: Some(model),
+                                ..BotPatch::default()
+                            },
+                            "operator",
+                        )
+                        .await
+                })
+            };
+            barrier.wait().await;
+            first.await.unwrap().unwrap();
+            second.await.unwrap().unwrap();
+
+            let stored = owner.get_bot(&bot.id).await.unwrap().unwrap();
+            assert_eq!(
+                stored.soul.as_deref(),
+                Some(soul.as_str()),
+                "round {round}: the soul patch was lost"
+            );
+            assert_eq!(
+                stored.model.as_deref(),
+                Some(model.as_str()),
+                "round {round}: the model patch was lost"
+            );
+            assert_eq!(
+                stored.version,
+                1 + 2 * (round + 1),
+                "round {round}: a concurrent patch lost its version increment"
+            );
+        }
     }
 }
