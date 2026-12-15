@@ -11,6 +11,7 @@ use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_contracts::contracts::group_graph_repository::GroupGraphAdminRepository;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::SurrealEngine;
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -182,10 +183,6 @@ impl SurrealGroupGraphRepository {
         }
     }
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     fn stable_id(domain: &str, key: &str) -> String {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
@@ -209,7 +206,7 @@ impl SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next())
     }
 
@@ -275,7 +272,7 @@ impl SurrealGroupGraphRepository {
                 }
             })
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if !saved {
             return Err(PhoenixError::Conflict(format!(
                 "group `{}` belongs to another owner",
@@ -286,11 +283,11 @@ impl SurrealGroupGraphRepository {
     }
 
     fn encode<T: serde::Serialize>(row: &T) -> Result<String> {
-        serde_json::to_string(row).map_err(Self::storage)
+        serde_json::to_string(row).map_err(|error| PhoenixError::Storage(error.to_string()))
     }
 
     fn decode<T: serde::de::DeserializeOwned>(row: GroupDocument) -> Result<T> {
-        serde_json::from_str(&row.payload).map_err(Self::storage)
+        serde_json::from_str(&row.payload).map_err(|error| PhoenixError::Storage(error.to_string()))
     }
 
     fn document<T: serde::Serialize>(meta: DocumentMeta<'_>, row: &T) -> Result<GroupDocument> {
@@ -319,7 +316,7 @@ impl SurrealGroupGraphRepository {
             .upsert(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -331,7 +328,7 @@ impl SurrealGroupGraphRepository {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = $domain AND record_id = $record_id LIMIT 1;",
             vec![("domain", crate::engine::value(domain.to_owned())), ("record_id", crate::engine::value(record_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         rows.into_iter().next().map(Self::decode).transpose()
     }
 
@@ -343,7 +340,7 @@ impl SurrealGroupGraphRepository {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = $domain AND group_id = $group ORDER BY created_at ASC, record_id ASC;",
             vec![("domain", crate::engine::value(domain.to_owned())), ("group", crate::engine::value(group_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         rows.into_iter().map(Self::decode).collect()
     }
 
@@ -351,7 +348,7 @@ impl SurrealGroupGraphRepository {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "DELETE phoenix_group_document WHERE domain = $domain AND record_id = $record_id RETURN BEFORE;",
             vec![("domain", crate::engine::value(domain.to_owned())), ("record_id", crate::engine::value(id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -363,7 +360,7 @@ impl SurrealGroupGraphRepository {
                 vec![],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let mut moved = 0;
         for row in rows {
             let message: GroupMessageRow = serde_json::from_str(&row.payload).map_err(|error| {
@@ -395,7 +392,7 @@ impl SurrealGroupGraphRepository {
                 vec![("id", crate::engine::value(group_id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .next()
@@ -422,7 +419,7 @@ impl SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let Some(row) = rows.into_iter().next() else {
             return Ok(None);
         };
@@ -496,7 +493,7 @@ impl SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "message write returned no row".into(),
@@ -541,7 +538,7 @@ impl SurrealGroupGraphRepository {
                 vec![("name", crate::engine::value(name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(GroupRecord::into_row))
     }
 
@@ -555,11 +552,11 @@ impl SurrealGroupGraphRepository {
             Some(parent) => self.engine.query_with(
                 "SELECT * FROM phoenix_group WHERE parent_id = $parent ORDER BY created_at ASC LIMIT $limit;",
                 vec![("parent", crate::engine::value(parent.to_owned())), ("limit", crate::engine::value(limit))],
-            ).await.map_err(Self::storage)?,
+            ).await.map_err(storage_error)?,
             None => self.engine.query_with(
                 "SELECT * FROM phoenix_group WHERE parent_id IS NONE ORDER BY created_at ASC LIMIT $limit;",
                 vec![("limit", crate::engine::value(limit))],
-            ).await.map_err(Self::storage)?,
+            ).await.map_err(storage_error)?,
         };
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
@@ -572,7 +569,7 @@ impl SurrealGroupGraphRepository {
                 vec![("id", crate::engine::value(id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::message_row))
     }
 
@@ -587,7 +584,7 @@ impl SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -623,7 +620,7 @@ impl SurrealGroupGraphRepository {
                 vec![("id", crate::engine::value(id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if rows.is_empty() {
             return Ok(false);
         }
@@ -631,7 +628,7 @@ impl SurrealGroupGraphRepository {
             let rows: Vec<GroupDocument> = self.engine.query_with(
                 "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
                 vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             let _ = rows;
         }
         let _: Vec<RelayRecord> = self
@@ -641,7 +638,7 @@ impl SurrealGroupGraphRepository {
                 vec![("message", crate::engine::value(id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(true)
     }
 }
@@ -666,7 +663,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(GroupRecord::into_row))
     }
 
@@ -682,7 +679,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
@@ -707,7 +704,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -719,7 +716,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 vec![("project", crate::engine::value(project_id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
@@ -824,7 +821,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 }
             })
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 
     async fn is_descendant(&self, candidate: &str, ancestor: &str) -> Result<bool> {
@@ -969,7 +966,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::message_row).collect())
     }
 
@@ -1010,7 +1007,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -1063,7 +1060,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if rows.is_empty() {
             return Ok(false);
         }
@@ -1071,7 +1068,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             let _: Vec<GroupDocument> = self.engine.query_with(
                 "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
                 vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
         }
         let _: Vec<RelayRecord> = self
             .engine
@@ -1080,7 +1077,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 vec![("message", crate::engine::value(id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(true)
     }
 
@@ -1128,11 +1125,11 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = 'reaction' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
             vec![("message", crate::engine::value(message_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         rows.into_iter()
             .map(|row| {
-                let data: serde_json::Value =
-                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                let data: serde_json::Value = serde_json::from_str(&row.payload)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok((
                     data["bot_name"].as_str().unwrap_or_default().to_owned(),
                     data["reaction"].as_str().unwrap_or_default().to_owned(),
@@ -1163,11 +1160,11 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = 'read' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
             vec![("message", crate::engine::value(message_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         rows.into_iter()
             .map(|row| {
-                let data: serde_json::Value =
-                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                let data: serde_json::Value = serde_json::from_str(&row.payload)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(data["bot_name"].as_str().unwrap_or_default().to_owned())
             })
             .collect()
@@ -1414,7 +1411,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 })
             })
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         self.list_group_links(&group_id).await
     }
 
@@ -1554,14 +1551,12 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 .await;
             match outcome {
                 Ok(seq) => return Ok(seq),
-                Err(crate::SurrealError::Transaction(_))
-                    if attempt < Self::EVENT_SEQUENCE_ATTEMPTS =>
-                {
+                Err(error) if error.is_conflict() && attempt < Self::EVENT_SEQUENCE_ATTEMPTS => {
                     attempt += 1;
                     tokio::time::sleep(std::time::Duration::from_millis(u64::from(attempt) * 5))
                         .await;
                 }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => return Err(storage_error(error)),
             }
         }
     }
@@ -1601,7 +1596,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 )],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if groups.len() != 2 {
             return Err(PhoenixError::Storage(
                 "FOREIGN KEY constraint failed".into(),
@@ -1611,7 +1606,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             let parents: Vec<ParentRecord> = self.engine.query_with(
                 "SELECT * FROM phoenix_group_parent WHERE group_id = $group AND kind = 'authority' LIMIT 1;",
                 vec![("group", crate::engine::value(group_id.to_owned()))],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             if !parents.is_empty() {
                 return Err(PhoenixError::Invalid(format!(
                     "the group `{group_id}` already has an authority parent"
@@ -1642,7 +1637,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                         "the group `{group_id}` already has an authority parent"
                     ))
                 } else {
-                    Self::storage(message)
+                    PhoenixError::Storage(message)
                 }
             })?;
         if created.is_empty() && kind == KIND_AUTHORITY {
@@ -1653,7 +1648,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                     vec![("group", crate::engine::value(group_id.to_owned()))],
                 )
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
             if !parents.is_empty() {
                 return Err(PhoenixError::Invalid(format!(
                     "the group `{group_id}` already has an authority parent"
@@ -1672,7 +1667,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let removed: Vec<ParentRecord> = self.engine.query_with(
             "DELETE phoenix_group_parent WHERE group_id = $group AND parent_id = $parent AND kind = $kind RETURN BEFORE;",
             vec![("group", crate::engine::value(group_id.trim().to_owned())), ("parent", crate::engine::value(parent_id.trim().to_owned())), ("kind", crate::engine::value(kind.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(!removed.is_empty())
     }
 
@@ -1680,7 +1675,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let records: Vec<ParentRecord> = self.engine.query_with(
             "SELECT * FROM phoenix_group_parent WHERE group_id = $group ORDER BY kind ASC, created_at ASC, parent_id ASC;",
             vec![("group", crate::engine::value(group_id.trim().to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(records
             .into_iter()
             .map(|row| GroupParentRow {
@@ -1722,7 +1717,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
                 )],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(records
             .into_iter()
             .map(|row| GroupRelayRow {
@@ -1789,7 +1784,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(row)
     }
 }

@@ -5,12 +5,13 @@ use crate::{
     SearchHit, SearchMode, SearchQuery, SearchResults, SessionSearchRepository, SessionSummary,
 };
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
+use super::common::storage_error;
 use crate::{SurrealCoreStore, SurrealEngine};
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -58,10 +59,6 @@ impl SurrealSessionSearchRepository {
         }
     }
 
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     async fn thread_summary(&self, thread_id: &str) -> Result<Option<SessionSummary>> {
         let thread_ids = [thread_id.to_string()];
         Ok(self.thread_summaries(&thread_ids).await?.into_iter().next())
@@ -100,7 +97,7 @@ impl SurrealSessionSearchRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let stats: Vec<ThreadMessageStatsRow> = self
             .engine
             .query_with(
@@ -111,7 +108,7 @@ impl SurrealSessionSearchRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let mut threads: HashMap<String, ThreadSummaryRow> = threads
             .into_iter()
             .map(|thread| (record_key(thread.id.key.clone()), thread))
@@ -161,7 +158,7 @@ impl SurrealSessionSearchRepository {
         self.engine
             .query_with(statement, params)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn browse(&self, request: &SearchQuery) -> Result<SearchResults> {
@@ -170,7 +167,7 @@ impl SurrealSessionSearchRepository {
             .core
             .list_threads(&self.owner_id, limit.saturating_mul(3))
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let mut sessions = Vec::new();
         for thread in threads {
             let hidden = thread
@@ -301,7 +298,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .core
                     .get_thread_for_owner(thread_id, &self.owner_id)
                     .await
-                    .map_err(Self::storage_error)?
+                    .map_err(storage_error)?
                     .is_none()
                 {
                     return Ok(empty("scroll"));
@@ -310,7 +307,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .core
                     .list_messages_for_owner(thread_id, &self.owner_id, 100_000)
                     .await
-                    .map_err(Self::storage_error)?;
+                    .map_err(storage_error)?;
                 let Some(index) = messages
                     .iter()
                     .position(|message| message.record_id == anchor)
@@ -351,7 +348,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                     .core
                     .get_thread_for_owner(thread_id, &self.owner_id)
                     .await
-                    .map_err(Self::storage_error)?
+                    .map_err(storage_error)?
                     .is_none()
                 {
                     return Ok(empty("read"));

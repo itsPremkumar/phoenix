@@ -7,6 +7,7 @@ use phoenix_core::Result;
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -30,10 +31,6 @@ pub struct SurrealScopeRepository {
 
 impl SurrealScopeRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> phoenix_core::PhoenixError {
-        phoenix_core::PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: ScopeGrantRecord) -> ScopeGrant {
         ScopeGrant {
@@ -104,7 +101,7 @@ impl ScopeRepository for SurrealScopeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -122,7 +119,7 @@ impl ScopeRepository for SurrealScopeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
 
@@ -137,7 +134,7 @@ impl ScopeRepository for SurrealScopeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 

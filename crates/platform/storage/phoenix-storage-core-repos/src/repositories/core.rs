@@ -1203,9 +1203,7 @@ impl SurrealCoreStore {
             })
             }).await;
             match result {
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
                 }
                 result => return result,

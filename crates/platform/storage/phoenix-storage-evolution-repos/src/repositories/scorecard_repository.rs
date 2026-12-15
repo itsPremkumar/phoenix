@@ -1,10 +1,11 @@
 use crate::{ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard};
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use serde::Deserialize;
 use std::sync::Arc;
 use surrealdb::types::{Datetime, SurrealValue, Value};
 
+use super::common::storage_error;
 use crate::SurrealEngine;
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -57,10 +58,6 @@ pub struct SurrealScorecardRepository {
 
 impl SurrealScorecardRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 }
 
 fn optional_text(value: Option<&str>) -> Value {
@@ -125,7 +122,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows
             .first()
             .map(|row| row.record_id.clone())
@@ -152,7 +149,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(ScorecardRow::to_record).collect())
     }
 
@@ -171,7 +168,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let mut records: Vec<TurnScorecard> =
             rows.into_iter().map(ScorecardRow::to_record).collect();
         records.reverse();
@@ -231,9 +228,7 @@ mod tests {
 
     #[tokio::test]
     async fn scorecards_round_trip_and_aggregate() {
-        let engine = crate::SurrealEngine::open_isolated()
-            .await
-            .expect("engine");
+        let engine = crate::SurrealEngine::open_isolated().await.expect("engine");
         let repository = SurrealScorecardRepository::new(engine, "owner-a");
 
         let id = repository
@@ -262,9 +257,7 @@ mod tests {
         assert_eq!(averages.effective_rate_bp, 5_000.0);
         assert_eq!(averages.goal_adherence, 90.0);
 
-        let other_engine = crate::SurrealEngine::open_isolated()
-            .await
-            .expect("engine");
+        let other_engine = crate::SurrealEngine::open_isolated().await.expect("engine");
         let other = SurrealScorecardRepository::new(other_engine, "owner-b");
         assert!(other.recent_scorecards(10).await.unwrap().is_empty());
 

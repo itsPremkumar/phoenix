@@ -2,10 +2,11 @@ use crate::usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
 use crate::{UsageDashboardData, UsageRecord, UsageRepository, UsageTotals};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use std::sync::Arc;
-use surrealdb::types::{Datetime, SurrealValue};
+use surrealdb::types::Datetime;
 
+use super::common::storage_error;
 use crate::engine::value;
 use crate::{MessageRecord, SurrealCoreStore, ThreadRecord, UsageRecordRow};
 
@@ -17,10 +18,6 @@ pub struct SurrealUsageRepository {
 
 impl SurrealUsageRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn usage_row(row: UsageRecordRow) -> UsageRecord {
         UsageRecord {
@@ -73,7 +70,7 @@ impl SurrealUsageRepository {
                 )
                 .await
         }
-        .map_err(Self::storage_error)?;
+        .map_err(storage_error)?;
         Ok(rows)
     }
 }
@@ -88,7 +85,7 @@ impl UsageRepository for SurrealUsageRepository {
         self.core
             .apply_provider_usage_for_owner(&self.owner_id, record, steps)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_usage_records(
@@ -100,7 +97,7 @@ impl UsageRepository for SurrealUsageRepository {
             .list_usage_records_for_owner(&self.owner_id, run_id.as_deref(), limit)
             .await
             .map(|rows| rows.into_iter().map(Self::usage_row).collect())
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn usage_totals(&self, run_id: Option<String>) -> Result<UsageTotals> {
@@ -108,12 +105,12 @@ impl UsageRepository for SurrealUsageRepository {
             .core
             .usage_totals_for_owner(&self.owner_id, run_id.as_deref())
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         // AL-06: `math::sum` skips unpriced rows and returns 0 for a group with
         // no priced values, so the sum alone cannot tell "free" from
         // "unpriced". Count the rows with no persisted cost explicitly.
         let (sql, bindings): (&str, Vec<crate::engine::Param>) = if run_id.is_some() {
-                (
+            (
                     "SELECT count(cost_micros IS NONE OR cost_micros IS NULL) AS unknown_count FROM usage_record \
                      WHERE owner_id = $owner AND run_id = $run GROUP ALL;",
                     vec![
@@ -121,19 +118,19 @@ impl UsageRepository for SurrealUsageRepository {
                         ("run", value(run_id.clone())),
                     ],
                 )
-            } else {
-                (
+        } else {
+            (
                     "SELECT count(cost_micros IS NONE OR cost_micros IS NULL) AS unknown_count FROM usage_record \
                      WHERE owner_id = $owner GROUP ALL;",
                     vec![("owner", value(self.owner_id.clone()))],
                 )
-            };
+        };
         let unknown = self
             .core
             .engine()
             .query_with::<CostUnknownCount>(sql, bindings)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -145,8 +142,7 @@ impl UsageRepository for SurrealUsageRepository {
             cached_input_tokens: totals.cached_input_tokens.unwrap_or(0),
             reasoning_output_tokens: totals.reasoning_output_tokens.unwrap_or(0),
             cost_micros: totals.cost_micros.unwrap_or(0),
-            cost_unknown: unknown.unknown_count.unwrap_or(0) > 0
-                || totals.cost_micros.is_none(),
+            cost_unknown: unknown.unknown_count.unwrap_or(0) > 0 || totals.cost_micros.is_none(),
         })
     }
 
@@ -179,7 +175,7 @@ impl UsageRepository for SurrealUsageRepository {
             .engine()
             .query_with::<ModelDashboardRecord>(&model_sql, model_bindings)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let by_model = model_rows.into_iter().map(ModelUsageRow::from).collect();
 
         let day_sql = format!(
@@ -194,7 +190,7 @@ impl UsageRepository for SurrealUsageRepository {
             .engine()
             .query_with::<DailyDashboardRecord>(&day_sql, day_bindings)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .map(DailyUsageRow::from)
             .collect();
@@ -219,7 +215,7 @@ impl UsageRepository for SurrealUsageRepository {
                 .engine()
                 .query_with::<SessionUsageTotals>(usage_sql, bindings)
                 .await
-                .map_err(Self::storage_error)?
+                .map_err(storage_error)?
                 .into_iter()
                 .next()
                 .unwrap_or_default();
@@ -232,7 +228,7 @@ impl UsageRepository for SurrealUsageRepository {
                 .core
                 .list_messages_for_owner(&thread_id, &self.owner_id, DASHBOARD_PREVIEW_MESSAGES)
                 .await
-                .map_err(Self::storage_error)?;
+                .map_err(storage_error)?;
             let text = messages
                 .into_iter()
                 .filter(|message| message.role == "user")
@@ -246,8 +242,7 @@ impl UsageRepository for SurrealUsageRepository {
                 input_tokens: totals.input_tokens.unwrap_or(0),
                 output_tokens: totals.output_tokens.unwrap_or(0),
                 cost_micros: totals.cost_micros.unwrap_or(0),
-                cost_unknown: totals.cost_known_count.unwrap_or(0)
-                    < totals.requests.unwrap_or(0),
+                cost_unknown: totals.cost_known_count.unwrap_or(0) < totals.requests.unwrap_or(0),
             });
         }
 

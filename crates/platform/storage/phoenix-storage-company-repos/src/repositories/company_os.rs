@@ -5,6 +5,7 @@ use phoenix_core::{PhoenixError, Result};
 use serde::Deserialize;
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::SurrealEngine;
 
 #[derive(Debug, Clone, SurrealValue, Deserialize)]
@@ -48,10 +49,6 @@ impl SurrealCompanyOsRepository {
         Self { engine }
     }
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     fn stable_id(parts: &[&str]) -> String {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
@@ -80,7 +77,7 @@ impl SurrealCompanyOsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next())
     }
 }
@@ -100,7 +97,8 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 "Company OS record index does not match its requested owner and id".into(),
             ));
         }
-        let document: CompanyDoc = serde_json::from_str(&record.payload).map_err(Self::storage)?;
+        let document: CompanyDoc = serde_json::from_str(&record.payload)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         if document.owner_id != owner_id || document.company_id != company_id {
             return Err(PhoenixError::Storage(
                 "Company OS document scope does not match its indexed owner and id".into(),
@@ -132,7 +130,7 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -148,12 +146,13 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 vec![("owner_id", crate::engine::value(owner_id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(|row| row.company_id).collect())
     }
 
     async fn save_company_doc(&self, document: &CompanyDoc) -> Result<()> {
-        let payload = serde_json::to_string(document).map_err(Self::storage)?;
+        let payload = serde_json::to_string(document)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let now = chrono::Utc::now().to_rfc3339();
         let id = RecordId::new(
             "phoenix_company_document",
@@ -173,12 +172,13 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
             .upsert(id)
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
     async fn append_company_tick(&self, owner_id: &str, tick: &CompanyTickRecord) -> Result<()> {
-        let payload = serde_json::to_string(tick).map_err(Self::storage)?;
+        let payload = serde_json::to_string(tick)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let id = RecordId::new(
             "phoenix_company_tick",
             Self::stable_id(&[owner_id, &tick.company_id, &tick.tick_id]),
@@ -202,7 +202,7 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if let Some(existing) = existing.first() {
             return if existing.payload == row.payload {
                 Ok(())
@@ -218,7 +218,7 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
             .create(id)
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -239,11 +239,11 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter()
             .map(|row| {
-                let tick: CompanyTickRecord =
-                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                let tick: CompanyTickRecord = serde_json::from_str(&row.payload)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 if row.owner_id != owner_id
                     || row.company_id != company_id
                     || row.tick_id != tick.tick_id
@@ -276,7 +276,8 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 "company figure must reference an existing company owned by the caller".into(),
             ));
         }
-        let payload = serde_json::to_string(figure).map_err(Self::storage)?;
+        let payload = serde_json::to_string(figure)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let id = RecordId::new(
             "phoenix_company_figure",
             Self::stable_id(&[owner_id, &figure.company_id, &figure.id]),
@@ -301,7 +302,7 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if let Some(existing) = existing.first() {
             return if existing.payload == row.payload {
                 Ok(())
@@ -317,7 +318,7 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
             .create(id)
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 
@@ -345,11 +346,11 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
             .engine
             .query_with(query, params)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter()
             .map(|row| {
-                let figure: CompanyFigureRow =
-                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                let figure: CompanyFigureRow = serde_json::from_str(&row.payload)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 if row.owner_id != owner_id
                     || row.company_id != company_id
                     || row.figure_id != figure.id

@@ -9,6 +9,7 @@ use phoenix_security::identity::{SessionId, TokenId, UserId};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{value, SurrealEngine};
 use crate::error::SurrealError;
 
@@ -147,9 +148,6 @@ impl SurrealIdentityRepository {
             revoked_at: r.revoked_at.map(Self::ts),
         })
     }
-    fn storage(e: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(e.to_string())
-    }
 
     /// Claims every legacy-owned row for `owner` in ONE transaction.
     ///
@@ -208,7 +206,7 @@ impl SurrealIdentityRepository {
                 }
             })
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 }
 
@@ -242,7 +240,7 @@ impl IdentityRepository for SurrealIdentityRepository {
             .upsert(Self::id("auth_user", &id.to_string()))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn get_user(&self, id: UserId) -> Result<Option<UserRow>> {
@@ -251,7 +249,7 @@ impl IdentityRepository for SurrealIdentityRepository {
             .db()
             .select(Self::id("auth_user", &id.to_string()))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         row.map(Self::user).transpose()
     }
     async fn get_user_by_email(&self, email: &str) -> Result<Option<UserRow>> {
@@ -262,7 +260,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 vec![("email", value(email.trim().to_lowercase()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().next().map(Self::user).transpose()
     }
     async fn count_users(&self) -> Result<usize> {
@@ -270,7 +268,7 @@ impl IdentityRepository for SurrealIdentityRepository {
             .engine
             .query("SELECT count() AS count FROM auth_user GROUP ALL")
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows
             .first()
             .and_then(|r| r.get("count"))
@@ -282,7 +280,7 @@ impl IdentityRepository for SurrealIdentityRepository {
             .engine
             .query::<UserRecord>("SELECT * FROM auth_user ORDER BY created_at")
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter().map(Self::user).collect()
     }
     async fn set_user_password(&self, id: UserId, password_hash: &str) -> Result<()> {
@@ -295,7 +293,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn set_user_roles(&self, id: UserId, roles: &[String]) -> Result<()> {
@@ -308,7 +306,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn set_user_status(&self, id: UserId, status: &str) -> Result<()> {
@@ -321,7 +319,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn set_user_display_name(&self, id: UserId, name: Option<&str>) -> Result<()> {
@@ -334,7 +332,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn touch_user_login(&self, id: UserId) -> Result<()> {
@@ -344,7 +342,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 vec![("id", value(Self::id("auth_user", &id.to_string())))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn create_session(
@@ -373,11 +371,11 @@ impl IdentityRepository for SurrealIdentityRepository {
             .upsert(Self::id("auth_session", &id.to_string()))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn get_session_by_token_hash(&self, hash: &str) -> Result<Option<SessionRow>> {
-        let rows = self.engine.query_with::<SessionRecord>("SELECT * FROM auth_session WHERE token_hash = $hash AND revoked_at = NONE AND expires_at > time::now() LIMIT 1", vec![("hash", value(hash.to_owned()))]).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<SessionRecord>("SELECT * FROM auth_session WHERE token_hash = $hash AND revoked_at = NONE AND expires_at > time::now() LIMIT 1", vec![("hash", value(hash.to_owned()))]).await.map_err(storage_error)?;
         rows.into_iter().next().map(Self::session).transpose()
     }
     async fn revoke_session(&self, id: SessionId) -> Result<bool> {
@@ -388,15 +386,15 @@ impl IdentityRepository for SurrealIdentityRepository {
                 vec![("id", value(Self::id("auth_session", &id.to_string())))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn revoke_user_sessions(&self, user_id: UserId) -> Result<usize> {
-        let rows = self.engine.query_with::<SessionRecord>("UPDATE auth_session SET revoked_at = time::now() WHERE user_id = $user AND revoked_at = NONE RETURN AFTER", vec![("user", value(Self::id("auth_user", &user_id.to_string())))]).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<SessionRecord>("UPDATE auth_session SET revoked_at = time::now() WHERE user_id = $user AND revoked_at = NONE RETURN AFTER", vec![("user", value(Self::id("auth_user", &user_id.to_string())))]).await.map_err(storage_error)?;
         Ok(rows.len())
     }
     async fn purge_expired_sessions(&self, before: &str) -> Result<usize> {
-        let rows = self.engine.query_with::<SessionRecord>("DELETE auth_session WHERE expires_at < $before OR revoked_at < $before RETURN BEFORE", vec![("before", value(Self::dt(before)?))]).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<SessionRecord>("DELETE auth_session WHERE expires_at < $before OR revoked_at < $before RETURN BEFORE", vec![("before", value(Self::dt(before)?))]).await.map_err(storage_error)?;
         Ok(rows.len())
     }
     async fn create_personal_access_token(
@@ -426,14 +424,14 @@ impl IdentityRepository for SurrealIdentityRepository {
             .upsert(Self::id("personal_access_token", &id.to_string()))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn get_personal_access_token_by_hash(
         &self,
         hash: &str,
     ) -> Result<Option<PersonalAccessTokenRow>> {
-        let rows = self.engine.query_with::<TokenRecord>("SELECT * FROM personal_access_token WHERE token_hash = $hash AND revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now()) LIMIT 1", vec![("hash", value(hash.to_owned()))]).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<TokenRecord>("SELECT * FROM personal_access_token WHERE token_hash = $hash AND revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now()) LIMIT 1", vec![("hash", value(hash.to_owned()))]).await.map_err(storage_error)?;
         rows.into_iter().next().map(Self::token).transpose()
     }
     async fn touch_personal_access_token(&self, id: TokenId) -> Result<()> {
@@ -446,7 +444,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 )],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn list_personal_access_tokens(
@@ -460,7 +458,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 vec![("user", value(Self::id("auth_user", &user_id.to_string())))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter()
             .map(Self::token)
             .map(|row| {
@@ -478,7 +476,7 @@ impl IdentityRepository for SurrealIdentityRepository {
             .collect()
     }
     async fn revoke_personal_access_token(&self, id: TokenId, user_id: UserId) -> Result<bool> {
-        let rows = self.engine.query_with::<TokenRecord>("UPDATE $id SET revoked_at = time::now() WHERE user_id = $user AND revoked_at = NONE RETURN AFTER", vec![("id", value(Self::id("personal_access_token", &id.to_string()))), ("user", value(Self::id("auth_user", &user_id.to_string())))]).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<TokenRecord>("UPDATE $id SET revoked_at = time::now() WHERE user_id = $user AND revoked_at = NONE RETURN AFTER", vec![("id", value(Self::id("personal_access_token", &id.to_string()))), ("user", value(Self::id("auth_user", &user_id.to_string())))]).await.map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn kv_get(&self, key: &str) -> Result<Option<String>> {
@@ -489,7 +487,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 vec![("key", value(key.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(|r| r.value))
     }
     async fn kv_set(&self, key: &str, v: &str) -> Result<()> {
@@ -504,7 +502,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn kv_del(&self, key: &str) -> Result<bool> {
@@ -515,7 +513,7 @@ impl IdentityRepository for SurrealIdentityRepository {
                 vec![("key", value(key.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
@@ -532,7 +530,7 @@ impl OwnershipRepository for SurrealIdentityRepository {
             .engine
             .query_with::<OwnerRecord>(&q, vec![("id", value(id.to_owned()))])
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .next()
@@ -574,7 +572,7 @@ impl OwnershipRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
@@ -599,7 +597,7 @@ impl OwnershipRepository for SurrealIdentityRepository {
                 .engine
                 .query_with::<OwnerRecord>(&q, vec![("legacy", value(LEGACY_OWNER.to_owned()))])
                 .await
-                .map_err(Self::storage)?
+                .map_err(storage_error)?
                 .len();
         }
         Ok(total)
@@ -624,7 +622,7 @@ impl OwnershipRepository for SurrealIdentityRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(|r| r.record_id).collect())
     }
 }

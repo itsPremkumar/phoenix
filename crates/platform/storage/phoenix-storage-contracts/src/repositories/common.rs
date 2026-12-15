@@ -2,10 +2,23 @@
 //! optional-text/datetime/hex helpers and the recall-weight contract that the
 //! per-repository files previously carried as private copies.
 
+use phoenix_core::PhoenixError;
 use serde::Serialize;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, Value};
 
 use crate::error::{SurrealError, SurrealResult};
+
+/// Flatten a datastore error into [`PhoenixError::Storage`] while keeping the
+/// error kind as a prefix (`"query: ..."`).
+///
+/// Repository call sites used to write `PhoenixError::Storage(error.to_string())`
+/// themselves, which erased the [`SurrealError`] variant. This is the one
+/// shared place that turns a typed engine error into the host error, so the
+/// kind stays machine-readable (`SurrealError::kind`) instead of being lost in
+/// free text.
+pub fn storage_error(error: SurrealError) -> PhoenixError {
+    PhoenixError::Storage(format!("{}: {error}", error.kind()))
+}
 
 /// Declares the standard two-field repository constructor (N-03).
 ///
@@ -111,5 +124,36 @@ impl Default for RecallWeights {
             text: default_text_weight(),
             graph: default_graph_weight(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_core::PhoenixError;
+
+    #[test]
+    fn storage_errors_keep_their_kind() {
+        let flattened = storage_error(SurrealError::Query("the statement failed".into()));
+        let PhoenixError::Storage(message) = flattened else {
+            panic!("a datastore error flattens to PhoenixError::Storage");
+        };
+        assert!(
+            message.starts_with("query: "),
+            "the kind prefixes the message: {message}"
+        );
+        assert!(
+            message.contains("the statement failed"),
+            "the original detail survives: {message}"
+        );
+
+        let transaction = storage_error(SurrealError::Transaction("deadlock".into()));
+        let PhoenixError::Storage(message) = transaction else {
+            panic!("a datastore error flattens to PhoenixError::Storage");
+        };
+        assert!(
+            message.starts_with("transaction: "),
+            "each variant keeps its own kind: {message}"
+        );
     }
 }

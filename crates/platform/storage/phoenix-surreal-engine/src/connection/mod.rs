@@ -9,7 +9,7 @@ use surrealdb::opt::auth::Root;
 use surrealdb::Surreal;
 
 use crate::config::{ConnectionTuning, SurrealConfig};
-use crate::error::{SurrealError, SurrealResult};
+use crate::error::{is_retryable_conflict, SurrealError, SurrealResult};
 use crate::schema;
 
 pub type Db = Surreal<Any>;
@@ -418,22 +418,6 @@ impl MigrationStatus {
     }
 }
 
-/// Coarse, static error kind for `phoenix.db.migration.failed`. Derived from the
-/// error variant only: the payload of a `SurrealError::Query` can embed the
-/// failed statement text, so it must never be formatted into the event.
-fn storage_error_kind(error: &SurrealError) -> &'static str {
-    match error {
-        SurrealError::Connect(_) => "connect",
-        SurrealError::Locked(_) => "locked",
-        SurrealError::Query(_) => "query",
-        SurrealError::Transaction(_) => "transaction",
-        SurrealError::Record(_) => "record",
-        SurrealError::Health(_) => "health",
-        SurrealError::Backup(_) => "backup",
-        SurrealError::Other(_) => "other",
-    }
-}
-
 /// Emit the once-per-open migration preflight (`phoenix.db.migration.preflight`).
 ///
 /// Field choices: `pending` is the *count* of pending versions
@@ -463,7 +447,7 @@ fn log_migration_preflight(status: &MigrationStatus) {
 fn log_migration_failed(version: u32, error: &SurrealError) {
     tracing::error!(
         version = version,
-        error_kind = storage_error_kind(error),
+        error_kind = error.kind(),
         "phoenix.db.migration.failed"
     );
 }
@@ -901,11 +885,7 @@ impl SurrealEngine {
                 Ok(_) => return Ok(()),
                 Err(error) => {
                     last_error = error;
-                    let lower = last_error.to_ascii_lowercase();
-                    let retryable = lower.contains("write conflict")
-                        || lower.contains("transaction conflict")
-                        || lower.contains("can be retried");
-                    if !retryable {
+                    if !is_retryable_conflict(&last_error) {
                         break;
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1))).await;
@@ -1162,9 +1142,7 @@ impl SurrealEngine {
             })?;
             let backfill = backfills
                 .iter()
-                .find(|backfill| {
-                    backfill.version == version && backfill.group_index == group_index
-                })
+                .find(|backfill| backfill.version == version && backfill.group_index == group_index)
                 .ok_or_else(|| {
                     SurrealError::Query(format!(
                         "the backfill ledger references unknown migration group \
@@ -2053,7 +2031,7 @@ impl SurrealEngine {
                                 "phoenix.db.prune.metric"
                             ),
                             Err(error) => tracing::warn!(
-                                error_kind = storage_error_kind(&error),
+                                error_kind = error.kind(),
                                 "phoenix.db.prune.failed"
                             ),
                         }
@@ -2214,9 +2192,8 @@ async fn open_url(
     use surrealdb::engine::any::connect;
 
     let query_timeout = std::time::Duration::from_millis(tuning.query_timeout_ms);
-    let websocket = surrealdb::opt::WebsocketConfig::new().max_message_size(
-        tuning.websocket_max_message_bytes,
-    );
+    let websocket =
+        surrealdb::opt::WebsocketConfig::new().max_message_size(tuning.websocket_max_message_bytes);
     let opt_config = surrealdb::opt::Config::new()
         .query_timeout(query_timeout)
         .transaction_timeout(query_timeout)
@@ -2254,19 +2231,6 @@ fn retry_delay(attempt: u32, tuning: &crate::config::ConnectionTuning) -> std::t
         .connect_retry_base_ms
         .saturating_mul(1u64 << (attempt - 1).min(6));
     std::time::Duration::from_millis(exponential.min(tuning.connect_retry_max_ms))
-}
-
-fn is_retryable_conflict(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    [
-        "write conflict",
-        "transaction conflict",
-        "can be retried",
-        "concurrent transaction",
-        "too many concurrent",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
 }
 
 fn conflict_retry_delay(attempt: u32) -> std::time::Duration {
@@ -2764,7 +2728,10 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply with the consolidation opt-in off");
 
@@ -2790,7 +2757,10 @@ mod tests {
             .await
             .expect("a staged row can be recorded");
         let error = engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect_err("changed staged checksums are never skipped");
         assert!(
@@ -2805,12 +2775,18 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply");
 
         let error = engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: true, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: true,
+                data_backfills: false,
+            })
             .await
             .expect_err("the staged files require a captured attestation");
         let message = error.to_string();
@@ -2834,7 +2810,10 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply");
 
@@ -2869,7 +2848,10 @@ mod tests {
         }
 
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: true, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: true,
+                data_backfills: false,
+            })
             .await
             .expect("staged migrations apply after every attestation is captured");
 
@@ -2898,7 +2880,10 @@ mod tests {
         // Turning the opt-in back off verifies the recorded staged rows but
         // never silently skips or rewrites them.
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("staged rows verify with the opt-in off");
         assert_eq!(staged_versions(&engine).await.len(), staged.len());
@@ -3040,7 +3025,10 @@ mod tests {
 
         let baseline = capture.events().len();
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply on a fresh database");
         let events = capture.events();
@@ -3177,7 +3165,7 @@ mod tests {
             (SurrealError::Other("x".into()), "other"),
         ];
         for (variant, kind) in &kinds {
-            assert_eq!(storage_error_kind(variant), *kind);
+            assert_eq!(variant.kind(), *kind);
         }
 
         let events = capture.events();
@@ -3405,15 +3393,14 @@ mod tests {
     async fn a_slow_statement_warns_exactly_once_without_statement_text() {
         let capture = MigrationEventCapture::install();
         let sentinel = "sentinel-slow-query-6f3d";
-        let engine = SurrealEngine::open_uninitialized(&isolated_config_with_tuning(
-            ConnectionTuning {
+        let engine =
+            SurrealEngine::open_uninitialized(&isolated_config_with_tuning(ConnectionTuning {
                 query_timeout_ms: 5_000,
                 slow_query_threshold_ms: 20,
                 ..ConnectionTuning::default()
-            },
-        ))
-        .await
-        .expect("engine opens");
+            }))
+            .await
+            .expect("engine opens");
         let baseline = capture.events().len();
 
         engine
@@ -3431,15 +3418,16 @@ mod tests {
             .collect();
         assert_eq!(slow.len(), 1, "exactly one slow warning");
         assert_eq!(slow[0].level, "WARN");
-        assert!(
-            slow[0]
-                .field("latency_ms")
-                .and_then(|value| value.parse::<u64>().ok())
-                .is_some_and(|latency| latency >= 20)
-        );
+        assert!(slow[0]
+            .field("latency_ms")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|latency| latency >= 20));
         assert_eq!(slow[0].field("threshold_ms"), Some("20"));
         assert!(
-            !slow[0].fields.values().any(|value| value.contains(sentinel)),
+            !slow[0]
+                .fields
+                .values()
+                .any(|value| value.contains(sentinel)),
             "the warning must never carry statement text: {:?}",
             slow[0].fields
         );
@@ -3458,15 +3446,14 @@ mod tests {
     #[tokio::test]
     async fn a_statement_over_the_query_timeout_fails_without_statement_text() {
         let sentinel = "sentinel-timeout-8b2e";
-        let engine = SurrealEngine::open_uninitialized(&isolated_config_with_tuning(
-            ConnectionTuning {
+        let engine =
+            SurrealEngine::open_uninitialized(&isolated_config_with_tuning(ConnectionTuning {
                 query_timeout_ms: 50,
                 slow_query_threshold_ms: 10,
                 ..ConnectionTuning::default()
-            },
-        ))
-        .await
-        .expect("engine opens");
+            }))
+            .await
+            .expect("engine opens");
         let error = engine
             .execute(&format!("SLEEP 2s; -- {sentinel}"))
             .await

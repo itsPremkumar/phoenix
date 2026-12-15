@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use surrealdb::types::SurrealValue;
 
+use super::common::storage_error;
 use crate::{engine::value, error::SurrealError, SurrealEngine};
 
 const LOCAL_WAR_ROOM_OWNER: &str = "local";
@@ -43,10 +44,6 @@ impl SurrealWarRoomRepository {
             engine,
             owner_id: LOCAL_WAR_ROOM_OWNER.into(),
         }
-    }
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
 
     fn room(row: WarRoomRecord) -> WarRoom {
@@ -110,7 +107,7 @@ impl SurrealWarRoomRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.pop())
     }
 }
@@ -150,7 +147,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 vec![("id", value(room.id.clone())), ("record", value(record))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(room)
     }
 
@@ -174,7 +171,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             .engine
             .query_with(query, bindings)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::room).collect())
     }
 
@@ -190,7 +187,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 ("room", value(room_id.to_owned())),
                 ("limit", value(limit.clamp(1, 10_000) as i64)),
             ],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::contribution).collect())
     }
 
@@ -236,8 +233,8 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 let mut selected = transaction.query("SELECT * FROM war_room WHERE owner_id = $owner AND record_id = $id LIMIT 1;")
                     .bind(("owner", value(owner_id.clone())))
                     .bind(("id", value(room_key.clone())))
-                    .await.map_err(Self::storage)?.check().map_err(Self::storage)?;
-                let room_record = selected.take::<Vec<WarRoomRecord>>(0).map_err(Self::storage)?.into_iter().next()
+                    .await.map_err(|error| PhoenixError::Storage(error.to_string()))?.check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let room_record = selected.take::<Vec<WarRoomRecord>>(0).map_err(|error| PhoenixError::Storage(error.to_string()))?.into_iter().next()
                     .ok_or_else(|| PhoenixError::NotFound { entity: "war room", id: room_key.clone() })?;
                 if room_record.state != "open" {
                     return Err(PhoenixError::Invalid("the war room is closed".into()));
@@ -245,8 +242,8 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 let mut prior = transaction.query("SELECT * FROM war_room_contribution WHERE owner_id = $owner AND room_id = $room ORDER BY round ASC, created_at ASC, record_id ASC;")
                     .bind(("owner", value(owner_id.clone())))
                     .bind(("room", value(room_key.clone())))
-                    .await.map_err(Self::storage)?.check().map_err(Self::storage)?;
-                let prior: Vec<WarContributionRecord> = prior.take(0).map_err(Self::storage)?;
+                    .await.map_err(|error| PhoenixError::Storage(error.to_string()))?.check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let prior: Vec<WarContributionRecord> = prior.take(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let prior: Vec<WarContribution> = prior.into_iter().map(Self::contribution).collect();
                 let last_round = prior.last().map(|row| row.round).unwrap_or(0);
                 let round = if prior.iter().filter(|row| row.round == last_round).any(|row| row.author == author) {
@@ -264,7 +261,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 transaction.query("CREATE type::record('war_room_contribution', $id) CONTENT $record RETURN AFTER;")
                     .bind(("id", value(contribution_id.clone())))
                     .bind(("record", value(contribution_record)))
-                    .await.map_err(Self::storage)?.check().map_err(Self::storage)?;
+                    .await.map_err(|error| PhoenixError::Storage(error.to_string()))?.check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let state = if agreed { "closed" } else { "open" };
                 let closed_at = if agreed { Some(now.clone()) } else { room_record.closed_at.clone() };
                 let mut updated = transaction.query("UPDATE type::record('war_room', $id) SET rounds = $rounds, state = $state, closed_at = $closed_at RETURN AFTER;")
@@ -272,15 +269,15 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                     .bind(("rounds", value(round)))
                     .bind(("state", value(state.to_owned())))
                     .bind(("closed_at", value(closed_at)))
-                    .await.map_err(Self::storage)?.check().map_err(Self::storage)?;
-                let updated: Vec<WarRoomRecord> = updated.take(0).map_err(Self::storage)?;
+                    .await.map_err(|error| PhoenixError::Storage(error.to_string()))?.check().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let updated: Vec<WarRoomRecord> = updated.take(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let room = updated.into_iter().next().map(Self::room);
                 Ok((contribution, room, agreed))
                     }
                     .await;
                 inner.map_err(|error| SurrealError::Query(error.to_string()))
             })
-        }).await.map_err(Self::storage)?;
+        }).await.map_err(storage_error)?;
         Ok(outcome)
     }
 
@@ -289,7 +286,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
         let rows: Vec<WarRoomRecord> = self.engine.query_with(
             "UPDATE type::record('war_room', $id) SET state = 'closed', closed_at = $closed_at WHERE owner_id = $owner AND state = 'open' RETURN AFTER;",
             vec![("id", value(id.to_owned())), ("owner", value(self.owner_id.clone())), ("closed_at", value(now))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         if let Some(row) = rows.into_iter().next() {
             return Ok(Self::room(row));
         }
@@ -316,11 +313,11 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                             .bind(("id", value(room_id.clone())))
                             .bind(("owner", value(owner_id.clone())))
                             .await
-                            .map_err(Self::storage)?
+                            .map_err(|error| PhoenixError::Storage(error.to_string()))?
                             .check()
-                            .map_err(Self::storage)?;
+                            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                         let deleted: Vec<WarRoomRecord> =
-                            deleted.take(0).map_err(Self::storage)?;
+                            deleted.take(0).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                         if deleted.is_empty() {
                             return Ok(false);
                         }
@@ -331,9 +328,9 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                             .bind(("id", value(room_id.clone())))
                             .bind(("owner", value(owner_id.clone())))
                             .await
-                            .map_err(Self::storage)?
+                            .map_err(|error| PhoenixError::Storage(error.to_string()))?
                             .check()
-                            .map_err(Self::storage)?;
+                            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                         Ok(true)
                     }
                     .await;
@@ -341,7 +338,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 })
             })
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(outcome)
     }
 
@@ -370,7 +367,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                         vec![("id", value(room.id.clone())), ("record", value(record))],
                     )
                     .await
-                    .map_err(Self::storage)?;
+                    .map_err(storage_error)?;
                 copied += 1;
                 continue;
             };
@@ -393,7 +390,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             let mut existing: Vec<WarContributionRecord> = self.engine.query_with(
                 "SELECT * FROM war_room_contribution WHERE owner_id = $owner AND record_id = $id LIMIT 1;",
                 vec![("owner", value(self.owner_id.clone())), ("id", value(contribution.id.clone()))],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             if let Some(existing) = existing.pop() {
                 let row = Self::contribution(existing);
                 if row.id != contribution.id
@@ -412,7 +409,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             self.engine.query_with::<WarContributionRecord>(
                 "CREATE type::record('war_room_contribution', $id) CONTENT $record RETURN AFTER;",
                 vec![("id", value(contribution.id.clone())), ("record", value(record))],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             copied += 1;
         }
         Ok(copied)

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::SurrealCoreStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -71,10 +72,6 @@ pub struct SurrealGoalContractRepository {
 
 impl SurrealGoalContractRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: GoalContractRecord) -> GoalContract {
         GoalContract {
@@ -164,7 +161,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .core
             .get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage)?
+            .map_err(storage_error)?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "goal",
                 id: goal_id.to_string(),
@@ -189,7 +186,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(GoalContract {
             id: record_id,
             goal_id: goal_id.to_string(),
@@ -206,7 +203,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .core
             .get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage)?
+            .map_err(storage_error)?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "goal",
                 id: goal_id.to_string(),
@@ -217,7 +214,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ("goal", surrealdb::types::Value::from_t(goal.id)),
                 ("owner", surrealdb::types::Value::from_t(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(records.into_iter().map(Self::row).collect())
     }
 
@@ -227,7 +224,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .core
             .list_tasks_for_goal_owner(&goal_id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let results = tasks
             .iter()
             .filter_map(|task| task.result.as_deref())
@@ -271,10 +268,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
         })
     }
 
-    async fn create_goal_assessment(
-        &self,
-        spec: GoalAssessmentSpec<'_>,
-    ) -> Result<GoalAssessment> {
+    async fn create_goal_assessment(&self, spec: GoalAssessmentSpec<'_>) -> Result<GoalAssessment> {
         let GoalAssessmentSpec {
             goal_id,
             name,
@@ -311,7 +305,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .core
             .get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage)?
+            .map_err(storage_error)?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "goal",
                 id: goal_id.to_string(),
@@ -347,7 +341,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .create(record.id.clone())
             .content(record.clone())
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(Self::assessment_row(record))
     }
 
@@ -356,7 +350,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .core
             .get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage)?
+            .map_err(storage_error)?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "goal",
                 id: goal_id.to_string(),
@@ -372,7 +366,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(Self::assessment_row).collect())
     }
 
@@ -385,7 +379,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .core
             .get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage)?
+            .map_err(storage_error)?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "goal",
                 id: goal_id.to_string(),
@@ -397,7 +391,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ("goal", surrealdb::types::Value::from_t(goal.id)),
                 ("owner", surrealdb::types::Value::from_t(self.owner_id.clone())),
             ],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(!records.is_empty())
     }
 
@@ -438,7 +432,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let rows: Vec<GoalAssessmentIterationRecord> = self
             .core
             .engine()
@@ -450,7 +444,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter()
             .next()
             .ok_or_else(|| PhoenixError::Storage("assessment iteration was not persisted".into()))
@@ -473,7 +467,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if assessment.is_empty() {
             return Err(PhoenixError::NotFound {
                 entity: "goal assessment",
@@ -492,7 +486,7 @@ impl GoalContractRepository for SurrealGoalContractRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .map(Self::assessment_iteration_row)

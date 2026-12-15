@@ -4,6 +4,7 @@ use phoenix_core::{AgentMessageId, AgentMessageKind, PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -68,9 +69,6 @@ impl SurrealAgentMessageRepository {
             created_at: record.created_at.to_string(),
         }
     }
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 }
 
 #[async_trait]
@@ -78,10 +76,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn AgentMessageRepository> {
         Arc::new(Self::new(self.core.clone(), owner_id))
     }
-    async fn send_agent_message(
-        &self,
-        draft: AgentMessageDraft<'_>,
-    ) -> Result<AgentMessageRow> {
+    async fn send_agent_message(&self, draft: AgentMessageDraft<'_>) -> Result<AgentMessageRow> {
         let AgentMessageDraft {
             swarm_id,
             topic,
@@ -151,7 +146,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
         self.core.engine().execute_with(
             "BEGIN TRANSACTION; LET $sender = SELECT * FROM bot WHERE id = $from AND owner_id = $owner AND state != 'archived'; IF array::len($sender) = 0 { THROW 'sender bot unavailable'; }; IF $to != NONE { LET $recipient = SELECT * FROM bot WHERE id = $to AND owner_id = $owner AND state IN ['active', 'sleeping']; IF array::len($recipient) = 0 { THROW 'recipient bot unavailable'; }; }; IF $swarm != NONE { LET $sw = SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner; IF array::len($sw) = 0 { THROW 'swarm not found'; }; LET $member = SELECT * FROM swarm_member WHERE in = $swarm AND out = $from AND in.owner_id = $owner; IF array::len($member) = 0 { THROW 'sender is not a swarm member'; }; }; CREATE $id CONTENT { record_id: $record_id, owner_id: $owner, from_bot: $from, to_bot: $to, swarm_id: $swarm, topic: $topic, kind: $kind, content: $content, payload: $payload, correlation_id: $correlation, group_id: NONE, reply_to: NONE, pinned: false, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now() } RETURN AFTER; COMMIT TRANSACTION;",
             params.drain(..).collect(),
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         let inserted: Vec<MessageRecord> = self
             .core
             .engine()
@@ -163,7 +158,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         inserted
             .into_iter()
             .next()
@@ -180,7 +175,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
         let rows: Vec<MessageRecord> = self.core.engine().query_with(
             "SELECT * FROM agent_message WHERE owner_id = $owner AND ($swarm = NONE OR swarm_id = $swarm) AND ($to = NONE OR to_bot = $to) ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("swarm", value(swarm_id.map(|id| Self::id("swarm", id)))), ("to", value(to_bot.map(|id| Self::id("bot", id)))), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -202,7 +197,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         if exists.is_empty() {
             return Err(PhoenixError::NotFound {
                 entity: "bot",
@@ -212,7 +207,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
         let rows: Vec<MessageRecord> = self.core.engine().query_with(
             "SELECT * FROM agent_message WHERE owner_id = $owner AND from_bot != $bot AND (to_bot = $bot OR (to_bot = NONE AND swarm_id IN (SELECT VALUE in FROM swarm_member WHERE out = $bot AND in.owner_id = $owner))) AND ($unread = false OR status = 'unread') ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("bot", value(bot)), ("unread", value(unread_only)), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -288,7 +283,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         rows.into_iter()
             .next()
             .map(Self::row)
@@ -336,7 +331,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 )
                 .await
         }
-        .map_err(Self::storage_error)?;
+        .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -352,7 +347,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -378,7 +373,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -394,7 +389,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 }
@@ -423,7 +418,7 @@ impl SurrealAgentMessageRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         if let Some(row) = rows.into_iter().next() {
             return Ok(Self::row(row));
         }

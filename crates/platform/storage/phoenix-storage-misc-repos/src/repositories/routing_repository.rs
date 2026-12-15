@@ -1,13 +1,10 @@
+use super::common::storage_error;
 use crate::repositories::core::RoutingDecisionRecord;
 use crate::SurrealCoreStore;
 use crate::{RoutingDecision, RoutingDecisionRow, RoutingMethod, RoutingRepository};
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use std::sync::Arc;
-
-fn storage(error: impl std::fmt::Display) -> PhoenixError {
-    PhoenixError::Storage(error.to_string())
-}
 
 fn row_to_decision(record: RoutingDecisionRecord) -> RoutingDecisionRow {
     let run_id = record.run_id.as_ref().map(|rid| match &rid.key {
@@ -16,15 +13,12 @@ fn row_to_decision(record: RoutingDecisionRecord) -> RoutingDecisionRow {
         surrealdb::types::RecordIdKey::Number(value) => value.to_string(),
         other => serde_json::to_string(other).unwrap_or_default(),
     });
-    let parent_run_id = record
-        .parent_run_id
-        .as_ref()
-        .map(|rid| match &rid.key {
-            surrealdb::types::RecordIdKey::String(value) => value.clone(),
-            surrealdb::types::RecordIdKey::Uuid(value) => value.to_string(),
-            surrealdb::types::RecordIdKey::Number(value) => value.to_string(),
-            other => serde_json::to_string(other).unwrap_or_default(),
-        });
+    let parent_run_id = record.parent_run_id.as_ref().map(|rid| match &rid.key {
+        surrealdb::types::RecordIdKey::String(value) => value.clone(),
+        surrealdb::types::RecordIdKey::Uuid(value) => value.to_string(),
+        surrealdb::types::RecordIdKey::Number(value) => value.to_string(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    });
     RoutingDecisionRow {
         id: record.record_id,
         run_id,
@@ -61,7 +55,7 @@ impl RoutingRepository for SurrealRoutingRepository {
         self.core
             .record_routing_decision(&decision, &self.owner_id)
             .await
-            .map_err(storage)
+            .map_err(storage_error)
     }
 
     async fn list_routing_decisions(&self, limit: usize) -> Result<Vec<RoutingDecisionRow>> {
@@ -69,7 +63,7 @@ impl RoutingRepository for SurrealRoutingRepository {
             .core
             .list_routing_decisions(&self.owner_id, limit)
             .await
-            .map_err(storage)?;
+            .map_err(storage_error)?;
         Ok(records.into_iter().map(row_to_decision).collect())
     }
 }

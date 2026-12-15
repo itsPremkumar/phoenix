@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -98,10 +99,6 @@ impl SurrealCronRepository {
         format!("{}:{owner_id}{}:{id}", owner_id.len(), id.len())
     }
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     async fn get_record(&self, id: &str) -> Result<Option<CronJobRecord>> {
         let rows: Vec<CronJobRecord> = self
             .engine
@@ -113,7 +110,7 @@ impl SurrealCronRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next())
     }
 }
@@ -166,7 +163,7 @@ impl CronRepository for SurrealCronRepository {
             .create(record.id.clone())
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         created.map(CronJobRecord::into_row).ok_or_else(|| {
             PhoenixError::Storage("SurrealDB did not return the created cron job".into())
         })
@@ -176,7 +173,7 @@ impl CronRepository for SurrealCronRepository {
         let records: Vec<CronJobRecord> = self.engine.query_with(
             "SELECT * FROM cron_job WHERE owner_id = $owner ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(records.into_iter().map(CronJobRecord::into_row).collect())
     }
 
@@ -227,7 +224,7 @@ impl CronRepository for SurrealCronRepository {
             .update(key)
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         updated
             .map(CronJobRecord::into_row)
             .ok_or_else(|| PhoenixError::NotFound {
@@ -256,7 +253,7 @@ impl CronRepository for SurrealCronRepository {
                 3,
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!deleted.is_empty())
     }
 
@@ -264,7 +261,7 @@ impl CronRepository for SurrealCronRepository {
         let records: Vec<CronJobRecord> = self.engine.query_with(
             "SELECT * FROM cron_job WHERE owner_id = $owner AND enabled = true AND next_run_at != NONE AND next_run_at <= $now ORDER BY next_run_at ASC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("now", value(now.to_rfc3339())), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(records.into_iter().map(CronJobRecord::into_row).collect())
     }
 
@@ -334,7 +331,7 @@ impl CronRepository for SurrealCronRepository {
                 3,
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         created
             .into_iter()
             .next()
@@ -351,7 +348,7 @@ impl CronRepository for SurrealCronRepository {
         let records: Vec<CronRunRecord> = self.engine.query_with(
             "SELECT * FROM cron_job_run WHERE owner_id = $owner AND job_id = $job ORDER BY started_at DESC, record_id DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("job", value(job_id.to_owned())), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(records.into_iter().map(CronRunRecord::into_row).collect())
     }
 }

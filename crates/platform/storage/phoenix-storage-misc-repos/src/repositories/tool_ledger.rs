@@ -6,6 +6,7 @@ use phoenix_core::{PhoenixError, Result, RunId};
 use std::sync::Arc;
 use surrealdb::types::RecordIdKey;
 
+use super::common::storage_error;
 use crate::{SurrealCoreStore, ToolEffectReconciliationRecord, ToolInvocationRecord};
 
 #[derive(Clone)]
@@ -16,10 +17,6 @@ pub struct SurrealToolLedgerRepository {
 
 impl SurrealToolLedgerRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn key(key: &RecordIdKey) -> String {
         super::common::record_key_from_key_ref(key)
@@ -81,7 +78,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
                 retry_safe,
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn finish_tool_invocation(
@@ -103,7 +100,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
                 status.as_str(),
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn find_indeterminate_invocation(
@@ -121,7 +118,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
             )
             .await
             .map(|row| row.map(Self::invocation_row))
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn latest_invocation_for_digest(
@@ -139,14 +136,14 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
             )
             .await
             .map(|row| row.map(Self::invocation_row))
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn mark_pending_tool_invocations_indeterminate(&self) -> Result<usize> {
         self.core
             .mark_pending_tool_invocations_indeterminate_for_owner(&self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn mark_pending_tool_invocations_indeterminate_for_run(
@@ -159,7 +156,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
                 &self.owner_id,
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_tool_invocations(&self, run_id: RunId) -> Result<Vec<ToolInvocationRow>> {
@@ -167,7 +164,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
             .list_tool_invocations_for_owner(&run_id.to_string(), &self.owner_id)
             .await
             .map(|rows| rows.into_iter().map(Self::invocation_row).collect())
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn reconcile_indeterminate_invocation(
@@ -191,7 +188,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
             )
             .await
             .map(Self::reconciliation_row)
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
     }
 
     async fn list_tool_effect_reconciliations(
@@ -206,7 +203,7 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
                 call_id,
             )
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .into_iter()
             .map(Self::reconciliation_row)
             .collect()

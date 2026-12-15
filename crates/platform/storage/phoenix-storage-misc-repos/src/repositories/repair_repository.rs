@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -45,9 +46,6 @@ pub struct SurrealRepairRepository {
 impl SurrealRepairRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
-    }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
     fn attempt(row: AttemptRecord) -> RepairAttempt {
         RepairAttempt {
@@ -119,7 +117,7 @@ impl RepairRepository for SurrealRepairRepository {
             .create(RecordId::new("repair_attempt", row.record_id.clone()))
             .content(row.clone())
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(Self::attempt(row))
     }
 
@@ -127,7 +125,7 @@ impl RepairRepository for SurrealRepairRepository {
         let rows: Vec<AttemptRecord> = self.engine.query_with(
             "SELECT * FROM repair_attempt WHERE loop_id = $loop_id ORDER BY iteration ASC LIMIT $limit;",
             vec![("loop_id", value(loop_id.trim().to_owned())), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::attempt).collect())
     }
 
@@ -164,7 +162,7 @@ impl RepairRepository for SurrealRepairRepository {
             .create(RecordId::new("repair_handoff", row.record_id.clone()))
             .content(row.clone())
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(Self::handoff(row))
     }
 
@@ -176,7 +174,7 @@ impl RepairRepository for SurrealRepairRepository {
         let rows: Vec<HandoffRecord> = self.engine.query_with(
             "SELECT * FROM repair_handoff WHERE $state = NONE OR state = $state ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("state", crate::engine::optional(state_filter.map(str::to_owned))), ("limit", value(limit.clamp(1, 500) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::handoff).collect())
     }
 
@@ -194,7 +192,7 @@ impl RepairRepository for SurrealRepairRepository {
             vec![("resolved", value(HANDOFF_RESOLVED.to_owned())), ("open", value(HANDOFF_OPEN.to_owned())),
                 ("owner", value(owner_id.trim().to_owned())), ("resolution", value(resolution.trim().to_owned())),
                 ("now", value(chrono::Utc::now().to_rfc3339())), ("id", value(id.trim().to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::handoff))
     }
 }

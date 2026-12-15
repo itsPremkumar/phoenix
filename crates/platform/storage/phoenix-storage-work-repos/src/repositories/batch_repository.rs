@@ -327,10 +327,7 @@ impl BatchRepository for SurrealBatchRepository {
         }
         for attempt in 0..4 {
             match self.finish_once(id, batch_id, result, failed, error).await {
-                Err(error)
-                    if attempt < 3
-                        && error.to_string().to_ascii_lowercase().contains("conflict") =>
-                {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10 << attempt)).await;
                 }
                 outcome => return outcome.map_err(Into::into),

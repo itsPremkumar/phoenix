@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{
     evolution::{
         EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,
@@ -227,9 +228,6 @@ impl SurrealEvolutionRepository {
             owner_id: None,
         }
     }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
     fn owner(&self) -> surrealdb::types::Value {
         optional(self.owner_id.clone())
     }
@@ -254,7 +252,7 @@ impl SurrealEvolutionRepository {
             .create(RecordId::new(table, id.to_owned()))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
 }
@@ -313,7 +311,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                 vec![("id", value(id.to_owned())), ("owner", self.owner())],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Into::into))
     }
     async fn set_evolution_experiment_stage(
@@ -322,7 +320,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         stage: &str,
         iteration: i64,
     ) -> Result<()> {
-        self.engine.query_with::<Experiment>("UPDATE evolution_experiment SET stage = $stage, iteration = $iteration, updated_at = $now WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) RETURN AFTER;",vec![("stage",value(stage.to_owned())),("iteration",value(iteration)),("now",value(chrono::Utc::now().to_rfc3339())),("id",value(id.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        self.engine.query_with::<Experiment>("UPDATE evolution_experiment SET stage = $stage, iteration = $iteration, updated_at = $now WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) RETURN AFTER;",vec![("stage",value(stage.to_owned())),("iteration",value(iteration)),("now",value(chrono::Utc::now().to_rfc3339())),("id",value(id.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(())
     }
     async fn finish_evolution_experiment(
@@ -334,7 +332,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         best_score: Option<f64>,
         error: Option<&str>,
     ) -> Result<()> {
-        self.engine.query_with::<Experiment>("UPDATE evolution_experiment SET status = $status, stage = $stage, baseline_score = $baseline, best_score = $best, error = $error, updated_at = $now WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) RETURN AFTER;",vec![("status",value(status.to_owned())),("stage",value(stage.to_owned())),("baseline",optional(baseline_score)),("best",optional(best_score)),("error",optional(error.map(str::to_owned))),("now",value(chrono::Utc::now().to_rfc3339())),("id",value(id.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        self.engine.query_with::<Experiment>("UPDATE evolution_experiment SET status = $status, stage = $stage, baseline_score = $baseline, best_score = $best, error = $error, updated_at = $now WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) RETURN AFTER;",vec![("status",value(status.to_owned())),("stage",value(stage.to_owned())),("baseline",optional(baseline_score)),("best",optional(best_score)),("error",optional(error.map(str::to_owned))),("now",value(chrono::Utc::now().to_rfc3339())),("id",value(id.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(())
     }
     async fn list_evolution_experiments(
@@ -343,7 +341,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         name: Option<&str>,
         limit: usize,
     ) -> Result<Vec<EvolutionExperimentRow>> {
-        let rows:Vec<Experiment>=self.engine.query_with("SELECT * FROM evolution_experiment WHERE ($owner = NONE OR owner_id = $owner) AND ($kind = NONE OR target_kind = $kind) AND ($name = NONE OR target_name = $name) ORDER BY created_at DESC, record_id DESC LIMIT $limit;",vec![("owner",self.owner()),("kind",optional(kind.map(str::to_owned))),("name",optional(name.map(str::to_owned))),("limit",value(limit.clamp(1,200) as i64))]).await.map_err(Self::storage)?;
+        let rows:Vec<Experiment>=self.engine.query_with("SELECT * FROM evolution_experiment WHERE ($owner = NONE OR owner_id = $owner) AND ($kind = NONE OR target_kind = $kind) AND ($name = NONE OR target_name = $name) ORDER BY created_at DESC, record_id DESC LIMIT $limit;",vec![("owner",self.owner()),("kind",optional(kind.map(str::to_owned))),("name",optional(name.map(str::to_owned))),("limit",value(limit.clamp(1,200) as i64))]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_candidate(
@@ -387,7 +385,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_candidates(&self, exp: &str) -> Result<Vec<EvolutionCandidateRow>> {
-        let rows:Vec<Candidate>=self.engine.query_with("SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY iteration ASC, created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        let rows:Vec<Candidate>=self.engine.query_with("SELECT * FROM evolution_candidate WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY iteration ASC, created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn set_evolution_candidate_state(
@@ -420,7 +418,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         self.engine
             .query_with::<Candidate>(&q, p)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(())
     }
     async fn insert_evolution_evaluation(
@@ -456,7 +454,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_evaluations(&self, exp: &str) -> Result<Vec<EvolutionEvaluationRow>> {
-        let rows:Vec<Evaluation>=self.engine.query_with("SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        let rows:Vec<Evaluation>=self.engine.query_with("SELECT * FROM evolution_evaluation WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_examples(
@@ -481,7 +479,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
             let rows: Vec<Example> = self.engine.query_with(
                 "SELECT * FROM evolution_example WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) LIMIT 1;",
                 vec![("id", value(id.clone())), ("owner", self.owner())],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             if rows.is_empty() {
                 self.create("evolution_example", id, r).await?;
             } else {
@@ -491,7 +489,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                     .upsert(RecordId::new("evolution_example", id.clone()))
                     .content(r)
                     .await
-                    .map_err(Self::storage)?;
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
             }
         }
         Ok(())
@@ -504,7 +502,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                 vec![("id", value(exp.to_owned())), ("owner", self.owner())],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn insert_evolution_traces(
@@ -531,7 +529,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
             let rows: Vec<Trace> = self.engine.query_with(
                 "SELECT * FROM evolution_trace WHERE record_id = $id AND ($owner = NONE OR owner_id = $owner) LIMIT 1;",
                 vec![("id", value(id.clone())), ("owner", self.owner())],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             if rows.is_empty() {
                 self.create("evolution_trace", id, r).await?;
             } else {
@@ -541,7 +539,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                     .upsert(RecordId::new("evolution_trace", id.clone()))
                     .content(r)
                     .await
-                    .map_err(Self::storage)?;
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
             }
         }
         Ok(())
@@ -551,7 +549,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         exp: &str,
         limit: usize,
     ) -> Result<Vec<(String, Option<String>, bool, f64, u64, String)>> {
-        let rows:Vec<Trace>=self.engine.query_with("SELECT * FROM evolution_trace WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC LIMIT $limit;",vec![("id",value(exp.to_owned())),("owner",self.owner()),("limit",value(limit.clamp(1,5000) as i64))]).await.map_err(Self::storage)?;
+        let rows:Vec<Trace>=self.engine.query_with("SELECT * FROM evolution_trace WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC LIMIT $limit;",vec![("id",value(exp.to_owned())),("owner",self.owner()),("limit",value(limit.clamp(1,5000) as i64))]).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(|r| {
@@ -583,7 +581,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                     vec![("id", value(candidate_id.to_owned())), ("owner", self.owner())],
                 )
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
             if rows.is_empty() {
                 return Err(PhoenixError::NotFound {
                     entity: "evolution candidate",
@@ -591,18 +589,18 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                 });
             }
         }
-        let rows:Vec<Version>=self.engine.query_with_at("BEGIN TRANSACTION; LET $next = (SELECT VALUE version FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name ORDER BY version DESC LIMIT 1)[0] ?? 0; UPDATE evolution_version SET live = false WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name; LET $created = CREATE type::record('evolution_version', $id) CONTENT { record_id: $id, owner_id: $owner, target_kind: $kind, target_name: $name, version: $next + 1, body: $body, live: true, source_candidate_id: $candidate, note: $note, created_at: $now }; RETURN $created; COMMIT TRANSACTION;",vec![("id",value(id.to_owned())),("owner",self.owner()),("kind",value(kind.to_owned())),("name",value(name.to_owned())),("body",value(body.to_owned())),("candidate",optional(candidate.map(str::to_owned))),("note",optional(note.map(str::to_owned))),("now",value(chrono::Utc::now().to_rfc3339()))],4).await.map_err(Self::storage)?;
+        let rows:Vec<Version>=self.engine.query_with_at("BEGIN TRANSACTION; LET $next = (SELECT VALUE version FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name ORDER BY version DESC LIMIT 1)[0] ?? 0; UPDATE evolution_version SET live = false WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name; LET $created = CREATE type::record('evolution_version', $id) CONTENT { record_id: $id, owner_id: $owner, target_kind: $kind, target_name: $name, version: $next + 1, body: $body, live: true, source_candidate_id: $candidate, note: $note, created_at: $now }; RETURN $created; COMMIT TRANSACTION;",vec![("id",value(id.to_owned())),("owner",self.owner()),("kind",value(kind.to_owned())),("name",value(name.to_owned())),("body",value(body.to_owned())),("candidate",optional(candidate.map(str::to_owned))),("note",optional(note.map(str::to_owned))),("now",value(chrono::Utc::now().to_rfc3339()))],4).await.map_err(storage_error)?;
         rows.into_iter()
             .next()
             .map(Into::into)
-            .ok_or_else(|| Self::storage("version insert returned no row"))
+            .ok_or_else(|| PhoenixError::Storage("version insert returned no row".to_string()))
     }
     async fn list_evolution_versions(
         &self,
         kind: &str,
         name: &str,
     ) -> Result<Vec<EvolutionVersionRow>> {
-        let rows:Vec<Version>=self.engine.query_with("SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name ORDER BY version ASC;",vec![("owner",self.owner()),("kind",value(kind.to_owned())),("name",value(name.to_owned()))]).await.map_err(Self::storage)?;
+        let rows:Vec<Version>=self.engine.query_with("SELECT * FROM evolution_version WHERE owner_id = $owner AND target_kind = $kind AND target_name = $name ORDER BY version ASC;",vec![("owner",self.owner()),("kind",value(kind.to_owned())),("name",value(name.to_owned()))]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
     async fn set_evolution_live_version(
@@ -633,7 +631,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
                 4,
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Into::into))
     }
     async fn insert_evolution_decision(
@@ -660,7 +658,7 @@ impl EvolutionRepository for SurrealEvolutionRepository {
         Ok(r.into())
     }
     async fn list_evolution_decisions(&self, exp: &str) -> Result<Vec<EvolutionDecisionRow>> {
-        let rows:Vec<Decision>=self.engine.query_with("SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(Self::storage)?;
+        let rows:Vec<Decision>=self.engine.query_with("SELECT * FROM evolution_decision WHERE experiment_id = $id AND ($owner = NONE OR owner_id = $owner) ORDER BY created_at ASC, record_id ASC;",vec![("id",value(exp.to_owned())),("owner",self.owner())]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
 }

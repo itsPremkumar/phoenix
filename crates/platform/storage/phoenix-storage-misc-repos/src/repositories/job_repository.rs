@@ -245,7 +245,7 @@ impl JobRepository for SurrealJobRepository {
             match self.receipt_once(receipt.clone(), id.clone()).await {
                 Err(error)
                     if attempt < 3
-                        && (error.to_string().to_ascii_lowercase().contains("conflict")
+                        && (error.is_conflict()
                             || error
                                 .to_string()
                                 .to_ascii_lowercase()

@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{
     skills::{
         SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
@@ -110,9 +111,6 @@ impl SurrealSkillRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
     fn skill(row: SkillRecord) -> SkillRow {
         SkillRow {
             id: row.record_id,
@@ -201,7 +199,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("limit", value(limit)), ("offset", value(offset))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::skill).collect())
     }
     async fn get_skill(&self, name: &str) -> Result<Option<SkillRow>> {
@@ -212,7 +210,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::skill))
     }
     async fn register_skill(
@@ -232,7 +230,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let row = existing
             .into_iter()
             .next()
@@ -258,7 +256,7 @@ impl SkillRepository for SurrealSkillRepository {
             .upsert(RecordId::new("skill", name))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn update_skill_description(&self, name: &str, description: &str) -> Result<bool> {
@@ -272,7 +270,7 @@ impl SkillRepository for SurrealSkillRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn remove_skill(&self, name: &str) -> Result<bool> {
@@ -283,7 +281,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn get_skill_tier(&self, skill_name: &str) -> Result<Option<SkillTierRow>> {
@@ -294,7 +292,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(skill_name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::tier))
     }
     async fn set_skill_tier(
@@ -317,7 +315,7 @@ impl SkillRepository for SurrealSkillRepository {
             .upsert(RecordId::new("skill_tier", skill_name))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn list_skill_tiers(&self, limit: usize, offset: usize) -> Result<Vec<SkillTierRow>> {
@@ -329,7 +327,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("limit", value(limit)), ("offset", value(offset))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::tier).collect())
     }
     async fn insert_skill_proposal(&self, proposal: &SkillProposalRow) -> Result<()> {
@@ -354,7 +352,7 @@ impl SkillRepository for SurrealSkillRepository {
             .create(RecordId::new("skill_proposal", row.record_id.clone()))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn list_skill_proposals(
@@ -362,7 +360,7 @@ impl SkillRepository for SurrealSkillRepository {
         skill_name: Option<&str>,
         state: Option<&str>,
     ) -> Result<Vec<SkillProposalRow>> {
-        let rows: Vec<ProposalRecord> = self.engine.query_with("SELECT * FROM skill_proposal WHERE ($skill = NONE OR skill_name = $skill) AND ($state = NONE OR state = $state) ORDER BY created_at DESC, record_id DESC;", vec![("skill", optional(skill_name.map(str::to_owned))), ("state", optional(state.map(str::to_owned)))]).await.map_err(Self::storage)?;
+        let rows: Vec<ProposalRecord> = self.engine.query_with("SELECT * FROM skill_proposal WHERE ($skill = NONE OR skill_name = $skill) AND ($state = NONE OR state = $state) ORDER BY created_at DESC, record_id DESC;", vec![("skill", optional(skill_name.map(str::to_owned))), ("state", optional(state.map(str::to_owned)))]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::proposal).collect())
     }
     async fn get_skill_proposal(&self, id: &str) -> Result<Option<SkillProposalRow>> {
@@ -373,7 +371,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("id", value(id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::proposal))
     }
     async fn review_skill_proposal(
@@ -388,12 +386,12 @@ impl SkillRepository for SurrealSkillRepository {
                 "proposal state must be approved, rejected or evaluated".into(),
             ));
         }
-        let rows: Vec<ProposalRecord> = self.engine.query_with("UPDATE skill_proposal SET state = $state, reviewed_by = $reviewer, review_note = $note, reviewed_at = $now WHERE record_id = $id AND state IN ['proposed', 'evaluated'] RETURN AFTER;", vec![("state", value(state.to_owned())), ("reviewer", value(reviewed_by.to_owned())), ("note", optional(note.map(str::to_owned))), ("now", value(chrono::Utc::now().to_rfc3339())), ("id", value(id.to_owned()))]).await.map_err(Self::storage)?;
+        let rows: Vec<ProposalRecord> = self.engine.query_with("UPDATE skill_proposal SET state = $state, reviewed_by = $reviewer, review_note = $note, reviewed_at = $now WHERE record_id = $id AND state IN ['proposed', 'evaluated'] RETURN AFTER;", vec![("state", value(state.to_owned())), ("reviewer", value(reviewed_by.to_owned())), ("note", optional(note.map(str::to_owned))), ("now", value(chrono::Utc::now().to_rfc3339())), ("id", value(id.to_owned()))]).await.map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn record_skill_use(&self, skill_name: &str) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339();
-        let rows: Vec<UsageRecord> = self.engine.query_with("UPSERT skill_usage:$name SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, updated_at = $now RETURN AFTER;", vec![("name", value(skill_name.to_owned())), ("now", value(now))]).await.map_err(Self::storage)?;
+        let rows: Vec<UsageRecord> = self.engine.query_with("UPSERT skill_usage:$name SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, updated_at = $now RETURN AFTER;", vec![("name", value(skill_name.to_owned())), ("now", value(now))]).await.map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not return the updated skill usage row".into(),
@@ -409,7 +407,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(skill_name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::usage))
     }
     async fn list_skill_usage(&self, limit: usize, offset: usize) -> Result<Vec<SkillUsageRow>> {
@@ -421,7 +419,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("limit", value(limit)), ("offset", value(offset))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::usage).collect())
     }
     async fn pin_skill(&self, skill_name: &str) -> Result<()> {
@@ -432,7 +430,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(skill_name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if !existing.is_empty() {
             return Ok(());
         }
@@ -446,7 +444,7 @@ impl SkillRepository for SurrealSkillRepository {
             .upsert(RecordId::new("skill_pin", skill_name))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn unpin_skill(&self, skill_name: &str) -> Result<bool> {
@@ -457,7 +455,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(skill_name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
     async fn list_pinned_skills(&self, limit: usize, offset: usize) -> Result<Vec<String>> {
@@ -469,7 +467,7 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("limit", value(limit)), ("offset", value(offset))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(|row| row.skill_name).collect())
     }
     async fn insert_skill_revision(&self, revision: &SkillRevisionRow) -> Result<()> {
@@ -488,7 +486,7 @@ impl SkillRepository for SurrealSkillRepository {
             .create(RecordId::new("skill_revision", row.record_id.clone()))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn list_skill_revisions(&self, skill_name: &str) -> Result<Vec<SkillRevisionRow>> {
@@ -499,11 +497,11 @@ impl SkillRepository for SurrealSkillRepository {
                 vec![("name", value(skill_name.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::revision).collect())
     }
     async fn next_skill_version(&self, skill_name: &str) -> Result<i64> {
-        let rows: Vec<RevisionRecord> = self.engine.query_with("SELECT * FROM skill_revision WHERE skill_name = $name ORDER BY version DESC LIMIT 1;", vec![("name", value(skill_name.to_owned()))]).await.map_err(Self::storage)?;
+        let rows: Vec<RevisionRecord> = self.engine.query_with("SELECT * FROM skill_revision WHERE skill_name = $name ORDER BY version DESC LIMIT 1;", vec![("name", value(skill_name.to_owned()))]).await.map_err(storage_error)?;
         Ok(rows.first().map(|row| row.version + 1).unwrap_or(1))
     }
     async fn insert_skill_graph_edge(
@@ -512,7 +510,7 @@ impl SkillRepository for SurrealSkillRepository {
         to_skill: &str,
         relation: &str,
     ) -> Result<()> {
-        let existing: Vec<GraphRecord> = self.engine.query_with("SELECT * FROM skill_graph WHERE from_skill = $from AND to_skill = $to AND relation = $relation LIMIT 1;", vec![("from", value(from_skill.to_owned())), ("to", value(to_skill.to_owned())), ("relation", value(relation.to_owned()))]).await.map_err(Self::storage)?;
+        let existing: Vec<GraphRecord> = self.engine.query_with("SELECT * FROM skill_graph WHERE from_skill = $from AND to_skill = $to AND relation = $relation LIMIT 1;", vec![("from", value(from_skill.to_owned())), ("to", value(to_skill.to_owned())), ("relation", value(relation.to_owned()))]).await.map_err(storage_error)?;
         if !existing.is_empty() {
             return Ok(());
         }
@@ -535,7 +533,7 @@ impl SkillRepository for SurrealSkillRepository {
             .upsert(RecordId::new("skill_graph", id))
             .content(row)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn list_skill_graph(&self) -> Result<Vec<SkillGraphRow>> {
@@ -543,7 +541,7 @@ impl SkillRepository for SurrealSkillRepository {
             .engine
             .query("SELECT * FROM skill_graph ORDER BY from_skill ASC, relation ASC, to_skill ASC;")
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::graph).collect())
     }
     async fn insert_skill_curator_log(&self, row: &SkillCuratorRow) -> Result<()> {
@@ -560,11 +558,11 @@ impl SkillRepository for SurrealSkillRepository {
             .create(RecordId::new("skill_curator", record.record_id.clone()))
             .content(record)
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(())
     }
     async fn list_skill_curator_log(&self, limit: usize) -> Result<Vec<SkillCuratorRow>> {
-        let rows: Vec<CuratorRecord> = self.engine.query_with("SELECT * FROM skill_curator ORDER BY created_at DESC, record_id DESC LIMIT $limit;", vec![("limit", value(limit.clamp(1, 500) as i64))]).await.map_err(Self::storage)?;
+        let rows: Vec<CuratorRecord> = self.engine.query_with("SELECT * FROM skill_curator ORDER BY created_at DESC, record_id DESC LIMIT $limit;", vec![("limit", value(limit.clamp(1, 500) as i64))]).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::curator).collect())
     }
 }

@@ -4,6 +4,7 @@ use phoenix_core::{EventId, PhoenixError, Result, RunId, ThreadId};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey};
 
+use super::common::storage_error;
 use crate::engine::value;
 use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
 
@@ -48,10 +49,6 @@ pub struct SurrealRunRepository {
 
 impl SurrealRunRepository {
     phoenix_storage_contracts::storage_repo_new!(core, SurrealCoreStore);
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn key(key: &RecordIdKey) -> String {
         super::common::record_key_from_key_ref(key)
@@ -173,7 +170,7 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .recover_all_in_flight_runs()
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn create_run_with_parent(
@@ -193,14 +190,14 @@ impl RunRepository for SurrealRunRepository {
                 parent_run_id.as_deref(),
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn get_run(&self, id: RunId) -> Result<Option<RunRow>> {
         self.core
             .get_run_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
             .map(|run| run.map(Self::run_row))
     }
 
@@ -220,7 +217,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
@@ -230,7 +227,7 @@ impl RunRepository for SurrealRunRepository {
             .core
             .get_thread_for_owner(&thread_id_string, &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .is_none()
         {
             return Err(PhoenixError::NotFound {
@@ -260,7 +257,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
@@ -275,7 +272,7 @@ impl RunRepository for SurrealRunRepository {
             .engine()
             .query_with(&statement, vec![("owner", value(self.owner_id.clone()))])
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
@@ -288,7 +285,7 @@ impl RunRepository for SurrealRunRepository {
                 vec![("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let unsuccessful: Vec<RunOutcomeCount> = self
             .core
             .engine()
@@ -297,7 +294,7 @@ impl RunRepository for SurrealRunRepository {
                 vec![("owner", value(self.owner_id.clone()))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok((
             completed.first().map_or(0, |row| row.total),
             unsuccessful.first().map_or(0, |row| row.total),
@@ -308,7 +305,7 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .set_run_agent_for_owner(&id.to_string(), &self.owner_id, agent_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn set_run_model(&self, id: RunId, model: &str) -> Result<()> {
@@ -330,7 +327,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         if rows.len() != 1 || rows[0].model.as_deref() != Some(model) {
             return Err(PhoenixError::Invalid(
                 "run model could not be bound: the run is missing, no longer admitting work, or already selected another model".into(),
@@ -343,7 +340,7 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .classify_run_failure_for_owner(&id.to_string(), &self.owner_id, class)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn transition_state(
@@ -360,21 +357,21 @@ impl RunRepository for SurrealRunRepository {
                 error,
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn complete_run_with_output(&self, id: RunId, output: &str) -> Result<()> {
         self.core
             .complete_run_with_output_for_owner(&id.to_string(), &self.owner_id, output)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn request_run_cancellation(&self, id: RunId) -> Result<()> {
         self.core
             .request_run_cancellation_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn append_event(&self, event: &EventRow) -> Result<i64> {
@@ -401,7 +398,7 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .append_run_event_next(&record)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_events_after(
@@ -418,7 +415,7 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .list_run_events_for_owner(&id.to_string(), &self.owner_id, after_seq, limit.min(1000))
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
             .map(|events| events.into_iter().map(Self::event_row).collect())
     }
 
@@ -426,14 +423,14 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .latest_run_event_seq_for_owner(&id.to_string(), &self.owner_id)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn latest_event_kind(&self, id: RunId, kind: &str) -> Result<Option<EventRow>> {
         self.core
             .latest_run_event_kind_for_owner(&id.to_string(), &self.owner_id, kind)
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
             .map(|event| event.map(Self::event_row))
     }
 
@@ -457,7 +454,7 @@ impl RunRepository for SurrealRunRepository {
                 ("owner", surrealdb::types::Value::from_t(self.owner_id.clone())),
                 ("limit", surrealdb::types::Value::from_t(limit.clamp(1, 128) as i64)),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         let mut activities = Vec::with_capacity(children.len());
         for child in children {
             let run = Self::run_row(child);
@@ -465,7 +462,7 @@ impl RunRepository for SurrealRunRepository {
                 .core
                 .list_run_events_for_owner(&run.id, &self.owner_id, 0, 256)
                 .await
-                .map_err(Self::storage_error)?
+                .map_err(storage_error)?
                 .into_iter()
                 .filter(|event| event.kind == "agent.progress")
                 .max_by_key(|event| event.seq);
@@ -510,7 +507,7 @@ impl RunRepository for SurrealRunRepository {
                 ("cursor_id", surrealdb::types::Value::from_t(cursor.as_ref().map(|(_, child_id)| child_id.clone()).unwrap_or_default())),
                 ("limit", surrealdb::types::Value::from_t(limit.clamp(1, 128) as i64)),
             ],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         children.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
@@ -523,7 +520,7 @@ impl RunRepository for SurrealRunRepository {
                 .core
                 .list_run_events_for_owner(&run.id, &self.owner_id, 0, 256)
                 .await
-                .map_err(Self::storage_error)?
+                .map_err(storage_error)?
                 .into_iter()
                 .filter(|event| event.kind == "agent.progress")
                 .max_by_key(|event| event.seq);
@@ -637,7 +634,7 @@ impl RunRepository for SurrealRunRepository {
                 })
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
@@ -740,7 +737,7 @@ impl RunRepository for SurrealRunRepository {
                 })
             })
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn create_recipe_run(
@@ -769,7 +766,7 @@ impl RunRepository for SurrealRunRepository {
         self.core
             .get_thread_for_owner(thread_id, &self.owner_id)
             .await
-            .map_err(Self::storage_error)?
+            .map_err(storage_error)?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "thread",
                 id: thread_id.to_owned(),
@@ -796,7 +793,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn get_recipe_run(&self, id: &str) -> Result<Option<crate::RecipeRunRow>> {
@@ -811,7 +808,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::recipe_run_row))
     }
 
@@ -861,7 +858,7 @@ impl RunRepository for SurrealRunRepository {
             .engine()
             .query_with(&statement, params)
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -883,7 +880,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::recipe_run_row).collect())
     }
 
@@ -903,7 +900,7 @@ impl RunRepository for SurrealRunRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::recipe_run_row).collect())
     }
 }

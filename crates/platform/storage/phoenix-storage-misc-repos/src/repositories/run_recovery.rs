@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -44,10 +45,6 @@ pub struct SurrealRunRecoveryRepository {
 
 impl SurrealRunRecoveryRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: RunRecoveryRecord) -> RunRecovery {
         RunRecovery {
@@ -108,7 +105,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -133,7 +130,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()
@@ -175,7 +172,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -203,7 +200,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()
@@ -222,7 +219,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -237,7 +234,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::ambiguous_row).collect())
     }
 }

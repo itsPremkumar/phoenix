@@ -6,6 +6,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -51,10 +52,6 @@ pub struct SurrealAssessmentRepository {
 
 impl SurrealAssessmentRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: AssessmentRecord) -> Assessment {
         Assessment {
@@ -137,7 +134,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -156,7 +153,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -179,7 +176,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let assessment = existing
             .into_iter()
             .next()
@@ -230,7 +227,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
 
         self.engine
             .query_with::<serde_json::Value>(
@@ -243,7 +240,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
 
         iter.into_iter()
             .next()
@@ -259,7 +256,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 vec![("goal", value(goal_id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let _ = reason;
         updated
             .into_iter()
@@ -285,7 +282,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::iter_row).collect())
     }
 

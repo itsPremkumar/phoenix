@@ -6,6 +6,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -32,10 +33,6 @@ pub struct SurrealPlanEvolutionRepository {
 
 impl SurrealPlanEvolutionRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 
     fn row(record: PlanRevisionRecord) -> PlanRevision {
         PlanRevision {
@@ -106,7 +103,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let record = records.into_iter().next().ok_or_else(|| {
             PhoenixError::Storage("plan revision insert returned no record".into())
         })?;
@@ -124,7 +121,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let current = current
             .into_iter()
             .next()
@@ -140,7 +137,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
 
         let mut nodes: Vec<String> = Vec::new();
         let mut edges: Vec<PlanEdge> = Vec::new();
@@ -180,7 +177,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                     vec![("id", value(revision_id.to_owned()))],
                 )
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
             return Err(PhoenixError::Invalid(format!(
                 "revision {revision_id} would introduce a cycle; rejected"
             )));
@@ -196,7 +193,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
 
         let updated: Vec<PlanRevisionRecord> = self
             .engine
@@ -205,7 +202,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 vec![("id", value(revision_id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()
@@ -225,7 +222,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 vec![("id", value(revision_id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()
@@ -244,7 +241,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -261,7 +258,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -278,7 +275,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 }

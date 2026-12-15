@@ -9,6 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use surrealdb::types::SurrealValue;
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -72,10 +73,6 @@ impl SurrealAssistantRepository {
         }
     }
 
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     fn assistant_row(row: AssistantRecord) -> AssistantCompatRow {
         AssistantCompatRow {
             id: row.id,
@@ -125,7 +122,7 @@ impl SurrealAssistantRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(())
     }
 }
@@ -202,7 +199,7 @@ impl AssistantRepository for SurrealAssistantRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(row)
     }
 
@@ -210,7 +207,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         let rows: Vec<AssistantRecord> = self.engine.query_with(
             "SELECT * FROM assistant_compat WHERE owner_id = $owner AND state = 'active' ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("limit", value(limit.max(1) as i64))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::assistant_row).collect())
     }
 
@@ -218,7 +215,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         let rows: Vec<AssistantRecord> = self.engine.query_with(
             "SELECT * FROM assistant_compat WHERE owner_id = $owner AND id = $id AND state = 'active' LIMIT 1;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::assistant_row))
     }
 
@@ -226,7 +223,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         let rows: Vec<AssistantRecord> = self.engine.query_with(
             "UPDATE assistant_compat SET state = 'deleted', deleted_at = string::from(time::now()) WHERE owner_id = $owner AND id = $id AND state = 'active' RETURN AFTER;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
@@ -268,7 +265,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         let rows: Vec<CompatThreadRecord> = self.engine.query_with(
             "SELECT * FROM assistant_thread WHERE owner_id = $owner AND compat_id = $id LIMIT 1;",
             vec![("owner", value(self.owner_id.clone())), ("id", value(compat_id.trim().to_string()))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         let Some(row) = rows.into_iter().next() else {
             return Ok(None);
         };
@@ -286,7 +283,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         let rows: Vec<CompatThreadRecord> = self.engine.query_with(
             "SELECT * FROM assistant_thread WHERE owner_id = $owner ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("limit", value(limit.max(1) as i64))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::thread_row).collect())
     }
 
@@ -408,7 +405,7 @@ impl AssistantRepository for SurrealAssistantRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(row)
     }
 
@@ -416,7 +413,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         let rows: Vec<CompatRunRecord> = self.engine.query_with(
             "SELECT * FROM assistant_run WHERE owner_id = $owner AND thread_id = $thread ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
             vec![("owner", value(self.owner_id.clone())), ("thread", value(thread_id.trim().to_string())), ("limit", value(limit.max(1) as i64))],
-        ).await.map_err(Self::storage_error)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
@@ -431,7 +428,7 @@ impl AssistantRepository for SurrealAssistantRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         let Some(row) = rows.into_iter().next() else {
             return Ok(None);
         };

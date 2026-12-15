@@ -5,6 +5,7 @@ use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -114,9 +115,6 @@ impl SurrealContextWindowRepository {
             created_at: Self::ts(r.created_at),
         }
     }
-    fn storage(e: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(e.to_string())
-    }
 }
 
 #[async_trait]
@@ -129,7 +127,7 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                 vec![("thread", value(Self::id("thread", thread_id)))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.first().map_or(1, |r| r.seq + 1))
     }
     async fn count_thread_messages(&self, thread_id: &str) -> Result<i64> {
@@ -140,7 +138,7 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                 vec![("thread", value(Self::id("thread", thread_id)))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.first().map_or(0, |r| r.count))
     }
     async fn insert_context_window(
@@ -210,14 +208,14 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                 })
             })
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
     async fn list_context_windows(
         &self,
         thread_id: &str,
         limit: usize,
     ) -> Result<Vec<ContextWindowRow>> {
-        Ok(self.engine.query_with::<WindowRecord>("SELECT * FROM context_window WHERE thread_id = $thread ORDER BY seq DESC LIMIT $limit", vec![("thread", value(Self::id("thread", thread_id))), ("limit", value(limit as i64))]).await.map_err(Self::storage)?.into_iter().map(Self::window).collect())
+        Ok(self.engine.query_with::<WindowRecord>("SELECT * FROM context_window WHERE thread_id = $thread ORDER BY seq DESC LIMIT $limit", vec![("thread", value(Self::id("thread", thread_id))), ("limit", value(limit as i64))]).await.map_err(storage_error)?.into_iter().map(Self::window).collect())
     }
     async fn get_context_window(&self, id: &str) -> Result<Option<ContextWindowRow>> {
         let row: Option<WindowRecord> = self
@@ -225,7 +223,7 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
             .db()
             .select(Self::id("context_window", id))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         Ok(row.map(Self::window))
     }
     async fn get_context_window_at(
@@ -243,7 +241,7 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::window))
     }
     async fn list_context_window_messages(
@@ -252,10 +250,10 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<ContextWindowMessageRow>> {
-        Ok(self.engine.query_with::<WindowMessageRecord>("SELECT * FROM context_window_message WHERE window_id = $window ORDER BY position LIMIT $limit START $offset", vec![("window", value(Self::id("context_window", window_id))), ("limit", value(limit as i64)), ("offset", value(offset as i64))]).await.map_err(Self::storage)?.into_iter().map(Self::message).collect())
+        Ok(self.engine.query_with::<WindowMessageRecord>("SELECT * FROM context_window_message WHERE window_id = $window ORDER BY position LIMIT $limit START $offset", vec![("window", value(Self::id("context_window", window_id))), ("limit", value(limit as i64)), ("offset", value(offset as i64))]).await.map_err(storage_error)?.into_iter().map(Self::message).collect())
     }
     async fn count_context_window_messages(&self, window_id: &str) -> Result<i64> {
-        let rows = self.engine.query_with::<CountRecord>("SELECT count() AS count FROM context_window_message WHERE window_id = $window GROUP ALL", vec![("window", value(Self::id("context_window", window_id)))]).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<CountRecord>("SELECT count() AS count FROM context_window_message WHERE window_id = $window GROUP ALL", vec![("window", value(Self::id("context_window", window_id)))]).await.map_err(storage_error)?;
         Ok(rows.first().map_or(0, |r| r.count))
     }
     async fn search_context_window_messages(
@@ -276,10 +274,10 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
             ("q", value(query.to_owned())),
             ("limit", value(limit as i64)),
         ];
-        let rows = self.engine.query_with::<HitRecord>("SELECT window_id, window_seq, message_id, role, position, content, bytes FROM context_window_message WHERE ($thread = NONE OR thread_id = $thread) AND search_text @0@ $q ORDER BY window_seq DESC, position ASC LIMIT $limit", params.clone()).await.map_err(Self::storage)?;
+        let rows = self.engine.query_with::<HitRecord>("SELECT window_id, window_seq, message_id, role, position, content, bytes FROM context_window_message WHERE ($thread = NONE OR thread_id = $thread) AND search_text @0@ $q ORDER BY window_seq DESC, position ASC LIMIT $limit", params.clone()).await.map_err(storage_error)?;
         let strategy = if rows.is_empty() { "scan" } else { "fulltext" };
         let rows = if rows.is_empty() {
-            self.engine.query_with::<HitRecord>("SELECT window_id, window_seq, message_id, role, position, content, bytes FROM context_window_message WHERE ($thread = NONE OR thread_id = $thread) AND string::contains(content, $q) ORDER BY window_seq DESC, position ASC LIMIT $limit", params).await.map_err(Self::storage)?
+            self.engine.query_with::<HitRecord>("SELECT window_id, window_seq, message_id, role, position, content, bytes FROM context_window_message WHERE ($thread = NONE OR thread_id = $thread) AND string::contains(content, $q) ORDER BY window_seq DESC, position ASC LIMIT $limit", params).await.map_err(storage_error)?
         } else {
             rows
         };
@@ -307,7 +305,7 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                 vec![("thread", value(thread.clone()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let old = windows.into_iter().skip(keep).collect::<Vec<_>>();
         if old.is_empty() {
             return Ok(0);
@@ -333,6 +331,6 @@ impl ContextWindowRepository for SurrealContextWindowRepository {
                 })
             })
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 }

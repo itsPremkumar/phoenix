@@ -1,5 +1,6 @@
 pub use crate::core_records::*;
 pub use crate::memory_types::{MemoryRow, PendingMemoryProposalRow};
+use crate::repositories::common::storage_error;
 use crate::*;
 use phoenix_core::PhoenixError;
 
@@ -290,7 +291,7 @@ impl Store {
     /// Generic SQL passthrough is intentionally unavailable: SurrealDB is a
     /// typed store, and accepting arbitrary statements would bypass owner
     /// scoping. Use a typed method instead. In particular, `PRAGMA
-    /// wal_checkpoint(...)` is SQLite syntax — call `checkpoint_database()`.
+    /// wal_checkpoint(...)` is SQLite syntax â€” call `checkpoint_database()`.
     pub async fn execute_statement(&self, sql: &str) -> phoenix_core::Result<usize> {
         if sql.to_ascii_lowercase().contains("wal_checkpoint") {
             return Err(PhoenixError::Invalid(
@@ -310,7 +311,7 @@ impl Store {
             .engine
             .checkpoint()
             .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))
+            .map_err(|error| storage_error(error))
     }
 
     /// Owner-scoped retention pruning for the high-volume append-only tables.
@@ -327,7 +328,7 @@ impl Store {
                 10_000,
             )
             .await
-            .map_err(|error| PhoenixError::Storage(error.to_string()))
+            .map_err(|error| storage_error(error))
     }
     pub async fn schema_version(&self) -> phoenix_core::Result<i64> {
         unavailable("schema_version")

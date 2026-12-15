@@ -94,8 +94,14 @@ fn parse_rows<T: DeserializeOwned>(rows: Vec<SurrealDbValue>) -> DurableResult<V
 }
 
 fn is_conflict(error: &SurrealError) -> bool {
-    let text = error.to_string().to_ascii_lowercase();
-    text.contains("conflict") || text.contains("already exists")
+    // `is_conflict` is the engine's retryable write-conflict classification;
+    // a uniqueness violation is not retryable but is still a conflict for the
+    // create-or-reuse paths, so the existing "already exists" heuristic stays.
+    error.is_conflict()
+        || error
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("already exists")
 }
 
 fn content_value<T: serde::Serialize>(record: &T) -> DurableResult<JsonValue> {

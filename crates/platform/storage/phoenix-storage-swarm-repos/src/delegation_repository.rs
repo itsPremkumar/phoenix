@@ -1,10 +1,11 @@
+use crate::{DelegationRecord, DelegationRepository, DelegationStatus};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use crate::{DelegationRecord, DelegationRepository, DelegationStatus};
 use serde::Deserialize;
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
+use crate::repositories::common::storage_error;
 use crate::SurrealEngine;
 
 const TABLE: &str = "delegation_route";
@@ -66,10 +67,6 @@ fn link(table: &str, key: &str) -> Result<RecordId> {
     Ok(RecordId::new(table, key))
 }
 
-fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-    PhoenixError::Storage(error.to_string())
-}
-
 #[derive(Clone)]
 pub struct SurrealDelegationRepository {
     engine: SurrealEngine,
@@ -128,10 +125,7 @@ impl DelegationRepository for SurrealDelegationRepository {
                     ("label", optional_text(record.label.as_deref())),
                     ("provider", optional_text(record.provider.as_deref())),
                     ("model", optional_text(record.model.as_deref())),
-                    (
-                        "effort",
-                        optional_text(record.reasoning_effort.as_deref()),
-                    ),
+                    ("effort", optional_text(record.reasoning_effort.as_deref())),
                     ("tier", optional_text(record.service_tier.as_deref())),
                     (
                         "fallbacks",
@@ -143,7 +137,10 @@ impl DelegationRepository for SurrealDelegationRepository {
                     ),
                     ("status", Value::from_t(record.status.as_str().to_string())),
                     ("error", optional_text(record.error.as_deref())),
-                    ("duration", Value::from_t(record.duration_ms.min(i64::MAX as u64) as i64)),
+                    (
+                        "duration",
+                        Value::from_t(record.duration_ms.min(i64::MAX as u64) as i64),
+                    ),
                 ],
             )
             .await
@@ -228,10 +225,8 @@ impl DelegationRepository for SurrealDelegationRepository {
             )
             .await
             .map_err(storage_error)?;
-        let mut records: Vec<DelegationRecord> = rows
-            .into_iter()
-            .map(RouteRow::to_record)
-            .collect();
+        let mut records: Vec<DelegationRecord> =
+            rows.into_iter().map(RouteRow::to_record).collect();
         records.reverse();
         Ok(records)
     }
@@ -338,9 +333,6 @@ mod tests {
         assert!(other.list_delegations("run-1").await.unwrap().is_empty());
 
         let scoped = repository.scoped_to("owner-a");
-        assert_eq!(
-            scoped.list_delegations("run-1").await.unwrap().len(),
-            1
-        );
+        assert_eq!(scoped.list_delegations("run-1").await.unwrap().len(), 1);
     }
 }

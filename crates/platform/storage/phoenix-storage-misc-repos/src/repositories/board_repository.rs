@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::value;
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -44,9 +45,6 @@ impl SurrealBoardRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
 }
 
 fn validate_addressing(
@@ -60,10 +58,7 @@ fn validate_addressing(
             "a board message needs a thread or a task: a message addressed to nothing is never readable".into(),
         ));
     }
-    Ok((
-        thread_id.map(str::to_owned),
-        task_id.map(str::to_owned),
-    ))
+    Ok((thread_id.map(str::to_owned), task_id.map(str::to_owned)))
 }
 
 #[async_trait]
@@ -104,7 +99,10 @@ impl BoardRepository for SurrealBoardRepository {
             thread_id,
             task_id,
             topic: topic.into(),
-            from_agent: from_agent.map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned),
+            from_agent: from_agent
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
             content: content.into(),
             status: STATUS_OPEN.into(),
             created_at: chrono::Utc::now().to_rfc3339(),
@@ -116,9 +114,11 @@ impl BoardRepository for SurrealBoardRepository {
             .content(row.clone())
             .await;
         created
-            .map_err(Self::storage)?
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?
             .map(Into::into)
-            .ok_or_else(|| Self::storage("the datastore did not return the posted message"))
+            .ok_or_else(|| {
+                PhoenixError::Storage("the datastore did not return the posted message".to_string())
+            })
     }
 
     async fn list_board_messages(
@@ -150,7 +150,7 @@ impl BoardRepository for SurrealBoardRepository {
             .engine
             .query_with(&statement, params)
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
@@ -172,7 +172,7 @@ impl BoardRepository for SurrealBoardRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 }
@@ -192,11 +192,23 @@ mod tests {
     async fn a_posted_message_is_read_back_newest_first() {
         let repo = repository().await;
         let first = repo
-            .post_board_message(Some("thr_a"), None, "findings", Some("bot-1"), "the build is green")
+            .post_board_message(
+                Some("thr_a"),
+                None,
+                "findings",
+                Some("bot-1"),
+                "the build is green",
+            )
             .await
             .expect("the first message posts");
         let second = repo
-            .post_board_message(Some("thr_a"), None, "findings", Some("bot-2"), "tests pass too")
+            .post_board_message(
+                Some("thr_a"),
+                None,
+                "findings",
+                Some("bot-2"),
+                "tests pass too",
+            )
             .await
             .expect("the second message posts");
 
@@ -224,7 +236,13 @@ mod tests {
     async fn list_filters_by_task_and_marks_read_once() {
         let repo = repository().await;
         let for_task = repo
-            .post_board_message(None, Some("task_1"), "handoff", Some("bot-1"), "the cache is warm")
+            .post_board_message(
+                None,
+                Some("task_1"),
+                "handoff",
+                Some("bot-1"),
+                "the cache is warm",
+            )
             .await
             .expect("the task message posts");
         repo.post_board_message(Some("thr_b"), None, "handoff", Some("bot-2"), "thread note")

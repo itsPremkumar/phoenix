@@ -1,3 +1,4 @@
+use super::common::storage_error;
 use crate::{engine::value, SurrealCoreStore};
 use crate::{RuntimeConfigAuditRow, RuntimeConfigRepository, RuntimeConfigRow};
 use async_trait::async_trait;
@@ -53,10 +54,6 @@ impl SurrealRuntimeConfigRepository {
 
     fn id(table: &str, key: &str) -> RecordId {
         RecordId::new(table, RecordIdKey::String(key.to_owned()))
-    }
-
-    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
 
     fn row(record: RuntimeConfigRecord) -> RuntimeConfigRow {
@@ -150,7 +147,7 @@ impl RuntimeConfigRepository for SurrealRuntimeConfigRepository {
                 vec![("owner", value(scope.to_owned()))],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -170,7 +167,7 @@ impl RuntimeConfigRepository for SurrealRuntimeConfigRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -287,7 +284,7 @@ impl RuntimeConfigRepository for SurrealRuntimeConfigRepository {
                 "runtime config `{conflict_section}` changed: expected version {}, current version is newer",
                 expected_version.unwrap_or_default()
             ))),
-            Err(error) => Err(Self::storage_error(error)),
+            Err(error) => Err(storage_error(error)),
         }
     }
 
@@ -339,7 +336,7 @@ impl RuntimeConfigRepository for SurrealRuntimeConfigRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)
+            .map_err(storage_error)
     }
 
     async fn list_config_audit(
@@ -359,7 +356,7 @@ impl RuntimeConfigRepository for SurrealRuntimeConfigRepository {
                 ],
             )
             .await
-            .map_err(Self::storage_error)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::audit_row).collect())
     }
 }

@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 use uuid::Uuid;
 
+use super::common::storage_error;
 use crate::engine::{optional, value, SurrealEngine};
 use crate::{SurrealError, SurrealResult, TaskRecord, TaskRouteRecord};
 
@@ -49,12 +50,10 @@ async fn load_owner_cursor(
     let rows: Vec<ProactiveOwnerCursorRecord> = response
         .take(0)
         .map_err(|error| SurrealError::Record(error.to_string()))?;
-    Ok(rows.into_iter().next().map(|row| {
-        (
-            row.last_event_at,
-            row.last_event_id.unwrap_or_default(),
-        )
-    }))
+    Ok(rows
+        .into_iter()
+        .next()
+        .map(|row| (row.last_event_at, row.last_event_id.unwrap_or_default())))
 }
 
 /// Persist one owner's high-water mark, keyed by `(source, owner_id)`.
@@ -115,7 +114,6 @@ async fn task_event_owners(engine: &SurrealEngine) -> SurrealResult<Vec<String>>
     }
     Ok(owners)
 }
-
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct CandidateRecord {
@@ -440,10 +438,6 @@ impl SurrealProactiveCandidateRepository {
         Self { engine }
     }
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     fn id(table: &str, key: &str) -> RecordId {
         RecordId::new(table, key)
     }
@@ -477,7 +471,7 @@ impl SurrealProactiveCandidateRepository {
                     ("owner", value(owner_id.to_owned())),
                     ("memory", value(memory_id.to_owned())),
                 ],
-            ).await.map_err(Self::storage)?;
+            ).await.map_err(storage_error)?;
             return Ok(rows.first().is_some_and(|memory| {
                 memory.state == "pending"
                     && memory
@@ -507,7 +501,7 @@ impl SurrealProactiveCandidateRepository {
                 ("owner", value(owner_id.to_owned())),
                 ("task", value(task_id.to_owned())),
             ],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .first()
             .is_some_and(|task| task.state == state && task.updated_at.to_string() == updated_at))
@@ -846,9 +840,7 @@ impl SurrealProactiveCandidateRepository {
             Ok(delivered)
             })).await;
             match result {
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
                 }
                 result => return result,
@@ -2057,12 +2049,10 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .await;
             match result {
                 Ok(value) => return Ok(value),
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::task::yield_now().await;
                 }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => return Err(storage_error(error)),
             }
         }
         unreachable!("bounded SurrealDB transaction retry always returns")
@@ -2117,14 +2107,14 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                     .map(|rows| rows.into_iter().map(Self::candidate_row).collect())
                     .map_err(|error| SurrealError::Record(error.to_string()))
             })
-        }).await.map_err(Self::storage)
+        }).await.map_err(storage_error)
     }
 
     async fn get(&self, owner_id: &str, id: &str) -> Result<Option<ProactiveCandidate>> {
         let rows = self.engine.query_with::<CandidateRecord>(
             "SELECT * FROM proactive_candidate WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
             vec![("id", value(id.to_owned())), ("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::candidate_row))
     }
 
@@ -2252,7 +2242,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 })
             })
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 
     async fn reserve_goal(
@@ -2310,7 +2300,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 })
             })
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 
     async fn events(
@@ -2326,7 +2316,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 ("candidate", value(Self::id("proactive_candidate", candidate_id))),
                 ("limit", value(limit.clamp(1, 200) as i64)),
             ],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::event_row).collect())
     }
 
@@ -2406,12 +2396,10 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 Ok((record, deduplicated)) => {
                     return Ok(Self::signal_row(record, deduplicated));
                 }
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::task::yield_now().await;
                 }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => return Err(storage_error(error)),
             }
         }
         unreachable!("bounded SurrealDB transaction retry always returns")
@@ -2436,7 +2424,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 ("status", optional(status.map(str::to_owned))),
                 ("limit", value(limit.clamp(1, 200) as i64)),
             ],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(|record| Self::signal_row(record, false))
@@ -2447,7 +2435,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<SignalInboxRecord>(
             "SELECT * FROM proactive_signal_inbox WHERE owner_id = $owner AND record_id = $id LIMIT 1;",
             vec![("owner", value(owner_id.to_owned())), ("id", value(id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .next()
@@ -2519,12 +2507,10 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             }).await;
             match result {
                 Ok(value) => return Ok(value),
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
+                Err(error) if attempt < 3 && error.is_conflict() => {
                     tokio::task::yield_now().await;
                 }
-                Err(error) => return Err(Self::storage(error)),
+                Err(error) => return Err(storage_error(error)),
             }
         }
         unreachable!("bounded SurrealDB transaction retry always returns")
@@ -2539,7 +2525,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<SignalEventRecord>(
             "SELECT * FROM proactive_signal_event WHERE owner_id = $owner AND signal_id = $signal ORDER BY created_at ASC LIMIT $limit;",
             vec![("owner", value(owner_id.to_owned())), ("signal", value(Self::id("proactive_signal_inbox", id))), ("limit", value(limit.clamp(1, 200) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(|row| ProactiveSignalEvent {
@@ -2587,7 +2573,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 }
                 Ok(report)
             })
-        }).await.map_err(Self::storage)
+        }).await.map_err(storage_error)
     }
 
     async fn notification_preferences(
@@ -2605,7 +2591,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 )],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         if let Some(row) = rows.into_iter().next() {
             return Ok(Self::preference_row(row));
         }
@@ -2644,7 +2630,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 vec![("id", value(record.id.clone())), ("record", value(record))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         rows.into_iter()
             .next()
             .map(Self::preference_row)
@@ -2657,7 +2643,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let candidates = self.engine.query_with::<CandidateRecord>(
             "SELECT * FROM proactive_candidate WHERE status = 'proposed' AND expires_at > time::now() ORDER BY priority DESC, created_at ASC LIMIT $limit;",
             vec![("limit", value(limit.clamp(1, 200) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let mut queued = 0usize;
         for candidate in candidates {
             let preferences = self.notification_preferences(&candidate.owner_id).await?;
@@ -2731,7 +2717,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                     vec![("record", value(record))],
                 )
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
             queued += inserted.len();
         }
         Ok(queued)
@@ -2745,7 +2731,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<ProactiveNotificationOutboxRecord>(
             "SELECT * FROM proactive_notification_outbox WHERE owner_id = $owner ORDER BY created_at DESC LIMIT $limit;",
             vec![("owner", value(owner_id.to_owned())), ("limit", value(limit.clamp(1, 200) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::notification_row).collect())
     }
 
@@ -2784,7 +2770,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                     .map_err(|error| SurrealError::Record(error.to_string()))?
                     .into_iter().next().map(Self::notification_row).ok_or_else(|| SurrealError::Record("notification claim returned no record".into())).map(Some)
             })
-        }).await.map_err(Self::storage)?;
+        }).await.map_err(storage_error)?;
         Ok(claimed)
     }
 
@@ -2805,7 +2791,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             let current = self.engine.query_with::<ProactiveNotificationOutboxRecord>(
                 "SELECT * FROM proactive_notification_outbox WHERE owner_id = $owner AND record_id = $id AND state = 'leased' LIMIT 1;",
                 vec![("owner", value(owner_id.to_owned())), ("id", value(id.to_owned()))],
-            ).await.map_err(Self::storage)?.into_iter().next();
+            ).await.map_err(storage_error)?.into_iter().next();
             let Some(current) = current else {
                 return Ok(None);
             };
@@ -2826,7 +2812,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<ProactiveNotificationOutboxRecord>(
             "UPDATE proactive_notification_outbox SET state = $state, available_at = $available_at, cycle_attempts = $cycle_attempts, delivered_at = $delivered_at, last_error = $error, lease_token = NONE, lease_until = NONE, updated_at = $now WHERE owner_id = $owner AND record_id = $id AND state = 'leased' RETURN AFTER;",
             vec![("owner", value(owner_id.to_owned())), ("id", value(id.to_owned())), ("state", value(state.to_owned())), ("available_at", value(available_at)), ("cycle_attempts", value(cycle_attempts)), ("delivered_at", value(if delivered { Some(now.clone()) } else { None })), ("error", value(bounded_error)), ("now", value(now))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::notification_row))
     }
 
@@ -2853,11 +2839,11 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let goal = self.engine.query_with::<crate::GoalRecord>(
             "SELECT * FROM $id WHERE owner_id = $owner AND state IN ['draft','planning'] AND plan != NONE LIMIT 1;",
             vec![("id", value(goal_record.clone())), ("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?.into_iter().next().ok_or_else(|| PhoenixError::Invalid("goal has no owner-scoped draft plan".into()))?;
+        ).await.map_err(storage_error)?.into_iter().next().ok_or_else(|| PhoenixError::Invalid("goal has no owner-scoped draft plan".into()))?;
         let tasks = self.engine.query_with::<TaskRecord>(
             "SELECT * FROM task WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         if tasks.is_empty() || tasks.len() > 64 {
             return Err(PhoenixError::Invalid(
                 "plan must contain 1 to 64 persisted tasks".into(),
@@ -2866,11 +2852,11 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let edges = self.engine.query_with::<DependencyEdge>(
             "SELECT in AS task, out AS dependency FROM task_dep WHERE in IN (SELECT VALUE id FROM task WHERE owner_id = $owner AND goal_id = $goal) ORDER BY in, out;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let routes = self.engine.query_with::<TaskRouteRecord>(
             "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let graph = serde_json::json!({
             "goal_id": goal_id, "plan": goal.plan, "budget": goal.budget,
             "tasks": tasks.iter().map(|task| serde_json::json!({
@@ -2922,7 +2908,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let goal_rows = self.engine.query_with::<crate::GoalRecord>(
             "SELECT * FROM $id WHERE owner_id = $owner AND state IN ['draft','planning'] AND plan != NONE LIMIT 1;",
             vec![("id", value(goal_record.clone())), ("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let goal = goal_rows.into_iter().next().ok_or_else(|| {
             PhoenixError::Invalid(
                 "approved plan must be persisted on an owner-scoped draft/planning goal".into(),
@@ -2931,7 +2917,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let tasks = self.engine.query_with::<TaskRecord>(
             "SELECT * FROM task WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         if tasks.is_empty() || tasks.len() > 64 {
             return Err(PhoenixError::Invalid(
                 "approved plan must contain 1 to 64 persisted tasks".into(),
@@ -2940,11 +2926,11 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let edges = self.engine.query_with::<DependencyEdge>(
             "SELECT in AS task, out AS dependency FROM task_dep WHERE in IN (SELECT VALUE id FROM task WHERE owner_id = $owner AND goal_id = $goal) ORDER BY in, out;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let routes = self.engine.query_with::<TaskRouteRecord>(
             "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal_record.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let graph = serde_json::json!({
             "goal_id": goal_id,
             "plan": goal.plan,
@@ -2981,7 +2967,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?
+            .map_err(storage_error)?
             .into_iter()
             .next()
         {
@@ -3105,7 +3091,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .bind(("record", value(approval_event)))
                 .await.map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
             Ok(())
-        })).await.map_err(Self::storage)?;
+        })).await.map_err(storage_error)?;
         let _ = result;
         Ok(Self::plan_approval_row(record))
     }
@@ -3120,7 +3106,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let approved = self.engine.query_with::<ProactivePlanApprovalRecord>(
             "SELECT * FROM proactive_plan_approval WHERE owner_id = $owner AND candidate_id = $candidate AND goal_id = $goal AND plan_digest = $digest AND state = 'approved' LIMIT 1;",
             vec![("owner", value(owner_id.to_owned())), ("candidate", value(Self::id("proactive_candidate", candidate_id))), ("goal", value(Self::id("goal", goal_id))), ("digest", value(plan_digest.to_owned()))],
-        ).await.map_err(Self::storage)?.into_iter().next().ok_or_else(|| PhoenixError::Invalid("no approval exists for this exact candidate, goal, and plan digest".into()))?;
+        ).await.map_err(storage_error)?.into_iter().next().ok_or_else(|| PhoenixError::Invalid("no approval exists for this exact candidate, goal, and plan digest".into()))?;
         let goal = Self::id("goal", goal_id);
         let candidate =
             self.get(owner_id, candidate_id)
@@ -3138,7 +3124,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let current_goal = self.engine.query_with::<crate::GoalRecord>(
             "SELECT * FROM $id WHERE owner_id = $owner AND state IN ['draft','planning'] AND plan != NONE LIMIT 1;",
             vec![("id", value(goal.clone())), ("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?.into_iter().next().ok_or_else(|| PhoenixError::Invalid("goal is missing or no longer activatable".into()))?;
+        ).await.map_err(storage_error)?.into_iter().next().ok_or_else(|| PhoenixError::Invalid("goal is missing or no longer activatable".into()))?;
         let goal_budget: Option<phoenix_core::Budget> = current_goal
             .budget
             .as_deref()
@@ -3155,15 +3141,15 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let tasks = self.engine.query_with::<TaskRecord>(
             "SELECT * FROM task WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let edges = self.engine.query_with::<DependencyEdge>(
             "SELECT in AS task, out AS dependency FROM task_dep WHERE in IN (SELECT VALUE id FROM task WHERE owner_id = $owner AND goal_id = $goal) ORDER BY in, out;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let routes = self.engine.query_with::<TaskRouteRecord>(
             "SELECT * FROM task_route WHERE owner_id = $owner AND goal_id = $goal ORDER BY record_id ASC;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(goal.clone()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let graph = serde_json::json!({
             "goal_id": goal_id, "plan": current_goal.plan, "budget": current_goal.budget,
             "tasks": tasks.iter().map(|task| serde_json::json!({
@@ -3262,7 +3248,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .bind(("record", value(activation_event)))
                 .await.map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
             Ok(())
-        })).await.map_err(Self::storage)?;
+        })).await.map_err(storage_error)?;
         Ok(Self::plan_approval_row(approved))
     }
 
@@ -3275,7 +3261,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<ProactiveGoalEventRecord>(
             "SELECT * FROM proactive_goal_event WHERE owner_id = $owner AND goal_id = $goal ORDER BY seq ASC LIMIT $limit;",
             vec![("owner", value(owner_id.to_owned())), ("goal", value(Self::id("goal", goal_id))), ("limit", value(limit.clamp(1, 200) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         Ok(rows
             .into_iter()
             .map(|row| crate::ProactiveGoalEvent {
@@ -3295,23 +3281,23 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let candidates = self.engine.query_with::<StatusCount>(
             "SELECT status, count() AS total FROM proactive_candidate WHERE owner_id = $owner GROUP BY status;",
             vec![("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let signals = self.engine.query_with::<StatusCount>(
             "SELECT status, count() AS total FROM proactive_signal_inbox WHERE owner_id = $owner GROUP BY status;",
             vec![("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let notifications = self.engine.query_with::<StateCount>(
             "SELECT state, count() AS total FROM proactive_notification_outbox WHERE owner_id = $owner GROUP BY state;",
             vec![("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let feedback = self.engine.query_with::<StatusCount>(
             "SELECT kind AS status, count() AS total FROM proactive_outcome WHERE owner_id = $owner AND source = 'owner_feedback' GROUP BY kind;",
             vec![("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let verified = self.engine.query_with::<StatusCount>(
             "SELECT kind AS status, count() AS total FROM proactive_outcome WHERE owner_id = $owner AND source = 'system' GROUP BY kind;",
             vec![("owner", value(owner_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         let mut metrics = crate::ProactiveMetrics::default();
         for row in candidates {
             let total = row.total.max(0) as u64;
@@ -3419,7 +3405,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .await.map_err(|error| SurrealError::Query(error.to_string()))?
                 .check().map_err(|error| SurrealError::Query(error.to_string()))?;
             Ok(Some(outcome))
-        })).await.map_err(Self::storage)?.map(|row| Self::outcome_row(row).map_err(Self::storage)).transpose()
+        })).await.map_err(storage_error)?.map(|row| Self::outcome_row(row).map_err(storage_error)).transpose()
     }
 
     async fn outcomes(
@@ -3431,9 +3417,9 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let rows = self.engine.query_with::<ProactiveOutcomeRecord>(
             "SELECT * FROM proactive_outcome WHERE owner_id = $owner AND candidate_id = $candidate ORDER BY created_at DESC LIMIT $limit;",
             vec![("owner", value(owner_id.to_owned())), ("candidate", value(Self::id("proactive_candidate", candidate_id))), ("limit", value(limit.clamp(1, 100) as i64))],
-        ).await.map_err(Self::storage)?;
+        ).await.map_err(storage_error)?;
         rows.into_iter()
-            .map(|row| Self::outcome_row(row).map_err(Self::storage))
+            .map(|row| Self::outcome_row(row).map_err(storage_error))
             .collect()
     }
 
@@ -3532,7 +3518,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 })
             })
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
 
         let mut processed = 0;
         for claim in claims {
@@ -3689,13 +3675,13 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                     })
                 })
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
         }
         self.enqueue_candidate_notifications(limit.clamp(1, 50))
             .await?;
         self.deliver_due_notifications(limit.clamp(1, 50))
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(processed)
     }
 }
@@ -3707,9 +3693,7 @@ mod tests {
 
     #[tokio::test]
     async fn insert_ignore_idempotent_duplicate_key_within_transaction() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("open isolated");
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
         let repo = SurrealProactiveCandidateRepository::new(engine.clone());
 
         let owner_id = "test-owner";
@@ -3859,9 +3843,7 @@ mod tests {
     /// shared global cursor would skip the older owner's event.
     #[tokio::test]
     async fn task_event_sweeps_are_owner_filtered_with_per_owner_cursors() {
-        let engine = SurrealEngine::open_isolated()
-            .await
-            .expect("open isolated");
+        let engine = SurrealEngine::open_isolated().await.expect("open isolated");
         let repo = SurrealProactiveCandidateRepository::new(engine.clone());
         let baseline = "2000-01-01T00:00:00Z"
             .parse::<Datetime>()
@@ -3903,7 +3885,10 @@ mod tests {
                     vec![
                         (
                             "id",
-                            value(RecordId::new("proactive_owner_cursor", format!("{source}::{owner}"))),
+                            value(RecordId::new(
+                                "proactive_owner_cursor",
+                                format!("{source}::{owner}"),
+                            )),
                         ),
                         ("record", value(seed_owner_cursor(owner))),
                     ],

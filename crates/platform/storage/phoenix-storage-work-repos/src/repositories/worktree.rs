@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::engine::{optional, value, Param, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -91,10 +92,6 @@ pub struct SurrealWorktreeRepository {
 impl SurrealWorktreeRepository {
     phoenix_storage_contracts::storage_repo_new!(engine, SurrealEngine);
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
-    }
-
     fn row(record: WorktreeRecord) -> Worktree {
         Worktree {
             record_id: record.record_id,
@@ -174,7 +171,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -190,7 +187,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 assign_params(worktree_id, assignee, &self.owner_id),
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()
@@ -206,7 +203,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 set_status_params(worktree_id, status.as_str(), &self.owner_id),
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         updated
             .into_iter()
             .next()
@@ -250,7 +247,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                     ],
                 )
                 .await
-                .map_err(Self::storage)?;
+                .map_err(storage_error)?;
             if let Some(record) = records.into_iter().next() {
                 out.push(Self::change_row(record));
             }
@@ -276,7 +273,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(updated.into_iter().next().map(Self::change_row))
     }
 
@@ -301,7 +298,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         let files_integrated = changes.len() as i64;
         let conflicts = changes.iter().filter(|c| c.conflicted).count() as i64;
         let new_status = if outcome == "conflicts" {
@@ -337,7 +334,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         records
             .into_iter()
             .next()
@@ -356,7 +353,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
 
@@ -379,7 +376,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
 
@@ -402,7 +399,7 @@ impl WorktreeRepository for SurrealWorktreeRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::change_row).collect())
     }
 }

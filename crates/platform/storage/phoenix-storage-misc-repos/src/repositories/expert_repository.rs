@@ -1,8 +1,9 @@
 use crate::{ExpertCatalogRow, ExpertRepository};
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result};
+use phoenix_core::Result;
 use surrealdb::types::{RecordId, SurrealValue};
 
+use super::common::storage_error;
 use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -36,10 +37,6 @@ pub struct SurrealExpertRepository {
 impl SurrealExpertRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
-    }
-
-    fn storage(error: impl std::fmt::Display) -> PhoenixError {
-        PhoenixError::Storage(error.to_string())
     }
 
     fn from_record(row: ExpertRecord) -> ExpertCatalogRow {
@@ -77,7 +74,7 @@ impl ExpertRepository for SurrealExpertRepository {
                 vec![("defaults", value(records))],
             )
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 
     async fn list_experts(&self) -> Result<Vec<ExpertCatalogRow>> {
@@ -88,7 +85,7 @@ impl ExpertRepository for SurrealExpertRepository {
                 Vec::new(),
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::from_record).collect())
     }
 
@@ -107,7 +104,7 @@ impl ExpertRepository for SurrealExpertRepository {
                 ],
             )
             .await
-            .map_err(Self::storage)
+            .map_err(storage_error)
     }
 
     async fn remove_expert(&self, id: &str) -> Result<bool> {
@@ -118,7 +115,7 @@ impl ExpertRepository for SurrealExpertRepository {
                 vec![("id", value(id.to_owned()))],
             )
             .await
-            .map_err(Self::storage)?;
+            .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 }
