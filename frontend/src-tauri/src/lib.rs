@@ -1,23 +1,32 @@
 //! Phoenix desktop shell.
 //!
 //! Loads the Phoenix runtime UI (the axum server at the host/port configured in
-//! `config/endpoints.json`, with env overrides). If the
-//! runtime is not running, the shell starts the bundled `phoenix` sidecar
-//! (`phoenix serve`) hidden in the background and waits for readiness before
-//! showing the window. A system tray icon keeps Phoenix reachable: left-click
-//! toggles the window, the tray menu offers Open, Start at Login, Restart
-//! Engine, and Quit, and closing the window hides it to the tray.
+//! `config/endpoints.json`, with env overrides). If a gateway is already
+//! running, the shell adopts it only when its identity matches this app's
+//! expected version and endpoint, and it never stops an adopted gateway. If
+//! nothing is running, the shell starts the bundled `phoenix` sidecar
+//! (`phoenix serve`) hidden in the background, owns that process, and waits for
+//! readiness before showing the window. A system tray icon keeps Phoenix
+//! reachable: left-click toggles the window, the tray menu offers Open, Start
+//! at Login, Restart Engine, and Quit, and closing the window hides it to the
+//! tray.
 
 #![cfg_attr(mobile, tauri::mobile_entry_point)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::SocketAddr;
+mod gateway;
+
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, io};
+
+use gateway::{
+    Adoption, ChildObservation, ExitAction, ExpectedIdentity, GatewayIdentity, GatewayOwnership,
+    ProbeOutcome, ReadinessFailure, StartupFailure, WaitDecision,
+};
 
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -32,6 +41,8 @@ const RUNTIME_PORT_FALLBACK: u16 = 8181;
 const FRONTEND_DIR_ENV: &str = "PHOENIX_FRONTEND_DIR";
 const SURREAL_INSTALLER_ENV: &str = "PHOENIX_SURREAL_INSTALLER";
 const BACKEND_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
+const BACKEND_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -107,7 +118,28 @@ fn runtime_url() -> String {
     format!("http://{}", runtime_addr())
 }
 
-struct SidecarState(Arc<Mutex<Option<Child>>>);
+/// The gateway process the shell is working with.
+enum ManagedGateway {
+    /// Nothing is known to be running.
+    None,
+    /// A gateway found already running; it is never stopped by this app.
+    Adopted,
+    /// A gateway started by this app; it is stopped when the app exits.
+    Spawned(Child),
+}
+
+impl ManagedGateway {
+    /// The exit policy for the gateway currently managed.
+    fn exit_action(&self) -> ExitAction {
+        match self {
+            Self::None => ExitAction::Preserve,
+            Self::Adopted => gateway::exit_action(GatewayOwnership::Adopted),
+            Self::Spawned(_) => gateway::exit_action(GatewayOwnership::Spawned),
+        }
+    }
+}
+
+struct SidecarState(Arc<Mutex<ManagedGateway>>);
 
 impl Drop for SidecarState {
     fn drop(&mut self) {
@@ -115,38 +147,15 @@ impl Drop for SidecarState {
     }
 }
 
-fn runtime_is_ready() -> bool {
-    let address_text = runtime_addr();
-    let Ok(address) = address_text.parse::<SocketAddr>() else {
-        return false;
-    };
-    let timeout = Duration::from_millis(500);
-    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, timeout) else {
-        return false;
-    };
-    let request = format!(
-        "GET /api/ready HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-        address_text
-    );
-    if stream.set_read_timeout(Some(timeout)).is_err()
-        || stream.set_write_timeout(Some(timeout)).is_err()
-        || stream.write_all(request.as_bytes()).is_err()
-    {
-        return false;
+/// The identity this desktop bundle expects: the version released with it on
+/// the configured endpoint.
+fn expected_identity() -> ExpectedIdentity {
+    ExpectedIdentity {
+        // The desktop bundle ships the gateway sidecar, so both come from the
+        // same release; the versions are kept in lockstep by a unit test.
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        endpoint: runtime_addr(),
     }
-
-    let mut status_line = String::new();
-    BufReader::new(stream)
-        .read_line(&mut status_line)
-        .is_ok_and(|_| is_success_status_line(&status_line))
-}
-
-fn is_success_status_line(status_line: &str) -> bool {
-    let mut parts = status_line.split_ascii_whitespace();
-    parts
-        .next()
-        .is_some_and(|version| version.starts_with("HTTP/"))
-        && parts.next() == Some("200")
 }
 
 fn candidate_binaries(app: &tauri::AppHandle) -> Vec<PathBuf> {
@@ -301,18 +310,70 @@ fn write_config_once(config_path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> bool {
-    if runtime_is_ready() {
-        return true;
-    }
-
-    let config_path = match backend_config_path(app) {
-        Ok(path) => path,
-        Err(error) => {
-            log::error!("Could not prepare Phoenix config: {error}");
-            return false;
+fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<ManagedGateway>>) -> bool {
+    match ensure_gateway(app, state) {
+        Ok(identity) => {
+            log::info!(
+                "Phoenix gateway {} is ready at {}",
+                identity.version,
+                identity.endpoint
+            );
+            true
         }
-    };
+        Err(failure) => {
+            let message = failure.describe(&runtime_addr());
+            log::error!("{message}");
+            eprintln!("phoenix desktop: {message}");
+            false
+        }
+    }
+}
+
+/// Adopt a matching gateway, or spawn one and wait for it within one bounded
+/// startup budget.
+fn ensure_gateway(
+    app: &tauri::AppHandle,
+    state: &Arc<Mutex<ManagedGateway>>,
+) -> Result<GatewayIdentity, StartupFailure> {
+    let expected = expected_identity();
+    match gateway::decide_adoption(gateway::probe_gateway(&expected.endpoint), &expected) {
+        Adoption::Adopt(identity) => {
+            record_adopted(state);
+            Ok(identity)
+        }
+        Adoption::Reject(mismatch) => Err(StartupFailure::Identity(mismatch)),
+        Adoption::Spawn => spawn_gateway(
+            app,
+            state,
+            &expected,
+            Instant::now() + BACKEND_STARTUP_TIMEOUT,
+        ),
+    }
+}
+
+/// Record that the running gateway belongs to someone else, so exit preserves it.
+fn record_adopted(state: &Arc<Mutex<ManagedGateway>>) {
+    match state.lock() {
+        Ok(mut guard) => {
+            if matches!(&*guard, ManagedGateway::None) {
+                *guard = ManagedGateway::Adopted;
+            }
+        }
+        Err(_) => {
+            log::warn!("The Phoenix gateway state lock is poisoned; adoption was not recorded")
+        }
+    }
+}
+
+fn spawn_gateway(
+    app: &tauri::AppHandle,
+    state: &Arc<Mutex<ManagedGateway>>,
+    expected: &ExpectedIdentity,
+    deadline: Instant,
+) -> Result<GatewayIdentity, StartupFailure> {
+    let config_path = backend_config_path(app).map_err(|error| StartupFailure::Configuration {
+        detail: error.to_string(),
+    })?;
 
     let resource_dist = app
         .path()
@@ -327,7 +388,21 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         .map(|dir| dir.join("install-surrealdb.ps1"))
         .filter(|path| path.is_file());
 
+    let mut tried = Vec::new();
+    let mut last_failure = None;
     for program in candidate_binaries(app) {
+        if Instant::now() >= deadline {
+            log::warn!(
+                "The Phoenix gateway startup budget of {}s is exhausted",
+                BACKEND_STARTUP_TIMEOUT.as_secs()
+            );
+            break;
+        }
+        if !candidate_is_launchable(&program) {
+            continue;
+        }
+        let display = program.display().to_string();
+        tried.push(display.clone());
         let mut cmd = Command::new(&program);
         cmd.arg("serve")
             .stdout(Stdio::null())
@@ -347,91 +422,248 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let child = match cmd.spawn() {
+        let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(error) => {
-                log::debug!(
-                    "Could not launch Phoenix backend candidate {}: {error}",
-                    program.display()
-                );
+                log::warn!("Could not launch Phoenix gateway {display}: {error}");
                 continue;
             }
         };
-        log::info!("Started Phoenix backend candidate {}", program.display());
-        if let Ok(mut guard) = state.lock() {
-            *guard = Some(child);
-        }
-        let readiness_deadline = std::time::Instant::now() + BACKEND_STARTUP_TIMEOUT;
-        while std::time::Instant::now() < readiness_deadline {
-            if runtime_is_ready() {
-                log::info!("Phoenix backend is ready at {}", runtime_url());
-                return true;
+        log::info!(
+            "Started Phoenix gateway {display} for {}",
+            expected.endpoint
+        );
+        match state.lock() {
+            Ok(mut guard) => *guard = ManagedGateway::Spawned(child),
+            Err(_) => {
+                log::warn!("The Phoenix gateway state lock is poisoned; stopping the new gateway");
+                stop_spawned(&mut child);
+                return Err(StartupFailure::NotReady {
+                    binary: display,
+                    failure: ReadinessFailure::ChildUninspectable {
+                        detail: "the gateway state lock is poisoned".to_string(),
+                    },
+                });
             }
-            let exited = state.lock().is_ok_and(|mut guard| match guard.as_mut() {
-                Some(child) => match child.try_wait() {
-                    Ok(Some(status)) => {
-                        log::warn!("Phoenix backend exited before readiness: {status}");
-                        *guard = None;
-                        true
-                    }
-                    Ok(None) => false,
-                    Err(error) => {
-                        log::warn!("Could not inspect Phoenix backend process: {error}");
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        *guard = None;
-                        true
+        }
+
+        let budget = deadline.saturating_duration_since(Instant::now());
+        let started = Instant::now();
+        loop {
+            let probe = gateway::probe_gateway(&expected.endpoint);
+            // The child is ours, so any Phoenix identity on the endpoint means
+            // it is up. Version equality is enforced only before adopting a
+            // pre-existing listener, where the process is not known to be ours.
+            let ready = matches!(&probe, ProbeOutcome::Identified(identity) if identity.endpoint == expected.endpoint);
+            let observation = observe_child(state);
+            match gateway::classify_wait(ready, observation, started.elapsed(), budget) {
+                WaitDecision::Ready => match probe {
+                    ProbeOutcome::Identified(identity) => return Ok(identity),
+                    _ => {
+                        return Err(StartupFailure::NotReady {
+                            binary: display,
+                            failure: ReadinessFailure::ChildUninspectable {
+                                detail: "the gateway reported ready without an identity"
+                                    .to_string(),
+                            },
+                        });
                     }
                 },
-                None => true,
-            });
-            if exited {
-                break;
+                WaitDecision::KeepWaiting => std::thread::sleep(READINESS_POLL_INTERVAL),
+                WaitDecision::Failed(failure) => {
+                    log::warn!("{}", failure.describe(&display, &expected.endpoint));
+                    if matches!(failure, ReadinessFailure::TimedOut { .. }) {
+                        log::warn!("Last identity probe: {}", probe.describe());
+                    }
+                    stop_backend(state);
+                    last_failure = Some((display, failure));
+                    break;
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        log::warn!(
-            "Phoenix backend candidate {} did not become ready; stopping it",
-            program.display()
-        );
-        stop_backend(state);
     }
-    let ready = runtime_is_ready();
-    if !ready {
-        log::error!("Phoenix backend is unavailable at {}", runtime_url());
-    }
-    ready
+
+    Err(match last_failure {
+        Some((binary, failure)) => StartupFailure::NotReady { binary, failure },
+        None => StartupFailure::NoBinary { tried },
+    })
 }
 
-fn stop_backend(state: &Arc<Mutex<Option<Child>>>) {
-    if let Ok(mut guard) = state.lock() {
-        if let Some(mut child) = guard.take() {
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                // Kill the full process tree so a managed SurrealDB sidecar is not orphaned.
-                let _ = Command::new("taskkill")
-                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .status();
+/// A candidate with a directory component must exist; a bare name is left to
+/// the operating system's `PATH` lookup.
+fn candidate_is_launchable(program: &Path) -> bool {
+    match program.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => program.is_file(),
+        _ => true,
+    }
+}
+
+fn observe_child(state: &Arc<Mutex<ManagedGateway>>) -> ChildObservation {
+    let Ok(mut guard) = state.lock() else {
+        return ChildObservation::Uninspectable("the gateway state lock is poisoned".to_string());
+    };
+    match &mut *guard {
+        ManagedGateway::Spawned(child) => match child.try_wait() {
+            Ok(Some(status)) => ChildObservation::Exited(status.to_string()),
+            Ok(None) => ChildObservation::Running,
+            Err(error) => ChildObservation::Uninspectable(error.to_string()),
+        },
+        ManagedGateway::None | ManagedGateway::Adopted => {
+            ChildObservation::Uninspectable("the spawned gateway is no longer tracked".to_string())
+        }
+    }
+}
+
+/// What stopping the gateway actually did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownOutcome {
+    /// No gateway was managed.
+    Nothing,
+    /// The gateway was adopted and left running.
+    Preserved,
+    /// The spawned gateway was stopped.
+    Stopped,
+}
+
+/// Stop the gateway only when this app owns it.
+fn stop_backend(state: &Arc<Mutex<ManagedGateway>>) -> ShutdownOutcome {
+    let Ok(mut guard) = state.lock() else {
+        log::warn!("The Phoenix gateway state lock is poisoned; leaving the gateway running");
+        return ShutdownOutcome::Nothing;
+    };
+    let gateway = std::mem::replace(&mut *guard, ManagedGateway::None);
+    drop(guard);
+    match (gateway.exit_action(), gateway) {
+        (ExitAction::Terminate, ManagedGateway::Spawned(mut child)) => {
+            stop_spawned(&mut child);
+            ShutdownOutcome::Stopped
+        }
+        (_, ManagedGateway::Adopted) => {
+            log::info!(
+                "Phoenix gateway at {} is managed outside this app; leaving it running",
+                runtime_addr()
+            );
+            ShutdownOutcome::Preserved
+        }
+        _ => ShutdownOutcome::Nothing,
+    }
+}
+
+/// Ask the gateway to drain, wait for the grace period, then terminate its tree.
+fn stop_spawned(child: &mut Child) {
+    match child.try_wait() {
+        Ok(Some(status)) => {
+            log::debug!("Phoenix gateway already exited: {status}");
+            if let Err(error) = child.wait() {
+                log::warn!("Could not reap the Phoenix gateway process: {error}");
             }
+            return;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            log::warn!("Could not inspect the Phoenix gateway before stopping it: {error}");
             if let Err(error) = child.kill() {
-                log::debug!("Phoenix backend kill request returned: {error}");
+                log::debug!("Phoenix gateway kill request returned: {error}");
             }
             if let Err(error) = child.wait() {
-                log::warn!("Could not reap Phoenix backend process: {error}");
+                log::warn!("Could not reap the Phoenix gateway process: {error}");
+            }
+            return;
+        }
+    }
+    request_graceful_stop(child.id());
+    if wait_for_exit(child, BACKEND_SHUTDOWN_GRACE) {
+        log::info!("Phoenix gateway stopped gracefully");
+        return;
+    }
+    log::warn!(
+        "Phoenix gateway did not stop within {}s; terminating its process tree",
+        BACKEND_SHUTDOWN_GRACE.as_secs()
+    );
+    terminate_tree(child);
+}
+
+/// Best-effort drain request. Windows console processes usually cannot be
+/// signalled gracefully without unsafe console APIs, so this may fail fast and
+/// fall through to the bounded wait and the forced tree termination.
+fn request_graceful_stop(pid: u32) {
+    #[cfg(target_os = "windows")]
+    let (program, args) = (
+        "taskkill",
+        vec!["/PID".to_string(), pid.to_string(), "/T".to_string()],
+    );
+    #[cfg(not(target_os = "windows"))]
+    let (program, args) = ("kill", vec!["-TERM".to_string(), pid.to_string()]);
+    let mut command = Command::new(program);
+    command
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    match command.status() {
+        Ok(status) if status.success() => {
+            log::debug!("Asked the Phoenix gateway to stop gracefully");
+        }
+        Ok(status) => log::debug!("The graceful stop request exited with {status}"),
+        Err(error) => log::debug!("The graceful stop request could not be run: {error}"),
+    }
+}
+
+fn wait_for_exit(child: &mut Child, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(None) => return false,
+            Err(error) => {
+                log::warn!("Could not inspect the Phoenix gateway while stopping it: {error}");
+                return false;
             }
         }
+    }
+}
+
+fn terminate_tree(child: &mut Child) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // Kill the full process tree so a managed SurrealDB sidecar is not orphaned.
+        let mut command = Command::new("taskkill");
+        command
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        match command.status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => log::warn!("taskkill exited with {status}"),
+            Err(error) => log::warn!("taskkill could not be run: {error}"),
+        }
+    }
+    if let Err(error) = child.kill() {
+        log::debug!("Phoenix gateway kill request returned: {error}");
+    }
+    if let Err(error) = child.wait() {
+        log::warn!("Could not reap the Phoenix gateway process: {error}");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_desktop_config_file, is_success_status_line};
+    use super::{
+        ensure_desktop_config_file, stop_backend, ExitAction, ManagedGateway, ShutdownOutcome,
+    };
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
 
     struct TestDirectory(PathBuf);
 
@@ -455,13 +687,22 @@ mod tests {
     }
 
     #[test]
-    fn readiness_requires_an_http_200_response() {
-        assert!(is_success_status_line("HTTP/1.1 200 OK\r\n"));
-        assert!(!is_success_status_line(
-            "HTTP/1.1 503 Service Unavailable\r\n"
-        ));
-        assert!(!is_success_status_line("HTTP/1.1 404 Not Found\r\n"));
-        assert!(!is_success_status_line("not an HTTP response"));
+    fn an_adopted_gateway_is_preserved_on_stop() {
+        let state = Arc::new(Mutex::new(ManagedGateway::Adopted));
+        assert_eq!(stop_backend(&state), ShutdownOutcome::Preserved);
+        assert!(matches!(&*state.lock().unwrap(), ManagedGateway::None));
+    }
+
+    #[test]
+    fn no_gateway_reports_nothing_to_stop() {
+        let state = Arc::new(Mutex::new(ManagedGateway::None));
+        assert_eq!(stop_backend(&state), ShutdownOutcome::Nothing);
+    }
+
+    #[test]
+    fn the_exit_policy_follows_ownership() {
+        assert_eq!(ManagedGateway::Adopted.exit_action(), ExitAction::Preserve);
+        assert_eq!(ManagedGateway::None.exit_action(), ExitAction::Preserve);
     }
 
     #[test]
@@ -547,7 +788,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let sidecar: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let sidecar: Arc<Mutex<ManagedGateway>> = Arc::new(Mutex::new(ManagedGateway::None));
     let sidecar_for_setup = sidecar.clone();
 
     tauri::Builder::default()
@@ -601,7 +842,7 @@ pub fn run() {
                 )
                 .tooltip(format!("Phoenix — Local AI Agent ({})", runtime_addr()))
                 .menu(&menu)
-                .menu_on_left_click(false)
+                .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
                     "autostart" => {
@@ -613,7 +854,9 @@ pub fn run() {
                         let handle = app.clone();
                         std::thread::spawn(move || {
                             stop_backend(&state);
-                            let _ = spawn_backend(&handle, &state);
+                            if !spawn_backend(&handle, &state) {
+                                log::error!("Phoenix gateway restart failed at {}", runtime_addr());
+                            }
                         });
                     }
                     "quit" => {
