@@ -8,6 +8,7 @@ pub mod repositories {
     pub use phoenix_storage_contracts::repositories::common;
     pub mod core;
     pub mod references;
+    mod resume;
     pub mod unification;
     pub mod task_dispatch;
     pub mod swarm_repository;

@@ -39,6 +39,12 @@ pub trait RunRepository: Send + Sync {
     ) -> Result<Vec<EventRow>>;
     async fn latest_event_seq(&self, id: RunId) -> Result<i64>;
     async fn latest_event_kind(&self, id: RunId, kind: &str) -> Result<Option<EventRow>>;
+    /// Whether a paused root-chat run still satisfies the safe-resume rules
+    /// (originating user message, no task link, no blocking approval, ...).
+    async fn is_resumable_root_chat(&self, id: RunId) -> Result<bool>;
+    /// Whether a paused subagent run and every persisted ancestor can resume
+    /// together (whole chain paused, bot identities dispatchable, ...).
+    async fn is_resumable_subagent(&self, id: RunId) -> Result<bool>;
     async fn list_child_run_activity(
         &self,
         id: RunId,

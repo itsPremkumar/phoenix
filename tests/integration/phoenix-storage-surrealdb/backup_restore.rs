@@ -431,18 +431,3 @@ async fn a_checksummed_invalid_dump_leaves_an_isolated_non_reusable_destination(
         "{second}"
     );
 }
-wrap(),
-    )
-    .unwrap();
-    verify_backup(&directory).unwrap();
-    assert!(restore_backup(&directory, &target).await.is_err());
-    let second = restore_backup(&directory, &target)
-        .await
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        second.contains("restore requires a new database name"),
-        "{second}"
-    );
-}

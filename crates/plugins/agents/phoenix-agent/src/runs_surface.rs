@@ -871,6 +871,26 @@ mod tests {
             unimplemented!()
         }
 
+        // The mock persists one run row and no related records, so it can only
+        // mirror the state/shape gate of the real predicates.
+        async fn is_resumable_root_chat(&self, id: RunId) -> phoenix_core::Result<bool> {
+            Ok(self.get_run(id).await?.is_some_and(|run| {
+                run.state == "paused"
+                    && !run.cancel_requested
+                    && run.parent_run_id.is_none()
+                    && run.agent_id.is_none()
+            }))
+        }
+
+        async fn is_resumable_subagent(&self, id: RunId) -> phoenix_core::Result<bool> {
+            Ok(self.get_run(id).await?.is_some_and(|run| {
+                run.state == "paused"
+                    && !run.cancel_requested
+                    && run.parent_run_id.is_some()
+                    && run.agent_id.is_some()
+            }))
+        }
+
         async fn list_child_run_activity(
             &self,
             _: RunId,

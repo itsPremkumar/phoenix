@@ -414,6 +414,20 @@ impl RunRepository for SurrealRunRepository {
             .map(|event| event.map(Self::event_row))
     }
 
+    async fn is_resumable_root_chat(&self, id: RunId) -> Result<bool> {
+        self.core
+            .is_resumable_root_chat_for_owner(&id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn is_resumable_subagent(&self, id: RunId) -> Result<bool> {
+        self.core
+            .is_resumable_subagent_for_owner(&id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::storage_error)
+    }
+
     async fn list_child_run_activity(
         &self,
         id: RunId,

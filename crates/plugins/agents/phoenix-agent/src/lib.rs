@@ -11319,8 +11319,12 @@ mod tests {
 
     #[tokio::test]
     async fn interrupted_root_run_resumes_without_replaying_unresolved_tool_calls() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
@@ -11387,9 +11391,12 @@ mod tests {
 
     #[tokio::test]
     async fn interrupted_subagent_resumes_with_its_persisted_bot_identity() {
-        let dir = tempdir().unwrap();
-        let database = dir.path().join("phoenix.db");
-        let store = Store::new(&database).unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let config = budget_config(phoenix_core::Budget::default());
         let (runner, requests) = scripted_runner(
             store.clone(),
@@ -11488,6 +11495,10 @@ mod tests {
             store.get_run(child_run).await.unwrap().unwrap().state,
             "completed"
         );
+        // A completed run is no longer resumable: a second attempt must be
+        // refused without another model call.
+        assert!(runner.resume_interrupted_run(child_run).await.is_err());
+        assert!(!store.is_resumable_subagent(child_run).await.unwrap());
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].model, "budget-model");
@@ -11497,6 +11508,68 @@ mod tests {
                     .text()
                     .contains("Persisted specialist identity for recovery.")
         }));
+    }
+
+    #[tokio::test]
+    async fn concurrent_resumes_of_one_interrupted_run_execute_exactly_once() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let config = budget_config(phoenix_core::Budget::default());
+        let (runner, requests) = scripted_runner_with_delay(
+            store.clone(),
+            &config,
+            vec![mock_response("Recovered once.", Vec::new())],
+            std::time::Duration::from_millis(200),
+        );
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run_id = RunId::new();
+        store
+            .create_run(run_id, thread, "resume exactly once")
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run_id, RunState::Ready)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run_id, RunState::Running)
+            .await
+            .unwrap();
+        store
+            .insert_message(
+                &message_row(thread, Some(run_id), &Message::user("resume exactly once")).unwrap(),
+            )
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run_id, RunState::Paused)
+            .await
+            .unwrap();
+
+        let first = tokio::spawn({
+            let runner = runner.clone();
+            async move { runner.resume_interrupted_run(run_id).await.is_ok() }
+        });
+        let second = tokio::spawn({
+            let runner = runner.clone();
+            async move { runner.resume_interrupted_run(run_id).await.is_ok() }
+        });
+        let outcomes = [first.await.unwrap(), second.await.unwrap()];
+        assert_eq!(
+            outcomes.iter().filter(|resumed| **resumed).count(),
+            1,
+            "exactly one concurrent resume may execute: {outcomes:?}"
+        );
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        assert_eq!(
+            store.get_run(run_id).await.unwrap().unwrap().state,
+            "completed"
+        );
     }
 
     struct ApprovalSideEffect(Arc<std::sync::atomic::AtomicUsize>);
@@ -12600,8 +12673,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_dropped_stream_cancels_without_writing_the_interrupted_turn_marker() {
-        let dir = tempdir().unwrap();
-        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
@@ -13297,8 +13374,17 @@ mod tests {
     #[tokio::test]
     async fn an_interrupted_tool_side_effect_is_not_replayed_after_a_restart() {
         let dir = tempdir().unwrap();
-        let database = dir.path().join("phoenix.db");
-        let store = Store::new(&database).unwrap();
+        let mut store_config = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
+            .expect("the isolated SurrealDB test store is configured");
+        store_config.database = format!("restart_{}", uuid::Uuid::new_v4().simple());
+        let engine = phoenix_storage_surrealdb::SurrealEngine::open(&store_config)
+            .await
+            .unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::from_engine(
+            engine,
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        );
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let run_id = RunId::new();
@@ -13370,8 +13456,19 @@ mod tests {
             phoenix_storage_surrealdb::ToolInvocationStatus::Pending
         );
 
+        drop(runner);
         drop(store);
-        let restarted = Store::new(&database).unwrap();
+        drop(repositories);
+        // A real restart: a new client connection to the same isolated
+        // database, not a reused in-process handle.
+        let restarted_engine = phoenix_storage_surrealdb::SurrealEngine::open(&store_config)
+            .await
+            .unwrap();
+        let restarted = phoenix_storage_surrealdb::SurrealRepositories::from_engine(
+            restarted_engine,
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         assert_eq!(
             restarted
                 .mark_pending_tool_invocations_indeterminate()

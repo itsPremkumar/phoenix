@@ -499,16 +499,16 @@ impl Store {
 
     pub async fn is_resumable_root_chat(
         &self,
-        _id: phoenix_core::RunId,
+        id: phoenix_core::RunId,
     ) -> phoenix_core::Result<bool> {
-        unavailable("is_resumable_root_chat")
+        self.repositories.runs.is_resumable_root_chat(id).await
     }
 
     pub async fn is_resumable_subagent(
         &self,
-        _id: phoenix_core::RunId,
+        id: phoenix_core::RunId,
     ) -> phoenix_core::Result<bool> {
-        unavailable("is_resumable_subagent")
+        self.repositories.runs.is_resumable_subagent(id).await
     }
 
     pub async fn list_child_runs(
@@ -1357,6 +1357,18 @@ impl crate::RunRepository for Store {
         kind: &str,
     ) -> phoenix_core::Result<Option<crate::EventRow>> {
         self.repositories.runs.latest_event_kind(id, kind).await
+    }
+    async fn is_resumable_root_chat(
+        &self,
+        id: phoenix_core::RunId,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories.runs.is_resumable_root_chat(id).await
+    }
+    async fn is_resumable_subagent(
+        &self,
+        id: phoenix_core::RunId,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories.runs.is_resumable_subagent(id).await
     }
     async fn list_child_run_activity(
         &self,
