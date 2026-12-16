@@ -3235,8 +3235,16 @@ impl SurrealCoreStore {
     pub async fn append_run_event_next(&self, event: &RunEventRecord) -> SurrealResult<i64> {
         let event = event.clone();
         let event_id = Self::id("run_event", &event.record_id);
+        // The event sequence is assigned by a read-then-create transaction, so
+        // concurrent writers of the same run can make the commit lose a write
+        // race. A lost commit changed nothing and re-running the body reads the
+        // winning sequence, so the engine's bounded conflict retry is used
+        // instead of surfacing a conflict the engine itself marks retryable.
         self.engine
-            .transaction(move |transaction| {
+            .transaction_with_retry(move || {
+                let event = event.clone();
+                let event_id = event_id.clone();
+                move |transaction| {
                 Box::pin(async move {
                     let mut run_response = transaction
                         .query("SELECT owner_id FROM $run;")
@@ -3292,6 +3300,7 @@ impl SurrealCoreStore {
                         })?;
                     Ok(seq)
                 })
+                }
             })
             .await
     }

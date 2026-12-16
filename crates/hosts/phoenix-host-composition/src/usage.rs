@@ -160,14 +160,25 @@ impl StoreUsageSink {
                     if let (Some(owner), Some(run_id)) =
                         (owner.as_deref(), record.run_id.as_deref())
                     {
-                        self.append_diagnostic(
-                            owner,
-                            run_id,
-                            "usage.cost_unknown",
-                            "provider usage had no reported or estimated cost",
-                            json!({"cost_known": false, "cost_is_estimated": false}),
-                        )
-                        .await?;
+                        // The usage row is already persisted and this marker
+                        // only sharpens the run's cost reading, so a failed
+                        // append is logged rather than failing the whole run.
+                        if let Err(error) = self
+                            .append_diagnostic(
+                                owner,
+                                run_id,
+                                "usage.cost_unknown",
+                                "provider usage had no reported or estimated cost",
+                                json!({"cost_known": false, "cost_is_estimated": false}),
+                            )
+                            .await
+                        {
+                            tracing::error!(
+                                %error,
+                                run_id,
+                                "the unpriced-usage marker could not be disclosed on the run"
+                            );
+                        }
                     }
                 }
                 Ok(())
@@ -475,5 +486,322 @@ mod tests {
             .await
             .expect_err("a row with no owning run must not be silently dropped");
         assert!(error.to_string().contains("no owning run"), "{error}");
+    }
+
+    fn unsupported<T>() -> phoenix_core::Result<T> {
+        Err(PhoenixError::Unavailable(
+            "not used by the usage-diagnostic test".into(),
+        ))
+    }
+
+    /// The accounting write succeeds, so the unpriced-usage marker is pure
+    /// disclosure. Its append loses a transaction race exactly like the one in
+    /// the D-11 server log.
+    struct ConflictRuns;
+
+    #[async_trait]
+    impl RunRepository for ConflictRuns {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn RunRepository> {
+            Arc::new(Self)
+        }
+
+        async fn recover_in_flight_runs(
+            &self,
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::RunRecoverySummary> {
+            unsupported()
+        }
+
+        async fn create_run_with_parent(
+            &self,
+            _: RunId,
+            _: ThreadId,
+            _: &str,
+            _: Option<RunId>,
+        ) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn get_run(
+            &self,
+            _: RunId,
+        ) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::RunRow>> {
+            unsupported()
+        }
+
+        async fn list_runs(
+            &self,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RunRow>> {
+            unsupported()
+        }
+
+        async fn list_runs_for_thread(
+            &self,
+            _: ThreadId,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RunRow>> {
+            unsupported()
+        }
+
+        async fn list_active_runs(
+            &self,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RunRow>> {
+            unsupported()
+        }
+
+        async fn count_run_outcomes(&self) -> phoenix_core::Result<(i64, i64)> {
+            unsupported()
+        }
+
+        async fn set_run_agent(&self, _: RunId, _: &str) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn set_run_model(&self, _: RunId, _: &str) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn classify_run_failure(&self, _: RunId, _: &str) -> phoenix_core::Result<bool> {
+            unsupported()
+        }
+
+        async fn transition_state(
+            &self,
+            _: RunId,
+            _: phoenix_core::RunState,
+            _: Option<&str>,
+        ) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn complete_run_with_output(&self, _: RunId, _: &str) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn request_run_cancellation(&self, _: RunId) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn append_event(&self, _: &EventRow) -> phoenix_core::Result<i64> {
+            Err(PhoenixError::Storage(
+                "the transaction failed: cannot commit: There was a problem with the \
+                 key-value store: Transaction conflict: Transaction write conflict. \
+                 This transaction can be retried"
+                    .into(),
+            ))
+        }
+
+        async fn list_events_after(
+            &self,
+            _: RunId,
+            _: i64,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<EventRow>> {
+            unsupported()
+        }
+
+        async fn latest_event_seq(&self, _: RunId) -> phoenix_core::Result<i64> {
+            unsupported()
+        }
+
+        async fn latest_event_kind(
+            &self,
+            _: RunId,
+            _: &str,
+        ) -> phoenix_core::Result<Option<EventRow>> {
+            unsupported()
+        }
+
+        async fn is_resumable_root_chat(&self, _: RunId) -> phoenix_core::Result<bool> {
+            unsupported()
+        }
+
+        async fn is_resumable_subagent(&self, _: RunId) -> phoenix_core::Result<bool> {
+            unsupported()
+        }
+
+        async fn list_child_run_activity(
+            &self,
+            _: RunId,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ChildRunActivity>> {
+            unsupported()
+        }
+
+        async fn append_agent_progress(&self, _: RunId, _: &str) -> phoenix_core::Result<bool> {
+            unsupported()
+        }
+
+        async fn create_recipe_run(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: i64,
+        ) -> phoenix_core::Result<()> {
+            unsupported()
+        }
+
+        async fn get_recipe_run(
+            &self,
+            _: &str,
+        ) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::RecipeRunRow>> {
+            unsupported()
+        }
+
+        async fn update_recipe_run(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: bool,
+        ) -> phoenix_core::Result<bool> {
+            unsupported()
+        }
+
+        async fn list_recipe_runs_for_thread(
+            &self,
+            _: &str,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> {
+            unsupported()
+        }
+
+        async fn list_resumable_recipe_runs(
+            &self,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::RecipeRunRow>> {
+            unsupported()
+        }
+    }
+
+    struct RecordingUsage {
+        writes: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl UsageRepository for RecordingUsage {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn UsageRepository> {
+            Arc::new(Self {
+                writes: self.writes.clone(),
+            })
+        }
+
+        async fn apply_provider_usage(
+            &self,
+            _record: &UsageRecord,
+            _steps: u64,
+        ) -> phoenix_core::Result<()> {
+            self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn list_usage_records(
+            &self,
+            _run_id: Option<String>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<UsageRecord>> {
+            Ok(Vec::new())
+        }
+
+        async fn usage_totals(
+            &self,
+            _run_id: Option<String>,
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::contracts::core_records::UsageTotals>
+        {
+            Ok(Default::default())
+        }
+
+        async fn dashboard(
+            &self,
+            _since: Option<chrono::DateTime<chrono::Utc>>,
+            _session_limit: usize,
+        ) -> phoenix_core::Result<
+            phoenix_storage_surrealdb::contracts::usage_repository::UsageDashboardData,
+        > {
+            Ok(Default::default())
+        }
+    }
+
+    struct OwnerLookup;
+
+    #[async_trait]
+    impl OwnershipRepository for OwnerLookup {
+        async fn resource_owner(
+            &self,
+            _resource: OwnedResource,
+            _id: &str,
+        ) -> phoenix_core::Result<Option<String>> {
+            Ok(Some("owner-1".into()))
+        }
+
+        async fn check_ownership(
+            &self,
+            _resource: OwnedResource,
+            _id: &str,
+            _principal: &phoenix_security::identity::Principal,
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::Ownership> {
+            unsupported()
+        }
+
+        async fn set_resource_owner(
+            &self,
+            _resource: OwnedResource,
+            _id: &str,
+            _owner: &str,
+        ) -> phoenix_core::Result<bool> {
+            unsupported()
+        }
+
+        async fn claim_legacy_rows(
+            &self,
+            _owner: phoenix_security::identity::UserId,
+        ) -> phoenix_core::Result<Vec<(OwnedResource, usize)>> {
+            unsupported()
+        }
+
+        async fn count_legacy_rows(&self) -> phoenix_core::Result<usize> {
+            unsupported()
+        }
+
+        async fn list_owned_ids(
+            &self,
+            _resource: OwnedResource,
+            _owner: &str,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<String>> {
+            unsupported()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conflicting_usage_marker_does_not_fail_the_accounted_turn() {
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sink = StoreUsageSink::with_repositories_and_runs(
+            Arc::new(RecordingUsage {
+                writes: writes.clone(),
+            }),
+            Arc::new(OwnerLookup),
+            Arc::new(ConflictRuns),
+        );
+        sink.record(ProviderUsage {
+            provider: "openai".into(),
+            model: "gpt-4o".into(),
+            run_id: Some("run-conflict".into()),
+            latency_ms: 3,
+            ok: true,
+            error_kind: None,
+            usage: Usage::default(),
+        })
+        .await
+        .expect("a lost diagnostic race must not fail the accounted turn");
+        assert_eq!(
+            writes.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the usage row is still persisted"
+        );
     }
 }
