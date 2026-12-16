@@ -701,11 +701,11 @@ impl Store {
         role: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyEmployeeRow> {
         let now = chrono::Utc::now().to_rfc3339();
-        if let Ok(Some(mut doc)) = self
+        if let Some(mut doc) = self
             .repositories
             .company_os
             .get_company_doc(&self.owner_id, company_id)
-            .await
+            .await?
         {
             let emp = crate::company_os::Employment {
                 employment_id: format!("{company_id}:{bot_id}"),
@@ -2418,20 +2418,25 @@ mod tests {
         assert!(notes.iter().any(|note| note.contains("truncated")));
     }
 
-    /// A company repository whose document read succeeds but whose save
-    /// always fails, so the hire path reaches the persistence step.
-    struct FailingSaveCompanyOs {
+    /// A company repository whose document read and save can each be made to
+    /// fail, so the hire path's error propagation is pinned at both steps.
+    struct ProbeCompanyOs {
         doc: crate::company_os::CompanyDoc,
+        read_error: Option<&'static str>,
+        save_error: Option<&'static str>,
     }
 
     #[async_trait]
-    impl crate::CompanyOsRepository for FailingSaveCompanyOs {
+    impl crate::CompanyOsRepository for ProbeCompanyOs {
         async fn get_company_doc(
             &self,
             _owner_id: &str,
             _company_id: &str,
         ) -> phoenix_core::Result<Option<crate::company_os::CompanyDoc>> {
-            Ok(Some(self.doc.clone()))
+            match self.read_error {
+                Some(message) => Err(phoenix_core::PhoenixError::Storage(message.into())),
+                None => Ok(Some(self.doc.clone())),
+            }
         }
 
         async fn list_company_ids(&self, _owner_id: &str) -> phoenix_core::Result<Vec<String>> {
@@ -2442,9 +2447,10 @@ mod tests {
             &self,
             _doc: &crate::company_os::CompanyDoc,
         ) -> phoenix_core::Result<()> {
-            Err(phoenix_core::PhoenixError::Storage(
-                "injected company doc save failure".into(),
-            ))
+            match self.save_error {
+                Some(message) => Err(phoenix_core::PhoenixError::Storage(message.into())),
+                None => Ok(()),
+            }
         }
 
         async fn delete_company_doc(
@@ -2507,7 +2513,11 @@ mod tests {
             "name": "G3 probe",
         }))
         .expect("sample company document");
-        contracts.company_os = Arc::new(FailingSaveCompanyOs { doc });
+        contracts.company_os = Arc::new(ProbeCompanyOs {
+            doc,
+            read_error: None,
+            save_error: Some("injected company doc save failure"),
+        });
         let store = Store::from_repositories_for_owner(contracts, "g3-company-doc");
 
         let error = store
@@ -2518,6 +2528,39 @@ mod tests {
             error
                 .to_string()
                 .contains("injected company doc save failure"),
+            "{error}"
+        );
+    }
+
+    /// A failed company-document read is a real storage error, not "company
+    /// missing": the hire must return it instead of silently succeeding.
+    #[tokio::test]
+    async fn a_failed_company_doc_read_is_returned_to_the_caller() {
+        let repositories = crate::SurrealRepositories::open_isolated("g3-company-read")
+            .await
+            .expect("isolated repositories");
+        let mut contracts = repositories.storage_contracts();
+        let doc: crate::company_os::CompanyDoc = serde_json::from_value(serde_json::json!({
+            "company_id": "co-g3",
+            "owner_id": "g3-company-read",
+            "name": "G3 probe",
+        }))
+        .expect("sample company document");
+        contracts.company_os = Arc::new(ProbeCompanyOs {
+            doc,
+            read_error: Some("injected company doc read failure"),
+            save_error: None,
+        });
+        let store = Store::from_repositories_for_owner(contracts, "g3-company-read");
+
+        let error = store
+            .hire_employee("co-g3", "bot-g3", None, "engineer")
+            .await
+            .expect_err("a hire whose company-doc read failed must not report success");
+        assert!(
+            error
+                .to_string()
+                .contains("injected company doc read failure"),
             "{error}"
         );
     }
