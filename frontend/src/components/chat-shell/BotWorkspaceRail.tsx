@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Settings,
   SquareStack,
+  Star,
   Code2,
   ShieldCheck,
   CheckCircle2,
@@ -44,11 +45,13 @@ import {
   countLoadedProjectConversations,
   dedupeBots,
   groupConversations,
+  presenceLabel,
   projectStatusText,
   railRowFor,
   readProjectRailRows,
   type ProjectRailRow,
 } from "@/lib/chat-shell";
+import { groupThreadsByAge, nextGrowCount } from "@/lib/chat-experience";
 import { errMsg } from "@/lib/http";
 import { MeasuredCount, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
@@ -110,6 +113,10 @@ export interface BotWorkspaceRailProps {
    * every project at once.
    */
   onOpenProjectBoard?: ((projectId: string) => void) | undefined;
+  /** Pinned conversation ids, shared with the roster's filter chips. */
+  pinnedThreadIds?: string[] | undefined;
+  /** Pin or unpin one conversation from its row. */
+  onTogglePin?: ((threadId: string) => void) | undefined;
 }
 
 export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
@@ -128,6 +135,8 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     onProjectsChanged,
     onOpenProjectDetails,
     onOpenProjectBoard,
+    pinnedThreadIds = [],
+    onTogglePin,
   } = props;
 
   const [standaloneCollapsed, setStandaloneCollapsed] = useState(false);
@@ -140,6 +149,16 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const [creating, setCreating] = useState(false);
   const [showAllProjects, setShowAllProjects] = useState(false);
   const [showAllStandalone, setShowAllStandalone] = useState(false);
+  /**
+   * Extra standalone rows revealed by scrolling.
+   *
+   * The fixed cap is still the first page (and the manual Show more control is
+   * unchanged), but reaching the end of the list grows it one page at a time
+   * instead of making the operator click for every screen. Kept separate from
+   * `showAllStandalone` so "Show fewer" can collapse back to the first page.
+   */
+  const [standaloneGrowth, setStandaloneGrowth] = useState(0);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<
     Record<string, boolean>
   >({});
@@ -256,8 +275,53 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const standalone = groups.standalone.items;
   const visibleStandalone = showAllStandalone
     ? standalone
-    : standalone.slice(0, SIDEBAR_ROW_LIMIT);
+    : standalone.slice(0, SIDEBAR_ROW_LIMIT + standaloneGrowth);
   const hiddenStandalone = standalone.length - visibleStandalone.length;
+
+  /**
+   * Today / Yesterday / Earlier headings for the visible standalone rows.
+   *
+   * The rows keep their existing single `.map` (the roster retention contract
+   * pins it); this only answers "which row starts a new age group", so a
+   * heading is inserted before the first row of each bucket.
+   */
+  const standaloneAgeGroups = useMemo(
+    () => groupThreadsByAge(visibleStandalone),
+    [visibleStandalone],
+  );
+  const ageHeadingByThread = useMemo(() => {
+    const headings = new Map<string, string>();
+    for (const group of standaloneAgeGroups) {
+      const first = group.items[0];
+      if (first) headings.set(first.thread_id, group.label);
+    }
+    return headings;
+  }, [standaloneAgeGroups]);
+
+  /**
+   * Grow the list when its end scrolls into view.
+   *
+   * A no-op where IntersectionObserver is unavailable (or during a static
+   * render): the manual Show more button below stays the complete fallback.
+   */
+  useEffect(() => {
+    const node = loadMoreRef.current;
+    if (!node || showAllStandalone || hiddenStandalone === 0) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setStandaloneGrowth(
+          (current) =>
+            nextGrowCount(SIDEBAR_ROW_LIMIT + current, standalone.length) -
+            SIDEBAR_ROW_LIMIT,
+        );
+      },
+      { rootMargin: "120px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [showAllStandalone, hiddenStandalone, standalone.length]);
 
   const toggleProjectExpand = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -342,6 +406,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                 </span>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <PresenceDot view={presence} />
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    {presenceLabel(presence.state)}
+                  </span>
                   <span className="text-[11px] text-muted-foreground truncate">
                     {activeBot ? activeBot.role : "Autonomous Supervisor"}
                   </span>
@@ -419,28 +486,77 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   const title = threadTitle(
                     thread as unknown as Record<string, unknown>,
                   );
+                  const heading = ageHeadingByThread.get(thread.thread_id);
+                  const isPinned = pinnedThreadIds.includes(thread.thread_id);
 
                   return (
-                    <button
-                      key={thread.thread_id}
-                      data-thread-id={thread.thread_id}
-                      type="button"
-                      onClick={() => onSelectThread(thread.thread_id)}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
-                        isActive
-                          ? "bg-primary text-primary-foreground font-semibold elev-1"
-                          : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <MessageSquare
-                          className={`size-3 shrink-0 ${isActive ? "text-primary-foreground" : "text-muted-foreground"}`}
-                        />
-                        <span className="truncate">{title}</span>
+                    <React.Fragment key={thread.thread_id}>
+                      {/* Sticky age heading: the list is grouped by when the
+                          conversation last moved, and the heading stays at the
+                          top of the roster scroller while its group is read. */}
+                      {heading && (
+                        <div
+                          data-age-heading={heading}
+                          className="sticky top-0 z-[1] -mx-3 mb-0.5 bg-card/95 px-5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur"
+                        >
+                          {heading}
+                        </div>
+                      )}
+                      <div className="group/thread flex items-center gap-0.5">
+                        <button
+                          data-thread-id={thread.thread_id}
+                          type="button"
+                          onClick={() => onSelectThread(thread.thread_id)}
+                          className={`min-w-0 flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-primary text-primary-foreground font-semibold elev-1"
+                              : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <MessageSquare
+                              className={`size-3 shrink-0 ${isActive ? "text-primary-foreground" : "text-muted-foreground"}`}
+                            />
+                            <span className="truncate">{title}</span>
+                          </div>
+                        </button>
+                        {/* Hover action: pin. Pinned rows keep the star visible
+                            so the state is readable without hovering. */}
+                        {onTogglePin && (
+                          <button
+                            type="button"
+                            onClick={() => onTogglePin(thread.thread_id)}
+                            aria-pressed={isPinned}
+                            aria-label={`${isPinned ? "Unpin" : "Pin"} ${title}`}
+                            title={
+                              isPinned
+                                ? "Unpin this conversation"
+                                : "Pin this conversation to the top of the roster"
+                            }
+                            className={`p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 ${
+                              isPinned
+                                ? "text-primary hover:bg-primary/10"
+                                : "text-muted-foreground opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100 hover:text-foreground hover:bg-muted/60"
+                            }`}
+                          >
+                            <Star
+                              className={`size-3 ${isPinned ? "fill-current" : ""}`}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        )}
                       </div>
-                    </button>
+                    </React.Fragment>
                   );
                 })}
+
+                {/* Grow-on-scroll sentinel: when the end of the list enters the
+                    viewport, the next page is revealed. The manual Show more
+                    control below stays as the complete fallback (and the only
+                    one where IntersectionObserver is unavailable). */}
+                {hiddenStandalone > 0 && !showAllStandalone && (
+                  <div ref={loadMoreRef} aria-hidden="true" className="h-px" />
+                )}
 
                 {hiddenStandalone > 0 ? (
                   <button
@@ -454,7 +570,10 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   standalone.length > SIDEBAR_ROW_LIMIT ? (
                   <button
                     type="button"
-                    onClick={() => setShowAllStandalone(false)}
+                    onClick={() => {
+                      setShowAllStandalone(false);
+                      setStandaloneGrowth(0);
+                    }}
                     className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
                   >
                     Show fewer
@@ -673,7 +792,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                           <button
                             type="button"
                             onClick={() => onNewConversation(row.projectId)}
-                            className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+                            className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 [@media(pointer:fine)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                             title={`Start a new conversation in ${project?.name || row.projectId}`}
                             aria-label={`New conversation in ${project?.name || row.projectId}`}
                           >

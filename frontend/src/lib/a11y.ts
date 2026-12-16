@@ -114,6 +114,24 @@ export function hasOpenOverlay(): boolean {
 }
 
 /**
+ * Whether `target` is a text field, a select or a rich editor.
+ *
+ * A global shortcut that fires while the operator is typing steals a key from
+ * the draft, so every window-level listener checks this first. One definition
+ * so the command palette and the chat shell cannot disagree about what counts
+ * as "the user is typing".
+ */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+/**
  * Every element inside `container` that a keyboard user could reach, in DOM
  * order. Elements that are *visually* hidden are filtered out: an offscreen
  * `opacity-0` control would otherwise become a focus stop the user cannot see

@@ -18,6 +18,15 @@ interface ActivityStatusProps {
   silence?: string | null;
   /** Resume attempt reported by the stream transport, not inferred from silence. */
   reconnect?: StreamReconnectStatus | null;
+  /**
+   * Re-read this conversation's history from the server.
+   *
+   * Offered beside a reconnect notice so a reader whose stream is stuck has an
+   * action that does something real. The transport already owns automatic
+   * reconnection (and the notice shows its attempt count), so there is no
+   * second "reconnect" button to add here - a manual copy would fight it.
+   */
+  onReloadHistory?: () => void;
   /** Display name of the bot doing the work, for context below the transcript. */
   actor: string;
 }
@@ -40,6 +49,7 @@ export function ActivityStatus({
   elapsedMs,
   silence,
   reconnect,
+  onReloadHistory,
   actor,
 }: ActivityStatusProps) {
   const elapsed = formatElapsed(elapsedMs);
@@ -123,6 +133,16 @@ export function ActivityStatus({
                 ? "Waiting before retry"
                 : "Trying to restore the stream"}
           </span>
+          {onReloadHistory && (
+            <button
+              type="button"
+              onClick={onReloadHistory}
+              title="The stream reconnects by itself; reloading re-reads this conversation's history from the server."
+              className="ml-auto shrink-0 rounded-md border border-agent-status-attention/40 px-2 py-0.5 text-[11px] font-medium text-agent-status-attention hover:bg-agent-status-attention/10 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
+            >
+              Reload history
+            </button>
+          )}
         </div>
       )}
     </div>

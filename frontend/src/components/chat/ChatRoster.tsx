@@ -1,10 +1,14 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { FileText, MessageSquare, Search } from "lucide-react";
 import type { Thread } from "@/types/chat";
 import type { SearchHit } from "@/lib/history-store";
 import { threadTitle } from "@/lib/threads-ext";
+import {
+  filterRosterThreads as filterThreadsByMode,
+  type RosterFilter,
+} from "@/lib/chat-experience";
 
 /**
  * The one roster surface for agents and chats.
@@ -38,6 +42,17 @@ export interface ChatRosterProps {
   searchError: string | null;
   /** Why the conversation list could not be read, or null. */
   threadsError: string | null;
+  /** Re-read the conversation list after a failure; omit to hide the retry. */
+  onRetryThreads?: () => void;
+  /** True while the conversation list is still being read. */
+  threadsLoading?: boolean;
+  /**
+   * Thread ids the operator pinned, from the roster's shared pin store.
+   *
+   * Only the filter reads them here; the pin actions live on the rows in
+   * `BotWorkspaceRail`, which owns the same persisted list.
+   */
+  pinnedThreadIds?: string[];
   /**
    * The agent/chat body, given the threads the search leaves visible. A
    * render prop rather than a node because the filtering is this component's
@@ -67,6 +82,12 @@ export function filterRosterThreads(
   );
 }
 
+const FILTER_LABELS: Record<RosterFilter, string> = {
+  all: "All",
+  pinned: "Pinned",
+  projects: "Projects",
+};
+
 export function ChatRoster({
   threads,
   search,
@@ -77,9 +98,27 @@ export function ChatRoster({
   messageHits,
   searchError,
   threadsError,
+  onRetryThreads,
+  threadsLoading = false,
+  pinnedThreadIds = [],
   children,
 }: ChatRosterProps): React.ReactElement {
-  const visibleThreads = filterRosterThreads(threads, search);
+  const [filter, setFilter] = useState<RosterFilter>("all");
+  const searchedThreads = filterRosterThreads(threads, search);
+  // The counts come from the same predicate the list uses, so a chip can never
+  // promise rows the body then hides.
+  const counts = useMemo(
+    () => ({
+      all: searchedThreads.length,
+      pinned: filterThreadsByMode(searchedThreads, "pinned", pinnedThreadIds).length,
+      projects: filterThreadsByMode(searchedThreads, "projects", pinnedThreadIds).length,
+    }),
+    [searchedThreads, pinnedThreadIds],
+  );
+  const visibleThreads = useMemo(
+    () => filterThreadsByMode(searchedThreads, filter, pinnedThreadIds),
+    [searchedThreads, filter, pinnedThreadIds],
+  );
   const query = search.trim();
   // The server list (once it answers) is authoritative for the query; the
   // local list stands in while it is still being read.
@@ -103,6 +142,32 @@ export function ChatRoster({
             className="w-full bg-muted/50 border border-border/60 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
           />
         </div>
+
+        {/* One filter row for the conversation body. Counts are measured from
+            the same list the body renders; a mode with nothing in it still
+            shows its honest zero. */}
+        <div
+          role="group"
+          aria-label="Conversation filters"
+          className="mt-1.5 flex items-center gap-1"
+        >
+          {(["all", "pinned", "projects"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={filter === mode}
+              onClick={() => setFilter(mode)}
+              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium motion-safe:transition-colors motion-reduce:transition-none dur-fast focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 [@media(pointer:coarse)]:min-h-11 ${
+                filter === mode
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              {FILTER_LABELS[mode]}
+              <span className="tabular-nums opacity-70">{counts[mode]}</span>
+            </button>
+          ))}
+        </div>
         {searchError && (
           <p role="alert" className="text-xs text-destructive mt-1">
             {searchError}
@@ -118,7 +183,32 @@ export function ChatRoster({
             className="text-xs text-destructive mt-1"
           >
             Conversations could not be read. {threadsError}
+            {onRetryThreads && (
+              <button
+                type="button"
+                onClick={onRetryThreads}
+                className="ml-1.5 rounded-md border border-current px-1.5 py-0.5 text-[11px] font-semibold hover:bg-destructive/10 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11"
+              >
+                Retry
+              </button>
+            )}
           </p>
+        )}
+        {/* Loading is a skeleton, not the word "loading" over an empty list:
+            the shape of a row says what is coming without claiming it arrived. */}
+        {threadsLoading && threads.length === 0 && (
+          <div
+            className="mt-1.5 space-y-1"
+            role="status"
+            aria-label="Loading conversations"
+          >
+            {[0, 1, 2].map((row) => (
+              <div
+                key={row}
+                className="h-6 rounded-md bg-muted/60 motion-safe:animate-pulse motion-reduce:animate-none"
+              />
+            ))}
+          </div>
         )}
       </div>
 
@@ -204,6 +294,14 @@ export function ChatRoster({
             </button>
           ))}
         </div>
+      )}
+
+      {filter !== "all" && searchedThreads.length > 0 && visibleThreads.length === 0 && (
+        <p className="px-3 pb-1 text-[11px] text-muted-foreground">
+          {filter === "pinned"
+            ? "Nothing pinned yet. Pin a chat from its row in the sidebar."
+            : "Nothing is in a project yet."}
+        </p>
       )}
 
       {children(visibleThreads)}

@@ -73,6 +73,7 @@ export function ChatInspectorColumn({
       activeTab={activeContextTab}
       onTabChange={selectInspectorTab}
       onClose={closeInspector}
+      badges={{ agent: workspaceContent.total }}
       panels={{
         conversation: (
           <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">

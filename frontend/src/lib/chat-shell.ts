@@ -144,6 +144,19 @@ export function presenceDotClass(state: PresenceState): string {
   return "bg-transparent ring-1 ring-border";
 }
 
+/**
+ * The short status word beside a presence dot.
+ *
+ * One spelling for the header card, the rail card and anywhere else a dot is
+ * labelled: three separate ternaries drifted into "Online"/"Idle"/"Ready" with
+ * subtly different case and wording.
+ */
+export function presenceLabel(state: PresenceState): string {
+  if (state === "recent") return "Online";
+  if (state === "idle") return "Idle";
+  return "Ready";
+}
+
 /** The tooltip behind a presence dot; always names what it is based on. */
 export function presenceTitle(view: PresenceView, windowSeconds: number = PRESENCE_WINDOW_SECONDS): string {
   if (view.state === "recent") {

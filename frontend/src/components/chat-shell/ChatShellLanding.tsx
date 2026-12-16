@@ -92,10 +92,25 @@ export interface ChatShellLandingProps {
   onPickStarter?: (prompt: string) => void;
   /** Accepted and ignored: the project inspector is reachable from elsewhere. */
   onReviewProject?: () => void;
+  /**
+   * Shrink the hero once a conversation exists.
+   *
+   * A blank new chat is the only thing on screen, so its greeting can be
+   * large. Reopening an existing (but still empty) conversation has a header,
+   * a sidebar and a transcript around it - the same full-height hero reads as
+   * a second welcome screen. This is a size change, never a removal.
+   */
+  compact?: boolean;
 }
 
 export function ChatShellLanding(props: ChatShellLandingProps) {
-  const { botAvatar, userName = null, returning = false, onPickStarter } = props;
+  const {
+    botAvatar,
+    userName = null,
+    returning = false,
+    onPickStarter,
+    compact = false,
+  } = props;
 
   return (
     /* `justify-center` was the clipping cause, not `my-*`. A flex container
@@ -110,7 +125,7 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
        the spacing the design intends. `justify-start` keeps the top reachable and
        `my-auto` centres when there *is* spare room. */
     <div
-      className="max-w-2xl mx-auto w-full flex flex-col items-center justify-start text-center py-8 space-y-6 select-none my-auto"
+      className={`max-w-2xl mx-auto w-full flex flex-col items-center justify-start text-center py-8 ${compact ? "space-y-3" : "space-y-6"} select-none my-auto`}
       data-shell="landing"
     >
       {/* ── Hero Avatar Icon with Subtle Glow ─────────────────────── */}
@@ -124,9 +139,11 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
             rendering wrong with no lint, no build error and no test. An
             arbitrary value keeps the intended 4.5rem without inventing a new
             theme scale. `lib/tailwind-class-guard.test.mjs` pins this. */}
-        <div className="relative size-[4.5rem] rounded-full bg-gradient-to-br from-agent-accent-2 to-agent-accent-1 text-primary-foreground flex items-center justify-center elev-3 border border-agent-line-strong">
+        <div
+          className={`relative ${compact ? "size-12" : "size-[4.5rem]"} rounded-full bg-gradient-to-br from-agent-accent-2 to-agent-accent-1 text-primary-foreground flex items-center justify-center elev-3 border border-agent-line-strong`}
+        >
           {botAvatar ? (
-            <span className="text-3xl">{botAvatar}</span>
+            <span className={compact ? "text-xl" : "text-3xl"}>{botAvatar}</span>
           ) : (
             /* No specialist picked: the default agent's own face, not a
                generic code glyph. */
@@ -142,7 +159,9 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
       {/* The greeting is the whole message. Whether it says "Welcome back" is
           decided by `landingGreeting`, which only claims a previous session when
           one is real. */}
-      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+      <h2
+        className={`${compact ? "text-xl sm:text-2xl" : "text-2xl sm:text-3xl"} font-bold tracking-tight text-foreground`}
+      >
         {landingGreeting(operatorIdentity(userName), returning)}
       </h2>
 

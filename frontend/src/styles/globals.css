@@ -55,10 +55,11 @@
 
     /* Motion.
        Durations are a log-ish scale, not arbitrary values: instant is for state
-       flips that must not read as animation, fast for hover/press feedback,
-       slow for things that move a large distance or change a layout. */
+       flips that must not read as animation, fast for hover/press feedback
+       (150ms - the house transition length), slow for things that move a large
+       distance or change a layout. */
     --dur-instant: 0ms;
-    --dur-fast: 120ms;
+    --dur-fast: 150ms;
     --dur-slow: 220ms;
 
     /* Standard is decelerate (fast start, gentle stop) because it follows a

@@ -161,8 +161,19 @@ import {
   inspectorSurfaceVisible,
   matchesWideInspectorLayout,
   useWideInspectorLayout,
+  CHAT_INSPECTOR_TABS,
   type ChatInspectorTab,
 } from "@/components/chat/ChatInspector";
+import { ShortcutLegend } from "@/components/chat/ShortcutLegend";
+import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
+import {
+  INSPECTOR_QUERY_PARAM,
+  browserStorage,
+  inspectorShortcutTab,
+  parseInspectorTab,
+  readThreadDraft,
+  writeThreadDraft,
+} from "@/lib/chat-experience";
 import { ErrorBox } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
@@ -242,7 +253,33 @@ export default function ChatView({
     useState<readonly string[]>(FALLBACK_LADDER);
   const [effortLabels, setEffortLabels] =
     useState<Readonly<Record<string, string>>>(FALLBACK_LABELS);
-  const [input, setInput] = useState<string>("");
+  /**
+   * The composer draft.
+   *
+   * Seeded from this conversation's saved draft so a reload keeps what was
+   * typed, and re-scoped on every thread change below: one shared string used
+   * to carry a half-written prompt into whichever chat was opened next.
+   */
+  const [input, setInput] = useState<string>(() =>
+    readThreadDraft(browserStorage(), initialThreadId ?? "new"),
+  );
+  /** The scope the current draft belongs to (a thread id, or `new`). */
+  const draftScopeRef = useRef<string>(initialThreadId ?? "new");
+  /** The latest draft, for the switch effect that runs before the save effect. */
+  const draftValueRef = useRef(input);
+  useEffect(() => {
+    draftValueRef.current = input;
+    writeThreadDraft(browserStorage(), draftScopeRef.current, input);
+  }, [input]);
+  useEffect(() => {
+    const next = activeThreadId ?? "new";
+    if (draftScopeRef.current === next) return;
+    // Save the outgoing draft under its own scope before loading the next one;
+    // the [input] effect above will persist the restored text afterwards.
+    writeThreadDraft(browserStorage(), draftScopeRef.current, draftValueRef.current);
+    draftScopeRef.current = next;
+    setInput(readThreadDraft(browserStorage(), next));
+  }, [activeThreadId]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<{
@@ -679,6 +716,16 @@ export default function ChatView({
         "replace",
       );
       applyUrlTargets();
+      // The inspector tab rides in the same URL, so Back/Forward restores the
+      // panel too - not just the section around it.
+      const requested = new URLSearchParams(window.location.search).get(
+        INSPECTOR_QUERY_PARAM,
+      );
+      const tab = parseInspectorTab(
+        requested,
+        CHAT_INSPECTOR_TABS.map((entry) => entry.id),
+      );
+      if (tab) setActiveContextTab(tab);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -769,12 +816,32 @@ export default function ChatView({
     workspaceAutoOpened,
     isWideLayout: wideInspectorLayout,
   });
+  /**
+   * Mirror the open inspector tab into the address.
+   *
+   * `replaceState`, not `push`: switching a panel inside one conversation is
+   * not a navigation, and it must not fill Back with tab changes. The rest of
+   * the query (view, thread, project filters) is preserved.
+   */
+  const reflectInspectorTab = (tab: ChatInspectorTab) => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get(INSPECTOR_QUERY_PARAM) === tab) return;
+    params.set(INSPECTOR_QUERY_PARAM, tab);
+    const search = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    );
+  };
   const openWorkspace = () => {
     setWorkspaceDismissed(false);
     setInspectorOpen(false);
     setWorkspaceOpen(true);
     setActiveContextTab("agent");
     setWorkspaceAutoOpened(false);
+    reflectInspectorTab("agent");
   };
   const openInspector = (tab: ChatInspectorTab = "conversation") => {
     setWorkspaceDismissed(true);
@@ -782,6 +849,7 @@ export default function ChatView({
     setInspectorOpen(true);
     setActiveContextTab(tab);
     setWorkspaceAutoOpened(false);
+    reflectInspectorTab(tab);
   };
   const toggleInspector = () => {
     if (inspectorOpen) {
@@ -900,10 +968,27 @@ export default function ChatView({
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [omnisearchOpen, setOmnisearchOpen] = useState(false);
   const [activeContextTab, setActiveContextTab] =
-    useState<ChatInspectorTab>("conversation");
+    useState<ChatInspectorTab>(() => {
+      // The inspector tab is part of the address (`?inspector=files`), so a
+      // reload or a shared link lands on the same panel. An unknown value
+      // resolves to the default instead of selecting a retired panel.
+      if (typeof window === "undefined") return "conversation";
+      return (
+        parseInspectorTab(
+          new URLSearchParams(window.location.search).get(INSPECTOR_QUERY_PARAM),
+          CHAT_INSPECTOR_TABS.map((tab) => tab.id),
+        ) ?? "conversation"
+      );
+    });
+  /** The shortcut legend dialog (opened with `?`). */
+  const [shortcutLegendOpen, setShortcutLegendOpen] = useState(false);
 
   const localThreadMetaRef = useRef<Record<string, ThreadMeta>>({});
   const historyLoadGenerationRef = useRef(0);
+  // Bumped by the reconnect notice's "Reload history" action; the history
+  // effect below depends on it, so re-reading the open thread is a real
+  // re-read of the same id rather than a no-op state write.
+  const [historyReloadToken, setHistoryReloadToken] = useState(0);
   // Bumped by every user-initiated navigation. An in-flight run compares its
   // own generation against this before touching React state, so a run that
   // finishes after the user switched conversations can never paint into the
@@ -1790,7 +1875,7 @@ export default function ChatView({
       if (historyLoadGenerationRef.current === generation) setSuggestions([]);
     }
     void loadMessages();
-  }, [activeThreadId]);
+  }, [activeThreadId, historyReloadToken]);
 
   // The Gateway attaches the latest completion verdict to the persisted goal
   // when a run ends. Refresh that state once per run so the goal bar reports
@@ -2009,6 +2094,78 @@ export default function ChatView({
     setRequestError(null);
     setView("chat");
   };
+
+  /**
+   * The global shortcut handler.
+   *
+   * Kept in a ref so the one window listener never goes stale: the handler
+   * closes over the current inspector state, but re-subscribing on every
+   * render would churn the listener for no benefit. Editable targets keep
+   * their keys except for the modified chords, which cannot be mistaken for
+   * typing.
+   */
+  const globalShortcutRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  globalShortcutRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat) return;
+    // An overlay (sheet, dialog, palette, roster drawer) owns the keyboard
+    // while it is open. Escape is the one key it expects to route, and the
+    // overlay's own trap handles it; everything else would act behind a modal.
+    if (hasOpenOverlay() && event.key !== "Escape") return;
+    const editable = isEditableTarget(event.target);
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "i") {
+      // The inspector only exists in the chat view; toggling it from another
+      // section would change state nobody can see.
+      if (view !== "chat") return;
+      event.preventDefault();
+      toggleInspector();
+      return;
+    }
+    if (modifier && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "n") {
+      event.preventDefault();
+      handleNewChat();
+      return;
+    }
+    const tabIndex = inspectorShortcutTab(
+      {
+        altKey: event.altKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        key: event.key,
+      },
+      CHAT_INSPECTOR_TABS.length,
+    );
+    if (tabIndex !== null) {
+      if (view !== "chat") return;
+      event.preventDefault();
+      const tab = CHAT_INSPECTOR_TABS[tabIndex];
+      if (tab) selectInspectorTab(tab.id);
+      return;
+    }
+    if (event.key === "Escape") {
+      if (shortcutLegendOpen) {
+        setShortcutLegendOpen(false);
+        return;
+      }
+      // An overlay (sheet, dialog, palette) owns Escape while it is open.
+      if (hasOpenOverlay()) return;
+      if (inspectorVisible) closeInspector();
+      return;
+    }
+    if (!editable && event.key === "?" && !modifier && !event.altKey) {
+      // A dialog or sheet owns the keyboard while it is open; stacking the
+      // legend on top would give two Escape handlers.
+      if (hasOpenOverlay()) return;
+      event.preventDefault();
+      setShortcutLegendOpen((open) => !open);
+    }
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => globalShortcutRef.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   /**
    * A starter is a draft, not a send.
@@ -3422,6 +3579,12 @@ export default function ChatView({
         onOpenSettings={() => setView("settings")}
       />
 
+      {/* ── Keyboard shortcut legend (?) ── */}
+      <ShortcutLegend
+        open={shortcutLegendOpen}
+        onClose={() => setShortcutLegendOpen(false)}
+      />
+
       {/* ui.shell_v2: the command palette host; off leaves the classic shell. */}
       {shellV2 && <CommandPaletteHost onOpenView={handleViewChange} />}
 
@@ -3896,6 +4059,7 @@ export default function ChatView({
                                 }
                                 userName={operator.name}
                                 returning={threads.length > 0}
+                                compact={activeThreadId !== null}
                                 onPickStarter={handlePickStarter}
                                 onReviewProject={openInspector}
                               />
@@ -3980,6 +4144,12 @@ export default function ChatView({
                               elapsedMs={elapsedMs}
                               silence={silence}
                               reconnect={streamReconnect}
+                              {...(activeThreadId
+                                ? {
+                                    onReloadHistory: () =>
+                                      setHistoryReloadToken((token) => token + 1),
+                                  }
+                                : {})}
                               actor={
                                 activeBot
                                   ? activeBot.display_name || activeBot.name

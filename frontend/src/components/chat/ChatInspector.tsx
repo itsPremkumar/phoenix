@@ -190,6 +190,14 @@ export interface ChatInspectorProps {
   onClose: () => void;
   /** One panel per tab. The record type makes a missing panel a compile error. */
   panels: Record<ChatInspectorTab, React.ReactNode>;
+  /**
+   * Counts waiting behind each tab, drawn as a badge.
+   *
+   * Only the Agent tab has a measured count today (the workspace content the
+   * transcript produced); a tab with no count renders no badge rather than a
+   * zero that claims an empty panel.
+   */
+  badges?: Partial<Record<ChatInspectorTab, number>>;
 }
 
 export function ChatInspector({
@@ -198,6 +206,7 @@ export function ChatInspector({
   onTabChange,
   onClose,
   panels,
+  badges = {},
 }: ChatInspectorProps) {
   const wide = useWideInspectorLayout();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -231,10 +240,11 @@ export function ChatInspector({
       <div
         role="tablist"
         aria-label="Chat inspector"
-        className="grid shrink-0 grid-cols-5 gap-0.5 border-b border-agent-line-subtle bg-agent-surface-panel px-1.5 py-1"
+        className="sticky top-0 z-10 grid shrink-0 grid-cols-5 gap-0.5 border-b border-agent-line-subtle bg-agent-surface-panel px-1.5 py-1"
       >
         {CHAT_INSPECTOR_TABS.map(({ id, label, Icon }, index) => {
           const selected = id === activeTab;
+          const badge = badges[id] ?? 0;
           return (
             <button
               key={id}
@@ -249,6 +259,7 @@ export function ChatInspector({
                  claim to control one; a dangling aria-controls is worse than
                  none because AT follows it into nothing. */
               aria-controls={selected ? `chat-inspector-panel-${id}` : undefined}
+              aria-keyshortcuts={`Alt+${index + 1}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => onTabChange(id)}
               onKeyDown={(event) => onTabKeyDown(event, index)}
@@ -259,7 +270,17 @@ export function ChatInspector({
               }`}
             >
               <Icon className="size-3.5" aria-hidden="true" />
-              <span className="truncate">{label}</span>
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="truncate">{label}</span>
+                {badge > 0 && (
+                  <span
+                    className="rounded-full bg-primary/15 px-1 text-[11px] font-semibold leading-none text-primary tabular-nums"
+                    title={`${badge} waiting in ${label}`}
+                  >
+                    {badge > 99 ? "99+" : badge}
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}

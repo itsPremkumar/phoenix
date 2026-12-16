@@ -37,6 +37,10 @@ export interface ChatShellProps {
   onOpenProjectDetails?: (projectId: string, tab?: InspectorTab) => void;
   /** Open one project's board, filtered to it; forwarded to the rail. */
   onOpenProjectBoard?: (projectId: string) => void;
+  /** Pinned conversation ids, shared with the roster's filter. */
+  pinnedThreadIds?: string[];
+  /** Pin or unpin one conversation from its rail row. */
+  onTogglePin?: (threadId: string) => void;
 }
 
 /**
@@ -59,6 +63,8 @@ export function ChatShell(props: ChatShellProps) {
     onProjectsChanged,
     onOpenProjectDetails,
     onOpenProjectBoard,
+    pinnedThreadIds,
+    onTogglePin,
   } = props;
 
   return (
@@ -77,6 +83,8 @@ export function ChatShell(props: ChatShellProps) {
       onProjectsChanged={onProjectsChanged}
       onOpenProjectDetails={onOpenProjectDetails}
       onOpenProjectBoard={onOpenProjectBoard}
+      {...(pinnedThreadIds ? { pinnedThreadIds } : {})}
+      {...(onTogglePin ? { onTogglePin } : {})}
     />
   );
 }

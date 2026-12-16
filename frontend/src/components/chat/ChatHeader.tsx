@@ -33,6 +33,7 @@ import { WorkspaceView } from "@/lib/workspace-view";
 import {
   botPresence,
   conversationTitle,
+  presenceLabel,
   projectStatusText,
 } from "@/lib/chat-shell";
 import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "@/components/chat-shell/Honest";
@@ -147,13 +148,7 @@ export function ChatHeader(props: ChatHeaderProps) {
                 <ChevronDown className="size-3 text-muted-foreground group-hover:text-foreground motion-safe:transition-transform motion-reduce:transition-none" />
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-agent-status-online shrink-0">
                   <PresenceDot view={presence} />
-                  <span className="text-xs">
-                    {presence.state === "recent"
-                      ? "Online"
-                      : presence.state === "idle"
-                        ? "Idle"
-                        : "Ready"}
-                  </span>
+                  <span className="text-xs">{presenceLabel(presence.state)}</span>
                 </span>
               </div>
               <p className="text-xs text-muted-foreground truncate">
@@ -196,7 +191,9 @@ export function ChatHeader(props: ChatHeaderProps) {
               data-inspector-toggle=""
               onClick={onToggleInspector}
               aria-expanded={inspectorOpen}
+              aria-keyshortcuts="Control+I"
               aria-label="Toggle the chat inspector"
+              title="Toggle the chat inspector (Ctrl+I)"
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 elev-1 cursor-pointer ${
                 inspectorOpen
                   ? "bg-primary text-primary-foreground border-primary elev-1"
@@ -217,8 +214,9 @@ export function ChatHeader(props: ChatHeaderProps) {
           <button
             type="button"
             onClick={() => onNewConversation(project?.id ?? null)}
+            aria-keyshortcuts="Control+N"
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-muted text-foreground text-xs font-medium motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 elev-1 cursor-pointer"
-            title="Start new conversation"
+            title="Start new conversation (Ctrl+N)"
           >
             <Plus className="size-3.5" />
             <span>New</span>

@@ -40,6 +40,12 @@ import {
   clearLocalStore,
   SearchHit,
 } from "@/lib/history-store";
+import {
+  browserStorage,
+  readPinnedThreads,
+  togglePinnedThread,
+  writePinnedThreads,
+} from "@/lib/chat-experience";
 import { listProjects, Project } from "@/lib/projects";
 import { errMsg } from "@/lib/http";
 import { branding } from "@/lib/branding";
@@ -241,6 +247,28 @@ export function ThreadSidebar({
     title: string;
   } | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  /**
+   * Conversations the operator pinned.
+   *
+   * The pin store is shared by the roster's filter chips and the rail rows'
+   * pin action, so both read one persisted list. `pinnedRef` lets a row's
+   * click handler compute the next list without waiting for a re-render.
+   */
+  const [pinnedThreadIds, setPinnedThreadIds] = useState<string[]>(() =>
+    readPinnedThreads(browserStorage()),
+  );
+  const pinnedRef = React.useRef(pinnedThreadIds);
+  useEffect(() => {
+    pinnedRef.current = pinnedThreadIds;
+  }, [pinnedThreadIds]);
+  const togglePin = (threadId: string) => {
+    const next = togglePinnedThread(pinnedRef.current, threadId);
+    pinnedRef.current = next;
+    setPinnedThreadIds(next);
+    if (!writePinnedThreads(browserStorage(), next)) {
+      setError("Pins could not be saved in this browser.");
+    }
+  };
 
   const toggleGroup = (key: string) =>
     setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }));
@@ -652,6 +680,9 @@ export function ThreadSidebar({
               messageHits={messageHits}
               searchError={error}
               threadsError={threadsError}
+              onRetryThreads={() => onThreadsChanged()}
+              threadsLoading={threadsLoading}
+              pinnedThreadIds={pinnedThreadIds}
             >
               {(visibleThreads) => (
                 <ChatShell
@@ -667,6 +698,8 @@ export function ThreadSidebar({
                   onPickProject={onPickProject}
                   onOpenView={onOpenView}
                   onProjectsChanged={onProjectsChanged}
+                  pinnedThreadIds={pinnedThreadIds}
+                  onTogglePin={togglePin}
                   {...(onOpenProjectDetails ? { onOpenProjectDetails } : {})}
                   {...(onOpenProjectBoard ? { onOpenProjectBoard } : {})}
                 />

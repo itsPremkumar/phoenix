@@ -184,7 +184,7 @@ export function ModelMenu(props: ModelMenuProps) {
         aria-haspopup="true"
         aria-controls={open ? MENU_ID : undefined}
         className="flex items-center gap-1 text-xs bg-muted/60 border border-border/80 rounded-lg px-2.5 py-1 text-foreground hover:bg-muted transition-colors focus:outline-none focus:ring-1 focus:ring-primary/40 font-medium cursor-pointer max-w-60"
-        title={note || "Select a model, probe free providers, or configure an API key"}
+        title={`${triggerLabel ?? "Default (auto-routed)"}${note ? ` — ${note}` : " — select a model, probe free providers, or configure an API key"}`}
         aria-label="Language model"
       >
         <span className="truncate">{triggerLabel ?? "Default (auto-routed)"}</span>

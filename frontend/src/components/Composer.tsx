@@ -448,6 +448,10 @@ export function Composer({
   currentUserHandle = null,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** Whether the message box has focus, for the inline shortcut strip. */
+  const [inputFocused, setInputFocused] = useState(false);
+  /** Whether files are being dragged over the composer card. */
+  const [dragActive, setDragActive] = useState(false);
   const [subagentChoices, setSubagentChoices] = useState<SubagentDef[] | null>(null);
   const [subagentCatalogError, setSubagentCatalogError] = useState<string | null>(null);
   useEffect(() => {
@@ -1246,8 +1250,33 @@ export function Composer({
       <div
         data-lion-pet-keepout=""
         data-dense-controls=""
-        className="rounded-2xl border border-border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 motion-safe:transition-all motion-reduce:transition-none p-2.5"
+        className={`rounded-2xl border bg-card elev-2 focus-within:ring-1 focus-within:ring-primary/40 focus-within:border-primary/50 motion-safe:transition-all motion-reduce:transition-none p-2.5 ${
+          dragActive ? "border-primary ring-2 ring-primary/30" : "border-border"
+        }`}
+        onDragEnter={(event) => {
+          if (!onPasteFiles || !event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setDragActive(true);
+        }}
+        onDragOver={(event) => {
+          if (!onPasteFiles || !event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(event) => {
+          setDragActive(false);
+          const files = Array.from(event.dataTransfer.files ?? []);
+          if (!onPasteFiles || files.length === 0) return;
+          event.preventDefault();
+          onPasteFiles(files);
+        }}
       >
+        {dragActive && (
+          <div className="mb-2 rounded-lg border border-dashed border-primary/50 bg-primary/5 px-2 py-1 text-[11px] font-medium text-primary">
+            Drop files to attach them to this conversation
+          </div>
+        )}
         {/* The chips are the composer's only mode authority. The mode chip
             opens the sheet that hosts the complete selector, the swarm
             settings and the runtime worker rows; the model chip is the rich
@@ -1377,7 +1406,11 @@ export function Composer({
           onPaste={handlePaste}
           onClick={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-          onBlur={() => setCaret(textareaRef.current?.selectionStart ?? caret)}
+          onFocus={() => setInputFocused(true)}
+          onBlur={() => {
+            setInputFocused(false);
+            setCaret(textareaRef.current?.selectionStart ?? caret);
+          }}
           placeholder={
             botDisplayName
               ? `Ask ${botDisplayName} anything…  @ to tag an agent`
@@ -1388,6 +1421,30 @@ export function Composer({
           aria-describedby={authoritativeStatus ? "composer-tag-status" : undefined}
           className="w-full resize-none bg-transparent px-3 py-2 text-sm focus:outline-none placeholder:text-muted-foreground max-h-48 text-foreground"
         />
+
+        {/* Focus-only legend for the shell shortcuts that are not typing
+            keys. The footer keeps the typing legend (/ @ Enter Shift+Enter);
+            this strip is what a reader sees the moment the box is active and
+            can act on without leaving it. */}
+        {inputFocused && (
+          <div
+            data-composer-shortcuts=""
+            className="mx-2 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+          >
+            <span>
+              <kbd className="rounded bg-muted px-1 font-mono">Ctrl+I</kbd> inspector
+            </span>
+            <span>
+              <kbd className="rounded bg-muted px-1 font-mono">Alt+1…5</kbd> tabs
+            </span>
+            <span>
+              <kbd className="rounded bg-muted px-1 font-mono">Esc</kbd> close
+            </span>
+            <span>
+              <kbd className="rounded bg-muted px-1 font-mono">?</kbd> shortcuts
+            </span>
+          </div>
+        )}
 
         {/* Tag status strip.
 
@@ -1530,7 +1587,13 @@ export function Composer({
                 disabled={!input.trim()}
                 onClick={onSubmit}
                 className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-primary/90 disabled:opacity-40 elev-1 ${swarmModeEnabled ? "px-3.5" : "w-9"}`}
-                title={swarmModeEnabled ? "Send as swarm" : "Send message"}
+                title={
+                  !input.trim()
+                    ? "Type a message first"
+                    : swarmModeEnabled
+                      ? "Send as swarm (Enter)"
+                      : "Send message (Enter)"
+                }
                 aria-label={swarmModeEnabled ? "Send as swarm" : "Send message"}
               >
                 {swarmModeEnabled ? (
@@ -1619,7 +1682,11 @@ export function Composer({
         <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
           Shift + Enter
         </kbd>{" "}
-        for new line
+        for new line •{" "}
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
+          ?
+        </kbd>{" "}
+        for shortcuts
         {dictating && (
           <span className="block text-primary mt-1">Transcribing voice…</span>
         )}
