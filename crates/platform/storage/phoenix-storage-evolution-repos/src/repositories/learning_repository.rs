@@ -13,6 +13,13 @@ use crate::{
     SurrealEngine,
 };
 
+/// Read shape of `learning_feedback`.
+///
+/// The domain id is read from `record_id`, never from `id`: SurrealDB reserves
+/// `id` for the record id itself, so the historical `SET id = $id` write never
+/// created a data field. Rows written before the rename therefore carry no
+/// `record_id`; their domain id is the hex-encoded record key, so an upgrade
+/// backfill must decode it (`record_id = <hex decode of id>`).
 #[derive(Debug, Clone, SurrealValue)]
 struct FeedbackRecord {
     record_id: String,

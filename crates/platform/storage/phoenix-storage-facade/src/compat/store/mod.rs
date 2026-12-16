@@ -291,7 +291,7 @@ impl Store {
     /// Generic SQL passthrough is intentionally unavailable: SurrealDB is a
     /// typed store, and accepting arbitrary statements would bypass owner
     /// scoping. Use a typed method instead. In particular, `PRAGMA
-    /// wal_checkpoint(...)` is SQLite syntax â€” call `checkpoint_database()`.
+    /// wal_checkpoint(...)` is SQLite syntax — call `checkpoint_database()`.
     pub async fn execute_statement(&self, sql: &str) -> phoenix_core::Result<usize> {
         if sql.to_ascii_lowercase().contains("wal_checkpoint") {
             return Err(PhoenixError::Invalid(

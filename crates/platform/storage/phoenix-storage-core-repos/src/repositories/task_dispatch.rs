@@ -487,8 +487,6 @@ async fn swarm_snapshot(
 
 /// Single-task admission: the same evaluation as [`check_many`] over one
 /// candidate, for callers that are not a claim loop.
-/// Single-task admission: the same evaluation as [`check_many`] over one
-/// candidate, for callers that are not a claim loop.
 pub async fn check(
     transaction: &mut impl StatementSource,
     task: &TaskRecord,

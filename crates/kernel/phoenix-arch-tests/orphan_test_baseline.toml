@@ -1,4 +1,4 @@
-﻿# Test files under tests/crates and tests/integration that no Cargo [[test]]
+# Test files under tests/crates and tests/integration that no Cargo [[test]]
 # target compiles yet. Reviewed legacy debt: this list only shrinks.
 # Register the file in its crate's Cargo.toml (or delete it) and remove the
 # entry here; the `every_test_file_is_registered` gate fails on both a new
