@@ -43,6 +43,58 @@ impl std::fmt::Display for ToolsetError {
 
 impl std::error::Error for ToolsetError {}
 
+/// One toolset resolved against the tools a concrete registry actually
+/// registered. Declared tools that the composition did not register are kept
+/// apart so a listing never advertises a tool that cannot be called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolsetAvailability {
+    pub name: String,
+    pub description: String,
+    /// Whether the toolset selection configuration enables the toolset.
+    pub selected: bool,
+    /// Declared tools that are registered and callable.
+    pub tools: Vec<String>,
+    /// Declared tools that the composition did not register.
+    pub unavailable: Vec<String>,
+    /// Set when the toolset could not be resolved (a cycle or an unknown
+    /// include); the tool lists are empty in that case.
+    pub error: Option<String>,
+}
+
+impl ToolsetAvailability {
+    /// Whether the toolset contributes at least one callable tool.
+    pub fn available(&self) -> bool {
+        !self.tools.is_empty()
+    }
+
+    /// Whether the toolset is selected and contributes callable tools.
+    pub fn enabled(&self) -> bool {
+        self.selected && self.available()
+    }
+
+    /// Why the toolset is not fully usable, or `None` when it is selected and
+    /// every declared tool is registered.
+    pub fn reason(&self) -> Option<&str> {
+        if let Some(error) = self.error.as_deref() {
+            return Some(error);
+        }
+        if !self.selected {
+            return Some("not selected");
+        }
+        if self.tools.is_empty() {
+            return Some(
+                "none of its tools are registered in this composition; they are disabled by policy or configuration",
+            );
+        }
+        if !self.unavailable.is_empty() {
+            return Some(
+                "some of its tools are not registered in this composition; they are disabled by policy or configuration",
+            );
+        }
+        None
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolsetRegistry {
     toolsets: BTreeMap<String, Toolset>,
@@ -127,15 +179,40 @@ impl ToolsetRegistry {
         Ok(all)
     }
 
-    pub fn active_summary(&self) -> Result<Vec<(String, Vec<String>)>, ToolsetError> {
-        let mut summary = Vec::new();
-        for name in self.toolsets.keys() {
-            if !self.is_enabled(name) {
-                continue;
-            }
-            summary.push((name.clone(), self.resolve(name)?.into_iter().collect()));
-        }
-        Ok(summary)
+    /// Resolve every toolset against the tools a concrete registry
+    /// registered. Tools the composition gated off (by policy or by
+    /// configuration) are reported as unavailable instead of being advertised.
+    pub fn availability(&self, registered: &BTreeSet<String>) -> Vec<ToolsetAvailability> {
+        self.toolsets
+            .keys()
+            .map(|name| {
+                let description = self.description(name).unwrap_or_default().to_string();
+                let selected = self.is_enabled(name);
+                match self.resolve(name) {
+                    Ok(resolved) => {
+                        let (tools, unavailable): (Vec<String>, Vec<String>) = resolved
+                            .into_iter()
+                            .partition(|tool| registered.contains(tool));
+                        ToolsetAvailability {
+                            name: name.clone(),
+                            description,
+                            selected,
+                            tools,
+                            unavailable,
+                            error: None,
+                        }
+                    }
+                    Err(error) => ToolsetAvailability {
+                        name: name.clone(),
+                        description,
+                        selected,
+                        tools: Vec::new(),
+                        unavailable: Vec::new(),
+                        error: Some(error.to_string()),
+                    },
+                }
+            })
+            .collect()
     }
 
     fn resolve_into(
@@ -386,11 +463,57 @@ mod tests {
     }
 
     #[test]
-    fn the_active_summary_reports_the_resolved_tools() {
+    fn availability_omits_tools_the_registry_never_registered() {
+        let mut registry = ToolsetRegistry::empty();
+        registry.register(Toolset::new(
+            "shell",
+            "process execution",
+            &["shell_exec", "exec_command"],
+            &[],
+        ));
+        let registered = BTreeSet::from(["exec_command".to_string()]);
+        let entries = registry.availability(&registered);
+        let shell = entries
+            .iter()
+            .find(|entry| entry.name == "shell")
+            .expect("the shell toolset is listed");
+        assert!(shell.selected);
+        assert!(shell.available());
+        assert!(shell.enabled());
+        assert_eq!(shell.tools, vec!["exec_command".to_string()]);
+        assert_eq!(shell.unavailable, vec!["shell_exec".to_string()]);
+        assert!(shell.reason().is_some_and(|reason| reason.contains("not registered")));
+    }
+
+    #[test]
+    fn a_toolset_with_no_registered_tools_is_not_enabled() {
         let registry = ToolsetRegistry::new();
-        let summary = registry.active_summary().unwrap();
-        let core = summary.iter().find(|(name, _)| name == "core").unwrap();
-        assert!(core.1.iter().any(|tool| tool == "fs_read"));
+        let registered = BTreeSet::from(["fs_read".to_string()]);
+        let entries = registry.availability(&registered);
+        let shell = entries
+            .iter()
+            .find(|entry| entry.name == "shell")
+            .expect("the shell toolset is listed");
+        assert!(shell.selected);
+        assert!(!shell.available());
+        assert!(!shell.enabled());
+        assert!(shell.tools.is_empty());
+        assert!(shell.unavailable.iter().any(|tool| tool == "shell_exec"));
+        assert!(shell
+            .reason()
+            .is_some_and(|reason| reason.contains("policy or configuration")));
+    }
+
+    #[test]
+    fn a_cycle_is_reported_in_availability_instead_of_blanking_the_listing() {
+        let mut registry = ToolsetRegistry::empty();
+        registry.register(Toolset::new("a", "a", &[], &["b"]));
+        registry.register(Toolset::new("b", "b", &[], &["a"]));
+        let entries = registry.availability(&BTreeSet::new());
+        assert_eq!(entries.len(), 2);
+        assert!(entries
+            .iter()
+            .all(|entry| entry.error.as_deref().is_some_and(|error| error.contains("cycle"))));
     }
 }
 

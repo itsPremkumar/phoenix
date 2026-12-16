@@ -67,21 +67,30 @@ pub fn visible_tools_json(registry: &ToolRegistry) -> Value {
 }
 
 pub fn toolsets_json(registry: &ToolRegistry) -> Value {
-    let toolsets = registry.toolsets();
-    let active = toolsets
-        .active_summary()
-        .unwrap_or_default()
+    // The catalogue is the source of truth: a toolset may only advertise the
+    // tools this composition actually registered and can call.
+    let registered: std::collections::BTreeSet<String> = registry
+        .specs()
         .into_iter()
-        .map(|(name, tools)| json!({"name": name, "tools": tools}))
+        .map(|spec| spec.name)
+        .collect();
+    let entries = registry.toolsets().availability(&registered);
+    let active = entries
+        .iter()
+        .filter(|entry| entry.enabled())
+        .map(|entry| json!({"name": &entry.name, "tools": &entry.tools}))
         .collect::<Vec<_>>();
-    let known = toolsets
-        .names()
-        .into_iter()
-        .map(|name| {
+    let known = entries
+        .iter()
+        .map(|entry| {
             json!({
-                "name": name,
-                "description": toolsets.description(&name).unwrap_or_default(),
-                "enabled": toolsets.is_enabled(&name),
+                "name": &entry.name,
+                "description": &entry.description,
+                "enabled": entry.enabled(),
+                "selected": entry.selected,
+                "tools": &entry.tools,
+                "unavailable_tools": &entry.unavailable,
+                "reason": entry.reason(),
             })
         })
         .collect::<Vec<_>>();
@@ -189,6 +198,18 @@ async fn mcp_spend_handler(State(state): State<Arc<ToolsApiState>>) -> impl Into
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::ToolPolicyConfig;
+
+    fn toolset_entry<'a>(toolsets: &'a Value, name: &str) -> &'a Value {
+        toolsets["data"]
+            .as_array()
+            .expect("data is a list")
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("toolset `{name}` is listed"))
+    }
+
     #[test]
     fn compatibility_catalogues_keep_the_expected_envelopes() {
         let registry = crate::ToolRegistry::new(&[], true, &[]).unwrap();
@@ -200,5 +221,85 @@ mod tests {
         let toolsets = super::toolsets_json(&registry);
         assert!(toolsets["data"].is_array());
         assert!(toolsets["active"].is_array());
+    }
+
+    #[test]
+    fn toolsets_never_advertise_tools_the_composition_did_not_register() {
+        let dir = tempfile::tempdir().unwrap();
+        // Shell is off by policy: allow_shell=false, no allowlist.
+        let registry = crate::ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            ..Default::default()
+        })
+        .unwrap();
+        let toolsets = super::toolsets_json(&registry);
+
+        let shell = toolset_entry(&toolsets, "shell");
+        assert_eq!(shell["selected"], true);
+        assert_eq!(shell["enabled"], false);
+        assert_eq!(shell["tools"], json!([]));
+        let unavailable = shell["unavailable_tools"].as_array().expect("a list");
+        for tool in [
+            "shell_exec",
+            "exec_command",
+            "write_stdin",
+            "request_permissions",
+        ] {
+            assert!(
+                unavailable.iter().any(|name| name == tool),
+                "`{tool}` must be reported unavailable: {shell}"
+            );
+        }
+        assert!(
+            shell["reason"].as_str().is_some_and(|reason| {
+                reason.contains("registered") && reason.contains("policy or configuration")
+            }),
+            "{shell}"
+        );
+
+        let active = toolsets["active"].as_array().expect("a list");
+        assert!(
+            !active.iter().any(|entry| entry["name"] == "shell"),
+            "shell must not be active when none of its tools are registered"
+        );
+        let registered: Vec<String> = registry.specs().into_iter().map(|spec| spec.name).collect();
+        for entry in active {
+            for tool in entry["tools"].as_array().expect("a list") {
+                let tool = tool.as_str().expect("tool names are strings");
+                assert!(
+                    registered.iter().any(|name| name == tool),
+                    "active toolset {entry} advertises unregistered `{tool}`"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_enabled_toolset_lists_its_registered_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = crate::ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: phoenix_core::ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let toolsets = super::toolsets_json(&registry);
+
+        let shell = toolset_entry(&toolsets, "shell");
+        assert_eq!(shell["enabled"], true);
+        assert_eq!(shell["unavailable_tools"], json!([]));
+        assert!(
+            shell["reason"].is_null(),
+            "an enabled toolset needs no reason: {shell}"
+        );
+
+        let active = toolsets["active"].as_array().expect("a list");
+        let shell = active
+            .iter()
+            .find(|entry| entry["name"] == "shell")
+            .expect("shell is active");
+        assert_eq!(shell["tools"].as_array().expect("a list").len(), 4);
     }
 }
