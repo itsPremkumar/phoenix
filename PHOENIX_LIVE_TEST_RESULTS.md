@@ -42,6 +42,44 @@ Only commands that actually ran are listed. A declaration is not a result. Count
 | 2026-12-15 | F16b admitted SSE replay/cancel + automation model truth | isolated wrapper `cargo test -p phoenix-api --lib admitted_sse -j 1` (final test code, log `C:\phx-t\f16b-api-tests10.log`); wrapper `cargo test -p phoenix-cli --lib automation_payload_model_is_the_model_that_runs_and_is_recorded_on_the_attempt -j 1` | 3 passed / 0 failed (224.26s); 1 passed / 0 failed (94.06s) |
 | 2026-12-15 | F16b clippy | NOT RUN | Lane did not run clippy on touched crates; workspace clippy baseline is red in untouched code; not claimed as passed |
 
+## 2026-12-16 - UI live closed-loop session (browser-driven)
+
+Revision `3785a29f` + local diff; backend `phoenix serve` PID 4572 on 127.0.0.1:8181; Vite dev UI 127.0.0.1:3000; external SurrealDB ws://127.0.0.1:8000. Model lane: `vireonix/auto` (keyless) because every OpenRouter free model returns `429 free-models-per-day` for this account. Full plan: `PHOENIX_UI_LIVE_TEST_PLAN.md`.
+
+| Case | Result | Evidence |
+|---|---|---|
+| U-00 preflight | PASS | `/api/health` 200 `{status:ok, database:true}`, `/api/ops/status` 200 |
+| U-01 UI load | PASS with D-1 | shell renders; stale thread id `thr_01a24b58...` fires 4x 404 + console error, UI recovers |
+| U-10 `hi` | PASS | streamed reply rendered; OpenRouter attempt first failed (`provider openrouter rate limited`), then `vireonix/auto` answered |
+| U-11 context + memory | PASS | "Your name is Testy" -> "What is my name?" -> "Your name is Testy"; `memory_remember` ran |
+| U-12 new conversation | PASS | welcome screen, old thread intact |
+| U-13 search | PASS | Omni-search "hi" returned matching conversations incl. archived |
+| U-14/U-24 multiline | PASS | Shift+Enter inserted newline (`value="...\n"`), Enter sent one two-line message |
+| U-15 markdown | PASS | DOM: 1 table, 2 `pre`, 1 list, 5 headings after the reply |
+| U-17 stop | PASS | "Stop generating" clicked -> stream stopped, send button back, stopped note + Try again |
+| U-20 reload persistence | PASS | completed markdown reply still rendered after reload |
+| U-21 empty guard | PASS (whitespace) | whitespace-only composer keeps Send disabled; initial empty state needs recheck |
+| U-22 slash palette | PASS | `/` palette listed `/help` and `/schedule` from the server catalog |
+| U-23 @ mention | BLOCKED | roster reports "No agents reported"; palette has nothing to resolve |
+| U-25 failed-run feedback | FAIL -> D-2 | rate-limited run left no error/retry in the transcript |
+| U-33/U-34 folder+file | PASS | `sandbox/u33/hello.txt` on disk, exact content `phoenix-ok` (10 bytes) via `fs_mkdir`/write/read |
+| U-35 file edit | PASS | file now `phoenix-ok` + `line-2` |
+| U-36 shell | BLOCKED by policy | `shell` not registered: `phoenix.toml` `allow_shell=false`, `shell_allowlist=[]`, `process_sandbox=disabled`; agent used `fs_list_dir` instead |
+| U-39 memory across chats | PASS | stored ORCHID in one conversation, asked in another -> "Your project codeword is ORCHID" via `memory_recall`/`memory_context`/`memory_inspect` |
+| U-41 tool failure path | PASS | invalid host -> clean error text, per-host cooldown explained, turn continued |
+| U-50 create project | PASS | "UI Loop Test Project" in UI (All (1)) and `GET /api/projects`; id `prj_01a2...` |
+| U-70 incremental streaming | PASS | observed progressive states (Starting -> tool pills -> partial text -> final) across runs |
+| U-71 two tabs | FAIL -> D-9 | tab B (same thread) did not receive tab A's turns live; after manual reload it showed them |
+| U-72 notifications | PARTIAL | bell panel: 20 unread, per-item Read, All read, toggles render; inbox not cleared to avoid mutating operator state |
+| U-73 messages realtime | FAIL -> D-6 | group room created in UI (grp_01a27f69...) is listed by `/api/groups` but all `/api/groups/{name}/*` reads 404; stream retries in a loop |
+| U-81 unicode | PASS with D-8 | `🐦🔥 مرحبا fn main() {}` stored and rendered (after a second reload - see D-8) |
+| U-84/U-87 all views | PASS | all 42 registry views render via `/?view=<id>` deep links; no blank/error section (lazy chunks need ~3-4s) |
+| U-26 model persistence | FAIL -> D-7 | server holds `composer.model = vireonix/auto`, UI falls back to default after reload |
+| U-18/U-19 rename/delete | BLOCKED | no rename/delete affordance found in chat sidebar or inspector (only Pin) |
+| U-74/U-88 restart | BLOCKED | shared live instance - AGENTS.md/handoff forbid stopping or reconfiguring it |
+
+Defects opened: D-1..D-9 in `PHOENIX_UI_LIVE_TEST_PLAN.md`. Fixes dispatched to subagents (frontend ChatView D-1/D-2/D-7; group-room 404 D-6); results pending.
+
 ## Blocked / unrun (with the exact reason)
 
 | Gate | Status | Reason |

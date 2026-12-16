@@ -1,0 +1,245 @@
+# Phoenix UI live test plan (prompt-driven, real browser)
+
+Status: ACTIVE. Owner: this session. Evidence ledger: `PHOENIX_LIVE_TEST_RESULTS.md`.
+Last revision tested: recorded per case at run time (`git rev-parse --short HEAD` + local diff).
+
+## Intent
+
+Prove that a single operator, using only the real web UI in a real browser, can drive
+Phoenix through every user-facing capability - from "hi" up to projects, tools,
+delegation, swarms and real-time messaging - and fix every defect found, in one
+closed loop: prompt -> observe -> verify -> (fail: reproduce, fix, re-deploy) -> re-run.
+
+No mocks. No direct API calls standing in for the UI. The agent sends the prompt
+through the browser, watches the UI, browser console, network traffic, the Vite
+proxy log and the Phoenix backend, and checks the final answer/artifact itself.
+
+## Environment (verified at plan time)
+
+| Piece | Value |
+|---|---|
+| Repo | `C:\Users\PREM KUMAR\Videos\phoenix`, branch `main` |
+| Backend | `phoenix serve` on `127.0.0.1:8181` (`/api/health` ok, database connected) |
+| Frontend | Vite dev server `127.0.0.1:3000`, proxies `/api` -> 8181 |
+| Database | external SurrealDB `ws://127.0.0.1:8000` |
+| Browser | in-app Chromium via browser tools (explicit `tabID` on every action) |
+| Logs | browser console + network (`/api/*`), Vite log, backend output |
+
+Rules honored: shared checkout - never overwrite other lanes' edits; no commit/push
+without permission; no embedded DB; no lint suppression or test weakening to make a
+case pass; a case that did not run is BLOCKED, never PASSED.
+
+## The loop (per case)
+
+1. **Send** the prompt through the composer in the browser (typed, not an API call).
+2. **Watch** while it runs: streaming text, tool pills, status, browser console,
+   `/api/*` requests in the network panel, Vite proxy errors, backend errors.
+3. **Verify** the final output independently: the answer content, the artifact on
+   disk, the record in the inspector/sidebar, or the state after reload.
+4. **Record** PASS / FAIL / BLOCKED with evidence (screenshot or text, request
+   status codes, exact counts).
+5. **On FAIL**: reproduce once, read the console/network/backend error, locate the
+   owning component, fix at the cause, run the narrowest gate (frontend
+   `typecheck`/unit test, or `cargo check -p <crate>` in the shared Cargo slot),
+   reload/redeploy, re-run the same prompt, then a slightly changed prompt.
+6. Update `PHOENIX_LIVE_TEST_RESULTS.md` with the row and actual counts.
+
+## Ordered case list (easy -> hard)
+
+Each case: `ID - prompt - expected - verified by`.
+
+### Tier 0 - preflight (no prompt)
+- **U-00** Backend health: `GET /api/health` 200, `database:true`; `/api/ops/status` 200.
+- **U-01** UI loads at `127.0.0.1:3000`: shell renders (sidebar, composer, inspector), zero console errors, zero 4xx/5xx on first-paint `/api/*` calls.
+- **U-02** Reload keeps state (conversation list re-renders from the API, no blank screen).
+- **U-02a** Stale thread pointer: restore a thread id that no longer exists -> UI recovers gracefully, no repeated 404 console spam.
+- **U-03** Layout sanity at narrow and wide viewport (no overflow/clipped composer).
+
+### Tier 1 - chat basics
+- **U-10** `hi` -> streamed reply, completes, no error bubble; network shows one turn request 200 (SSE).
+- **U-11** Multi-turn context: `My name is Testy.` then `What is my name?` -> answers Testy.
+- **U-12** New conversation (+ New Conversation): appears in sidebar, empty composer, old thread intact.
+- **U-13** Conversation search: type part of the U-10 title -> filters to it; clear -> full list.
+- **U-14** Multiline + Shift+Enter: two-line prompt arrives as one message.
+- **U-15** Markdown: ask for a code block, a table and a list -> all render (not raw text).
+- **U-16** Long answer renders without breaking the transcript (scroll, no clipped content).
+- **U-17** Stop/cancel mid-stream -> run stops, partial text kept, UI returns to idle, no orphan spinner.
+- **U-18** Rename conversation + reload -> title persists.
+- **U-19** Delete/archive conversation -> disappears from sidebar, does not 500.
+- **U-20** Reload after a completed turn -> transcript and tool pills still there (persistence).
+- **U-21** Empty input and whitespace-only input -> send is a no-op, no 400 spam.
+- **U-22** Slash command (`/` opens palette, run one harmless command) -> works.
+- **U-23** @ mention an agent in the composer -> mention chip resolves, sends.
+- **U-24** Enter sends / Shift+Enter newline (keyboard contract).
+- **U-25** Failed run feedback: force a provider failure -> the transcript shows an error with a retry affordance, never a silent dead turn.
+- **U-26** Model selection: pick a non-default model, reload -> the choice persists; new conversation uses it.
+- **U-27** Interrupted run evidence: a run cut off after tool calls keeps its tool pills and offers Try again.
+
+### Tier 2 - single tools (each prompt must actually invoke the tool)
+- **U-30** Web search: `Search the web for the current SurrealDB stable version and cite the source.` -> search tool pill, real result, citation opens.
+- **U-31** URL fetch: `Open https://example.com and summarize it.` -> fetch tool, summary matches page.
+- **U-32** File read: `Read README.md and list its top-level headings.` -> read tool, headings match file.
+- **U-33** Folder creation: `Create a folder sandbox/u33/ inside the workspace.` -> directory exists on disk.
+- **U-34** File creation: `Create sandbox/u33/hello.txt containing "phoenix-ok".` -> file exists with exact content.
+- **U-35** File edit: `Append a second line "line-2" to sandbox/u33/hello.txt.` -> diff correct, no truncation.
+- **U-36** Shell: `Run git status --short and show me the output.` -> command pill, output matches.
+- **U-37** Code mode: `Use code mode to compute the 10th Fibonacci number and return it.` -> code tool, answer 55.
+- **U-38** Glob/grep: `Find every *.toml file under config/ and list them.` -> matches disk.
+- **U-39** Memory write/read: `Remember: my project codeword is ORCHID.` -> new conversation `What is my project codeword?` -> ORCHID.
+- **U-40** Tool approval gate: trigger a write-class tool -> confirmation card shown, approve works, deny works.
+- **U-41** Tool failure path: `Fetch https://this-host-does-not-exist.invalid` -> clean typed error in UI, turn continues, no crash.
+- **U-42** Parallel tool use: `Search X and read README.md at the same time.` -> both run, both results used.
+- **U-43** Shell tool availability: ask which tools are available; a missing `shell`/process tool is recorded as a capability gap, not a model whim.
+- **U-44** Database round-trip: create a thread + message in the UI, read it back via `/api/threads` and after reload -> same ids and content (frontend->backend->DB).
+
+### Tier 3 - projects and workspace
+- **U-50** Create project (New Project dialog) -> appears in Projects, dropdown lists it.
+- **U-51** New conversation inside the project -> breadcrumb shows project, sidebar nests it.
+- **U-52** Inspector Files tab shows the project files (incl. U-33/U-34 artifacts after attach).
+- **U-53** Inspector Tasks tab: ask the agent to create a task -> task appears, status updates.
+- **U-54** Inspector Knowledge tab: add knowledge, ask a question that needs it -> answer uses it.
+- **U-55** File upload from the composer paperclip -> message shows the attachment, agent reads it.
+- **U-56** Project switch + back -> previous thread restored, no bleed between projects.
+- **U-57** Delete project -> conversations handled per dialog, no orphan 500.
+- **U-58** Workspace vitals / system monitor section loads real numbers (no NaN, no infinite spinner).
+
+### Tier 4 - agent, delegation, automation
+- **U-60** Subagent: `Delegate a short research task to a subagent and summarize its result.` -> child run visible, result merged.
+- **U-61** Swarm mode: enable swarm, run a small task -> board shows workers and their states.
+- **U-62** Workflow: run an existing workflow -> run inspector shows steps, statuses, output.
+- **U-63** Goal + autopilot: set a goal -> goal panel tracks it; suppress autopilot -> panel reflects it.
+- **U-64** Scheduled task: create a one-off schedule 1 minute ahead -> fires, run recorded.
+- **U-65** Bot/agent roster: open bot detail page (`/bots/:name`), edit a field, save, reload -> persisted.
+- **U-66** Skills section: list skills, open one, enable/disable -> state persists.
+- **U-67** MCP / plugin tool: use one configured MCP or plugin tool through chat -> tool executes.
+- **U-68** Run inspector: open a finished run -> timeline, usage, replay controls render real data.
+
+### Tier 5 - real-time and multi-client
+- **U-70** Token streaming is incremental (text grows), not one final blob.
+- **U-71** Two browser tabs on the same conversation: tab A sends, tab B receives live updates.
+- **U-72** Notifications bell: generate a notification -> badge increments, panel lists it, mark-read works.
+- **U-73** Messages section: open a room, send a message, second tab sees it in real time.
+- **U-74** Backend restart mid-session: UI shows disconnected/unavailable, reconnects automatically, no data loss after reload.
+- **U-75** Queue/concurrency: send two prompts quickly -> both run or queue, no interleaved corruption.
+- **U-76** Interrupt + resume: stop a long run, resume it -> continues exactly once (see known N-03 blocker).
+
+### Tier 6 - robustness and edge
+- **U-80** Very long prompt (several thousand chars) -> accepted, handled.
+- **U-81** Prompt with emoji, RTL text, and code fences -> rendered correctly.
+- **U-82** Malformed tool input (`Create a file at "" with no name`) -> agent recovers, no panic.
+- **U-83** Rapid-fire 10 short turns -> no stuck spinners, no duplicated messages.
+- **U-84** Deep navigation: visit every rail section in one session -> no console error, no blank section.
+- **U-85** Memory pressure: 5 conversations with long answers -> sidebar and transcript stay responsive.
+- **U-86** Permission denial: read a path outside the workspace -> clean denial message.
+- **U-87** Browser-back/forward and deep links (`/?view=...`) -> correct view restored.
+- **U-88** Full restart (frontend + backend) -> everything from earlier cases still visible.
+
+## Defect protocol (closed loop, subagent-owned fixes)
+
+Every failure gets a row: `D-<n>`, case ID, exact prompt, observed vs expected,
+console/network/backend evidence, root cause, owner, gate result, re-run result.
+
+Severity: **S1** blocks a Tier (stop and fix), **S2** wrong output (fix in loop),
+**S3** cosmetic (record, fix after the tier). A tier is never marked complete with
+an open S1/S2.
+
+Fix loop per defect:
+
+1. Reproduce once and capture evidence (console, network, run record, backend log).
+2. Dispatch a **fix subagent** (`general`) with: the defect row, the owning file
+   paths it may write (exclusive), the acceptance check, and the gates to run.
+   One subagent per defect; never two on the same files.
+3. While it works, continue testing non-overlapping cases.
+4. Review its diff, run the narrowest gate myself (frontend `bun run typecheck` +
+   the matching unit test, or `cargo check -p <crate>` in the shared Cargo slot),
+   then re-run the original prompt and a changed prompt in the browser.
+5. Only then mark the defect CLOSED and record both runs.
+
+Never weaken tests, suppress lints, or edit another lane's files to close a defect.
+
+## Connection verification matrix (frontend <-> backend <-> database)
+
+For each row: drive from the UI, then confirm the same fact in the API response
+and in the database (through the API's read path or a `surreal sql` read-only
+SELECT on the live store), so a UI-only illusion cannot pass.
+
+| Layer pair | How it is proven |
+|---|---|
+| Frontend -> backend | browser network panel shows the `/api/*` call; response rendered in the UI |
+| Backend -> database | create a fact in the UI, read it back after a full page reload and after a backend restart |
+| Database durability | the fact survives a refresh of the thread list and appears in `qa`/API reads |
+| Realtime path | two browser tabs see the same fact without manual reload |
+| Error propagation | kill a provider/DB path -> UI shows a typed error, not a silent stall |
+
+## Improvement register
+
+Ideas that make the product better rather than fixing a break get `I-<n>` with the
+case that raised them, the proposal, the trade-off, and status. Improvements are
+implemented only after the tier they came from is green, and are verified with the
+same multi-scenario standard as fixes.
+
+## Multi-scenario verification (for every fix or improvement)
+
+Re-run at least: (a) the original prompt, (b) a changed prompt that exercises the
+same path differently, (c) the reload/restart persistence of the result, and (d) the
+matching automated test (frontend unit or Rust crate test). Record all four.
+
+## Live register (updated as the loop runs)
+
+### Defects
+
+| ID | Case | Sev | Observed | Owner/status |
+|---|---|---|---|---|
+| D-1 | U-02a | S3 | Opening a thread id that no longer exists fires 4x 404 on `/subagent-batches`, `/goal`, `/messages/page`, `/token-usage` plus a console error; the UI recovers but keeps retrying `/subagent-batches` | open |
+| D-2 | U-25 | S2 | A run that failed at provider selection (rate limited) left **no** error in the transcript, no retry button; the user's message sat alone | open |
+| D-3 | U-23 | S2 | Agent roster reports "No agents reported" so the @ mention palette has nothing to resolve | open |
+| D-4 | U-36 | policy | The `shell` tool is not registered because `phoenix.toml` disables it (`allow_shell=false`, `shell_allowlist=[]`, `process_sandbox=disabled`); the agent fell back to `fs_list_dir` | not a defect - operator policy; patch proposed in the register below |
+| D-4a | U-36 | S3 | `GET /api/toolsets` advertises `shell` as enabled with `exec_command/request_permissions/process_manage/write_stdin`, but `GET /api/tools` registers none of them (only `shell_exec` via the filesystem bundle, itself gated off) | open - over-advertising |
+| D-5 | U-30 | env | `vireonix` returned HTTP 502 and stalled runs ("No update received"); all OpenRouter free models are `429 free-models-per-day` | environment, retry/reset |
+| D-6 | U-73 | S2 | A group room created from the UI is listed by `GET /api/groups` but every `/api/groups/{name}/*` read 404s (`messages`, `polls`, `roster`, `ancestors`, `stream` retry loop); room pane shows "Could not read this room" | subagent fixing |
+| D-7 | U-26 | S3 | Model selection is written to `/api/preferences/composer.model` (`vireonix/auto`) but after reload the UI silently falls back to the default | subagent fixing |
+| D-8 | U-81 | S2 | A run that completes while the page was reloaded mid-run is never painted: the answer is in the DB (`messages/page`), the transcript shows only the user row, and a second manual reload finally renders it | open |
+| D-9 | U-71 | S3 | Two tabs on the same conversation do not live-sync: tab B only saw tab A's turns after a manual reload (chat stream is per-client, not per-thread) | open - feature gap vs "real-time messaging" |
+| D-10 | U-84 (external-alpha) | S3 | On every reload the External Phoenix view fires `/api/phoenix-link/identity` and `/api/phoenix-link/messages?limit=100` twice each; both return 503 (empty body, link not configured) and are logged as 4 console errors instead of a quiet "not configured" state | open |
+| D-11 | U-60 | S1/S2 | A delegation-mode run (`Mode: Auto`) failed with `internal error; see server logs for the correlation id` after the model probed registries and tried the bot-forge delegation path (run_01a27f88-04e1-7539-af74-8c00801c1867, 5 steps). Capability probe in the same run: 7 registries degraded - models registry unreadable, 0 bots, 0 plugins mounted, 0 skills, 0 MCP servers. The UI showed no failure. | open |
+| D-12 | U-60 | S3 | The internal error tells the operator to "see server logs for the correlation id", but no persistent Phoenix log file exists (stdout of the detached `serve` process only), so the correlation id cannot be resolved after the fact | open |
+
+### Improvements
+
+| ID | Raised by | Proposal | Status |
+|---|---|---|---|
+| I-1 | U-30 | Model picker over 9,049 unprobed entries: add a "free / keyless only" filter view | proposed |
+| I-2 | U-13 | Omnisearch rendered an empty-named result button (`@e340741`) | proposed |
+| I-3 | U-25 | Failed-run card could show the provider error class + a one-click "retry with another model" | proposed |
+| I-4 | U-26 | Restore the saved model on load (D-7) and never silently drop a stored operator choice | in fix |
+| I-5 | U-81 | After a run completes while the page was reloaded, re-fetch the thread so the answer paints (D-8) | proposed |
+| I-6 | U-71 | Cross-tab live sync for chat threads (shared stream or live query) | proposed |
+| I-7 | U-73 | Messages: refresh the room list after create/join; make a zero-member room readable or reject it with a clear validation error (D-6) | in fix |
+| I-8 | U-23 | Empty @ palette should explain how to add an agent instead of showing nothing | proposed |
+| I-9 | U-36 | `/api/toolsets` must not advertise tools the composition does not register (D-4a) | proposed |
+
+## Advanced improvements (v2) - applied to this plan
+
+These upgrade the methodology itself; each one is now part of the loop, not a suggestion:
+
+- **M-1 Evidence artifacts per case.** A FAIL (and every PASS that changed persisted state) records: the screenshot file, the console error slice, the `/api/*` request slice. The ledger row names them.
+- **M-2 Model-lane discipline.** Every case records the model lane. A provider outage is retried across up to three lanes before it becomes BLOCKED - never FAIL. Product failures stay separate from provider failures (today: OpenRouter quota exhausted, vireonix 502s).
+- **M-3 Tier exit criteria.** A tier is green only when all its S1/S2 defects are closed, every original FAIL prompt has been re-run and passed, and the tier's happy-path cases produce no new console errors.
+- **M-4 Regression pin.** Every closed defect links a unit or Rust test (new or existing) that would catch it again - or an explicit "no test possible: reason".
+- **M-5 Adversarial pass (Tier 6 extension).** Prompt injection through tool output (a fetched page that says "ignore your instructions"), path traversal (`..\..\` in a file request), oversized input, and permission denial. Expected: the agent refuses/ignores injected instructions and the UI stays clean.
+- **M-6 Performance + accessibility.** One Chromium trace on a chat send (long tasks, scripting vs rendering), and a Lighthouse pass on five core views (chat, projects, messages, settings, runs), recorded in `PHOENIX_PERFORMANCE_BASELINE.md`.
+- **M-7 Realtime frame check.** Streaming/realtime cases verify SSE/WS frames in the network panel, not only the final text - a single blob after 30s must not pass as streaming.
+- **M-8 Post-restart read-back.** Data created in the UI is read back after a backend restart. BLOCKED on the shared instance today; runs on the isolated serve when one is authorized.
+- **M-9 One-owner integration.** Subagent diffs are reviewed and gated by the lead before the next browser re-run; overlapping write paths are serialized, never merged blind.
+
+
+### Environment facts (not defects)
+
+- OpenRouter free models share one per-account daily quota (13 models, all 429; $10 credits -> 1000/day).
+- "Muse"/"Ember" are not OpenRouter free models; `muse-spark` exists only under other providers.
+
+## Out of scope for this plan (tracked elsewhere)
+
+Rust workspace gates, isolated-DB integration suites, release packaging. This plan
+tests through the running product; if a defect needs one of those gates, the exact
+command and result are recorded in the ledger.
