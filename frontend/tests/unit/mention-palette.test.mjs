@@ -1,0 +1,110 @@
+// mention-palette.test.mjs - the shared @ palette body owns its empty state.
+//
+// I-8: typing "@" with an empty agent roster left the palette explaining
+// nothing. `buildMentionRows` still emits an `@everyone` row for an empty
+// roster (it resolves nobody and is refused), so the list was not literally
+// empty - but a lone disabled row is a dead end, not an explanation. The
+// grouping helper is the one part both palettes (chat composer and Messages)
+// render, so it is where the explanatory section is owned and pinned.
+//
+// The module is .tsx and imports JSX runtime + icons. It is transpiled and
+// loaded with those two specifiers pointed at tiny data: stubs - the same
+// approach tests/support/test-modules.mjs uses for value modules - so the
+// grouping runs for real without a DOM.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+
+const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+
+const jsxRuntime = dataUrl(`
+export const Fragment = Symbol("Fragment");
+export function jsx(type, props, key) { return { type, props, key }; }
+export function jsxs(type, props, key) { return { type, props, key }; }
+`);
+
+const lucide = dataUrl(`
+export const ArrowLeftRight = () => null;
+export const AtSign = () => null;
+export const Users = () => null;
+`);
+
+const source = readFileSync(new URL("../../src/lib/mention-palette.tsx", import.meta.url), "utf8")
+  .replace('from "lucide-react"', `from "${lucide}"`);
+
+const compiled = ts
+  .transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  })
+  .outputText.replace('from "react/jsx-runtime"', `from "${jsxRuntime}"`);
+
+const { mentionSections } = await import(dataUrl(compiled));
+
+/** One MentionRow; only the fields the grouping reads are varied. */
+const row = (overrides = {}) => ({
+  id: "bot:ada",
+  mode: "mention",
+  token: "@bot:ada",
+  title: "Ada",
+  subtitle: "Agent",
+  badge: "@ada",
+  avatar: "",
+  status: null,
+  resolves: ["ada"],
+  refusal: null,
+  ...overrides,
+});
+
+const everyone = (resolves) =>
+  row({ id: "everyone", mode: "everyone", token: "@everyone", title: "@everyone", badge: "everyone", resolves });
+
+test("no matching rows says so instead of rendering silence", () => {
+  const sections = mentionSections([]);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].id, "empty");
+  assert.deepEqual(sections[0].rows, [], "the empty state is a heading, never an option");
+  assert.match(sections[0].label, /create an agent in Agents/i);
+  // A typo against a full roster produces the same empty list as an empty
+  // roster, so this case may not claim the roster has no agents.
+  assert.doesNotMatch(sections[0].label, /No agents available/i);
+});
+
+test("an empty roster's lone refused @everyone row is explained, and kept", () => {
+  const sections = mentionSections([everyone([])]);
+  assert.equal(sections[0].id, "empty", "the guidance leads");
+  assert.match(sections[0].label, /No agents available - create one in Agents/);
+  const rows = sections.flatMap((section) => section.rows);
+  assert.deepEqual(
+    rows.map(({ row: r, index }) => [r.id, index]),
+    [["everyone", 0]],
+    "the row stays rendered: aria-activedescendant points at its index",
+  );
+});
+
+test("a refused @everyone with real targets keeps its row and adds no empty state", () => {
+  // Over the fan-out ceiling is a refusal too, but the roster is not empty;
+  // claiming "No agents available" there would be false.
+  const sections = mentionSections([everyone(["ada", "grace"])]);
+  assert.equal(sections.some((section) => section.id === "empty"), false);
+  assert.equal(sections.flatMap((section) => section.rows).length, 1);
+});
+
+test("ordinary rows are grouped in tag, mode, broad order with flat indices", () => {
+  const rows = [
+    row(),
+    row({ id: "switch:ada", mode: "switch", token: "@bot:ada" }),
+    everyone(["ada"]),
+  ];
+  const sections = mentionSections(rows);
+  assert.deepEqual(sections.map((section) => section.id), ["tag", "mode", "broad"]);
+  assert.deepEqual(
+    sections.flatMap((section) => section.rows.map(({ index }) => index)),
+    [0, 1, 2],
+    "the flat row index survives grouping, for keyboard navigation and aria-selected",
+  );
+});

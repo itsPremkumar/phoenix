@@ -9,6 +9,22 @@ import { projectStatusText } from "@/lib/chat-shell";
 import type { Thread } from "@/types/chat";
 import { threadTitle } from "@/lib/threads-ext";
 
+/**
+ * The first label that is not blank.
+ *
+ * Omnisearch rows are allowed to carry missing text (a bot with no display
+ * name, a project whose name never arrived), and a button whose only content
+ * is an icon has no accessible name at all. Callers fall through to an
+ * identifier and then to a stated placeholder, so no result is ever nameless.
+ */
+function firstLabel(...labels: Array<string | null | undefined>): string {
+  for (const label of labels) {
+    const trimmed = (label ?? "").trim();
+    if (trimmed) return trimmed;
+  }
+  return "";
+}
+
 export interface OmnisearchModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -168,9 +184,10 @@ export function OmnisearchModal({
             <button
               type="button"
               onClick={() => setQuery("")}
+              aria-label="Clear search"
               className="p-1 rounded-md text-muted-foreground hover:text-foreground"
             >
-              <X className="size-3.5" />
+              <X className="size-3.5" aria-hidden="true" />
             </button>
           )}
           <kbd className="px-1.5 py-0.5 rounded border border-border text-[11px] font-mono text-muted-foreground">
@@ -192,9 +209,10 @@ export function OmnisearchModal({
                   onClose();
                   onNewConversation();
                 }}
+                aria-label="New Conversation"
                 className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
               >
-                <Plus className="size-3.5 text-primary" />
+                <Plus className="size-3.5 text-primary" aria-hidden="true" />
                 <span>New Conversation</span>
               </button>
               <button
@@ -203,9 +221,10 @@ export function OmnisearchModal({
                   onClose();
                   onNewProject();
                 }}
+                aria-label="New Project"
                 className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
               >
-                <Folder className="size-3.5 text-primary" />
+                <Folder className="size-3.5 text-primary" aria-hidden="true" />
                 <span>New Project</span>
               </button>
               <button
@@ -214,9 +233,10 @@ export function OmnisearchModal({
                   onClose();
                   onOpenSettings();
                 }}
+                aria-label="Settings"
                 className="flex items-center gap-2 px-3 py-2 rounded-xl bg-muted/40 hover:bg-primary/10 hover:text-primary text-xs font-medium text-left transition-colors"
               >
-                <Settings className="size-3.5 text-primary" />
+                <Settings className="size-3.5 text-primary" aria-hidden="true" />
                 <span>Settings</span>
               </button>
             </div>
@@ -238,10 +258,11 @@ export function OmnisearchModal({
                       onClose();
                       onSelectBot(bot);
                     }}
+                    aria-label={`Switch to agent ${firstLabel(botDisplayName(bot), bot.name) || "unnamed agent"}`}
                     className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0">
+                      <div className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0" aria-hidden="true">
                         {bot.avatar || <Code2 className="size-3.5" />}
                       </div>
                       <div className="truncate">
@@ -253,7 +274,7 @@ export function OmnisearchModal({
                         </span>
                       </div>
                     </div>
-                    <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -281,10 +302,11 @@ export function OmnisearchModal({
                       onClose();
                       onSelectProject(p.id);
                     }}
+                    aria-label={`Scope workspace to ${firstLabel(p.name, p.id) || "unnamed project"}`}
                     className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Folder className="size-4 text-primary shrink-0" />
+                      <Folder className="size-4 text-primary shrink-0" aria-hidden="true" />
                       <div className="truncate">
                         <span className="text-xs font-medium text-foreground">{p.name || p.id}</span>
                         <span className="text-[11px] text-muted-foreground ml-2 font-mono">
@@ -292,7 +314,7 @@ export function OmnisearchModal({
                         </span>
                       </div>
                     </div>
-                    <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -319,10 +341,11 @@ export function OmnisearchModal({
                       onClose();
                       onSelectThread(t.thread_id);
                     }}
+                    aria-label={`Open conversation ${firstLabel(threadTitle(t as unknown as Record<string, unknown>), t.thread_id) || "untitled"}`}
                     className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-muted/60 text-left transition-colors group"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <MessageSquare className="size-3.5 text-muted-foreground shrink-0" />
+                      <MessageSquare className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
                       <span className="text-xs text-foreground truncate">
                         {threadTitle(t as unknown as Record<string, unknown>)}
                       </span>

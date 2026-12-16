@@ -8,6 +8,12 @@
  *
  * The body was byte-identical in both callers; it lives here so a change to
  * one palette cannot silently leave the other behind.
+ *
+ * The empty state is owned here too, because the callers render this list and
+ * nothing else: a palette that returns no sections is silence on screen, and
+ * silence is indistinguishable from a picker that failed to open. The
+ * explanatory section is additive - real rows stay rendered, so the
+ * `aria-activedescendant` id a caller points at still exists.
  */
 import type { ReactNode } from "react";
 import { ArrowLeftRight, AtSign, Users } from "lucide-react";
@@ -20,9 +26,23 @@ export interface MentionSection {
   rows: Array<{ row: MentionRow; index: number }>;
 }
 
+/** A heading-only section: the palette's explanation, never an option. */
+function emptySection(label: string): MentionSection {
+  return {
+    id: "empty",
+    label,
+    icon: <AtSign className="size-3.5 text-primary" />,
+    rows: [],
+  };
+}
+
 /** Rows grouped under their section heading, for the palette body. */
 export function mentionSections(rows: MentionRow[]): MentionSection[] {
-  if (rows.length === 0) return [];
+  if (rows.length === 0) {
+    // A query that matched nothing says so. It must not claim the roster is
+    // empty: the same silence is produced by a typo against a full roster.
+    return [emptySection("Type a name, or create an agent in Agents")];
+  }
   const groups: MentionSection[] = [
     { id: "tag", label: "Tag an agent", icon: <AtSign className="size-3.5 text-primary" />, rows: [] },
     { id: "mode", label: "Bot mode — switch this chat's agent", icon: <ArrowLeftRight className="size-3.5 text-primary" />, rows: [] },
@@ -33,5 +53,13 @@ export function mentionSections(rows: MentionRow[]): MentionSection[] {
     const section = groups[bucket];
     if (section) section.rows.push({ row, index });
   });
-  return groups.filter((g) => g.rows.length > 0);
+  const sections = groups.filter((g) => g.rows.length > 0);
+  // `buildMentionRows` always emits an `@everyone` row, even for an empty
+  // roster, where it resolves nobody and is refused. A lone refused row is a
+  // dead end; the roster being empty is known from its zero targets, so the
+  // palette also says how to make the next tag possible.
+  if (rows.every((row) => row.mode === "everyone" && row.resolves.length === 0)) {
+    sections.unshift(emptySection("No agents available - create one in Agents"));
+  }
+  return sections;
 }
