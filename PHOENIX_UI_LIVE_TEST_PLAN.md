@@ -134,6 +134,45 @@ Each case: `ID - prompt - expected - verified by`.
 - **U-87** Browser-back/forward and deep links (`/?view=...`) -> correct view restored.
 - **U-88** Full restart (frontend + backend) -> everything from earlier cases still visible.
 
+### Tier 7 - project collaboration: single agent first, then multiple
+
+Every case is prompt-driven in the real UI and verified on four layers at once:
+UI text/DOM, API response, database read-back (through the API after reload), and
+console/network cleanliness. A case passes only when all four agree.
+
+#### Phase P - one agent, end to end (baseline before any multi-agent work)
+- **P-01** Create a project from the UI (name, description, folder, instructions) -> listed in Projects and via `/api/projects`.
+- **P-02** Start a conversation inside the project -> breadcrumb/header shows the project, thread nests under it.
+- **P-03** Ask the agent to create a file in the project folder -> project inspector Files tab lists it, disk matches.
+- **P-04** Ask the agent to create a board task -> inspector Tasks tab and Board card agree.
+- **P-05** Add knowledge (inspector Knowledge tab), ask a question that needs it -> answer uses it.
+- **P-06** Project instructions are honored ("always answer in one short sentence") -> a prompt that would normally be long comes back short.
+- **P-07** Project folder scoping: file writes stay inside the project folder; an outside path is refused cleanly.
+- **P-08** Reload + reopen the project thread -> transcript, files, tasks all persist.
+- **P-09** Project conversation runs appear in Runs/Run inspector with project attribution.
+- **P-10** Project messages room: open, send, second tab receives live.
+- **P-11** Delete the project -> conversations handled per dialog, no orphan records (API re-check).
+
+#### Phase M - multiple agents
+- **M-01** Create 2+ agent personas in Agents (name, description, model) -> roster non-empty, @ palette resolves them.
+- **M-02** Assign agents to the project crew -> project header/crew panel shows them.
+- **M-03** Group room with both agents: send one message -> both reply, transcript keeps authors distinct.
+- **M-04** @ mention exactly one agent in the room -> only that one replies.
+- **M-05** Subagent delegation (`task`/delegate) -> a real child run appears under the parent, its result merged.
+- **M-06** Swarm run on a small task -> board shows workers and their states.
+- **M-07** War Room / Deliberation -> stages, quorum and dissent recorded.
+- **M-08** Two concurrent runs from two agents -> no interleaved corruption, both complete.
+- **M-09** Failure isolation: one agent on a dead provider fails -> the other agent and the room continue.
+- **M-10** Budget/limits: a capped run stops with a typed budget error, not a silent stall.
+- **M-11** Realtime matrix: each collaboration surface (room stream, board, runs, notifications, project inspector) updates a second tab without reload.
+- **M-12** Restart the backend mid-collaboration -> rooms reconnect, runs recover per policy, nothing duplicated.
+
+#### Automation rules for Tier 7
+- I drive every case through the browser with scripted prompts; each script records the prompt, waits on a condition, then asserts UI/API/DB.
+- Assertions are exact (counts, ids, file contents), never "looks fine".
+- A provider outage is BLOCKED after three lanes are tried - never FAIL.
+- Any defect found is filed in the register and fixed by a subagent on exclusive paths, then the same case and a changed variant are re-run.
+
 ## Defect protocol (closed loop, subagent-owned fixes)
 
 Every failure gets a row: `D-<n>`, case ID, exact prompt, observed vs expected,
