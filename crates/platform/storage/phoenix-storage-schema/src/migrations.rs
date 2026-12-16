@@ -224,6 +224,37 @@ pub fn data_backfills(owners: OwnerConfig<'_>) -> Vec<DataBackfill> {
     backfills
 }
 
+/// Resolve one `(version, group index)` from the embedded boot migration set,
+/// whether or not the group is still classified as a data backfill.
+///
+/// A database created while a group was deferred keeps a `pending` row in
+/// `schema_backfill` even after a later binary reclassifies the group into the
+/// boot path (mixed DDL+data groups must run at boot). The release step still
+/// has to drain that row: boot statements are idempotent by design, so the
+/// group runs once more and is recorded applied. `None` means the version or
+/// the group no longer exists in the boot set at all - a genuinely unknown
+/// ledger reference.
+pub fn data_backfill_group(
+    version: u32,
+    group_index: usize,
+    owners: OwnerConfig<'_>,
+) -> Option<DataBackfill> {
+    migrations(owners)
+        .into_iter()
+        .find(|migration| migration.version == version)
+        .and_then(|migration| {
+            migration
+                .statements
+                .get(group_index)
+                .map(|statement| DataBackfill {
+                    version: migration.version,
+                    group_index,
+                    name: migration.name,
+                    statement: statement.clone(),
+                })
+        })
+}
+
 /// Exact SHA-256 checksums of the *pre-change* bytes of the files whose DDL
 /// was rewritten. Version 21 was additionally changed to add `owner_id` to
 /// `unification_audit` (S-07); its pin is the original file at `55c66da^`.
@@ -2179,6 +2210,27 @@ mod tests {
                 "{version} group {index} would defer its DDL to the release step"
             );
         }
+    }
+
+    /// A ledger row can outlive a group's data classification: the group is
+    /// still in the boot set, so the release step must resolve it by identity.
+    #[test]
+    fn a_ledgered_group_resolves_from_the_boot_set_after_reclassification() {
+        let owners = OwnerConfig::defaults();
+        let group = data_backfill_group(4, 1, owners).expect("0004 group 1 is a boot group");
+        let all = migrations(owners);
+        let migration = all
+            .iter()
+            .find(|migration| migration.version == 4)
+            .expect("0004 is embedded");
+        assert_eq!(group.statement, migration.statements[1]);
+        assert!(group.statement.contains("DEFINE TABLE IF NOT EXISTS thread"));
+        assert!(
+            !DATA_BACKFILL_GROUPS.contains(&(4, 1)),
+            "the group is no longer data-classified, which is exactly the stale-ledger case"
+        );
+        assert!(data_backfill_group(9_999, 0, owners).is_none());
+        assert!(data_backfill_group(4, 9_999, owners).is_none());
     }
 
     /// First SQL keyword of a statement group, after skipping leading

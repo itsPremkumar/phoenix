@@ -1100,6 +1100,12 @@ impl SurrealEngine {
     /// explicit release step (`phoenix db migrate`); it never runs from a
     /// plain boot. Groups are executed in ledger order and marked applied one
     /// by one, so an interrupted run resumes with the first unapplied group.
+    ///
+    /// A pending row is resolved through the current data classification first,
+    /// then through the embedded boot set by `(version, group index)`: a group
+    /// that was deferred by an older binary but has since been reclassified
+    /// into the boot path still drains (its statement is idempotent). Only a
+    /// row that exists in no boot migration is an error.
     pub async fn apply_pending_data_backfills(&self) -> SurrealResult<usize> {
         #[derive(surrealdb::types::SurrealValue)]
         struct PendingBackfill {
@@ -1143,6 +1149,10 @@ impl SurrealEngine {
             let backfill = backfills
                 .iter()
                 .find(|backfill| backfill.version == version && backfill.group_index == group_index)
+                .cloned()
+                .or_else(|| {
+                    migrations::data_backfill_group(version, group_index, owners.as_config())
+                })
                 .ok_or_else(|| {
                     SurrealError::Query(format!(
                         "the backfill ledger references unknown migration group \
@@ -3231,8 +3241,8 @@ mod tests {
         assert!(
             backfills_before
                 .iter()
-                .any(|row| row.version == 106 && row.group_index == 0),
-            "0106's defaults fill is a data group"
+                .any(|row| row.version == 113 && row.group_index == 0),
+            "0113's defaults fill is a data group"
         );
         assert!(
             backfills_before.iter().all(|row| row.status == "pending"),
@@ -3294,13 +3304,14 @@ mod tests {
             .query("SELECT version, group_index, status FROM schema_backfill ORDER BY version, group_index;")
             .await
             .expect("schema_backfill is readable");
-        assert_eq!(
-            backfills.len(),
-            1,
-            "only 0106's data group is new: {backfills:?}"
-        );
-        assert_eq!((backfills[0].version, backfills[0].group_index), (106, 0));
-        assert_eq!(backfills[0].status, "pending");
+        // 0101 was applied by the previous release; only 0113 is new and left
+        // pending for the release step.
+        let pending: Vec<&BackfillRow> = backfills
+            .iter()
+            .filter(|row| row.status == "pending")
+            .collect();
+        assert_eq!(pending.len(), 1, "only 0113's data group is new: {backfills:?}");
+        assert_eq!((pending[0].version, pending[0].group_index), (113, 0));
 
         // The explicit release step runs it exactly once.
         assert_eq!(
@@ -3318,10 +3329,76 @@ mod tests {
             0
         );
         let applied: Vec<BackfillRow> = engine
-            .query("SELECT version, group_index, status FROM schema_backfill WHERE version = 106;")
+            .query("SELECT version, group_index, status FROM schema_backfill WHERE version = 113;")
             .await
             .expect("schema_backfill is readable");
         assert_eq!(applied[0].status, "applied");
+    }
+
+    /// A database created while a group was deferred keeps a `pending` ledger
+    /// row after the group is reclassified into the boot path. The release step
+    /// must drain it from the embedded boot set (the statement is idempotent)
+    /// instead of failing with "unknown migration group".
+    #[tokio::test]
+    async fn a_pending_row_for_a_reclassified_group_drains_from_the_boot_set() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated engine opens and applies every migration");
+        let pending_before = engine
+            .pending_data_backfills()
+            .await
+            .expect("the ledger is readable")
+            .len();
+        // 0004 group 1 was deferred by an older binary; it now runs at boot.
+        engine
+            .execute_with(
+                "CREATE type::record('schema_backfill', '4_1') SET version = 4, \
+                 group_index = 1, name = '0004_core', status = 'pending';",
+                vec![],
+            )
+            .await
+            .expect("the stale pending row is seeded");
+
+        let applied = engine
+            .apply_pending_data_backfills()
+            .await
+            .expect("a reclassified group drains instead of erroring");
+        assert_eq!(
+            applied,
+            pending_before + 1,
+            "every pending row, including the reclassified 4/1, runs once"
+        );
+
+        let rows: Vec<BackfillRow> = engine
+            .query(
+                "SELECT version, group_index, status FROM schema_backfill \
+                 WHERE version = 4 AND group_index = 1;",
+            )
+            .await
+            .expect("schema_backfill is readable");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, "applied");
+
+        // A row that exists in no boot migration is still an error: the
+        // fallback resolves real groups, it does not paper over corruption.
+        engine
+            .execute_with(
+                "CREATE type::record('schema_backfill', '9999_0') SET version = 9999, \
+                 group_index = 0, name = 'unknown', status = 'pending';",
+                vec![],
+            )
+            .await
+            .expect("the unknown pending row is seeded");
+        let error = engine
+            .apply_pending_data_backfills()
+            .await
+            .expect_err("a genuinely unknown group still errors");
+        assert!(
+            error
+                .to_string()
+                .contains("unknown migration group 9999/0"),
+            "{error}"
+        );
     }
 
     /// Idempotency-by-invariant is the accepted atomicity design (statement
