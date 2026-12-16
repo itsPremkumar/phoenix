@@ -48,9 +48,9 @@ BLOCKED, FIXED_PENDING_VERIFICATION, VERIFIED, COMPLETED.
 
 | ID | Sev | Status | Defect |
 |---|---|---|---|
-| N-01 | S1 | OPEN | A fresh boot leaves the `thread` schema incomplete: `0004_core` group 1 mixes thread DDL with data updates and is gated as a backfill, so `POST /api/threads` returns 500 until `db migrate` runs. This blocks F15's 5 estop tests. |
-| N-02 | S2 | OPEN | `phoenix db status` and `db migrate` fail on a brand-new empty database (`schema_version` does not exist, exit 1); only `serve` bootstraps the ledger. |
-| N-03 | S1 | OPEN | An interrupted root chat run is recovered as resumable, but both resume routes return 503 because the typed repository does not expose `is_resumable_root_chat` / `is_resumable_subagent`. "Resumes exactly once" is unproven. |
+| N-01 | S1 | FIXED_PENDING_VERIFICATION | Migration `0117_reapply_deferred_schema_ddl` reissues the idempotent DDL of the three mixed DDL+UPDATE groups (`0004_core` thread/mcp_task, `0016_artifact` 21 tables); registered after 0116 with count/order pins. Evidence: `.superpowers/sdd/phoenix-advanced-plan/reports/W-n01-migrations-report.md` (schema tests 38/38, isolated 5 migration tests + estop_authority 6/6 passed). |
+| N-02 | S2 | FIXED_PENDING_VERIFICATION | `read_applied_migrations` checks `table_names()` before reading `schema_version`, so `db status`/`db migrate` work on an empty database and stay read-only; genuine query errors still propagate. Evidence: W-n01-migrations-report.md (5 new engine tests + malformed-ledger test). |
+| N-03 | S1 | FIXED_PENDING_VERIFICATION | `is_resumable_root_chat`/`is_resumable_subagent` implemented on the typed `RunRepository` (shared predicate with startup recovery; subagent runs now recover to `paused` too) and delegated by the facade. Gates: `run_recovery` storage target 2/2 (isolated store); `phoenix-agent --lib interrupted_` 5/5 (root resume, subagent resume with bot identity, concurrent double-resume executes exactly once, dropped-stream cancel, interrupted side effect not replayed across a real client restart). Live gateway route check remains unrun (running gateway predates the fix). |
 
 ## Real-bug candidates from the F01 parity inventory (to verify before fixing)
 

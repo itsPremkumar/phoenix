@@ -301,9 +301,9 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
         ps_quote(&log_dir.to_string_lossy()),
         ps_quote(&icon.to_string_lossy()),
     );
-    if quiet {
-        host_command.push_str(" -Quiet");
-    }
+    let switches = host_switches(quiet);
+    host_command.push(' ');
+    host_command.push_str(switches);
     host_command.push_str(&format!(
         " >> {} 2>> {}",
         ps_quote(&dir.join("stdout.log").to_string_lossy()),
@@ -528,4 +528,28 @@ fn ensure_frontend(url: &str) -> Result<()> {
         .spawn()
         .context("the Phoenix frontend could not be started; Node.js must be on PATH")?;
     Ok(())
+}
+
+/// Extra switches for the PowerShell host start.
+///
+/// An interactive start (the login launcher or a manual `phoenix tray`) opens
+/// the web UI once the server is ready; the supervisor's watchdog restarts the
+/// host quietly, so it never opens a duplicate browser tab.
+fn host_switches(quiet: bool) -> &'static str {
+    if quiet {
+        "-Quiet"
+    } else {
+        "-OpenUi"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watchdog_restarts_stay_quiet_and_never_open_the_ui() {
+        assert_eq!(host_switches(true), "-Quiet");
+        assert_eq!(host_switches(false), "-OpenUi");
+    }
 }

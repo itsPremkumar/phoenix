@@ -13,7 +13,8 @@ param(
     [string]$WorkingDir = '',
     [Parameter(Mandatory = $false)][string]$LogDir = "",
     [Parameter(Mandatory = $false)][string]$IconPath = "",
-    [Parameter(Mandatory = $false)][switch]$Quiet
+    [Parameter(Mandatory = $false)][switch]$Quiet,
+    [Parameter(Mandatory = $false)][switch]$OpenUi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -196,6 +197,7 @@ function Restart-PhoenixService {
 }
 
 $script:healthy = $false
+$script:uiOpened = $false
 $iconActive = New-PhoenixIcon -Active $true
 $iconIdle = New-PhoenixIcon -Active $false
 
@@ -273,6 +275,18 @@ $refresh = {
     $startItem.Enabled = -not $health.Up
     $stopItem.Enabled = $health.Up
     $restartItem.Enabled = $health.Up
+    # The login launcher and a manual `phoenix tray` ask for the UI once; a
+    # watchdog restart is quiet and never opens a second browser tab. The page
+    # is opened only after readiness, so the browser lands on a live server.
+    if ($OpenUi -and $health.Up -and -not $script:uiOpened) {
+        $script:uiOpened = $true
+        try {
+            Start-Process -FilePath $UiUrl | Out-Null
+            Write-Output ("opened the Phoenix UI at {0}" -f $UiUrl)
+        } catch {
+            Write-Warning ("The Phoenix UI could not be opened: {0}" -f $_.Exception.Message)
+        }
+    }
 }
 
 & $refresh

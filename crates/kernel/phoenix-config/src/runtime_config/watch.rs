@@ -7,14 +7,16 @@
 //! validation failure keeps the last good snapshot and emits
 //! `config.reload.rejected`. An unreadable target (file replaced, directory
 //! moved) is retried with exponential backoff and a warning - the watcher
-//! never dies silently.
+//! never dies silently. An absent target is not an error: it contributes no
+//! layer (the lower layer is kept) and is skipped, so an optional file that
+//! was never installed cannot stall the watcher in a rejection/backoff loop.
 //!
 //! `notify` is not a workspace dependency, so this deliberately reuses the
 //! existing poll-based infrastructure instead of adding a new crate.
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -37,8 +39,26 @@ pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(500);
 pub const DEFAULT_BACKOFF_BASE: Duration = Duration::from_millis(250);
 pub const DEFAULT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
+/// The canonical sources, used to repair targets whose configured path does
+/// not exist: the serve wiring derives `models.toml`/`providers.toml` from the
+/// configuration directory, which is empty when `phoenix.toml` itself was
+/// discovered as a relative path.
+fn locator_sources() -> Option<SourceSet> {
+    match crate::model_config::discover() {
+        Ok(sources) => Some(sources),
+        Err(error) => {
+            tracing::debug!(
+                %error,
+                "watch targets are incomplete and the model-config locator found no sources"
+            );
+            None
+        }
+    }
+}
+
 /// The files the watcher re-reads. Paths are injected (resolved by the
-/// locator in production, tempdirs in tests).
+/// locator in production, tempdirs in tests); [`WatchTargets::resolved`]
+/// repairs configured paths that do not exist before watching starts.
 #[derive(Debug, Clone)]
 pub struct WatchTargets {
     pub models: PathBuf,
@@ -70,10 +90,69 @@ impl WatchTargets {
         }
         paths
     }
+
+    /// Repair targets that do not exist through the model-config locator.
+    ///
+    /// Existing paths are always kept, so injected targets (tests, explicit
+    /// operator paths) are never second-guessed. An absent optional plugin
+    /// overlay is dropped instead of being polled forever.
+    fn resolved(&self) -> Self {
+        if self.is_fully_present() {
+            return self.clone();
+        }
+        match locator_sources() {
+            Some(sources) => {
+                let resolved = self.resolved_with(&sources);
+                if resolved.models != self.models
+                    || resolved.providers != self.providers
+                    || resolved.operator != self.operator
+                {
+                    tracing::debug!(
+                        models = %resolved.models.display(),
+                        providers = %resolved.providers.display(),
+                        operator = %resolved.operator.display(),
+                        "resolved absent watch targets through the model-config locator"
+                    );
+                }
+                resolved
+            }
+            None => self.clone(),
+        }
+    }
+
+    fn is_fully_present(&self) -> bool {
+        self.models.is_file()
+            && self.providers.is_file()
+            && self.operator.is_file()
+            && self
+                .plugin_enablement
+                .as_deref()
+                .is_none_or(|path| path.is_file())
+    }
+
+    /// Pure resolution core: keep every configured path that exists and fall
+    /// back to the locator's source for the ones that do not.
+    fn resolved_with(&self, sources: &SourceSet) -> Self {
+        let pick = |configured: &Path, canonical: &Path| {
+            if configured.is_file() {
+                configured.to_path_buf()
+            } else {
+                canonical.to_path_buf()
+            }
+        };
+        Self {
+            models: pick(&self.models, &sources.models),
+            providers: pick(&self.providers, &sources.providers),
+            operator: pick(&self.operator, &sources.operator),
+            plugin_enablement: self.plugin_enablement.clone().filter(|path| path.is_file()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetErrorKind {
+    /// The target does not exist: it contributes no layer and is not retried.
+    Absent,
     /// The file could not be stat'ed/opened/read: retry with backoff.
     Io,
     /// The content is not valid: keep the last good snapshot until it changes.
@@ -119,16 +198,32 @@ fn read_bounded(path: &Path, layer: LayerSource, section: Section) -> Result<Str
         kind,
         reason,
     };
-    let metadata = std::fs::metadata(path)
-        .map_err(|source| error(TargetErrorKind::Io, format!("cannot stat file: {source}")))?;
+    let metadata = std::fs::metadata(path).map_err(|source| {
+        if source.kind() == ErrorKind::NotFound {
+            error(
+                TargetErrorKind::Absent,
+                format!("target does not exist: {source}"),
+            )
+        } else {
+            error(TargetErrorKind::Io, format!("cannot stat file: {source}"))
+        }
+    })?;
     if metadata.len() > MAX_CONFIG_BYTES {
         return Err(error(
             TargetErrorKind::Parse,
             format!("file exceeds the config size cap of {MAX_CONFIG_BYTES} bytes"),
         ));
     }
-    let file = File::open(path)
-        .map_err(|source| error(TargetErrorKind::Io, format!("cannot open file: {source}")))?;
+    let file = File::open(path).map_err(|source| {
+        if source.kind() == ErrorKind::NotFound {
+            error(
+                TargetErrorKind::Absent,
+                format!("target does not exist: {source}"),
+            )
+        } else {
+            error(TargetErrorKind::Io, format!("cannot open file: {source}"))
+        }
+    })?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -162,6 +257,27 @@ fn read_toml<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// Fold one target read into the layers: an absent source is skipped (its
+/// layer field keeps whatever the base carried), any other failure is
+/// collected for the caller.
+fn record_target<T>(
+    result: Result<T, TargetError>,
+    errors: &mut Vec<TargetError>,
+    apply: impl FnOnce(T),
+) {
+    match result {
+        Ok(value) => apply(value),
+        Err(error) if error.kind == TargetErrorKind::Absent => {
+            tracing::debug!(
+                path = %error.path.display(),
+                section = error.section.as_str(),
+                "watched configuration target is absent; keeping the lower layer"
+            );
+        }
+        Err(error) => errors.push(error),
+    }
+}
+
 /// Read every target and fold it into `base` (which may already carry admin
 /// or workspace layers). The environment layer is re-read separately on every
 /// reload by [`reload_from_targets`].
@@ -172,39 +288,43 @@ pub fn read_target_layers(
     let mut layers = base.clone();
     let mut errors = Vec::new();
 
-    match read_toml::<ModelsConfig>(
-        &targets.models,
-        LayerSource::RepoDefaults,
-        Section::ModelCatalog,
-    ) {
-        Ok(models) => layers.repo_defaults.models = Some(models),
-        Err(error) => errors.push(error),
-    }
-    match read_toml::<ProvidersConfig>(
-        &targets.providers,
-        LayerSource::RepoDefaults,
-        Section::ModelCatalog,
-    ) {
-        Ok(providers) => layers.repo_defaults.providers = Some(providers),
-        Err(error) => errors.push(error),
-    }
-    match read_toml::<OperatorConfig>(
-        &targets.operator,
-        LayerSource::OperatorConfig,
-        Section::OperatorSelections,
-    ) {
-        Ok(operator) => layers.operator.operator = Some(operator),
-        Err(error) => errors.push(error),
-    }
+    record_target(
+        read_toml::<ModelsConfig>(
+            &targets.models,
+            LayerSource::RepoDefaults,
+            Section::ModelCatalog,
+        ),
+        &mut errors,
+        |models| layers.repo_defaults.models = Some(models),
+    );
+    record_target(
+        read_toml::<ProvidersConfig>(
+            &targets.providers,
+            LayerSource::RepoDefaults,
+            Section::ModelCatalog,
+        ),
+        &mut errors,
+        |providers| layers.repo_defaults.providers = Some(providers),
+    );
+    record_target(
+        read_toml::<OperatorConfig>(
+            &targets.operator,
+            LayerSource::OperatorConfig,
+            Section::OperatorSelections,
+        ),
+        &mut errors,
+        |operator| layers.operator.operator = Some(operator),
+    );
     if let Some(path) = &targets.plugin_enablement {
-        match read_toml::<PluginEnablementFile>(
-            path,
-            LayerSource::WorkspaceConfig,
-            Section::PluginEnablement,
-        ) {
-            Ok(file) => layers.workspace.plugins.extend(file.plugins),
-            Err(error) => errors.push(error),
-        }
+        record_target(
+            read_toml::<PluginEnablementFile>(
+                path,
+                LayerSource::WorkspaceConfig,
+                Section::PluginEnablement,
+            ),
+            &mut errors,
+            |file| layers.workspace.plugins.extend(file.plugins),
+        );
     }
 
     if errors.is_empty() {
@@ -507,6 +627,7 @@ pub fn spawn_watcher(
     cancel: CancellationToken,
     params: WatchParams,
 ) -> RuntimeWatchHandle {
+    let targets = targets.resolved();
     let thread_cancel = cancel.clone();
     let handle = thread::Builder::new()
         .name("phoenix-runtime-config-watch".to_string())
@@ -795,12 +916,13 @@ enabled = true
         );
         assert!(wait_until(Duration::from_secs(5), || coordinator.version() >= 1));
 
-        // Force several failed read attempts (backoff path), then restore.
+        // An absent target is skipped, not retried; the watcher must stay
+        // alive and apply the file again when it returns.
         std::fs::remove_file(&targets.operator).expect("remove operator");
         thread::sleep(Duration::from_millis(200));
         assert!(
             !handle.is_finished(),
-            "an unreadable target must not kill the watcher"
+            "a vanishing target must not kill the watcher"
         );
         std::fs::write(&targets.operator, operator("b")).expect("restore operator");
 
@@ -810,5 +932,94 @@ enabled = true
         );
         assert_eq!(coordinator.snapshot().operator.default_model(), Some("b"));
         handle.cancel();
+    }
+
+    /// Regression for the live `config.reload.rejected` spam: the serve wiring
+    /// derives `models.toml`/`providers.toml` from `phoenix.toml`'s parent,
+    /// which is empty when the config was discovered as a relative path. The
+    /// watcher then stat'ed a dangling `models.toml` and treated it as a
+    /// retryable I/O failure on every backoff. Resolving through the locator
+    /// must reach the existing authority files and apply them.
+    #[test]
+    fn dangling_target_base_resolves_to_the_locator_and_applies() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let real = temp.path().join("config");
+        std::fs::create_dir_all(&real).expect("create config dir");
+        let models = real.join("models.toml");
+        let providers = real.join("providers.toml");
+        let operator_path = real.join("operator.toml");
+        std::fs::write(&models, MODELS).expect("write models");
+        std::fs::write(&providers, PROVIDERS).expect("write providers");
+        std::fs::write(&operator_path, operator("p/m")).expect("write operator");
+
+        // Mirrors `base = ""`: every authority is joined onto a base that
+        // does not exist.
+        let stale = temp.path().join("deleted-install");
+        let targets = WatchTargets {
+            models: stale.join("models.toml"),
+            providers: stale.join("providers.toml"),
+            operator: stale.join("operator.toml"),
+            plugin_enablement: Some(stale.join("plugins.toml")),
+        };
+        let sources = SourceSet {
+            models: models.clone(),
+            providers: providers.clone(),
+            operator: operator_path.clone(),
+            provenance: BTreeMap::new(),
+        };
+
+        let resolved = targets.resolved_with(&sources);
+        assert_eq!(resolved.models, models);
+        assert_eq!(resolved.providers, providers);
+        assert_eq!(resolved.operator, operator_path);
+        assert_eq!(
+            resolved.plugin_enablement, None,
+            "an absent optional overlay is dropped instead of polled forever"
+        );
+
+        let coordinator = ConfigCoordinator::new(RuntimeConfig::default());
+        let outcome = reload_from_targets(&resolved, &ConfigLayers::default(), &coordinator);
+        assert_eq!(outcome, ReloadOutcome::Applied { version: 1 });
+    }
+
+    #[test]
+    fn a_complete_target_set_is_kept_verbatim() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+
+        let resolved = targets.resolved();
+        assert_eq!(resolved.models, targets.models);
+        assert_eq!(resolved.providers, targets.providers);
+        assert_eq!(resolved.operator, targets.operator);
+        assert_eq!(resolved.plugin_enablement, targets.plugin_enablement);
+    }
+
+    #[test]
+    fn absent_sources_are_skipped_not_reported_as_io_failures() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut targets = seed(temp.path());
+        std::fs::remove_file(&targets.operator).expect("remove operator");
+        targets.plugin_enablement = Some(temp.path().join("plugins-missing.toml"));
+
+        let layers = read_target_layers(&targets, &ConfigLayers::default())
+            .expect("absent sources are optional layers, not failures");
+        assert!(layers.repo_defaults.models.is_some());
+        assert!(layers.repo_defaults.providers.is_some());
+        assert!(layers.operator.operator.is_none());
+        assert!(layers.workspace.plugins.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_target_is_still_a_retryable_io_error() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let targets = seed(temp.path());
+        std::fs::remove_file(&targets.models).expect("remove models");
+        std::fs::create_dir(&targets.models).expect("replace models with a directory");
+
+        let errors = read_target_layers(&targets, &ConfigLayers::default())
+            .expect_err("a present but unreadable target must stay an error");
+        assert!(errors
+            .iter()
+            .any(|error| { error.path == targets.models && error.kind == TargetErrorKind::Io }));
     }
 }
