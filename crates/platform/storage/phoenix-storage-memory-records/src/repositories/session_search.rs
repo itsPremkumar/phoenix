@@ -485,28 +485,6 @@ mod tests {
     async fn a_page_of_hits_costs_a_constant_number_of_queries() {
         const PAGE: usize = 200;
         let engine = SurrealEngine::open_isolated().await.unwrap();
-        // Pre-existing schema gap, unrelated to this task: 0004's thread DDL
-        // group is a deferred data-backfill group ((4, 1) in
-        // `DATA_BACKFILL_GROUPS`), so a boot-only store never defines the
-        // thread fields and a fresh database cannot store a thread. The
-        // fixture restores the 0004 definitions (the same workaround as the
-        // E1/E2 tests).
-        engine
-            .execute_with(
-                "DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread TYPE string;
-                 DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
-                 DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS forked_from ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS forked_at_message_id ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
-                 DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
-                 DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;",
-                vec![],
-            )
-            .await
-            .unwrap();
         let core = SurrealCoreStore::new(engine.clone());
         let mut threads = Vec::with_capacity(PAGE);
         let mut latest = Vec::with_capacity(PAGE);

@@ -54,6 +54,12 @@ impl SurrealRunRepository {
         super::common::record_key_from_key_ref(key)
     }
 
+    /// Map a stored run to its row DTO.
+    ///
+    /// List projections omit the large `input`/`output` blobs (see
+    /// [`RUN_LIST_FIELDS`]), so a listed row carries `input: ""` and
+    /// `output: None`; single-run detail reads and child-run activity keep the
+    /// full values. No list consumer reads `input`.
     fn run_row(run: RunRecord) -> RunRow {
         RunRow {
             id: run.record_id,
@@ -910,29 +916,12 @@ mod tests {
     use super::*;
     use crate::{SurrealEngine, ThreadRecord, MESSAGE_LIST_FIELDS};
 
-    /// The boot-time schema applies the core `thread` DDL in a deferred group,
-    /// so an isolated store has the table without its fields. Define what the
-    /// run path reads, then write a full thread row (the same defensive shape
-    /// `session_search` uses at runtime).
+    /// Write a full thread row: the boot schema defines the core `thread` DDL
+    /// itself (its mixed DDL+backfill group stays in the boot path), so the
+    /// fixture needs no defensive field definitions.
     async fn seed_thread(core: &SurrealCoreStore, owner_id: &str) -> ThreadRecord {
         let id = ThreadId::new();
         let now = Datetime::now();
-        core.engine()
-            .execute_with(
-                "DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
-                 DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS forked_from ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS forked_at_message_id ON TABLE thread TYPE option<string>;
-                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
-                 DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
-                 DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;",
-                vec![],
-            )
-            .await
-            .expect("define thread fields");
         let thread = ThreadRecord {
             id: RecordId::new("thread", id.to_string()),
             record_id: id.to_string(),
