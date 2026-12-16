@@ -85,6 +85,7 @@ import { fetchFeatures, fetchOpsStatus, FeatureFlags } from "@/lib/workspace";
 import {
   listThreadRuns,
   cancelRun,
+  fetchRun,
   prepareRegenerate,
   prepareEditRegenerate,
 } from "@/lib/runs";
@@ -213,6 +214,57 @@ export {
   type FreeCatalogTone,
 } from "@/lib/freeCatalogTone";
 
+/**
+ * The model to restore from the saved composer preference.
+ *
+ * `initialSelectedModel` falls back to auto-routing when the saved id is not in
+ * a non-empty catalog. That fallback is right when the operator never chose a
+ * model, but wrong when this catalog read simply did not list their choice:
+ * swapping it would silently discard a stored decision. Keep the saved id and
+ * report that the catalog did not list it, so the caller can say so instead of
+ * presenting the default as if it were the saved value.
+ */
+function restoredModelChoice(
+  savedModel: string | null,
+  models: readonly Pick<AIModel, "id">[],
+): { model: string; missingFromCatalog: boolean } {
+  const model = initialSelectedModel(savedModel, models);
+  if (savedModel && model !== savedModel) {
+    return { model: savedModel, missingFromCatalog: true };
+  }
+  return { model, missingFromCatalog: false };
+}
+
+/** Poll cadence while watching a run admitted before this page loaded. */
+const RUN_WATCH_INTERVAL_MS = 4_000;
+
+/**
+ * Run states that still move on their own.
+ *
+ * A paused or awaiting-approval run waits for a person, so polling it forever
+ * would be noise; terminal states are excluded for the same reason.
+ */
+const IN_FLIGHT_RUN_STATES: ReadonlySet<string> = new Set([
+  "created",
+  "planning",
+  "ready",
+  "running",
+  "waiting_dependency",
+  "waiting_tool",
+  "verifying",
+  "retrying",
+]);
+
+/** The thread's run that is still executing, if one is. */
+function inFlightRun(
+  runs: readonly { run_id: string; status: string }[],
+): { run_id: string; status: string } | null {
+  return (
+    runs.find((run) => IN_FLIGHT_RUN_STATES.has(run.status.toLowerCase())) ??
+    null
+  );
+}
+
 export default function ChatView({
   initialView,
   initialRunId,
@@ -234,6 +286,16 @@ export default function ChatView({
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // The committed transcript, for async callbacks (the run watcher below)
+  // that outlive the render that started them.
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  // The run this page is watching after a reload: `threadId` scopes it so a
+  // later thread switch cannot mistake another thread's run for this one.
+  const watchedRunRef = useRef<{ threadId: string; runId: string } | null>(null);
+  // Runs whose completion already triggered one history re-read. A stale run
+  // list must not watch them again and reload in a loop.
+  const settledRunsRef = useRef<Set<string>>(new Set());
   const [models, setModels] = useState<AIModel[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>("default");
   /**
@@ -280,6 +342,24 @@ export default function ChatView({
     draftScopeRef.current = next;
     setInput(readThreadDraft(browserStorage(), next));
   }, [activeThreadId]);
+  /**
+   * Keep the selected model addressable in the picker's list.
+   *
+   * The trigger resolves its label from `models`; an id this catalog read did
+   * not list (a saved selection from another deployment, or a catalog that
+   * failed to load) used to render as "Default (auto-routed)" - a claim the
+   * operator never made. Representing the selected id by itself keeps the chip
+   * honest until the real catalog entry (or a new choice) replaces it, and the
+   * entry carries no invented capabilities.
+   */
+  useEffect(() => {
+    if (selectedModel === "default") return;
+    setModels((current) =>
+      current.some((model) => model.id === selectedModel)
+        ? current
+        : [...current, { id: selectedModel, name: selectedModel, provider: "" }],
+    );
+  }, [selectedModel, models]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<{
@@ -1202,6 +1282,24 @@ export default function ChatView({
     }
   };
 
+  /**
+   * The server's own reason for a failed run, read from the durable record.
+   *
+   * Best-effort: a run that cannot be read adds no reason rather than a
+   * guessed one, and never hides the failure card itself.
+   */
+  const readRunFailure = async (
+    threadId: string,
+    runId: string,
+  ): Promise<string | null> => {
+    try {
+      const run = await fetchRun(threadId, runId);
+      return run.error;
+    } catch {
+      return null;
+    }
+  };
+
   useEffect(() => {
     voiceConversationEnabledRef.current = voiceConversationEnabled;
   }, [voiceConversationEnabled]);
@@ -1392,6 +1490,22 @@ export default function ChatView({
   useEffect(() => {
     async function init() {
       const selectionGeneration = runGenerationRef.current;
+      // The composer preference is a cheap, independent read. Start it before
+      // the heavyweight bootstrap below and apply it as soon as it answers, so
+      // a slow catalog/thread list cannot leave the operator's saved model
+      // looking like the default for the whole load.
+      const composerPrefPromise = readServerPreference<{
+        selected_model?: string | null;
+        reasoning_effort?: string | null;
+      }>("composer.model").then((preference) => {
+        if (runGenerationRef.current === selectionGeneration && preference.ok) {
+          const saved = preference.value?.selected_model ?? null;
+          if (saved) setSelectedModel(saved);
+          const savedEffort = preference.value?.reasoning_effort ?? null;
+          if (savedEffort) setReasoningEffort(savedEffort);
+        }
+        return preference;
+      });
       const publishThreads = (snapshot: Thread[]) => setThreads((current) => {
         if (runGenerationRef.current === selectionGeneration) return snapshot;
         // A late hydration snapshot must not erase a thread admitted or edited
@@ -1481,16 +1595,20 @@ export default function ChatView({
         setEffortLadder(effortCatalog.reasoningEffortLevels);
       if (effortCatalog && Object.keys(effortCatalog.reasoningEffortLabels).length > 0)
         setEffortLabels(effortCatalog.reasoningEffortLabels);
-      const composerPref = await readServerPreference<{
-        selected_model?: string | null;
-        reasoning_effort?: string | null;
-      }>("composer.model");
+      const composerPref = await composerPrefPromise;
       // A failed read keeps whatever the operator is using now; only a server
       // answer is allowed to change the model or effort.
       let initialModel = selectedModel;
       let initialEffort: EffortChoice = reasoningEffort;
       if (composerPref.ok) {
-        initialModel = initialSelectedModel(composerPref.value?.selected_model ?? null, mList);
+        const savedModel = composerPref.value?.selected_model ?? null;
+        const restored = restoredModelChoice(savedModel, mList);
+        initialModel = restored.model;
+        if (restored.missingFromCatalog && savedModel) {
+          flash(
+            `The saved model ${savedModel} is not in the current model catalog; it stays selected until you choose another.`,
+          );
+        }
         // A stored effort is only restored when the model that will serve it
         // actually declares that rung.
         const savedEffort = composerPref.value?.reasoning_effort ?? null;
@@ -1821,6 +1939,39 @@ export default function ChatView({
       const history = await fetchThreadHistoryResult(threadId);
       if (historyLoadGenerationRef.current !== generation) return;
 
+      if (!history.ok && history.status === 404) {
+        // The server no longer knows this conversation: it was deleted, or a
+        // stale id was restored from this computer. Leaving it selected keeps
+        // the subagent-batch poller, the goal read and the token-usage read
+        // firing 404s forever. Drop it from every place it is persisted and
+        // fall back to a fresh conversation instead.
+        setThreads((previous) =>
+          previous.filter((thread) => thread.thread_id !== threadId),
+        );
+        delete localThreadMetaRef.current[threadId];
+        setActiveThreadId(null);
+        if (typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          if (params.get("thread") === threadId) {
+            params.delete("thread");
+            const search = params.toString();
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+            );
+          }
+        }
+        void persistLocalHistory(
+          () => removeLocalThread(threadId),
+          "The conversation is gone from the server, but its local copy could not be removed.",
+        );
+        flash(
+          "That conversation no longer exists on the server, so it was removed from this computer.",
+        );
+        return;
+      }
+
       if (history.ok) {
         let cached: ChatMessage[] = [];
         try {
@@ -1876,6 +2027,99 @@ export default function ChatView({
     }
     void loadMessages();
   }, [activeThreadId, historyReloadToken]);
+
+  /**
+   * A run admitted before this page loaded keeps executing on the server, but
+   * the history snapshot only holds what was persisted when it loaded. Watch
+   * the thread's in-flight run and re-read the thread when it settles, so the
+   * answer appears without a second manual reload. A run that failed while we
+   * were away also raises the ordinary failure card, with the server's own
+   * reason and the last prompt as the retry draft - the run record is the
+   * durable evidence that the ephemeral stream error lost.
+   */
+  useEffect(() => {
+    if (
+      !activeThreadId ||
+      activeThreadId.startsWith("local-") ||
+      activeThreadId.startsWith("new-")
+    ) {
+      return;
+    }
+    if (isLoading) {
+      // This tab is streaming its own run; it paints as events arrive.
+      watchedRunRef.current = null;
+      return;
+    }
+    const threadId = activeThreadId;
+    const watchedRunId = () =>
+      watchedRunRef.current?.threadId === threadId
+        ? watchedRunRef.current.runId
+        : null;
+    let cancelled = false;
+    let timer: number | null = null;
+    const poll = async () => {
+      if (cancelled) return;
+      let runs: Awaited<ReturnType<typeof listThreadRuns>>;
+      try {
+        runs = await listThreadRuns(threadId);
+      } catch {
+        // A failed check is not a verdict: keep watching and try again.
+        timer = window.setTimeout(() => void poll(), RUN_WATCH_INTERVAL_MS);
+        return;
+      }
+      if (cancelled) return;
+      // A run that already settled once is not watched again: a momentarily
+      // stale list must not turn the completion into a reload loop.
+      const live = inFlightRun(
+        runs.filter((run) => !settledRunsRef.current.has(run.run_id)),
+      );
+      const watched = watchedRunId();
+      if (watched !== null) {
+        if (live && live.run_id === watched) {
+          timer = window.setTimeout(() => void poll(), RUN_WATCH_INTERVAL_MS);
+          return;
+        }
+        watchedRunRef.current = null;
+        settledRunsRef.current.add(watched);
+        const settled = runs.find((run) => run.run_id === watched);
+        const status = settled?.status.toLowerCase() ?? "";
+        if (settled && settled.error && (status === "failed" || status === "cancelled")) {
+          const lastUser = messagesRef.current
+            .filter((message) => message.role === "user")
+            .at(-1);
+          setRequestError({
+            threadId,
+            message: chatRequestErrorMessage({
+              kind: "stream",
+              detail: settled.error,
+              supportId: null,
+            }),
+            draft: lastUser?.content ?? "",
+            partial: "",
+            partialArchived: true,
+          });
+        }
+        setHistoryReloadToken((token) => token + 1);
+        return;
+      }
+      if (!live) {
+        // Another invocation of this effect may have started watching while
+        // this read was in flight (React re-mounts effects in development).
+        // Keep this poller alive so the watch is never stranded with no timer.
+        if (watchedRunRef.current?.threadId === threadId) {
+          timer = window.setTimeout(() => void poll(), RUN_WATCH_INTERVAL_MS);
+        }
+        return;
+      }
+      watchedRunRef.current = { threadId, runId: live.run_id };
+      timer = window.setTimeout(() => void poll(), RUN_WATCH_INTERVAL_MS);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [activeThreadId, isLoading, historyReloadToken]);
 
   // The Gateway attaches the latest completion verdict to the persisted goal
   // when a run ends. Refresh that state once per run so the goal bar reports
@@ -2876,6 +3120,16 @@ export default function ChatView({
         error instanceof StreamRunFailure
           ? chatSupportId(error.sseError)
           : null;
+      // The SSE error frame carries the Gateway's reason when it sent one;
+      // otherwise the durable run record is the only account of why it
+      // failed. Both are untrusted text and are sanitized when rendered.
+      const sseReason =
+        error instanceof StreamRunFailure ? error.sseError?.message ?? null : null;
+      const serverReason =
+        sseReason ??
+        (!controller.signal.aborted && streamedRunId
+          ? await readRunFailure(tid, streamedRunId)
+          : null);
       await showRequestFailure(
         controller.signal.aborted
           ? { kind: "stopped", supportId }
@@ -2883,7 +3137,11 @@ export default function ChatView({
               error instanceof ApiClientError &&
               error.kind === "http"
             ? { kind: "http", status: error.status, detail: error.detail, supportId }
-            : { kind: responseStarted ? "stream" : "network", supportId },
+            : {
+                kind: responseStarted ? "stream" : "network",
+                supportId,
+                detail: serverReason,
+              },
       );
     } finally {
       // isLoading is a workspace-wide "a run is in flight" indicator, not a

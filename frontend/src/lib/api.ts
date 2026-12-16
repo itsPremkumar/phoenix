@@ -15,7 +15,11 @@ import type { ToolCallStatus } from "@/types/chat";
  */
 export type FetchResult<T> =
   | { ok: true; value: T; incomplete?: string; resumeCursor?: number | string }
-  | { ok: false; error: string };
+  /**
+   * `status` is the HTTP status when the server answered one (a 404 thread is
+   * a different fact from a transport failure), and absent otherwise.
+   */
+  | { ok: false; error: string; status?: number };
 
 function failed(err: unknown): { ok: false; error: string } {
   return { ok: false, error: err instanceof Error ? err.message : "Request failed" };
@@ -557,7 +561,15 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
         };
       }
       console.error("Failed to fetch thread history:", error);
-      return failed(error);
+      // A server answer keeps its status: "this thread is gone" (404) is a
+      // fact the caller must be able to act on, not a generic failure.
+      const status =
+        error instanceof ApiClientError && error.kind === "http"
+          ? error.status
+          : undefined;
+      return status === undefined
+        ? failed(error)
+        : { ...failed(error), status };
     }
   }
 

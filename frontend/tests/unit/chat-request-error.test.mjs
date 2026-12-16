@@ -99,6 +99,7 @@ async function send(
     fetchCalls: 0,
     createThreadCalls: 0,
     pauseReads: [],
+    runFailureReads: [],
   };
   const setter = (key) => (value) => {
     state[key] = typeof value === "function" ? value(state[key]) : value;
@@ -201,6 +202,13 @@ async function send(
       return true;
     },
     chatRequestErrorMessage,
+    // The durable run record is read only when the SSE error frame carried no
+    // reason. Record the read so a test can prove the order (SSE first, record
+    // second) and that the reason reaches the card.
+    readRunFailure: async (threadId, runId) => {
+      state.runFailureReads.push({ threadId, runId });
+      return "provider `vireonix` failed: HTTP 502: upstream unavailable";
+    },
     confirmApprovalPause: (threadId, runId) => confirmApprovalPause(threadId, runId, async (path) => {
       state.pauseReads.push(path);
       return path.endsWith("/review") ? { data: approvalPause ? [approvalPause] : [] }
@@ -363,6 +371,51 @@ test("an unconfirmed stream error retains tool evidence without guessing an appr
   assert.equal(state.followUps, 0);
 });
 
+function sseStream(frames) {
+  return new Response(
+    frames
+      .map(([event, data], index) =>
+        `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      .join(""),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
+test("a stream error's own reason and support id reach the card without a run-record read", async () => {
+  const state = await send(() =>
+    sseStream([
+      ["metadata", { run_id: "run-1", thread_id: "thread-1" }],
+      ["error", {
+        code: "run_failed",
+        message: "provider `openrouter` rate limited (retry after 1000ms)",
+        correlation_id: "req-abc",
+      }],
+    ]),
+  );
+  assert.match(
+    state.error.message,
+    /Server reason: provider `openrouter` rate limited \(retry after 1000ms\)/,
+  );
+  assert.match(state.error.message, /Support id: req-abc/);
+  assert.equal(state.runFailureReads.length, 0);
+});
+
+test("a stream error with no reason reads the run record and shows its cause", async () => {
+  const state = await send(() =>
+    sseStream([
+      ["metadata", { run_id: "run-2", thread_id: "thread-1" }],
+      ["error", { code: "run_failed" }],
+    ]),
+  );
+  assert.deepEqual(state.runFailureReads, [
+    { threadId: "thread-1", runId: "run-2" },
+  ]);
+  assert.match(
+    state.error.message,
+    /Server reason: provider `vireonix` failed: HTTP 502: upstream unavailable/,
+  );
+});
+
 test("a failed first-thread admission preserves the draft and never posts a run to a local id", async () => {
   const state = await send(
     () => { throw new Error("the run endpoint must not be called"); },
@@ -434,6 +487,27 @@ test("an incomplete response never claims a local archive write succeeded when i
   });
   assert.match(message, /could not be added to the local history archive/);
   assert.doesNotMatch(message, /is kept in the local history archive/);
+});
+
+test("a server-reported stream reason is shown, sanitized, and never invented", () => {
+  const message = chatRequestErrorMessage({
+    kind: "stream",
+    detail: "provider `openrouter` rate limited (retry after 1000ms)",
+  });
+  assert.match(
+    message,
+    /Server reason: provider `openrouter` rate limited \(retry after 1000ms\)\./,
+  );
+  // The reason goes through the same redaction as an HTTP detail.
+  const unsafe = chatRequestErrorMessage({
+    kind: "stream",
+    detail: "Bearer sk-secret <script>alert(1)</script> api_key=private",
+  });
+  assert.doesNotMatch(unsafe, /sk-secret|alert\(1\)|private|<script>/);
+  assert.match(unsafe, /Bearer \[redacted\]/);
+  assert.match(unsafe, /api_key=\[redacted\]/);
+  // No reason reported means no cause is guessed.
+  assert.doesNotMatch(chatRequestErrorMessage({ kind: "stream" }), /Server reason/);
 });
 
 test("fetch exceptions are visible, sanitized, and preserve a newer draft", async () => {

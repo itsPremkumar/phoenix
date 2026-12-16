@@ -26,6 +26,20 @@ function withSupport(base: string, failure: ChatRequestFailure): string {
   return line ? `${base} ${line}.` : base;
 }
 
+/**
+ * Append the server's own reason, sanitized, when one was reported.
+ *
+ * The reason is evidence, not decoration: "the stream was interrupted" is
+ * true of every failed run, while the run record knows *why* (provider rate
+ * limit, upstream 502, …). It is passed through the same redaction as an HTTP
+ * detail, so provider text can never smuggle markup or credentials into the
+ * transcript, and an absent reason adds nothing rather than a guessed cause.
+ */
+function withReason(base: string, failure: ChatRequestFailure): string {
+  const reason = safeGatewayDetail(failure.detail);
+  return reason ? `${base} Server reason: ${reason}.` : base;
+}
+
 /** Keep useful Gateway diagnostics while removing markup, control chars, and credential-shaped values. */
 function safeGatewayDetail(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
@@ -65,14 +79,20 @@ export function chatRequestErrorMessage(failure: ChatRequestFailure): string {
       );
     case "stream":
       return withSupport(
-        failure.partialArchived === false
-          ? "The response stream was interrupted. The partial response below is incomplete and could not be added to the local history archive. The server may still be running; reconnect or reload Runs before retrying."
-          : "The response stream was interrupted. Any partial response below is incomplete; it is kept in the local history archive but is not treated as a completed answer. The server may still be running; reconnect or reload Runs before retrying.",
+        withReason(
+          failure.partialArchived === false
+            ? "The response stream was interrupted. The partial response below is incomplete and could not be added to the local history archive. The server may still be running; reconnect or reload Runs before retrying."
+            : "The response stream was interrupted. Any partial response below is incomplete; it is kept in the local history archive but is not treated as a completed answer. The server may still be running; reconnect or reload Runs before retrying.",
+          failure,
+        ),
         failure,
       );
     case "empty":
       return withSupport(
-        "The server returned no response content. No assistant answer was saved. Check Runs before retrying.",
+        withReason(
+          "The server returned no response content. No assistant answer was saved. Check Runs before retrying.",
+          failure,
+        ),
         failure,
       );
     case "stopped":

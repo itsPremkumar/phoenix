@@ -212,6 +212,16 @@ test("thread history failure is ok:false — never an empty conversation", async
   assert.deepEqual(await fetchThreadHistory("thread-1"), []);
 });
 
+test("a thread-history 404 keeps its status so a stale thread can be cleared", async () => {
+  setResponse({ error: new ApiClientError("http", 404, "thread not found") });
+  const result = await fetchThreadHistoryResult("thread-1");
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 404);
+  // A transport failure states no server status rather than inventing one.
+  setResponse({ error: new Error("gateway down") });
+  assert.equal((await fetchThreadHistoryResult("thread-1")).status, undefined);
+});
+
 test("thread history success maps run-event rows to messages", async () => {
   setResponse({
     ok: true,
