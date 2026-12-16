@@ -741,7 +741,9 @@ async fn resolve_group(state: &AppState, name: &str, owner: &str) -> Result<Grou
     if name.is_empty() || name.len() > 200 {
         return Err(bad("room name must be 1-200 bytes"));
     }
-    match state.groups().get_group_by_name_for_owner(name, owner).await {
+    // `{name}` carries either the display name or the immutable room id
+    // (`room_id` in the API payload); see `room_lookup`.
+    match super::room_lookup::find_group(state, name, owner).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(not_found(format!("Room '{name}'"))),
         Err(error) => Err(map_error(error)),

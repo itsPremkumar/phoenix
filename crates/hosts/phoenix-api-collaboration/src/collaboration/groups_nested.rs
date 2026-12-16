@@ -13,9 +13,14 @@ async fn resolve(
     name: &str,
     owner: &str,
 ) -> Result<phoenix_storage_surrealdb::groups::GroupRow, Response> {
-    match state.group_graph().get_group_by_name_for_owner(name, owner).await {
+    // `{name}` carries either the display name or the immutable room id
+    // (`room_id` in the API payload); see `room_lookup`.
+    match super::room_lookup::find_group(state, name, owner).await {
         Ok(Some(group)) => Ok(group),
-        Ok(None) => Err(phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "group not found")),
+        Ok(None) => Err(phoenix_api_kernel::api_error(
+            StatusCode::NOT_FOUND,
+            "group not found",
+        )),
         Err(error) => Err(phoenix_api_kernel::api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             error.to_string(),

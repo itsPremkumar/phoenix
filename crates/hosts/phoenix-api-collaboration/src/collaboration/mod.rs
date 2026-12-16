@@ -9,6 +9,7 @@ pub mod groups;
 pub mod groups_nested;
 pub mod live;
 pub mod peers;
+pub(crate) mod room_lookup;
 pub mod subagent_batches;
 pub mod supervision;
 pub mod teams;

@@ -2682,7 +2682,9 @@ async fn preview_mentions(
 }
 
 async fn resolve(state: &AppState, name: &str, owner: &str) -> Result<GroupRow, Response> {
-    match state.groups().get_group_by_name_for_owner(name, owner).await {
+    // `{name}` carries either the display name or the immutable room id
+    // (`room_id` in the API payload); see `room_lookup`.
+    match super::room_lookup::find_group(state, name, owner).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "group not found")),
         Err(error) => Err(api_error(

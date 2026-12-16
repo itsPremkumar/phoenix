@@ -66,11 +66,7 @@ pub async fn room_stream(
     Path(name): Path<String>,
 ) -> Response {
     let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
-    let group = match state
-        .groups()
-        .get_group_by_name_for_owner(&name, &owner)
-        .await
-    {
+    let group = match super::room_lookup::find_group(&state, &name, &owner).await {
         Ok(Some(group)) => group,
         // The middleware keeps pre-owner-scoping rooms readable and hands the
         // authorized row down; without it the stream would 404 a room the
