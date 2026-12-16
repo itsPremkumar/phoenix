@@ -2,9 +2,15 @@ use anyhow::{Context, Result};
 use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "PhoenixTray";
+
+/// How long the tray host may go without a heartbeat before it counts as
+/// wedged. The host writes one every few seconds; a minute tolerates a
+/// suspended machine or a slow shell without treating a hung host as healthy.
+const HOST_STALE_AFTER: Duration = Duration::from_secs(60);
 const SCRIPT: &str = include_str!("../../../../../powershell/runtime/tray.ps1");
 const ICON: &[u8] = include_bytes!("../../../../../assets/icons/phoenix.ico");
 
@@ -102,14 +108,7 @@ pub fn run(options: Options) -> Result<i32> {
                 "not registered"
             }
         );
-        println!(
-            "icon:     {}",
-            if pid_alive() {
-                "running"
-            } else {
-                "not running"
-            }
-        );
+        println!("icon:     {}", tray_state());
         println!("server:   {}", health_summary(port));
         println!("ui:       {}", frontend_url()?);
         println!("tray log: {}", tray_dir().join("stderr.log").display());
@@ -276,6 +275,7 @@ pub(crate) fn ensure_running() -> Result<()> {
 }
 
 fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
+    replace_wedged_host();
     let dir = tray_dir();
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("the tray directory {} could not be created", dir.display()))?;
@@ -416,14 +416,15 @@ pub(crate) fn autostart_installed() -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn pid_alive() -> bool {
-    let pid_path = tray_dir().join("tray.pid");
-    let Ok(raw) = std::fs::read_to_string(&pid_path) else {
-        return false;
-    };
-    let Ok(pid) = raw.trim().parse::<u32>() else {
-        return false;
-    };
+/// The tray host pid recorded by the running (or last) host.
+fn host_pid() -> Option<u32> {
+    let raw = std::fs::read_to_string(tray_dir().join("tray.pid")).ok()?;
+    raw.trim().parse().ok()
+}
+
+/// Whether the pid really is the PowerShell tray host, so a reused pid is
+/// never terminated by mistake.
+fn process_is_tray_host(pid: u32) -> bool {
     Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
@@ -437,6 +438,73 @@ pub(crate) fn pid_alive() -> bool {
             })
         })
         .unwrap_or(false)
+}
+
+/// Whether the tray host process named by the pid file is still running.
+fn host_process_alive() -> bool {
+    host_pid().is_some_and(process_is_tray_host)
+}
+
+/// The epoch-seconds stamp at the start of the host heartbeat file.
+fn parse_heartbeat(raw: &str) -> Option<u64> {
+    raw.split_whitespace().next()?.parse().ok()
+}
+
+fn heartbeat_age() -> Option<Duration> {
+    let raw = std::fs::read_to_string(tray_dir().join("tray.heartbeat")).ok()?;
+    let stamp = parse_heartbeat(&raw)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(Duration::from_secs(now.saturating_sub(stamp)))
+}
+
+/// Whether a heartbeat age means the host's message loop stopped.
+fn heartbeat_is_stale(age: Option<Duration>) -> bool {
+    matches!(age, Some(age) if age > HOST_STALE_AFTER)
+}
+
+/// A tray host is alive only while its message loop keeps writing
+/// heartbeats. A wedged host still owns the single-instance mutex, so calling
+/// it alive would make every restart a silent no-op.
+pub(crate) fn pid_alive() -> bool {
+    host_process_alive() && !heartbeat_is_stale(heartbeat_age())
+}
+
+/// Tray state for `phoenix tray --status`.
+fn tray_state() -> String {
+    if !host_process_alive() {
+        return "not running".to_string();
+    }
+    match heartbeat_age() {
+        Some(age) if heartbeat_is_stale(Some(age)) => {
+            format!("running but unresponsive (last heartbeat {}s ago)", age.as_secs())
+        }
+        Some(age) => format!("running (heartbeat {}s ago)", age.as_secs()),
+        None => "running (no heartbeat yet)".to_string(),
+    }
+}
+
+/// A wedged host keeps the single-instance mutex and the log files it was
+/// started with, so a fresh launch would either exit at the mutex or fail to
+/// redirect. Terminate it first; the next host then starts cleanly.
+fn replace_wedged_host() {
+    if pid_alive() {
+        return;
+    }
+    let Some(pid) = host_pid() else {
+        return;
+    };
+    if !process_is_tray_host(pid) {
+        return;
+    }
+    tracing::info!(pid, "the tray host stopped sending heartbeats; replacing it");
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn health_summary(port: u16) -> String {
@@ -551,5 +619,24 @@ mod tests {
     fn watchdog_restarts_stay_quiet_and_never_open_the_ui() {
         assert_eq!(host_switches(true), "-Quiet");
         assert_eq!(host_switches(false), "-OpenUi");
+    }
+
+    #[test]
+    fn heartbeat_staleness_only_follows_the_threshold() {
+        assert!(!heartbeat_is_stale(None));
+        assert!(!heartbeat_is_stale(Some(HOST_STALE_AFTER)));
+        assert!(heartbeat_is_stale(Some(
+            HOST_STALE_AFTER + Duration::from_secs(1)
+        )));
+    }
+
+    #[test]
+    fn heartbeat_lines_start_with_epoch_seconds() {
+        assert_eq!(
+            parse_heartbeat("1765900000 pid=9700 icon=present"),
+            Some(1765900000)
+        );
+        assert_eq!(parse_heartbeat("  \r\n"), None);
+        assert_eq!(parse_heartbeat("garbage"), None);
     }
 }

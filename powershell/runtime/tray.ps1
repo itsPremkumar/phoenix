@@ -29,6 +29,11 @@ if (-not $WorkingDir) { $WorkingDir = (Get-Location).Path }
 if (-not $StateDir) { $StateDir = Join-Path $env:APPDATA 'phoenix\tray' }
 [System.IO.Directory]::CreateDirectory($StateDir) | Out-Null
 $pidPath = Join-Path $StateDir 'tray.pid'
+# The host rewrites this every few seconds while its message loop runs. The
+# launcher and the supervisor treat a stale file as a wedged host: the pid is
+# still alive, but nothing would ever repair the icon without a takeover.
+$heartbeatPath = Join-Path $StateDir 'tray.heartbeat'
+$staleAfterSeconds = 60
 
 # This asset is also deployed next to the app data, where no checkout exists.
 # When the repository is available, load its shared endpoint helpers; otherwise
@@ -67,15 +72,130 @@ if ([string]::IsNullOrWhiteSpace($UiUrl)) {
 }
 $uiAddress = [Uri]$UiUrl
 if ($uiAddress.Scheme -notin @('http', 'https')) { throw 'The tray UI address must use HTTP(S).' }
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PhoenixTrayIcons { [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle); }'
+
+# The notification area belongs to explorer.exe, not to this process. These
+# helpers let the host ask the shell whether it still holds the icon, so an
+# icon the shell dropped can be re-added instead of silently staying gone.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class PhoenixTrayNative
+{
+    public delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
+    [DllImport("shell32.dll")]
+    private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER identifier, out RECT rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NOTIFYICONIDENTIFIER
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public Guid guidItem;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    public struct TrayIconLocation
+    {
+        public bool Found;
+        public IntPtr Window;
+        public uint Id;
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    // WinForms keeps the NotifyIcon window and its shell id private, so ask
+    // the shell which (window, id) pair is registered for this process.
+    public static TrayIconLocation FindIcon(uint processId)
+    {
+        TrayIconLocation location = new TrayIconLocation();
+        EnumWindows(delegate(IntPtr window, IntPtr parameter)
+        {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != processId) { return true; }
+            StringBuilder name = new StringBuilder(256);
+            GetClassName(window, name, 256);
+            if (!name.ToString().StartsWith("WindowsForms10.Window", StringComparison.Ordinal)) { return true; }
+            for (uint id = 0; id <= 64; id++)
+            {
+                NOTIFYICONIDENTIFIER identifier = new NOTIFYICONIDENTIFIER();
+                identifier.cbSize = (uint)Marshal.SizeOf(typeof(NOTIFYICONIDENTIFIER));
+                identifier.hWnd = window;
+                identifier.uID = id;
+                RECT rect;
+                if (Shell_NotifyIconGetRect(ref identifier, out rect) == 0)
+                {
+                    location.Found = true;
+                    location.Window = window;
+                    location.Id = id;
+                    location.Left = rect.Left;
+                    location.Top = rect.Top;
+                    location.Right = rect.Right;
+                    location.Bottom = rect.Bottom;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return location;
+    }
+}
+'@
+Write-Output ("Phoenix tray host starting: pid={0} script={1} exe={2} port={3} ui={4}" -f $PID, $PSCommandPath, $Exe, $Port, $UiUrl)
 
 # One tray per desktop session. A named mutex is the cheapest reliable guard:
 # `phoenix tray` may be started by the startup entry, by the user, or by both.
+# A live process is not proof of a working tray: a host whose message loop is
+# wedged keeps the mutex forever, so every restart would silently no-op.
+# Replace such a host only when its heartbeat is stale and it really is the host.
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\PhoenixTrayHost', [ref]$created)
 if (-not $created) {
-    if (-not $Quiet) { Write-Host 'Phoenix tray is already running.' }
-    exit 0
+    $previousPid = 0
+    try { $previousPid = [int]((Get-Content -LiteralPath $pidPath -Raw).Trim()) } catch { }
+    $previousAge = $null
+    try {
+        $stamp = [long]((Get-Content -LiteralPath $heartbeatPath -Raw).Trim().Split(' ')[0])
+        $previousAge = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $stamp
+    } catch { }
+    $previous = if ($previousPid -gt 0) {
+        Get-CimInstance Win32_Process -Filter "ProcessId=$previousPid" -ErrorAction SilentlyContinue
+    } else { $null }
+    $isTrayHost = $previous -and $previous.CommandLine -match 'tray\.ps1'
+    if ($isTrayHost -and $null -ne $previousAge -and $previousAge -gt $staleAfterSeconds) {
+        Write-Output ("the running Phoenix tray host (pid {0}) is wedged: no heartbeat for {1}s; replacing it" -f $previousPid, $previousAge)
+        Stop-Process -Id $previousPid -Force -ErrorAction SilentlyContinue
+        $owned = $false
+        try { $owned = $mutex.WaitOne([TimeSpan]::FromSeconds(10)) }
+        catch [System.Threading.AbandonedMutexException] { $owned = $true }
+        if (-not $owned) {
+            Write-Output ("the wedged Phoenix tray host (pid {0}) could not be replaced; leaving it alone" -f $previousPid)
+            exit 0
+        }
+    } else {
+        Write-Output ("the Phoenix tray host is already running (pid {0})." -f $previousPid)
+        exit 0
+    }
 }
 
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -109,6 +229,32 @@ function New-PhoenixIcon {
     $idle = [System.Drawing.Icon]::FromHandle($handle)
     $grey.Dispose()
     return $idle
+}
+
+$script:iconPresent = $false
+$script:iconWasMissing = $false
+$script:iconMisses = 0
+$script:iconLocation = $null
+$script:shellPid = (Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Id
+
+# Ask the shell, not the process list, whether the icon is really there. The
+# function returns only the answer: log lines emitted here would be captured by
+# the caller's expression instead of reaching the host log.
+function Test-PhoenixIcon {
+    $script:iconLocation = [PhoenixTrayNative]::FindIcon([uint32]$PID)
+    $script:iconPresent = $script:iconLocation.Found
+    return $script:iconPresent
+}
+
+function Write-PhoenixHeartbeat {
+    $state = if ($script:iconPresent) { 'present' } else { 'missing' }
+    try {
+        [System.IO.File]::WriteAllText($heartbeatPath, ("{0} pid={1} icon={2}" -f [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), $PID, $state))
+    } catch {
+        # Event-handler output is not part of the host pipeline, so warnings
+        # there are routed to stderr explicitly.
+        [Console]::Error.WriteLine(("the tray heartbeat could not be written: {0}" -f $_.Exception.Message))
+    }
 }
 
 $httpHandler = [System.Net.Http.HttpClientHandler]::new()
@@ -227,7 +373,13 @@ $loginItem = New-Object System.Windows.Forms.ToolStripMenuItem('Run at login')
 $loginItem.CheckOnClick = $true
 $loginItem.Checked = Get-AutostartEnabled
 $loginItem.add_Click({
-    Set-Autostart -Enabled $loginItem.Checked
+    # A throw inside a WinForms handler opens an invisible modal dialog and
+    # wedges the message loop; report the failure on stderr and keep running.
+    try {
+        Set-Autostart -Enabled $loginItem.Checked
+    } catch {
+        [Console]::Error.WriteLine(("the login startup could not be changed: {0}" -f $_.Exception.Message))
+    }
 })
 $context.Items.Add($loginItem) | Out-Null
 
@@ -263,9 +415,23 @@ $tray.add_MouseDoubleClick({
     }
 })
 
+if (Test-PhoenixIcon) {
+    Write-Output ("tray icon is visible in the notification area (id {0})" -f $script:iconLocation.Id)
+} else {
+    # The shell registers NIM_ADD asynchronously, so this can be a race even
+    # when the icon is fine; the watchdog verifies it again in five seconds.
+    $script:iconWasMissing = $true
+    Write-Output 'the tray icon is not visible to the shell yet; it will be verified and re-added every 5 seconds.'
+}
+
 $refresh = {
     $health = Test-PhoenixHealth
     if ($null -eq $health) { return }
+    if ($health.Up -ne $script:healthy) {
+        # Write-Host: output from a WinForms event handler never reaches the
+        # host pipeline, so Write-Output there would be silently discarded.
+        Write-Host ("server health changed: {0}" -f $health.Detail)
+    }
     $script:healthy = $health.Up
     $tray.Icon = if ($health.Up) { $iconActive } else { $iconIdle }
     $label = ("Phoenix - {0}" -f $health.Detail)
@@ -282,9 +448,9 @@ $refresh = {
         $script:uiOpened = $true
         try {
             Start-Process -FilePath $UiUrl | Out-Null
-            Write-Output ("opened the Phoenix UI at {0}" -f $UiUrl)
+            Write-Host ("opened the Phoenix UI at {0}" -f $UiUrl)
         } catch {
-            Write-Warning ("The Phoenix UI could not be opened: {0}" -f $_.Exception.Message)
+            [Console]::Error.WriteLine(("the Phoenix UI could not be opened: {0}" -f $_.Exception.Message))
         }
     }
 }
@@ -299,23 +465,75 @@ $timer.Interval = 1000
 $timer.add_Tick($refresh)
 $timer.Start()
 
+Write-PhoenixHeartbeat
+
+# Verify the shell still holds the icon and re-add it when it was dropped (a
+# shell restart, a display change or a rejected first registration). Without
+# this the host keeps running invisibly and the single-instance mutex blocks
+# every restart, so the tray could only be repaired by killing the process.
+$iconWatch = {
+    try {
+        if (Test-PhoenixIcon) {
+            if ($script:iconWasMissing) {
+                $script:iconWasMissing = $false
+                Write-Host ("tray icon is visible again in the notification area (id {0})" -f $script:iconLocation.Id)
+            }
+            $script:iconMisses = 0
+            return
+        }
+        $script:iconWasMissing = $true
+        $script:iconMisses++
+        $reason = 'the Windows shell dropped the icon'
+        $shell = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($shell -and $script:shellPid -and $shell.Id -ne $script:shellPid) {
+            $reason = ("explorer.exe restarted ({0} -> {1})" -f $script:shellPid, $shell.Id)
+            $script:shellPid = $shell.Id
+        }
+        if ($script:iconMisses -eq 1 -or ($script:iconMisses % 12) -eq 0) {
+            Write-Host ("tray icon missing: {0}; re-adding (attempt {1})" -f $reason, $script:iconMisses)
+        }
+        # Toggling Visible makes WinForms send NIM_DELETE and NIM_ADD again,
+        # which is what recovers an icon the shell no longer tracks.
+        $tray.Visible = $false
+        $tray.Visible = $true
+    } catch {
+        # An unhandled error in a WinForms handler opens an invisible modal
+        # dialog and wedges the message loop - exactly what this watchdog exists
+        # to prevent, so it must never throw.
+        [Console]::Error.WriteLine(("the tray icon watchdog failed: {0}" -f $_.Exception.Message))
+    } finally {
+        Write-PhoenixHeartbeat
+    }
+}
+$iconTimer = New-Object System.Windows.Forms.Timer
+$iconTimer.Interval = 5000
+$iconTimer.add_Tick($iconWatch)
+$iconTimer.Start()
+
 if (-not $Quiet) { Write-Host ("Phoenix tray started for {0}:{1}" -f $script:TrayHost, $Port) }
 [System.IO.File]::WriteAllText($pidPath, $PID.ToString(), [System.Text.Encoding]::ASCII)
 
 try {
     [System.Windows.Forms.Application]::Run()
+} catch {
+    Write-Warning ("the Phoenix tray host failed: {0}" -f $_.Exception.Message)
+    throw
 } finally {
     $timer.Stop()
     $timer.Dispose()
+    $iconTimer.Stop()
+    $iconTimer.Dispose()
     $httpClient.Dispose()
     $tray.Visible = $false
     $tray.Dispose()
     $context.Dispose()
     $iconActive.Dispose()
     $iconIdle.Dispose()
+    Remove-Item -LiteralPath $heartbeatPath -ErrorAction SilentlyContinue
     if ((Get-Content -LiteralPath $pidPath -ErrorAction SilentlyContinue) -eq $PID.ToString()) {
         Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue
     }
     [void]$mutex.ReleaseMutex()
     $mutex.Dispose()
+    Write-Output ("Phoenix tray host stopped: pid={0}" -f $PID)
 }
