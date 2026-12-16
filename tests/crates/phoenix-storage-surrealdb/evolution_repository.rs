@@ -1,7 +1,6 @@
 use phoenix_storage_surrealdb::{
     EvolutionCandidateSpec, EvolutionCandidateTransition, EvolutionCommitSpec,
-    EvolutionDecisionSpec, EvolutionEvaluationSpec, EvolutionRepository, EvolutionVersionChange,
-    SurrealRepositories,
+    EvolutionDecisionSpec, EvolutionEvaluationSpec, EvolutionVersionChange, SurrealRepositories,
 };
 
 #[tokio::test]

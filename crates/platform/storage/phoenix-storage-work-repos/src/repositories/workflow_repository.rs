@@ -451,7 +451,7 @@ impl WorkflowRepository for SurrealWorkflowRepository {
                                 ApprovalGuard::Proceed {
                                     run,
                                     previous_payload,
-                                } => (run, previous_payload),
+                                } => (*run, previous_payload),
                                 ApprovalGuard::Refused(outcome) => return Ok(outcome),
                             };
                         if let Some(outcome) =
@@ -884,7 +884,8 @@ struct ApprovalCommitInput {
 /// The run an approval commit guards, or the outcome that refused it.
 enum ApprovalGuard {
     Proceed {
-        run: WorkflowRunRow,
+        // Boxed: the run row is far larger than the refusal outcome.
+        run: Box<WorkflowRunRow>,
         previous_payload: String,
     },
     Refused(WorkflowApprovalCommitOutcome),
@@ -926,7 +927,7 @@ async fn guard_approval_run(
         ));
     }
     Ok(ApprovalGuard::Proceed {
-        run,
+        run: Box::new(run),
         previous_payload,
     })
 }

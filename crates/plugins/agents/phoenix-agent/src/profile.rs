@@ -143,7 +143,9 @@ impl AgentRunner {
     ///   the bot fleet kill switch is active.
     /// - `Unavailable` when the requested model's provider is disabled.
     pub async fn apply_turn_envelope(&self, request: &AgentTurnRequest) -> Result<Self> {
-        request.profile.validate_owner(request.owner_id.as_deref())?;
+        request
+            .profile
+            .validate_owner(request.owner_id.as_deref())?;
         let mut runner = self.clone().with_origin(request.profile.origin());
         if let Some(owner_id) = request.owner_id.as_deref() {
             runner = runner.with_memory_owner(owner_id);
@@ -211,7 +213,12 @@ mod tests {
         }
         // The invariant that matters now: no background profile stays a loop run.
         for profile in RunnerProfile::ALL {
-            if profile.requires_owner() || matches!(profile, RunnerProfile::Evaluation | RunnerProfile::SkillEvaluation) {
+            if profile.requires_owner()
+                || matches!(
+                    profile,
+                    RunnerProfile::Evaluation | RunnerProfile::SkillEvaluation
+                )
+            {
                 assert_ne!(profile.origin(), Origin::LoopRun, "{profile:?}");
             }
         }
@@ -415,8 +422,7 @@ mod store_tests {
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(vec![provider], registry, None, None);
-        let mut tools =
-            phoenix_tools::ToolRegistry::new(&[root.to_path_buf()], true, &[]).unwrap();
+        let mut tools = phoenix_tools::ToolRegistry::new(&[root.to_path_buf()], true, &[]).unwrap();
         if let Some(guard) = guard {
             tools = tools.with_invocation_guard(guard);
         }
@@ -463,9 +469,17 @@ mod store_tests {
         let other = repositories
             .store_for_owner("envelope-owner-b")
             .list_runs_for_thread(thread, 10)
-            .await
-            .unwrap();
-        assert!(other.is_empty(), "another owner must not see the run");
+            .await;
+        assert!(
+            matches!(
+                other,
+                Err(PhoenixError::NotFound {
+                    entity: "thread",
+                    ..
+                })
+            ),
+            "another owner must not see the run: {other:?}"
+        );
         let run_id = owned[0].id.parse().unwrap();
         assert!(repositories
             .store_for_owner("envelope-owner-b")
@@ -534,7 +548,8 @@ mod store_tests {
             })
             .await
             .unwrap();
-        assert_eq!(active.identity().unwrap().agent_id.to_string(), bot.id);
+        let expected: phoenix_core::AgentId = bot.id.parse().unwrap();
+        assert_eq!(active.identity().unwrap().agent_id, expected);
 
         let unknown = runner
             .apply_turn_envelope(&AgentTurnRequest {
@@ -570,7 +585,8 @@ mod store_tests {
             .await;
         assert!(
             matches!(&paused, Err(PhoenixError::PermissionDenied(message)) if message.contains("not active")),
-            "{paused:?}"
+            "unexpected bot refusal: {:?}",
+            paused.as_ref().err()
         );
 
         repositories
@@ -586,7 +602,8 @@ mod store_tests {
             .await;
         assert!(
             matches!(&stopped, Err(PhoenixError::PermissionDenied(message)) if message.contains("kill switch")),
-            "{stopped:?}"
+            "unexpected bot refusal: {:?}",
+            stopped.as_ref().err()
         );
     }
 
@@ -622,6 +639,22 @@ mod store_tests {
             )
             .await
             .unwrap();
+        let after_automation = guard
+            .origins
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        assert!(
+            !after_automation.is_empty(),
+            "the automation turn never invoked the tool"
+        );
+        assert!(
+            after_automation
+                .iter()
+                .all(|origin| *origin == Origin::Automation),
+            "{after_automation:?}"
+        );
+
         let interactive = runner
             .apply_turn_envelope(&AgentTurnRequest {
                 thread_id: thread,
@@ -639,13 +672,20 @@ mod store_tests {
             )
             .await
             .unwrap();
-        assert_eq!(
-            guard
-                .origins
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .as_slice(),
-            &[Origin::Automation, Origin::LoopRun]
+        let all = guard
+            .origins
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        assert!(
+            all.len() > after_automation.len(),
+            "the interactive turn never invoked the tool"
+        );
+        assert!(
+            all.iter()
+                .skip(after_automation.len())
+                .all(|origin| *origin == Origin::LoopRun),
+            "{all:?}"
         );
     }
 }

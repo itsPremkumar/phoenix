@@ -81,7 +81,7 @@ mod tests {
     use crate::candidate::{Candidate, CandidateState};
     use crate::config::{EvolutionConfig, EvolutionTarget, TargetKind};
     use crate::registry::CandidateRegistry;
-    use phoenix_storage_surrealdb::Store;
+    use phoenix_storage_surrealdb::SurrealRepositories;
 
     #[tokio::test]
     async fn unbound_generations_summary_is_an_explicit_501() {
@@ -91,11 +91,14 @@ mod tests {
 
     #[tokio::test]
     async fn bound_generations_summary_returns_real_registry_values() {
-        let store = Arc::new(
-            Store::new(std::path::Path::new(":memory:"))
-                .expect("the isolated external test store opens"),
-        );
-        let registry = CandidateRegistry::new(store);
+        let repositories = SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("the isolated external test store opens");
+        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )));
         let target = EvolutionTarget::new(TargetKind::Prompt, "route");
         registry
             .create_experiment("exp-1", &target, "{}", None, None)

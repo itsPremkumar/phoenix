@@ -153,7 +153,7 @@ mod store_tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use phoenix_config::{ModelConfig, ProviderConfig};
+    use phoenix_config::{Config, ModelConfig, ProviderConfig};
     use phoenix_core::{
         Capabilities, CapabilityState, FinishReason, ProviderKind, ThreadId, Usage,
     };
@@ -202,6 +202,7 @@ mod store_tests {
                 yield Ok(ChatChunk {
                     delta_text: "done".into(),
                     finish_reason: Some(FinishReason::Stop),
+                    usage: Some(Usage::default()),
                     ..Default::default()
                 });
             }))
@@ -282,6 +283,12 @@ mod store_tests {
         panic!("the stream ended without a completed event");
     }
 
+    async fn wait_for(notify: &Notify) {
+        tokio::time::timeout(std::time::Duration::from_secs(30), notify.notified())
+            .await
+            .expect("the gated provider was never called");
+    }
+
     async fn wait_for_release(admission: &RunAdmission) {
         for _ in 0..1_000 {
             if admission.available() == 1 {
@@ -303,13 +310,9 @@ mod store_tests {
         let second = runner.with_run_admission(admission.clone());
 
         let events = first
-            .try_execute_turn_stream_cancellable(
-                thread,
-                "first".into(),
-                CancellationToken::new(),
-            )
+            .try_execute_turn_stream_cancellable(thread, "first".into(), CancellationToken::new())
             .unwrap();
-        entered.notified().await;
+        wait_for(entered.as_ref()).await;
         let refused = second.try_execute_turn_stream_cancellable(
             thread,
             "second".into(),
@@ -332,13 +335,9 @@ mod store_tests {
 
         // The first turn ended, so the next streamed turn is admitted.
         let again = second
-            .try_execute_turn_stream_cancellable(
-                thread,
-                "again".into(),
-                CancellationToken::new(),
-            )
+            .try_execute_turn_stream_cancellable(thread, "again".into(), CancellationToken::new())
             .unwrap();
-        entered.notified().await;
+        wait_for(entered.as_ref()).await;
         release.notify_one();
         drain_to_completion(again).await;
     }

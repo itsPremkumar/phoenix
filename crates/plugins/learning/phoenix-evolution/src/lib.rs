@@ -141,16 +141,19 @@ pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};
 mod plugin_tests {
     use super::*;
     use crate::registry::CandidateRegistry;
-    use phoenix_storage_surrealdb::Store;
 
-    /// One isolated database on the external SurrealDB test service.
-    fn test_service() -> Arc<EvolutionService> {
-        let store = Arc::new(
-            Store::new(std::path::Path::new(":memory:"))
-                .expect("the isolated external test store opens"),
-        );
+    /// One isolated database on the external SurrealDB test service, opened on
+    /// the test runtime so its connection task outlives this function.
+    async fn test_service() -> Arc<EvolutionService> {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .expect("the isolated external test store opens");
         Arc::new(EvolutionService::new(
-            CandidateRegistry::new(store),
+            CandidateRegistry::new(Arc::new(repositories.store_for_owner(
+                phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+            ))),
             EvolutionConfig::default(),
             None,
         ))
@@ -164,9 +167,9 @@ mod plugin_tests {
         let _router = plugin.route_router();
     }
 
-    #[test]
-    fn with_service_binds_the_router_to_a_real_service() {
-        let service = test_service();
+    #[tokio::test]
+    async fn with_service_binds_the_router_to_a_real_service() {
+        let service = test_service().await;
         let plugin = EvolutionPlugin::new().with_service(service.clone());
         let bound = plugin
             .service

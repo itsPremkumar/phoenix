@@ -60,8 +60,8 @@ use selfheal::{SelfHealAction, SelfHealContext};
 const HEURISTIC_SCORE_TAG: &str = "confidence:heuristic";
 const HEURISTIC_ELEVATED_SALIENCE: f64 = 0.7;
 
-mod approvals;
 mod admission;
+mod approvals;
 mod browser;
 mod cognition;
 pub mod compaction;
@@ -6252,10 +6252,7 @@ impl AgentRunner {
         rx
     }
 
-    async fn finish_stream_turn(
-        tx: &mpsc::Sender<AgentStreamEvent>,
-        result: Result<MessageRow>,
-    ) {
+    async fn finish_stream_turn(tx: &mpsc::Sender<AgentStreamEvent>, result: Result<MessageRow>) {
         let terminal = match result {
             Ok(row) => AgentStreamEvent::Completed {
                 message_id: row.id,
@@ -12721,6 +12718,7 @@ mod tests {
                 content: "wait for provider".into(),
                 attachments: vec![phoenix_core::ContentPart::text("an attachment")],
                 cancellation: Some(cancellation.clone()),
+                ..Default::default()
             },
         );
 

@@ -10,7 +10,7 @@
 use axum::body::to_bytes;
 use axum::http::StatusCode;
 use axum::Router;
-use phoenix_storage_surrealdb::{EvolutionCandidateSpec, EvolutionRepository, SurrealRepositories};
+use phoenix_storage_surrealdb::{EvolutionCandidateSpec, SurrealRepositories};
 use serde_json::{json, Value};
 
 mod support {
@@ -235,7 +235,10 @@ async fn unauthorized_principals_cannot_decide_and_change_nothing() {
         .map(|candidate| candidate.state)
         .collect();
     states.sort();
-    assert_eq!(states, vec!["approved".to_string(), "evaluated".to_string()]);
+    assert_eq!(
+        states,
+        vec!["approved".to_string(), "evaluated".to_string()]
+    );
     assert!(repository
         .list_evolution_decisions("exp-guarded")
         .await
