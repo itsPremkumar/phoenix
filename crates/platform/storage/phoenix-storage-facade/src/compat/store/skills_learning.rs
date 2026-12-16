@@ -1155,6 +1155,17 @@ impl crate::SkillRepository for Store {
             .list_skill_tiers(limit, offset)
             .await
     }
+    async fn list_skill_tiers_by_tier(
+        &self,
+        tier: crate::skills::SkillTier,
+        limit: usize,
+        offset: usize,
+    ) -> phoenix_core::Result<Vec<crate::skills::SkillTierRow>> {
+        self.repositories
+            .skills
+            .list_skill_tiers_by_tier(tier, limit, offset)
+            .await
+    }
     async fn insert_skill_proposal(
         &self,
         proposal: &crate::skills::SkillProposalRow,
@@ -1226,6 +1237,9 @@ impl crate::SkillRepository for Store {
             .skills
             .list_pinned_skills(limit, offset)
             .await
+    }
+    async fn is_skill_pinned(&self, skill_name: &str) -> phoenix_core::Result<bool> {
+        self.repositories.skills.is_skill_pinned(skill_name).await
     }
     async fn insert_skill_revision(
         &self,

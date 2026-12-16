@@ -22,6 +22,14 @@ pub trait SkillRepository: Send + Sync {
         reason: Option<&str>,
     ) -> Result<()>;
     async fn list_skill_tiers(&self, limit: usize, offset: usize) -> Result<Vec<SkillTierRow>>;
+    /// Tiers filtered by tier in SQL: a caller must never post-filter a capped
+    /// page, which would silently omit matching rows beyond the page.
+    async fn list_skill_tiers_by_tier(
+        &self,
+        tier: SkillTier,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<SkillTierRow>>;
     async fn insert_skill_proposal(&self, proposal: &SkillProposalRow) -> Result<()>;
     async fn list_skill_proposals(
         &self,
@@ -42,6 +50,8 @@ pub trait SkillRepository: Send + Sync {
     async fn pin_skill(&self, skill_name: &str) -> Result<()>;
     async fn unpin_skill(&self, skill_name: &str) -> Result<bool>;
     async fn list_pinned_skills(&self, limit: usize, offset: usize) -> Result<Vec<String>>;
+    /// Point read for the pin join: a capped pin page can omit a pinned name.
+    async fn is_skill_pinned(&self, skill_name: &str) -> Result<bool>;
     async fn insert_skill_revision(&self, revision: &SkillRevisionRow) -> Result<()>;
     async fn list_skill_revisions(&self, skill_name: &str) -> Result<Vec<SkillRevisionRow>>;
     async fn next_skill_version(&self, skill_name: &str) -> Result<i64>;

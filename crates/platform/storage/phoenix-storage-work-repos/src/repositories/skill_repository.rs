@@ -16,6 +16,12 @@ use crate::{
     SurrealEngine,
 };
 
+/// The usage upsert keys the row with `type::record`, never `skill_usage:$name`:
+/// SurrealDB does not accept a parameter as a record-id key.
+const RECORD_SKILL_USE_STATEMENT: &str = "UPSERT type::record(\"skill_usage\", $name) \
+     SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, \
+     updated_at = $now RETURN AFTER;";
+
 #[derive(Debug, Clone, SurrealValue)]
 struct SkillRecord {
     record_id: String,
@@ -102,6 +108,8 @@ const LIST_SKILLS_STATEMENT: &str =
     "SELECT * FROM skill ORDER BY name ASC LIMIT $limit START $offset;";
 const LIST_SKILL_TIERS_STATEMENT: &str =
     "SELECT * FROM skill_tier ORDER BY skill_name ASC LIMIT $limit START $offset;";
+const LIST_SKILL_TIERS_BY_TIER_STATEMENT: &str =
+    "SELECT * FROM skill_tier WHERE tier = $tier ORDER BY skill_name ASC LIMIT $limit START $offset;";
 const LIST_SKILL_USAGE_STATEMENT: &str =
     "SELECT * FROM skill_usage ORDER BY count DESC, skill_name ASC LIMIT $limit START $offset;";
 const LIST_PINNED_SKILLS_STATEMENT: &str =
@@ -330,6 +338,27 @@ impl SkillRepository for SurrealSkillRepository {
             .map_err(storage_error)?;
         Ok(rows.into_iter().map(Self::tier).collect())
     }
+    async fn list_skill_tiers_by_tier(
+        &self,
+        tier: SkillTier,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<SkillTierRow>> {
+        let (limit, offset) = crate::page_bounds(limit, offset);
+        let rows: Vec<TierRecord> = self
+            .engine
+            .query_with(
+                LIST_SKILL_TIERS_BY_TIER_STATEMENT,
+                vec![
+                    ("tier", value(tier.as_str().to_owned())),
+                    ("limit", value(limit)),
+                    ("offset", value(offset)),
+                ],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(rows.into_iter().map(Self::tier).collect())
+    }
     async fn insert_skill_proposal(&self, proposal: &SkillProposalRow) -> Result<()> {
         let row = ProposalRecord {
             record_id: proposal.id.clone(),
@@ -391,7 +420,14 @@ impl SkillRepository for SurrealSkillRepository {
     }
     async fn record_skill_use(&self, skill_name: &str) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339();
-        let rows: Vec<UsageRecord> = self.engine.query_with("UPSERT type::record(\"skill_usage\", $name) SET skill_name = $name, count = (count ?? 0) + 1, last_used_at = $now, updated_at = $now RETURN AFTER;", vec![("name", value(skill_name.to_owned())), ("now", value(now))]).await.map_err(storage_error)?;
+        let rows: Vec<UsageRecord> = self
+            .engine
+            .query_with(
+                RECORD_SKILL_USE_STATEMENT,
+                vec![("name", value(skill_name.to_owned())), ("now", value(now))],
+            )
+            .await
+            .map_err(storage_error)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not return the updated skill usage row".into(),
@@ -469,6 +505,17 @@ impl SkillRepository for SurrealSkillRepository {
             .await
             .map_err(storage_error)?;
         Ok(rows.into_iter().map(|row| row.skill_name).collect())
+    }
+    async fn is_skill_pinned(&self, skill_name: &str) -> Result<bool> {
+        let rows: Vec<PinRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM skill_pin WHERE skill_name = $name LIMIT 1;",
+                vec![("name", value(skill_name.to_owned()))],
+            )
+            .await
+            .map_err(storage_error)?;
+        Ok(!rows.is_empty())
     }
     async fn insert_skill_revision(&self, revision: &SkillRevisionRow) -> Result<()> {
         let row = RevisionRecord {
@@ -588,20 +635,9 @@ mod tests {
                 .set_skill_tier(&name, SkillTier::Loadable, None)
                 .await
                 .unwrap();
-            // `record_skill_use` still emits `UPSERT skill_usage:$name`, which
-            // this SurrealDB version rejects (`$param` is not a record-id key),
-            // so the usage fixture is seeded directly.
-            engine
-                .execute_with(
-                    "CREATE skill_usage CONTENT { skill_name: $name, count: 1, \
-                     last_used_at: NONE, updated_at: $now };",
-                    vec![
-                        ("name", value(name.clone())),
-                        ("now", value(chrono::Utc::now().to_rfc3339())),
-                    ],
-                )
-                .await
-                .unwrap();
+            // `record_skill_use` keys the usage row with `type::record`, the
+            // form SurrealDB accepts; seed through it rather than raw SQL.
+            repository.record_skill_use(&name).await.unwrap();
             repository.pin_skill(&name).await.unwrap();
         }
         let limit = 3;
@@ -621,6 +657,28 @@ mod tests {
             "list_skill_tiers must carry the page bound into SQL"
         );
         assert_eq!(
+            repository
+                .list_skill_tiers_by_tier(SkillTier::Loadable, limit, 0)
+                .await
+                .unwrap()
+                .len(),
+            limit,
+            "the tier filter is pushed into SQL, not applied after the page"
+        );
+        assert!(
+            repository
+                .list_skill_tiers_by_tier(SkillTier::Quarantined, limit, 0)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a tier with no rows is never a post-filtered page"
+        );
+        assert!(
+            repository.is_skill_pinned("page-skill-0").await.unwrap(),
+            "the pin join is a point read"
+        );
+        assert!(!repository.is_skill_pinned("not-a-skill").await.unwrap());
+        assert_eq!(
             repository.list_skill_usage(limit, 0).await.unwrap().len(),
             limit,
             "list_skill_usage must carry the page bound into SQL"
@@ -633,6 +691,7 @@ mod tests {
         for statement in [
             LIST_SKILLS_STATEMENT,
             LIST_SKILL_TIERS_STATEMENT,
+            LIST_SKILL_TIERS_BY_TIER_STATEMENT,
             LIST_SKILL_USAGE_STATEMENT,
             LIST_PINNED_SKILLS_STATEMENT,
         ] {
@@ -641,5 +700,28 @@ mod tests {
                 "the list statement must bound the datastore work: {statement}"
             );
         }
+    }
+
+    /// The usage upsert keys the row with `type::record(...)`, the form
+    /// SurrealDB accepts; a bare `$param` record-id key is rejected. Running
+    /// the real statement proves the fixed shape, and the text assertion keeps
+    /// the rejected one from coming back.
+    #[tokio::test]
+    async fn record_skill_use_upserts_through_a_typed_record_id() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealSkillRepository::new(engine);
+        repository.record_skill_use("typed-skill").await.unwrap();
+        repository.record_skill_use("typed-skill").await.unwrap();
+        let usage = repository
+            .get_skill_usage("typed-skill")
+            .await
+            .unwrap()
+            .expect("the usage row round-trips");
+        assert_eq!(usage.count, 2, "both uses increment the same row");
+        assert!(
+            RECORD_SKILL_USE_STATEMENT.contains("type::record(\"skill_usage\", $name)"),
+            "{RECORD_SKILL_USE_STATEMENT}"
+        );
+        assert!(!RECORD_SKILL_USE_STATEMENT.contains("skill_usage:$name"));
     }
 }
