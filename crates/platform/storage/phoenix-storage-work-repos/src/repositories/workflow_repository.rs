@@ -231,7 +231,9 @@ impl SurrealWorkflowRepository {
     /// Run [`Self::update_run_once`] under `transaction_with_retry`, retrying a
     /// compare-and-set miss (a [`SurrealError::Transaction`]) from a fresh
     /// transaction so the retry re-reads the row instead of replaying a stale
-    /// one. The attempt bound is the engine's configured conflict budget.
+    /// one. The attempt bound is the engine's configured conflict budget; an
+    /// exhausted budget is a typed [`PhoenixError::Conflict`], matching the
+    /// bot patch path, never a generic storage error.
     async fn update_run_guarded<M>(&self, id: &str, mutate: M) -> Result<bool>
     where
         M: Fn(&mut WorkflowRunRow) -> Result<()> + Send + Sync + 'static,
@@ -264,9 +266,19 @@ impl SurrealWorkflowRepository {
                         .await;
                     attempt += 1;
                 }
+                Err(SurrealError::Transaction(message)) => {
+                    return Err(Self::run_update_conflict(&id, attempts, &message));
+                }
                 Err(error) => return Err(Self::storage(error)),
             }
         }
+    }
+
+    /// The typed error for a run update that exhausted its conflict budget.
+    fn run_update_conflict(id: &str, attempts: u32, message: &str) -> PhoenixError {
+        PhoenixError::Conflict(format!(
+            "workflow run `{id}` could not be updated after {attempts} attempt(s): {message}"
+        ))
     }
 }
 
@@ -778,6 +790,14 @@ mod tests {
             started_at: Some("2026-01-01T00:00:01Z".to_owned()),
             ended_at: None,
         }
+    }
+
+    /// An exhausted conflict budget surfaces as a typed conflict, not as a
+    /// generic storage error (the F3 bot patch returns the same variant).
+    #[test]
+    fn an_exhausted_run_update_is_a_typed_conflict() {
+        let error = SurrealWorkflowRepository::run_update_conflict("run-1", 3, "write conflict");
+        assert!(matches!(error, PhoenixError::Conflict(_)), "{error:?}");
     }
 
     /// Two tasks update different fields of the same run at the same time.
