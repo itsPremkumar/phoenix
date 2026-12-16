@@ -78,7 +78,21 @@ Revision `3785a29f` + local diff; backend `phoenix serve` PID 4572 on 127.0.0.1:
 | U-18/U-19 rename/delete | BLOCKED | no rename/delete affordance found in chat sidebar or inspector (only Pin) |
 | U-74/U-88 restart | BLOCKED | shared live instance - AGENTS.md/handoff forbid stopping or reconfiguring it |
 
-Defects opened: D-1..D-9 in `PHOENIX_UI_LIVE_TEST_PLAN.md`. Fixes dispatched to subagents (frontend ChatView D-1/D-2/D-7; group-room 404 D-6); results pending.
+Defects opened: D-1..D-12 in `PHOENIX_UI_LIVE_TEST_PLAN.md`.
+
+### Verified commits from this session (only gated work was committed)
+
+| Commit | Scope | Gates |
+|---|---|---|
+| `ea9405cd` | Test plan + this ledger | docs |
+| `b6b231e7` | Omnisearch accessible names, empty @ palette | typecheck 0; 7 new + 125 related tests |
+| `84f943bd` | Dead-thread cleanup (D-1), server failure reasons in UI (D-2), saved model restored (D-7), settled runs repainted (D-8) | typecheck 0; 80/80 targeted; D-1/D-7 re-verified live |
+| `2c8c1a3d` | `/api/toolsets` derived from registered tools (D-4a) | cargo check 0; new tests pass (23 pre-existing env failures) |
+| `cd4b1da9` | Tray icon watchdog + heartbeat + wedged-host takeover | parse OK; cargo check 0; 3/3 tray tests; icon drop self-healed live |
+| `b46678f8` | Group room resolved by display name or immutable id (D-6 layer 1) | cargo test 34/34 (4 new) |
+
+Held back on purpose: the middleware half of D-6 (`crates/hosts/phoenix-api/src/lib.rs`) is gated green (check 0, 6 new tests) but that file also carries another lane's uncommitted edits, so it stays uncommitted until its owner integrates. The D-11 write-conflict fix is still in progress.
+
 
 ## Blocked / unrun (with the exact reason)
 

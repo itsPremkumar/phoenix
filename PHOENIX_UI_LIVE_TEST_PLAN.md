@@ -216,7 +216,9 @@ matching automated test (frontend unit or Rust crate test). Record all four.
 | I-6 | U-71 | Cross-tab live sync for chat threads (shared stream or live query) | proposed |
 | I-7 | U-73 | Messages: refresh the room list after create/join; make a zero-member room readable or reject it with a clear validation error (D-6) | in fix |
 | I-8 | U-23 | Empty @ palette should explain how to add an agent instead of showing nothing | proposed |
-| I-9 | U-36 | `/api/toolsets` must not advertise tools the composition does not register (D-4a) | proposed |
+| I-9 | U-36 | `/api/toolsets` must not advertise tools the composition does not register (D-4a) | committed `2c8c1a3d` |
+| I-10 | tray | The tray icon artwork is near-black (`#000012`) - low contrast on a dark taskbar; add a light/high-contrast variant | proposed |
+| I-11 | U-71 | Board live-sync takes ~15s to leave "Connecting"; show a measured handshake state instead of an open-ended one | proposed |
 
 ## Advanced improvements (v2) - applied to this plan
 
