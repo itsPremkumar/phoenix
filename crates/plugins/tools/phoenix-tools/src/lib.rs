@@ -8197,6 +8197,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retargeting_the_workspace_moves_the_jail_and_keeps_escapes_closed() {
+        let gateway = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[gateway.path().to_path_buf()], false, &[])
+            .unwrap()
+            .with_workspace_roots(vec![workspace.path().to_path_buf()])
+            .unwrap();
+
+        let written = registry
+            .invoke(ToolInvocation::new(
+                "scoped-write",
+                "fs_write",
+                json!({"path":"proof.txt","content":"scoped"}),
+            ))
+            .await;
+        assert!(!written.output().is_error, "{}", written.output().content);
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join("proof.txt")).unwrap(),
+            "scoped"
+        );
+        assert!(
+            !gateway.path().join("proof.txt").exists(),
+            "a relative path must not resolve against the old root"
+        );
+
+        let escape = gateway.path().join("escape.txt");
+        let escaped = registry
+            .invoke(ToolInvocation::new(
+                "escape-write",
+                "fs_write",
+                json!({"path": escape.to_string_lossy(), "content":"escaped"}),
+            ))
+            .await;
+        assert!(
+            escaped.output().is_error,
+            "an absolute path outside the retargeted jail must be refused: {}",
+            escaped.output().content
+        );
+        assert!(!escape.exists());
+    }
+
+    #[tokio::test]
     async fn typed_invocation_waits_for_approval_then_runs_once() {
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig {

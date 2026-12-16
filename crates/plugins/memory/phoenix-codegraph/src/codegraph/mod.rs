@@ -249,6 +249,77 @@ pub fn extract(path: &str, source: &str) -> Option<FileGraph> {
     Some(graph)
 }
 
+/// Parse `source` as the language of `path` and return its syntax errors.
+///
+/// `None` means no grammar covers the path's language, never "valid". An empty
+/// vector means the parser consumed the whole source without an error or a
+/// missing token. Tree-sitter recovers from errors, so a broken construct can
+/// contain many error nodes; the list is deduplicated by position and bounded.
+pub fn syntax_errors(path: &str, source: &str) -> Option<Vec<String>> {
+    let language = Language::of(path)?;
+    let mut parser = tree_sitter::Parser::new();
+    let grammar = match language {
+        Language::Rust => tree_sitter_rust::LANGUAGE.into(),
+        Language::Python => tree_sitter_python::LANGUAGE.into(),
+        Language::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        Language::Go => tree_sitter_go::LANGUAGE.into(),
+    };
+    parser.set_language(&grammar).ok()?;
+    let tree = parser.parse(source, None)?;
+    let mut errors = Vec::new();
+    collect_syntax_errors(tree.root_node(), language, &mut errors);
+    errors.truncate(5);
+    Some(errors)
+}
+
+fn collect_syntax_errors(
+    node: tree_sitter::Node<'_>,
+    language: Language,
+    errors: &mut Vec<String>,
+) {
+    if node.is_missing() {
+        let position = node.start_position();
+        errors.push(format!(
+            "line {}, column {}: missing `{}`",
+            position.row + 1,
+            position.column + 1,
+            node.kind()
+        ));
+        return;
+    }
+    if node.is_error() {
+        let position = node.start_position();
+        errors.push(format!(
+            "line {}, column {}: unexpected input",
+            position.row + 1,
+            position.column + 1
+        ));
+        return;
+    }
+    // Python's grammar accepts an indentation-less compound statement as a
+    // statement with an empty `block`, which is exactly an `IndentationError`
+    // at runtime. No Python compound statement has a valid empty body, so an
+    // empty block is reported even though the parser recovered silently.
+    if language == Language::Python {
+        if let Some(body) = node.child_by_field_name("body") {
+            if body.kind() == "block" && body.named_child_count() == 0 {
+                let position = node.start_position();
+                errors.push(format!(
+                    "line {}: `{}` has an empty body (expected an indented block)",
+                    position.row + 1,
+                    node.kind()
+                ));
+                return;
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_syntax_errors(child, language, errors);
+    }
+}
+
 fn doc_above(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
     let previous = node.prev_sibling().or_else(|| {
         let parent = node.parent()?;
@@ -746,6 +817,22 @@ mod tests {
         assert_eq!(Language::of("x.go"), Some(Language::Go));
         assert_eq!(Language::of("x.txt"), None);
         assert_eq!(Language::of("noextension"), None);
+    }
+
+    #[test]
+    fn syntax_errors_are_empty_for_valid_source_and_reported_for_broken_source() {
+        let valid = "def add(a, b):\n    return a + b\n";
+        assert_eq!(syntax_errors("calc.py", valid), Some(Vec::new()));
+
+        let broken = "def add(a, b):\nreturn a + b\n";
+        let errors = syntax_errors("calc.py", broken).expect("python has a grammar");
+        assert!(!errors.is_empty(), "the unindented body must be rejected");
+
+        let unclosed = "fn main() {\n";
+        let errors = syntax_errors("main.rs", unclosed).expect("rust has a grammar");
+        assert!(!errors.is_empty(), "an unclosed block must be rejected");
+
+        assert_eq!(syntax_errors("notes.txt", "anything"), None);
     }
 
     #[test]

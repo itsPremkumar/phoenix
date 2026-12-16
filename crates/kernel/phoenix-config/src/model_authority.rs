@@ -283,6 +283,7 @@ pub(crate) fn apply_authority(config: &mut Config) {
             context_window: None,
             vision_model: None,
             generation_model: None,
+            max_tools: None,
         });
     }
 

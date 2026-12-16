@@ -114,6 +114,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 name = "estop_authority"
 path = "../../../tests/crates/phoenix-api/estop_authority.rs"
 
+[[test]]
+name = "input_polish"
+path = "../../../tests/crates/phoenix-api/input_polish.rs"
+
 
 
 

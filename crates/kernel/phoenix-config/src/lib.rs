@@ -5060,6 +5060,14 @@ pub struct ProviderConfig {
     pub vision_model: Option<String>,
     #[serde(default)]
     pub generation_model: Option<String>,
+    /// Ceiling on tool declarations sent in one request to this provider.
+    ///
+    /// Unset uses the agent's portable default (the strictest documented
+    /// ceiling among the OpenAI-compatible gateways Phoenix can target). Set
+    /// it lower for a gateway with a stricter limit, or higher only when the
+    /// provider is known to accept more.
+    #[serde(default)]
+    pub max_tools: Option<usize>,
 }
 
 impl Default for ProviderConfig {
@@ -5083,6 +5091,7 @@ impl Default for ProviderConfig {
             context_window: None,
             vision_model: None,
             generation_model: None,
+            max_tools: None,
         }
     }
 }

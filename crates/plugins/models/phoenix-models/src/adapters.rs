@@ -277,7 +277,12 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(http_error(&self.inner.id, status.as_u16(), &text));
+            return Err(http_error(
+                &self.inner.id,
+                !self.inner.api_key.is_empty(),
+                status.as_u16(),
+                &text,
+            ));
         }
         serde_json::from_str(&text).map_err(|error| {
             phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
@@ -554,7 +559,7 @@ impl ChatProvider for ProviderAdapter {
                 })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -581,7 +586,7 @@ impl ChatProvider for ProviderAdapter {
                 })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -614,7 +619,7 @@ impl ChatProvider for ProviderAdapter {
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -657,7 +662,7 @@ impl ChatProvider for ProviderAdapter {
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -691,7 +696,7 @@ impl ChatProvider for ProviderAdapter {
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -734,7 +739,7 @@ impl ChatProvider for ProviderAdapter {
                     })?;
                 let status = resp.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
                 }
                 let v: Value = resp.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -794,7 +799,7 @@ impl ChatProvider for ProviderAdapter {
                 };
                 let status = response.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, response).await);
+                    return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), response).await);
                 }
                 let value: Value = response.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
@@ -1404,7 +1409,7 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, resp).await);
+            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
         }
         let provider = self.inner.id.clone();
         let events = sse_data_lines(resp, &provider);
@@ -1567,7 +1572,7 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, resp).await);
+            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
         }
         let provider = self.inner.id.clone();
         let s = sse_data_lines(resp, &provider);
@@ -1671,7 +1676,7 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, resp).await);
+            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
         }
         let provider = self.inner.id.clone();
         let s = sse_event_lines(resp, &provider);
@@ -1792,7 +1797,7 @@ impl ProviderAdapter {
             None,
         );
         if !status.is_success() {
-            return Err(map_http_error(&self.inner.id, resp).await);
+            return Err(map_http_error(&self.inner.id, !self.inner.api_key.is_empty(), resp).await);
         }
         let provider = self.inner.id.clone();
         let s = ndjson_lines(resp, &provider);
@@ -1844,7 +1849,11 @@ impl ProviderAdapter {
     }
 }
 
-async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core::PhoenixError {
+async fn map_http_error(
+    provider: &str,
+    api_key_configured: bool,
+    resp: reqwest::Response,
+) -> phoenix_core::PhoenixError {
     let status = resp.status().as_u16();
     let retry_after = resp
         .headers()
@@ -1852,7 +1861,7 @@ async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
     let text = resp.text().await.unwrap_or_default();
-    let mut error = http_error(provider, status, &text);
+    let mut error = http_error(provider, api_key_configured, status, &text);
     if let phoenix_core::PhoenixError::RateLimited { retry_after_ms, .. } = &mut error {
         if let Some(seconds) = retry_after {
             *retry_after_ms = seconds.saturating_mul(1000);
@@ -1861,21 +1870,54 @@ async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core
     error
 }
 
-fn http_error(provider: &str, status: u16, text: &str) -> phoenix_core::PhoenixError {
+fn http_error(
+    provider: &str,
+    api_key_configured: bool,
+    status: u16,
+    text: &str,
+) -> phoenix_core::PhoenixError {
     let retryable = status == 408 || status == 409 || status == 429 || status >= 500;
     if status == 429 {
-        phoenix_core::PhoenixError::RateLimited {
+        return phoenix_core::PhoenixError::RateLimited {
             provider: provider.to_string(),
             retry_after_ms: 1000,
-        }
-    } else {
-        phoenix_core::PhoenixError::Provider {
-            provider: provider.to_string(),
-            message: text.chars().take(500).collect(),
-            status: Some(status),
-            retryable,
-        }
+        };
     }
+    let missing_key = !api_key_configured && matches!(status, 401 | 403);
+    let message = if missing_key {
+        format!(
+            "no API key is configured for this provider; HTTP {status}: {}",
+            provider_detail(text)
+        )
+    } else {
+        format!("HTTP {status}: {}", provider_detail(text))
+    };
+    phoenix_core::PhoenixError::Provider {
+        provider: provider.to_string(),
+        message,
+        status: Some(status),
+        retryable,
+    }
+}
+
+/// Bounded, human-readable detail from a provider failure body.
+///
+/// A bot-challenge or gateway error page is HTML (often a Cloudflare
+/// interstitial) that says nothing useful when quoted into a run error;
+/// collapse it to one sentence instead of copying markup.
+fn provider_detail(text: &str) -> String {
+    if text.trim_start().starts_with('<') {
+        let lower = text.to_ascii_lowercase();
+        let cause = if lower.contains("cloudflare") {
+            "a Cloudflare challenge page"
+        } else {
+            "an HTML error page"
+        };
+        return format!(
+            "the endpoint returned {cause} instead of an API response; it is likely blocked by a bot check or is not an OpenAI-compatible API"
+        );
+    }
+    text.chars().take(500).collect()
 }
 
 fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
@@ -2674,6 +2716,76 @@ mod tests {
             transport_detail(&SyntheticTransportError::root("connection refused")),
             "connection refused"
         );
+    }
+
+    /// Flattens a provider error into its parts for assertions; a different
+    /// class yields values the assertions below reject with a readable diff.
+    fn provider_parts(
+        error: &phoenix_core::PhoenixError,
+    ) -> (String, String, Option<u16>, bool) {
+        match error {
+            phoenix_core::PhoenixError::Provider {
+                provider,
+                message,
+                status,
+                retryable,
+            } => (provider.clone(), message.clone(), *status, *retryable),
+            other => (
+                format!("unexpected {}", other.class().as_str()),
+                other.to_string(),
+                None,
+                true,
+            ),
+        }
+    }
+
+    #[test]
+    fn provider_http_errors_name_the_provider_and_collapse_html_challenges() {
+        let unauthorized = http_error("kenari", false, 401, "missing authorization");
+        let (provider, message, status, retryable) = provider_parts(&unauthorized);
+        assert_eq!(provider, "kenari");
+        assert_eq!(status, Some(401));
+        assert!(!retryable);
+        assert!(
+            message.contains("no API key is configured"),
+            "a missing credential must be named: {message}"
+        );
+        assert!(message.contains("missing authorization"), "{message}");
+        assert!(unauthorized.to_string().contains("provider `kenari`"));
+
+        let html = http_error(
+            "nous-portal",
+            true,
+            403,
+            "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>",
+        );
+        let (_, message, status, _) = provider_parts(&html);
+        assert_eq!(status, Some(403));
+        assert!(message.contains("Cloudflare challenge"), "{message}");
+        assert!(!message.contains("<html"), "markup must not leak: {message}");
+
+        let limited = http_error(
+            "kilo",
+            true,
+            400,
+            "At most 64 tools are supported per request",
+        );
+        let (_, message, _, _) = provider_parts(&limited);
+        assert!(message.contains("HTTP 400"), "{message}");
+        assert!(message.contains("64 tools"), "{message}");
+
+        let rate_limited = http_error("openrouter", true, 429, "");
+        assert!(matches!(
+            rate_limited,
+            phoenix_core::PhoenixError::RateLimited { .. }
+        ));
+    }
+
+    #[test]
+    fn provider_detail_is_bounded() {
+        let long = "x".repeat(2_000);
+        assert_eq!(provider_detail(&long).chars().count(), 500);
+        assert_eq!(provider_detail("invalid_api_key"), "invalid_api_key");
     }
 
     #[test]

@@ -449,6 +449,10 @@ pub fn router_with_extras(
         )
         .route("/api/runs/{run_id}/events", get(list_run_events))
         .route("/api/runs/{run_id}/events/stream", get(stream_run_events))
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/join",
+            get(join_thread_run),
+        )
         .route("/api/approvals", get(list_pending_approvals))
         .route("/api/approvals/review", get(list_resumable_approvals))
         .route(
@@ -3254,6 +3258,29 @@ async fn cancel_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
+    // Resolve the run before the cancellation write so an unknown id is a
+    // typed 404 and an already-settled run is a typed 409, not a 500 from the
+    // storage layer's record error. A run whose cancellation was already
+    // requested stays idempotent (202 below), matching the storage contract
+    // that checks `cancel_requested` before the terminal state.
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match repository.get_run(id).await {
+        Ok(Some(run)) if run.cancel_requested => {}
+        Ok(Some(run)) => {
+            if phoenix_core::RunState::parse(&run.state).is_some_and(|state| state.is_terminal()) {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    format!("run is already settled in state `{}`", run.state),
+                );
+            }
+        }
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return phoenix_error(error),
+    }
     let agent = state
         .agent
         .clone()
@@ -6683,10 +6710,27 @@ async fn stream_message(
         }
         Err(response) => return response,
     };
-    let (sender, receiver) = tokio::sync::mpsc::channel(32);
-    tokio::spawn(pump_journaled_chat_stream(repository, run_id, skip, sender));
     let request_timeout =
         std::time::Duration::from_secs(state.config.agent.request_timeout_seconds.max(1));
+    chat_stream_observation(repository, run_id, skip, request_timeout)
+}
+
+/// Build the SSE observation of one admitted chat run.
+///
+/// `skip` is the number of chat-stream events an earlier connection already
+/// delivered, so a reconnect resumes exactly after them. The event id is
+/// `<run_id>:<delivered>` - the value [`chat_stream_resume_cursor`] parses - and
+/// the payload is the serialized [`phoenix_agent::AgentStreamEvent`] the durable
+/// journal holds, so a reconnecting client sees the same frames it would have
+/// seen on the first connection.
+fn chat_stream_observation(
+    repository: std::sync::Arc<dyn RunRepository>,
+    run_id: RunId,
+    skip: usize,
+    request_timeout: std::time::Duration,
+) -> Response {
+    let (sender, receiver) = tokio::sync::mpsc::channel(32);
+    tokio::spawn(pump_journaled_chat_stream(repository, run_id, skip, sender));
     // The cancellation token handed to the terminal-event helper belongs to
     // this observation only. It is never the run's token, so neither a client
     // disconnect nor a silent-stream timeout can cancel admitted work.
@@ -6699,18 +6743,27 @@ async fn stream_message(
     )
     .map(move |event| {
         delivered = delivered.saturating_add(1);
-        Ok::<_, std::convert::Infallible>(
+        // The terminal frame is named as well as typed: a client that reads
+        // the SSE grammar (not just the JSON payload) must be able to tell a
+        // finished stream from a dropped connection. `end` closes a completed
+        // run, `error` reports a failed one; every other frame stays unnamed.
+        let terminal = match &event {
+            phoenix_agent::AgentStreamEvent::Completed { .. } => Some("end"),
+            phoenix_agent::AgentStreamEvent::Error { .. } => Some("error"),
+            _ => None,
+        };
+        let mut frame = Event::default()
+            // The id is exactly the Last-Event-ID value the reconnect
+            // branch above parses: run identity plus replay position.
+            .id(format!("{run_id}:{delivered}"));
+        if let Some(terminal) = terminal {
+            frame = frame.event(terminal);
+        }
+        Ok::<_, std::convert::Infallible>(frame.json_data(event).unwrap_or_else(|_| {
             Event::default()
-                // The id is exactly the Last-Event-ID value the reconnect
-                // branch above parses: run identity plus replay position.
-                .id(format!("{run_id}:{delivered}"))
-                .json_data(event)
-                .unwrap_or_else(|_| {
-                    Event::default()
-                        .event("error")
-                        .data("{\"type\":\"error\",\"message\":\"event serialization failed\"}")
-                }),
-        )
+                .event("error")
+                .data("{\"type\":\"error\",\"message\":\"event serialization failed\"}")
+        }))
     });
     let mut response = Sse::new(body)
         .keep_alive(KeepAlive::default())
@@ -6724,6 +6777,87 @@ async fn stream_message(
         axum::http::HeaderValue::from_static("no"),
     );
     response
+}
+
+/// Whether the request accepts an SSE response.
+///
+/// The join route keeps its historical JSON summary for every other caller, so
+/// this decides only which representation is served - never whether the run is
+/// readable.
+fn accepts_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|entry| {
+                entry
+                    .split(';')
+                    .next()
+                    .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/event-stream"))
+            })
+        })
+}
+
+/// Re-attach to an already admitted run: the reconnect endpoint of the chat
+/// stream.
+///
+/// A dropped SSE connection ends only the observation, never the run, so the
+/// client reconnects here with the last event id it saw. An `Accept:
+/// text/event-stream` caller gets the same journal-backed SSE the original
+/// `POST .../runs/stream` served, resumed after that id. Every other caller
+/// keeps the pre-existing JSON run summary.
+async fn join_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository = run_repository_for(&state, &principal);
+    let run = match repository.get_run(run_id).await {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => run,
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
+        Err(error) => return phoenix_error(error),
+    };
+    if !accepts_event_stream(&headers) {
+        return Json(json!({
+            "run_id": run.id,
+            "thread_id": run.thread_id,
+            "state": run.state,
+            "output": run.output,
+        }))
+        .into_response();
+    }
+    if !state.auth.allows(
+        &principal,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Runs,
+            phoenix_security::identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "run read permission is required");
+    }
+    let skip = match chat_stream_resume_cursor(&headers) {
+        Ok(Some((cursor_run, skip))) if cursor_run == run_id => skip,
+        Ok(Some(_)) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "Last-Event-ID does not identify the joined run",
+            )
+        }
+        Ok(None) => 0,
+        Err(response) => return response,
+    };
+    let request_timeout =
+        std::time::Duration::from_secs(state.config.agent.request_timeout_seconds.max(1));
+    chat_stream_observation(repository, run_id, skip, request_timeout)
 }
 
 fn thread_json(row: phoenix_storage_surrealdb::ThreadRow) -> Value {
@@ -8579,6 +8713,124 @@ mod tests {
         );
     }
 
+    /// The reconnect endpoint serves the chat journal as SSE, resumed after
+    /// the client's last event id, and keeps the JSON summary for everyone
+    /// else. A run from another thread is never joined through this path.
+    #[tokio::test]
+    async fn join_replays_the_chat_journal_as_sse_and_keeps_the_json_summary() {
+        let store = isolated_store().await;
+        let thread_id = ThreadId::new();
+        let other_thread = ThreadId::new();
+        let run_id = RunId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        store.create_thread(other_thread, None, None).await.unwrap();
+        store
+            .create_run(run_id, thread_id, "join replay")
+            .await
+            .unwrap();
+        let journaled = [
+            phoenix_agent::AgentStreamEvent::Started {
+                run_id: run_id.to_string(),
+            },
+            phoenix_agent::AgentStreamEvent::TextDelta {
+                run_id: run_id.to_string(),
+                text: "hello".into(),
+            },
+            phoenix_agent::AgentStreamEvent::Completed {
+                message_id: "msg_join".into(),
+                run_id: run_id.to_string(),
+            },
+        ];
+        for event in &journaled {
+            store
+                .append_event(&phoenix_storage_surrealdb::EventRow {
+                    id: phoenix_core::EventId::new().to_string(),
+                    run_id: run_id.to_string(),
+                    seq: 0,
+                    kind: "chat.stream".into(),
+                    severity: "info".into(),
+                    message: "Agent stream event".into(),
+                    payload: serde_json::to_string(event).unwrap(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await
+                .unwrap();
+        }
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/threads/{thread_id}/runs/{run_id}/join"))
+                    .header("accept", "text/event-stream")
+                    .header("last-event-id", format!("{run_id}:1"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream"));
+        let body = String::from_utf8(
+            to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains(&format!("id: {run_id}:2")), "{body}");
+        assert!(body.contains(&format!("id: {run_id}:3")), "{body}");
+        assert!(
+            !body.contains("\"type\":\"started\""),
+            "the already delivered prefix must not be repeated: {body}"
+        );
+        let replayed = sse_json_events(&body);
+        assert_eq!(replayed.len(), 2, "{body}");
+        assert_eq!(replayed[0]["type"], "text_delta");
+        assert_eq!(replayed[1]["type"], "completed");
+        assert!(
+            body.contains("event: end"),
+            "the terminal frame is named for SSE readers: {body}"
+        );
+
+        let foreign = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/threads/{other_thread}/runs/{run_id}/join"))
+                    .header("accept", "text/event-stream")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+
+        let summary = app
+            .oneshot(
+                Request::get(format!("/api/threads/{thread_id}/runs/{run_id}/join"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(summary.status(), StatusCode::OK);
+        let summary: Value =
+            serde_json::from_slice(&to_bytes(summary.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(summary["run_id"], run_id.to_string());
+        assert_eq!(summary["thread_id"], thread_id.to_string());
+        assert_eq!(summary["state"], "created");
+    }
+
     struct ApiFailingProvider;
     #[async_trait]
     impl ChatProvider for ApiFailingProvider {
@@ -8684,6 +8936,56 @@ mod tests {
                 .is_some_and(|message| message.contains("provider transport failed")),
             "the terminal event must carry the failure reason: {body:?}"
         );
+    }
+
+    /// A provider that rejects the turn must surface as a typed upstream
+    /// failure (502 with the provider named), never a generic 500 that hides
+    /// which provider and cause failed.
+    #[tokio::test]
+    async fn a_provider_failure_on_the_wait_path_is_a_named_bad_gateway() {
+        let store = isolated_store().await;
+        let thread_id = ThreadId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("api-fail-model".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "api-fail".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "api-fail-model".into(),
+            provider: "api-fail".into(),
+            model: "api-fail-model".into(),
+            ..Default::default()
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(
+            vec![std::sync::Arc::new(ApiFailingProvider)],
+            registry,
+            None,
+            None,
+        );
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .oneshot(
+                Request::post(format!("/api/threads/{thread_id}/runs/wait"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"content":"hello","model":"api-fail-model"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("provider `api-fail`"), "{detail}");
+        assert!(detail.contains("provider transport failed"), "{detail}");
     }
 
     async fn collect_chat_stream_events(
@@ -9241,6 +9543,69 @@ mod tests {
             .filter(|event| event.kind == "run.cancel_requested")
             .count();
         assert_eq!(cancel_events, 1);
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_unknown_run_is_a_typed_not_found() {
+        let store = isolated_store().await;
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .oneshot(
+                Request::post(format!("/api/runs/{}/cancel", RunId::new()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["detail"], "run not found");
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_settled_run_is_a_typed_conflict() {
+        let store = isolated_store().await;
+        let thread_id = ThreadId::new();
+        let run_id = RunId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        store
+            .create_run(run_id, thread_id, "already done")
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run_id, phoenix_core::RunState::Ready)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run_id, phoenix_core::RunState::Running)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run_id, phoenix_core::RunState::Completed)
+            .await
+            .unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .oneshot(
+                Request::post(format!("/api/runs/{run_id}/cancel"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["detail"], "run is already settled in state `completed`");
     }
 
     #[tokio::test]

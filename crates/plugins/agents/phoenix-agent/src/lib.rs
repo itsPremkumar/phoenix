@@ -142,6 +142,55 @@ fn toolset_allows(toolsets: &[String], tool: &str, categories: &[String]) -> boo
             .any(|allowed| allowed == tool || categories.iter().any(|category| category == allowed))
 }
 
+/// Portable ceiling on tool declarations sent in one model request.
+///
+/// The strictest documented ceiling among the OpenAI-compatible gateways
+/// Phoenix can target is 64 tools per request (one gateway answers a larger
+/// request with "At most 64 tools are supported per request"). A provider
+/// entry may lower it for a stricter gateway, or raise it when the provider is
+/// known to accept more, through [`phoenix_config::ProviderConfig::max_tools`].
+pub const MAX_TOOLS_PER_REQUEST: usize = 64;
+
+/// The tool-declaration ceiling for the provider that serves `model_id`.
+fn provider_tool_limit(config: &Config, model_id: &str) -> usize {
+    let canonical = config
+        .resolve_model_id(model_id)
+        .unwrap_or_else(|| model_id.to_string());
+    config
+        .models
+        .iter()
+        .find(|model| model.id == canonical)
+        .and_then(|model| {
+            config
+                .providers
+                .iter()
+                .find(|provider| provider.id == model.provider)
+        })
+        .and_then(|provider| provider.max_tools)
+        .unwrap_or(MAX_TOOLS_PER_REQUEST)
+}
+
+/// Deterministically fit the offered tools into `limit` declarations.
+///
+/// Rule: never-deferred core tools (`phoenix_tools::tool_search`) come first
+/// in catalogue order, then every other tool in catalogue order, and the tail
+/// is dropped. The result depends only on the registry order (no hash
+/// iteration), so the same registry always offers the same tools. Dropped
+/// tools stay registered and executable; they are only not offered to this
+/// model. Returns the capped list and the number of dropped tools.
+fn cap_tool_specs(specs: Vec<ToolSpec>, limit: usize) -> (Vec<ToolSpec>, usize) {
+    if specs.len() <= limit {
+        return (specs, 0);
+    }
+    let (core, rest): (Vec<ToolSpec>, Vec<ToolSpec>) = specs
+        .into_iter()
+        .partition(|spec| phoenix_tools::tool_search::NEVER_DEFERRED.contains(&spec.name.as_str()));
+    let total = core.len() + rest.len();
+    let capped: Vec<ToolSpec> = core.into_iter().chain(rest).take(limit).collect();
+    let dropped = total - capped.len();
+    (capped, dropped)
+}
+
 fn apply_subagent_preset_limits(
     config: &mut Config,
     preset: &phoenix_subagents::SubagentPresetDefinition,
@@ -1210,6 +1259,35 @@ impl AgentRunner {
     pub fn with_ide_context(mut self, context: impl Into<String>) -> Self {
         self.ide_context = context.into();
         self
+    }
+
+    /// Point this runner at exactly one workspace root.
+    ///
+    /// The root must already exist as a directory; it is canonicalized here and
+    /// becomes the only root the filesystem and process tools, the sandbox
+    /// write policy and the workspace-facing configuration see. An unusable
+    /// root is a typed error: nothing falls back to the process working
+    /// directory.
+    pub fn with_workspace_root(mut self, root: impl AsRef<std::path::Path>) -> Result<Self> {
+        let requested = root.as_ref();
+        let canonical = requested.canonicalize().map_err(|error| {
+            PhoenixError::Invalid(format!(
+                "workspace `{}` is unavailable: {error}",
+                requested.display()
+            ))
+        })?;
+        if !canonical.is_dir() {
+            return Err(PhoenixError::Invalid(format!(
+                "workspace `{}` is not a directory",
+                canonical.display()
+            )));
+        }
+        self.tools = self
+            .tools
+            .with_workspace_roots(vec![canonical.clone()])
+            .map_err(PhoenixError::PermissionDenied)?;
+        self.config.security.workspace_roots = vec![canonical];
+        Ok(self)
     }
 
     pub fn approvals(&self) -> &Arc<ApprovalStore> {
@@ -5784,6 +5862,14 @@ impl AgentRunner {
             .map_err(|error: phoenix_core::ids::IdParseError| {
                 PhoenixError::Storage(error.to_string())
             })?;
+        // The approved call is a real tool invocation: it must run under the
+        // same thread workspace as the run that parked it. One re-entry with
+        // the scoped runner is enough; the second pass finds the root already
+        // bound and continues.
+        let runner = self.runner_for_thread_workspace(thread_id).await?;
+        if runner.config.security.workspace_roots != self.config.security.workspace_roots {
+            return Box::pin(runner.resume_approved_call_inner(approval_id, events)).await;
+        }
         let run = self
             .runs()
             .get_run(run_id)
@@ -6611,6 +6697,65 @@ impl AgentRunner {
         .await
     }
 
+    /// Jail this runner to the workspace recorded on its thread.
+    ///
+    /// A thread that recorded a workspace is jailed to exactly that directory:
+    /// the filesystem and process tools, the sandbox write policy and the
+    /// workspace-facing configuration all follow it. A host-scoped runner keeps
+    /// its host-bound root, which is the authoritative scope for that
+    /// execution. An unusable recorded workspace is a typed error; nothing
+    /// falls back to the process working directory.
+    fn scoped_to_thread_workspace(&self, workspace: Option<&str>) -> Result<Self> {
+        if self.host_scoped {
+            return Ok(self.clone());
+        }
+        let Some(workspace) = workspace
+            .map(str::trim)
+            .filter(|workspace| !workspace.is_empty())
+        else {
+            return Ok(self.clone());
+        };
+        let requested = std::path::Path::new(workspace);
+        let canonical = requested.canonicalize().map_err(|error| {
+            PhoenixError::Invalid(format!(
+                "thread workspace `{}` is unavailable: {error}",
+                requested.display()
+            ))
+        })?;
+        if !canonical.is_dir() {
+            return Err(PhoenixError::Invalid(format!(
+                "thread workspace `{}` is not a directory",
+                canonical.display()
+            )));
+        }
+        // Only an exact single-root binding counts as already scoped: a thread
+        // workspace that is merely one of several configured roots must still
+        // narrow the jail to exactly itself.
+        if let [only] = self.config.security.workspace_roots.as_slice() {
+            if only.canonicalize().ok().as_ref() == Some(&canonical) {
+                return Ok(self.clone());
+            }
+        }
+        self.clone().with_workspace_root(canonical)
+    }
+
+    /// The runner one turn on `thread_id` must execute with: the thread's
+    /// recorded workspace, read from the conversation store.
+    async fn runner_for_thread_workspace(&self, thread_id: ThreadId) -> Result<Self> {
+        if self.host_scoped {
+            return Ok(self.clone());
+        }
+        let thread = self
+            .conversations()
+            .get_thread(thread_id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.to_string(),
+            })?;
+        self.scoped_to_thread_workspace(thread.workspace.as_deref())
+    }
+
     async fn execute_turn_inner(
         &self,
         thread_id: ThreadId,
@@ -6628,12 +6773,34 @@ impl AgentRunner {
                 "content must be non-empty and at most 64 KiB".into(),
             ));
         }
-        if self.conversations().get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "thread",
-                id: thread_id.to_string(),
-            });
-        }
+        let runner = self.runner_for_thread_workspace(thread_id).await?;
+        runner
+            .execute_turn_in_scoped_workspace(
+                thread_id,
+                content,
+                attachments,
+                task_link,
+                cancellation,
+                events,
+                parent_run_id,
+                run_id_override,
+                run_precreated,
+            )
+            .await
+    }
+
+    async fn execute_turn_in_scoped_workspace(
+        &self,
+        thread_id: ThreadId,
+        content: &str,
+        attachments: Vec<phoenix_core::ContentPart>,
+        task_link: Option<(TaskId, String)>,
+        cancellation: CancellationToken,
+        events: Option<mpsc::Sender<AgentStreamEvent>>,
+        parent_run_id: Option<RunId>,
+        run_id_override: Option<RunId>,
+        run_precreated: bool,
+    ) -> Result<MessageRow> {
         // Turn admission reads the persisted emergency stop, never a
         // process-local flag. Both scopes block: a global stop holds every
         // turn, and an owner-scoped stop is the coarser operator sentinel and
@@ -7450,6 +7617,21 @@ impl AgentRunner {
             }
         }
 
+        // Fit the composed catalogue into the serving provider's declaration
+        // limit before the request is built. The rule lives in
+        // `cap_tool_specs`: core tools first, then catalogue order.
+        let tool_limit = provider_tool_limit(&self.config, &model_id);
+        let (tool_specs, dropped_tools) = cap_tool_specs(tool_specs, tool_limit);
+        if dropped_tools > 0 {
+            tracing::warn!(
+                run_id = %run_id,
+                model = %model_id,
+                limit = tool_limit,
+                dropped = dropped_tools,
+                "the composed tool catalogue exceeds the provider request limit; the lowest-priority tools were not offered"
+            );
+        }
+
         // HP-01: the context files, curated memory, identity, retrieved
         // memory, hook context, lineage and tool guidance are fixed for this
         // run, so they are rendered once here and copied read-only into each
@@ -7662,6 +7844,8 @@ impl AgentRunner {
                     "tool_names": requested_tool_names.iter().take(256).collect::<Vec<_>>(),
                     "tool_count": requested_tool_names.len(),
                     "tool_names_truncated": requested_tool_names.len() > 256,
+                    "tool_limit": tool_limit,
+                    "tools_dropped": dropped_tools,
                     "capabilities": tool_capabilities,
                     "streaming": events.is_some(),
                 }),
@@ -10534,6 +10718,78 @@ mod tests {
         assert!(toolset_allows(&[], "network_probe", &["network".into()]));
     }
 
+    fn named_spec(name: &str) -> ToolSpec {
+        ToolSpec::new(
+            name,
+            "a test tool",
+            serde_json::json!({"type": "object"}),
+            RiskLevel::ReadOnly,
+        )
+    }
+
+    #[test]
+    fn the_tool_cap_is_deterministic_and_keeps_core_tools_first() {
+        let mut specs = vec![named_spec("fs_read"), named_spec("fs_write")];
+        for index in 0..70 {
+            specs.push(named_spec(&format!("extension_{index:02}")));
+        }
+        specs.push(named_spec("apply_patch"));
+
+        let (first, dropped) = cap_tool_specs(specs.clone(), MAX_TOOLS_PER_REQUEST);
+        let (second, dropped_again) = cap_tool_specs(specs, MAX_TOOLS_PER_REQUEST);
+
+        assert_eq!(first.len(), MAX_TOOLS_PER_REQUEST);
+        assert_eq!(dropped, dropped_again);
+        assert_eq!(dropped, 9);
+        let names: Vec<&str> = first.iter().map(|spec| spec.name.as_str()).collect();
+        assert_eq!(names, second.iter().map(|spec| spec.name.as_str()).collect::<Vec<_>>());
+        // Core tools survive even when they sit late in the catalogue.
+        assert!(names.contains(&"fs_read"));
+        assert!(names.contains(&"fs_write"));
+        assert!(names.contains(&"apply_patch"));
+        // The tail of the extension catalogue is what gets dropped.
+        assert!(!names.contains(&"extension_69"));
+    }
+
+    #[test]
+    fn a_catalogue_at_or_below_the_cap_is_untouched() {
+        let specs = vec![named_spec("fs_read"), named_spec("web_search")];
+        let (capped, dropped) = cap_tool_specs(specs, 2);
+        assert_eq!(dropped, 0);
+        assert_eq!(capped.len(), 2);
+    }
+
+    #[test]
+    fn the_provider_tool_limit_reads_the_model_provider_entry() {
+        let mut config = Config::default();
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "limited".into(),
+            max_tools: Some(12),
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "limited-model".into(),
+            provider: "limited".into(),
+            model: "limited-model".into(),
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "unlimited-model".into(),
+            provider: "missing-provider".into(),
+            model: "unlimited-model".into(),
+            ..Default::default()
+        });
+        assert_eq!(provider_tool_limit(&config, "limited-model"), 12);
+        assert_eq!(
+            provider_tool_limit(&config, "unlimited-model"),
+            MAX_TOOLS_PER_REQUEST
+        );
+        assert_eq!(
+            provider_tool_limit(&config, "unknown-model"),
+            MAX_TOOLS_PER_REQUEST
+        );
+    }
+
     fn runner(store: Store, config: Config) -> AgentRunner {
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -11918,6 +12174,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_never_offers_more_tools_than_the_provider_limit() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let first_thread = ThreadId::new();
+        let second_thread = ThreadId::new();
+        store.create_thread(first_thread, None, None).await.unwrap();
+        store.create_thread(second_thread, None, None).await.unwrap();
+        let mut config = budget_config(Budget::default());
+        config.learning.background_review_enabled = false;
+        let provider = config
+            .providers
+            .iter_mut()
+            .find(|provider| provider.id == "mock")
+            .expect("the budget config declares the mock provider");
+        provider.max_tools = Some(3);
+        let (runner, counters) = side_effect_runner(
+            store,
+            &config,
+            vec![
+                mock_response("done within the limit", vec![]),
+                mock_response("done within the limit", vec![]),
+            ],
+        );
+
+        runner
+            .execute_turn(first_thread, "answer with a plain reply")
+            .await
+            .unwrap();
+        runner
+            .execute_turn(second_thread, "answer with a plain reply")
+            .await
+            .unwrap();
+
+        let requests = counters.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let names = |request: &ChatRequest| {
+            request
+                .tools
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect::<Vec<_>>()
+        };
+        for request in requests.iter() {
+            assert_eq!(
+                request.tools.len(),
+                3,
+                "the request must fit the provider limit, got {:?}",
+                names(request)
+            );
+        }
+        assert_eq!(
+            names(&requests[0]),
+            names(&requests[1]),
+            "the capped tool selection must be deterministic"
+        );
+    }
+
+    #[tokio::test]
     async fn approval_continuation_rebinds_facade_owner_and_retains_the_saved_model() {
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
             .await
@@ -12863,6 +13181,103 @@ mod tests {
         let run_id: RunId = run.first().unwrap().id.parse().unwrap();
         let events = store.list_events(run_id, 50).await.unwrap();
         assert!(events.iter().any(|event| event.kind == "tool.denied"));
+    }
+
+    #[tokio::test]
+    async fn a_turn_runs_the_filesystem_tools_inside_the_thread_workspace() {
+        let gateway = tempdir().unwrap();
+        let workspace = tempdir().unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let thread = ThreadId::new();
+        store
+            .create_thread(
+                thread,
+                Some("workspace scoped"),
+                Some(&workspace.path().to_string_lossy()),
+            )
+            .await
+            .unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(
+                vec![
+                    mock_response(
+                        "",
+                        vec![ToolCall {
+                            id: "thread-workspace-write".into(),
+                            name: "fs_write".into(),
+                            arguments: json!({"path":"proof.txt","content":"inside"}),
+                        }],
+                    ),
+                    mock_response("done", vec![]),
+                ]
+                .into(),
+            ),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[gateway.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let result = runner
+            .execute_turn(thread, "write the proof")
+            .await
+            .unwrap();
+        assert!(result.parts.contains("done"));
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join("proof.txt")).unwrap(),
+            "inside"
+        );
+        assert!(
+            !gateway.path().join("proof.txt").exists(),
+            "the turn must not write into the gateway root"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unusable_thread_workspace_fails_the_turn_before_the_model_runs() {
+        let gateway = tempdir().unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        )
+        .await
+        .unwrap();
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        let thread = ThreadId::new();
+        let missing = gateway.path().join("missing-workspace");
+        store
+            .create_thread(thread, None, Some(&missing.to_string_lossy()))
+            .await
+            .unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::new()),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[gateway.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let error = runner
+            .execute_turn(thread, "write the proof")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, PhoenixError::Invalid(_)),
+            "the unusable workspace must be a typed error, got {error:?}"
+        );
+        assert!(store
+            .list_runs_for_thread(thread, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     fn budget_config(budget: phoenix_core::Budget) -> Config {

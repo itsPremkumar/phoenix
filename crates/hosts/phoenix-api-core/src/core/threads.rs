@@ -143,7 +143,6 @@ pub fn router() -> Router<AppState> {
             "/api/threads/{thread_id}/runs/{run_id}/workspace-changes",
             get(run_workspace_changes),
         )
-        .route("/api/threads/{thread_id}/runs/{run_id}/join", get(run_join))
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/feedback",
             get(list_feedback)
@@ -1643,32 +1642,6 @@ async fn run_workspace_changes(
         .filter(|event| event.kind == "turn.diff" || event.kind == "tool.applied")
         .count();
     Json(json!({"run_id": run_id.clone(), "changes": changes})).into_response()
-}
-
-async fn run_join(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path((raw_id, raw_run)): Path<(String, String)>,
-) -> Response {
-    let Ok(thread_id) = ThreadId::from_str(&raw_id) else {
-        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
-    };
-    let run_id = raw_run.clone();
-    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
-    match match parsed {
-        Some(id) => inspection_run(&state, &principal, id).await,
-        None => Ok(None),
-    } {
-        Ok(Some(run)) => Json(json!({
-            "run_id": run_id.clone(),
-            "thread_id": thread_id.to_string(),
-            "state": run.state,
-            "output": run.output,
-        }))
-        .into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
 }
 
 async fn list_feedback(

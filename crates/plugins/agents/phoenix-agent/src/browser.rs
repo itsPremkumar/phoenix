@@ -58,12 +58,18 @@ impl AgentRunner {
                 "run id is already bound to a different thread or input".into(),
             ));
         }
-        if self.conversations().get_thread(thread_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
+        let thread = self
+            .conversations()
+            .get_thread(thread_id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
                 entity: "thread",
                 id: thread_id.to_string(),
-            });
-        }
+            })?;
+        // Fail closed on an unusable thread workspace before the run row is
+        // admitted: an error after admission would leave the caller holding a
+        // 202 for a run that can never start.
+        let scoped = self.scoped_to_thread_workspace(thread.workspace.as_deref())?;
         let requested = model
             .map(str::to_owned)
             .or_else(|| self.config.default_model.clone())
@@ -89,7 +95,7 @@ impl AgentRunner {
         self.runs()
             .create_run_with_parent(run_id, thread_id, content, None)
             .await?;
-        let mut runner = self.clone();
+        let mut runner = scoped;
         runner.config.default_model = Some(model_id);
         Ok(Some((runner, run_permit)))
     }
@@ -225,6 +231,9 @@ impl AgentRunner {
         }
         let streaming = descriptor.kind != phoenix_core::ProviderKind::Gemini
             && descriptor.capabilities.streaming != phoenix_core::CapabilityState::Unsupported;
+        // The run row is written below; an unusable thread workspace must be
+        // refused before that admission, not inside the spawned segment.
+        let scoped = self.runner_for_thread_workspace(thread_id).await?;
         let run_permit = self.admit_turn()?;
         if !self
             .store
@@ -233,7 +242,7 @@ impl AgentRunner {
         {
             return Ok(false);
         }
-        let mut runner = self.clone();
+        let mut runner = scoped;
         runner.config.default_model = Some(model_id);
         let (tx, rx) = mpsc::channel(32);
         let journal = runner.clone();
