@@ -355,6 +355,7 @@ fn strictest_decision(left: ToolDecision, right: ToolDecision) -> ToolDecision {
     }
 }
 
+#[cfg(feature = "multimodal")]
 fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
     audio::AudioConfig {
         tts_endpoint: config.tts_endpoint.clone(),
@@ -389,6 +390,7 @@ fn code_kernel(config: &ToolPolicyConfig) -> code_exec::KernelConfig {
     kernel
 }
 
+#[cfg(feature = "computer")]
 fn computer_observe_spec() -> ToolSpec {
     ToolSpec::new(
         "computer_observe",
@@ -407,6 +409,7 @@ fn computer_observe_spec() -> ToolSpec {
     .with_categories(&["computer"])
 }
 
+#[cfg(feature = "computer")]
 fn computer_act_spec() -> ToolSpec {
     ToolSpec::new(
         "computer_act",
@@ -647,16 +650,19 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             "council",
             "the council was configured with at least two models",
         ),
+        #[cfg(feature = "multimodal")]
         (
             config.vision_enabled,
             vision::VISION_TOOL,
             "vision analysis was explicitly enabled in [tools] vision",
         ),
+        #[cfg(feature = "multimodal")]
         (
             config.tts_enabled,
             audio::TTS_TOOL,
             "text-to-speech was explicitly enabled in [tools] tts",
         ),
+        #[cfg(feature = "multimodal")]
         (
             config.stt_enabled,
             audio::STT_TOOL,
@@ -855,9 +861,10 @@ pub struct ToolRegistry {
     mixture_models: Vec<String>,
     syntax_guard: bool,
     read_only: bool,
-    image_model: Option<String>,
     image_model_id: Option<String>,
+    #[cfg(feature = "multimodal")]
     vision_model: Option<String>,
+    #[cfg(feature = "multimodal")]
     audio: audio::AudioConfig,
     code_kernel: code_exec::KernelConfig,
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
@@ -870,7 +877,9 @@ pub struct ToolRegistry {
         >,
     >,
     browser_config: browser::BrowserConfig,
+    #[cfg(feature = "computer")]
     computer_policy: computer::ControlPolicy,
+    #[cfg(feature = "computer")]
     computer_last_capture:
         std::sync::Arc<std::sync::Mutex<Option<computer_windows::CaptureHandles>>>,
     research_model: Option<String>,
@@ -1170,12 +1179,13 @@ impl ToolRegistry {
             web_search_backend: config.web_search_backend.clone(),
             web: build_live_web(config),
             models: None,
-            image_model: config.image_model.clone(),
             image_model_id: config
                 .image_model_id
                 .clone()
                 .or_else(|| config.image_model.clone()),
+            #[cfg(feature = "multimodal")]
             vision_model: config.vision_model.clone(),
+            #[cfg(feature = "multimodal")]
             audio: audio_config(config),
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -1183,11 +1193,13 @@ impl ToolRegistry {
                 std::collections::HashMap::new(),
             )),
             browser_config: browser_config(config),
+            #[cfg(feature = "computer")]
             computer_policy: computer::ControlPolicy {
                 enabled: config.computer_control,
                 allow_paste: config.computer_allow_paste,
                 allowed_windows: config.computer_allowed_windows.clone(),
             },
+            #[cfg(feature = "computer")]
             computer_last_capture: std::sync::Arc::new(std::sync::Mutex::new(None)),
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
@@ -1428,15 +1440,19 @@ impl ToolRegistry {
                 ).with_timeout_ms(120_000).with_max_output_bytes(16 * 1024).with_categories(&["image", "network"]),
             );
         }
+        #[cfg(feature = "multimodal")]
         if config.vision_enabled {
             specs.push(vision::spec());
         }
+        #[cfg(feature = "multimodal")]
         if config.tts_enabled {
             specs.push(audio::tts_spec());
         }
+        #[cfg(feature = "multimodal")]
         if config.stt_enabled {
             specs.push(audio::stt_spec());
         }
+        #[cfg(feature = "computer")]
         if config.computer_control {
             specs.push(computer_observe_spec());
             specs.push(computer_act_spec());
@@ -1633,12 +1649,13 @@ impl ToolRegistry {
             web_search_backend: config.web_search_backend.clone(),
             web: build_live_web(config),
             models: None,
-            image_model: config.image_model.clone(),
             image_model_id: config
                 .image_model_id
                 .clone()
                 .or_else(|| config.image_model.clone()),
+            #[cfg(feature = "multimodal")]
             vision_model: config.vision_model.clone(),
+            #[cfg(feature = "multimodal")]
             audio: audio_config(config),
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -1646,11 +1663,13 @@ impl ToolRegistry {
                 std::collections::HashMap::new(),
             )),
             browser_config: browser_config(config),
+            #[cfg(feature = "computer")]
             computer_policy: computer::ControlPolicy {
                 enabled: config.computer_control,
                 allow_paste: config.computer_allow_paste,
                 allowed_windows: config.computer_allowed_windows.clone(),
             },
+            #[cfg(feature = "computer")]
             computer_last_capture: std::sync::Arc::new(std::sync::Mutex::new(None)),
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
@@ -3245,6 +3264,7 @@ impl ToolRegistry {
         Some(phoenix_skills::SkillLibrary::new(user_root, project_root))
     }
 
+    #[cfg(feature = "multimodal")]
     async fn execute_text_to_speech(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -3279,6 +3299,7 @@ impl ToolRegistry {
         }
     }
 
+    #[cfg(feature = "multimodal")]
     async fn execute_transcribe_audio(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -3319,6 +3340,7 @@ impl ToolRegistry {
         }
     }
 
+    #[cfg(feature = "computer")]
     async fn execute_computer_observe(&self, arguments: &Value) -> ToolOutput {
         if !self.computer_policy.enabled {
             return ToolOutput::error("desktop control is not enabled");
@@ -3381,6 +3403,7 @@ impl ToolRegistry {
         }
     }
 
+    #[cfg(feature = "computer")]
     async fn execute_computer_act(&self, arguments: &Value) -> ToolOutput {
         if !self.computer_policy.enabled {
             return ToolOutput::error("desktop control is not enabled");
@@ -3899,6 +3922,7 @@ impl ToolRegistry {
         .map_err(|error| format!("browser input task failed: {error}"))?
     }
 
+    #[cfg(feature = "multimodal")]
     async fn execute_vision_analyze(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -7662,7 +7686,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-    use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost};
+    use phoenix_plugins::{PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
 

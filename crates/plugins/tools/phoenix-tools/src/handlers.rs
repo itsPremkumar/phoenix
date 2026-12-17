@@ -341,6 +341,7 @@ async fn image_generate(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_image_generate(arguments).await
 }
 
+#[cfg(feature = "multimodal")]
 async fn vision_analyze(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -350,6 +351,7 @@ async fn vision_analyze(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_vision_analyze(arguments).await
 }
 
+#[cfg(feature = "multimodal")]
 async fn text_to_speech(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -359,6 +361,7 @@ async fn text_to_speech(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_text_to_speech(arguments).await
 }
 
+#[cfg(feature = "multimodal")]
 async fn transcribe_audio(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -386,6 +389,7 @@ async fn browser(request: HandlerRequest<'_>) -> ToolOutput {
     }
 }
 
+#[cfg(feature = "computer")]
 async fn computer_observe(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -395,6 +399,7 @@ async fn computer_observe(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_computer_observe(arguments).await
 }
 
+#[cfg(feature = "computer")]
 async fn computer_act(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -610,8 +615,11 @@ builtin_handler!(WebArchive, ["web_archive"], web_archive);
 builtin_handler!(WebSources, ["web_sources"], web_sources);
 builtin_handler!(WebBrowse, ["web_browse"], web_browse);
 builtin_handler!(ImageGenerate, ["image_generate"], image_generate);
+#[cfg(feature = "multimodal")]
 builtin_handler!(VisionAnalyze, [crate::vision::VISION_TOOL], vision_analyze);
+#[cfg(feature = "multimodal")]
 builtin_handler!(TextToSpeech, [crate::audio::TTS_TOOL], text_to_speech);
+#[cfg(feature = "multimodal")]
 builtin_handler!(TranscribeAudio, [crate::audio::STT_TOOL], transcribe_audio);
 builtin_handler!(
     Browser,
@@ -652,7 +660,9 @@ builtin_handler!(
     utility
 );
 builtin_handler!(DeepResearch, ["deep_research"], deep_research);
+#[cfg(feature = "computer")]
 builtin_handler!(ComputerObserve, ["computer_observe"], computer_observe);
+#[cfg(feature = "computer")]
 builtin_handler!(ComputerAct, ["computer_act"], computer_act);
 builtin_handler!(Checkpoint, ["checkpoint"], checkpoint);
 builtin_handler!(CodeIndex, ["code_index"], code_index);
@@ -724,8 +734,11 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         WebSources::instance(),
         WebBrowse::instance(),
         ImageGenerate::instance(),
+        #[cfg(feature = "multimodal")]
         VisionAnalyze::instance(),
+        #[cfg(feature = "multimodal")]
         TextToSpeech::instance(),
+        #[cfg(feature = "multimodal")]
         TranscribeAudio::instance(),
         Browser::instance(),
         Utility::instance(),
