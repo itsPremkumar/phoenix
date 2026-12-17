@@ -619,19 +619,48 @@ async fn add_agent(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
+    let added_agents = match add_crew_rows(
+        project_repository(&state, &principal).as_ref(),
+        &project.id,
+        &body,
+    )
+    .await
+    {
+        Ok(agents) => agents,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    if added_agents.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the agent or agents is required");
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"agents": added_agents, "added": true})),
+    )
+        .into_response()
+}
+
+/// Write the crew rows named by an add-agent request body, returning the agent
+/// names only once each row is stored. A failed write surfaces as the repository
+/// error, so the handler cannot report `added: true` for rows that were not
+/// written.
+async fn add_crew_rows(
+    repository: &dyn ProjectRepository,
+    project_id: &str,
+    body: &Value,
+) -> phoenix_core::Result<Vec<String>> {
     let default_role = body.get("role").and_then(Value::as_str);
     let mut added_agents = Vec::new();
 
     if let Some(agent) = body.get("agent").and_then(Value::as_str) {
         if !agent.is_empty() {
             let row = ProjectCrewRow {
-                project_id: project.id.clone(),
+                project_id: project_id.to_owned(),
                 agent: agent.to_owned(),
                 role: default_role.map(str::to_owned),
                 state: "active".into(),
                 joined_at: chrono::Utc::now().to_rfc3339(),
             };
-            let _ = put_project_row(&state, &principal, "crew", &row).await;
+            put_project_row_in(repository, "crew", &row).await?;
             added_agents.push(agent.to_owned());
         }
     }
@@ -656,25 +685,18 @@ async fn add_agent(
             };
             if !name.is_empty() {
                 let row = ProjectCrewRow {
-                    project_id: project.id.clone(),
+                    project_id: project_id.to_owned(),
                     agent: name.clone(),
                     role,
                     state: "active".into(),
                     joined_at: chrono::Utc::now().to_rfc3339(),
                 };
-                let _ = put_project_row(&state, &principal, "crew", &row).await;
+                put_project_row_in(repository, "crew", &row).await?;
                 added_agents.push(name);
             }
         }
     }
-    if added_agents.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the agent or agents is required");
-    }
-    (
-        StatusCode::CREATED,
-        Json(json!({"agents": added_agents, "added": true})),
-    )
-        .into_response()
+    Ok(added_agents)
 }
 
 async fn remove_agent(
@@ -3420,6 +3442,41 @@ mod collaboration_command_tests {
         assert!(repository
             .rows()
             .contains_key(&FakeProjectRepository::key("crew", "p1", "alice")));
+    }
+
+    #[tokio::test]
+    async fn adding_agents_returns_a_name_only_for_each_stored_row() {
+        let repository = FakeProjectRepository::default();
+        let body = json!({
+            "role": "member",
+            "agent": "alice",
+            "agents": ["bob", {"name": "carol", "role": "lead"}],
+        });
+        let added = add_crew_rows(&repository, "p1", &body).await.unwrap();
+        assert_eq!(added, vec!["alice", "bob", "carol"]);
+        let rows = repository.rows();
+        for agent in ["alice", "bob", "carol"] {
+            assert!(rows.contains_key(&FakeProjectRepository::key("crew", "p1", agent)));
+        }
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_crew_write_failure_is_returned_instead_of_a_false_success() {
+        let repository = FakeProjectRepository::failing_puts("crew");
+        let body = json!({"agent": "alice"});
+        let error = add_crew_rows(&repository, "p1", &body).await.unwrap_err();
+        assert!(error.to_string().contains("injected crew"));
+        // The handler only answers added:true on Ok; a failed write stores nothing.
+        assert!(repository.rows().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_empty_add_agent_request_writes_nothing() {
+        let repository = FakeProjectRepository::default();
+        let added = add_crew_rows(&repository, "p1", &json!({})).await.unwrap();
+        assert!(added.is_empty());
+        assert!(repository.rows().is_empty());
     }
 
     #[tokio::test]
