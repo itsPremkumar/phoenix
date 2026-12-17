@@ -248,6 +248,7 @@ matching automated test (frontend unit or Rust crate test). Record all four.
 | D-16 | P-03 | env | `vireonix` returned HTTP 502 twice in a row during project file creation; case recorded BLOCKED, not failed | environment, retry/reset |
 | D-17 | M-03/M-04 | S2 | Group room with 2 bot members: mentioning both yields only a canned "Acknowledged by @bot ... standing by" system line; no bot run is created (`/api/runs` shows none) and no actual answer appears | investigate subagent dispatched |
 | D-18 | M-01 | S3 | `/bots/` with an empty handle renders a completely blank page instead of the bot list or a "select a bot" state | open |
+| D-19 | M-03 | S2 | The system ACK writes the shared reply-admission key (`plugin.bot_reply.admission.v1:{group}:{message}:{bot}`), so a later real reply for the same mention is refused as a duplicate even though no reply ever existed | open - fix in `groups.rs` after D-14's owner releases the file |
 
 ### Improvements
 
