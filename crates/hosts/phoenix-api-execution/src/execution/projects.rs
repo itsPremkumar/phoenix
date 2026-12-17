@@ -2678,19 +2678,25 @@ pub async fn resolve(
 }
 
 fn project_json(project: &ProjectRow) -> Value {
+    let presentation = match project.presentation.as_deref() {
+        Some(stored) => serde_json::from_str::<Value>(stored).unwrap_or_else(|_| json!({})),
+        None => json!({}),
+    };
     json!({
         "id": project.id,
         "project_id": project.id,
         "name": project.name,
         "description": project.description,
         "instructions": project.description.as_deref().unwrap_or(""),
-        "presentation": {},
+        "presentation": presentation,
         "status": project.state,
         "constitution": serde_json::from_str::<Value>(&project.constitution)
             .unwrap_or(Value::Null),
         "phase": project.phase,
         "state": project.state,
         "owner_id": project.owner_id,
+        "company_id": project.company_id,
+        "folder": project.folder,
         "created_at": project.created_at,
         "updated_at": project.updated_at,
         "archived_at": project.archived_at,
@@ -3031,6 +3037,59 @@ mod crew_envelope_tests {
         assert!(envelope["members"][0]["role_in_project"].is_null());
         assert_eq!(envelope["updated_at"], "2026-01-01T00:00:00Z");
         assert_eq!(envelope["room"], Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod project_projection_tests {
+    use super::*;
+
+    fn stored_project() -> ProjectRow {
+        ProjectRow {
+            id: "prj_1".into(),
+            name: "Demo".into(),
+            description: Some("details".into()),
+            constitution: "{}".into(),
+            phase: "planning".into(),
+            state: "active".into(),
+            owner_id: Some("owner".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+            company_id: Some("company-1".into()),
+            folder: Some("sandbox/demo".into()),
+            presentation: Some(r#"{"theme":"dark"}"#.into()),
+        }
+    }
+
+    #[test]
+    fn the_projection_reports_the_fields_the_row_stores() {
+        let body = project_json(&stored_project());
+        assert_eq!(body["folder"], "sandbox/demo");
+        assert_eq!(body["company_id"], "company-1");
+        assert_eq!(body["presentation"]["theme"], "dark");
+        // Keys existing consumers already read keep their meaning.
+        assert_eq!(body["project_id"], "prj_1");
+        assert_eq!(body["instructions"], "details");
+    }
+
+    #[test]
+    fn a_row_without_stored_company_or_folder_projects_them_as_null() {
+        let mut project = stored_project();
+        project.company_id = None;
+        project.folder = None;
+        let body = project_json(&project);
+        assert!(body["company_id"].is_null());
+        assert!(body["folder"].is_null());
+    }
+
+    #[test]
+    fn missing_or_unparsable_presentation_projects_as_an_empty_object() {
+        let mut project = stored_project();
+        project.presentation = None;
+        assert_eq!(project_json(&project)["presentation"], json!({}));
+        project.presentation = Some("not-json".into());
+        assert_eq!(project_json(&project)["presentation"], json!({}));
     }
 }
 
