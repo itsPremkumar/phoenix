@@ -287,6 +287,67 @@ export async function detachProjectAgent(projectId: string, botName: string): Pr
   return send(`/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(botName)}`, "DELETE");
 }
 
+/**
+ * One project a bot is staffed to, from `GET /api/bots/{name}/projects`.
+ *
+ * The Gateway answers this from the project crew rows - the same membership
+ * table `GET /projects/{id}/presence` reads - so it is an authoritative
+ * membership answer for the whole workspace in ONE request, instead of one
+ * presence read per project.
+ */
+export interface BotProjectMembership {
+  id: string;
+  name: string;
+  role: string;
+}
+
+/**
+ * Every project one bot belongs to.
+ *
+ * A project with no crew row for the bot is absent, which is a real answer
+ * ("not a member"), not a failed read: failures reject with the server's own
+ * reason instead of returning a short list.
+ */
+export async function listBotProjects(botName: string): Promise<BotProjectMembership[]> {
+  const handle = botName.trim();
+  if (!handle) throw new Error("A bot name is required to list its projects.");
+  const data = await get<Record<string, unknown>>(`/bots/${encodeURIComponent(handle)}/projects`);
+  const rows = data?.projects;
+  if (!Array.isArray(rows)) {
+    throw new Error("The server returned an unreadable project membership list.");
+  }
+  return rows.map((row) => {
+    const record = row as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id : "";
+    if (!id) throw new Error("The server returned a project membership without a project id.");
+    return {
+      id,
+      name: typeof record.name === "string" && record.name ? record.name : id,
+      role: typeof record.role === "string" ? record.role : "",
+    };
+  });
+}
+
+/**
+ * The projects a bot's space may show.
+ *
+ * `memberProjectIds` is the set the membership read answered with, or `null`
+ * when it has not answered. `null` is UNKNOWN, never "member of everything":
+ * with a bot selected an unread membership yields no rows (the caller renders
+ * the read's own state beside them), so a slow or failed request cannot make
+ * the rail list every project as if the bot belonged to all of them. With no
+ * bot selected the whole workspace is the correct scope.
+ */
+export function scopeProjectsToBot<T extends { id: string }>(
+  projects: ReadonlyArray<T>,
+  botName: string | null,
+  memberProjectIds: ReadonlySet<string> | null,
+): T[] {
+  if (!botName) return [...projects];
+  if (memberProjectIds === null) return [];
+  return projects.filter((project) => memberProjectIds.has(project.id));
+}
+
 // ------------------------------------------------------------------ crew layer
 
 /**

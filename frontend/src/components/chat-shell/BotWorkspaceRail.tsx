@@ -39,7 +39,7 @@ import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import Link from "@/components/Link";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { Project } from "@/lib/projects";
+import { Project, listBotProjects, scopeProjectsToBot } from "@/lib/projects";
 import {
   botPresence,
   countLoadedProjectConversations,
@@ -142,6 +142,22 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const [standaloneCollapsed, setStandaloneCollapsed] = useState(false);
   const [projectsCollapsed, setProjectsCollapsed] = useState(false);
   const [projectScope, setProjectScope] = useState<"bot" | "all">("bot");
+  /**
+   * The selected bot's project memberships, from ONE aggregated read.
+   *
+   * Keyed by the bot it answers for: a read that lands after the operator has
+   * already picked another bot is discarded by the `bot ===` check below rather
+   * than applied to the new selection.
+   */
+  const [membership, setMembership] = useState<{
+    bot: string;
+    projectIds: ReadonlySet<string>;
+  } | null>(null);
+  const [membershipError, setMembershipError] = useState<{
+    bot: string;
+    message: string;
+  } | null>(null);
+  const [membershipRefresh, setMembershipRefresh] = useState(0);
 
   const [rows, setRows] = useState<ProjectRailRow[] | null>(null);
   const [rowsError, setRowsError] = useState<string | null>(null);
@@ -166,17 +182,73 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
 
   const botName = activeBot ? activeBot.name : null;
 
+  /**
+   * Which projects this bot belongs to - read once per bot, from the Gateway's
+   * crew membership index (`GET /bots/{name}/projects`).
+   *
+   * Membership is NOT inferred from the conversation list: a bot can have
+   * chatted in a project it was never staffed to, and a project can staff a bot
+   * that has never spoken there. The aggregated read answers the whole
+   * workspace in one request, so selecting a bot does not fan out one presence
+   * request per project. `projects` is a dependency because creating or
+   * deleting a project changes the membership answer, and the refresh control
+   * below can re-ask explicitly.
+   */
+  useEffect(() => {
+    if (!botName) {
+      setMembership(null);
+      setMembershipError(null);
+      return;
+    }
+    let live = true;
+    setMembershipError(null);
+    listBotProjects(botName).then(
+      (rows) => {
+        if (!live) return;
+        setMembership({
+          bot: botName,
+          projectIds: new Set(rows.map((row) => row.id)),
+        });
+      },
+      (error: unknown) => {
+        if (!live) return;
+        // A failed read is not an empty membership: keep the set unknown so
+        // the rail can say why it has no rows instead of claiming none exist.
+        setMembership(null);
+        setMembershipError({ bot: botName, message: errMsg(error) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [botName, membershipRefresh, projects]);
+
+  // A bot's space opens on that bot's projects. An "All Projects" choice made
+  // for the previous bot must not carry over to the next selection.
+  useEffect(() => {
+    setProjectScope("bot");
+  }, [botName]);
+
+  const membershipForBot =
+    botName && membership && membership.bot === botName
+      ? membership.projectIds
+      : null;
+  const membershipMessage =
+    botName && membershipError && membershipError.bot === botName
+      ? membershipError.message
+      : null;
+  const membershipPending =
+    Boolean(botName) && membershipForBot === null && membershipMessage === null;
+
   // The rail initially renders six projects. Read crew presence only for the
   // expanded rows in that visible slice; fetching every project's roster and
   // full conversation history on each chat load caused hundreds of requests
-  // for large workspaces. Bot scope is the exception: exact membership is
-  // needed to include projects staffed to the selected bot even when they have
-  // no conversations, so that explicit filter reads every roster.
+  // for large workspaces. Bot membership no longer needs every roster: the
+  // aggregated `/bots/{name}/projects` read above answers it in one request.
   const projectsToRead = useMemo(() => {
-    if (botName && projectScope === "bot") return projects;
     const visible = showAllProjects ? projects : projects.slice(0, SIDEBAR_ROW_LIMIT);
     return visible.filter((project) => project.id === activeProjectId || expandedProjects[project.id]);
-  }, [activeProjectId, botName, expandedProjects, projectScope, projects, showAllProjects]);
+  }, [activeProjectId, expandedProjects, projects, showAllProjects]);
 
   const loadRows = useCallback(async () => {
     const generation = generationRef.current + 1;
@@ -193,7 +265,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     } finally {
       if (generationRef.current === generation) setRefreshing(false);
     }
-  }, [botName, projectsToRead, threads]);
+  }, [botName, projectsToRead]);
 
   useEffect(() => {
     if (projects.length === 0) {
@@ -245,21 +317,23 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     };
   });
 
-  // Determine projects scoped to this bot
-  const botProjectRows = projectRows.filter((row) => {
-    if (!botName) return true;
-    if (row.leadsSelectedBot === true) return true;
-    const projGroup = groups.projects.find(
-      (g) => g.projectId === row.projectId,
-    );
-    if (projGroup && projGroup.items.length > 0) return true;
-    return false;
-  });
+  /**
+   * This bot's projects, from membership alone.
+   *
+   * The previous filter also admitted any project where the bot had a loaded
+   * conversation. Chat history is not membership - a bot can speak in a
+   * project it was never staffed to - and it made the "bot" scope list every
+   * project the bot had ever talked in. An unread membership yields no rows,
+   * never all of them; the section below says which state it is in.
+   */
+  const botProjects = scopeProjectsToBot(projects, botName, membershipForBot);
+  const botProjectIds = new Set(botProjects.map((project) => project.id));
+  const botProjectRows = projectRows.filter((row) =>
+    botProjectIds.has(row.projectId),
+  );
 
   const displayedProjectRows =
-    projectScope === "bot" && botProjectRows.length > 0
-      ? botProjectRows
-      : projectRows;
+    projectScope === "bot" ? botProjectRows : projectRows;
 
   // A fixed number of rows, then a manual `Show more` / `Show fewer`.
   // The cap used to be the *only* defence against an unscrollable sidebar —
@@ -624,14 +698,17 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
             </button>
             <button
               type="button"
-              onClick={() => void loadRows()}
+              onClick={() => {
+                setMembershipRefresh((count) => count + 1);
+                void loadRows();
+              }}
               disabled={refreshing}
               className="p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-40 cursor-pointer"
-              title="Refresh project counts"
-              aria-label="Refresh project counts"
+              title="Refresh projects and counts"
+              aria-label="Refresh projects and counts"
             >
               <RefreshCw
-                className={`size-3 ${refreshing ? "animate-spin" : ""}`}
+                className={`size-3 ${refreshing || membershipPending ? "animate-spin" : ""}`}
               />
             </button>
             <button
@@ -648,7 +725,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         {/* Project Scope Filter Pills (Bot vs All) */}
         {!projectsCollapsed &&
           botName &&
-          botProjectRows.length > 0 &&
+          membershipForBot !== null &&
           botProjectRows.length < projectRows.length && (
             <div className="flex items-center gap-1 px-1 py-1">
               <button
@@ -685,20 +762,46 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         {!projectsCollapsed && (
           <>
             {displayedProjectRows.length === 0 ? (
-              <div className="px-2 py-3 rounded-xl border border-dashed border-border/70 text-center space-y-1.5">
-                <p className="text-[11px] text-muted-foreground italic">
-                  {botName
-                    ? `No projects for ${currentBotDisplayName} yet`
-                    : "No projects yet"}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setCreating(true)}
-                  className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
+              botName && projectScope === "bot" && membershipMessage ? (
+                <div
+                  className="px-2 py-3 rounded-xl border border-dashed border-destructive/40 text-center space-y-1.5"
+                  role="alert"
                 >
-                  <Plus className="size-3" /> Create a project
-                </button>
-              </div>
+                  <p className="text-[11px] text-destructive">
+                    Could not read {currentBotDisplayName}&apos;s projects.{" "}
+                    {membershipMessage}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMembershipRefresh((count) => count + 1)}
+                    className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : botName && projectScope === "bot" && membershipPending ? (
+                <p
+                  className="px-2 py-2 text-[11px] text-muted-foreground italic"
+                  role="status"
+                >
+                  Reading {currentBotDisplayName}&apos;s projects…
+                </p>
+              ) : (
+                <div className="px-2 py-3 rounded-xl border border-dashed border-border/70 text-center space-y-1.5">
+                  <p className="text-[11px] text-muted-foreground italic">
+                    {botName
+                      ? `No projects for ${currentBotDisplayName} yet`
+                      : "No projects yet"}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCreating(true)}
+                    className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
+                  >
+                    <Plus className="size-3" /> Create a project
+                  </button>
+                </div>
+              )
             ) : (
               <div className="space-y-1 mt-1">
                 {visibleProjects.map((row) => {
