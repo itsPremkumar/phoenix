@@ -74,27 +74,33 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
     void load();
   }, [load]);
 
-  const lastIndex = Math.max(events.length - 1, 0);
-  const atEnd = events.length === 0 || cursor >= lastIndex;
+  // The server narrows to failure-bearing TYPES; the button promises failures.
+  // This keeps only the rows whose own status/action is a failure (a completed
+  // subagent or a loop warning is not one), and counts what that hid.
+  const failures = useMemo(() => (errorsOnly ? events.filter(isRunIssueEvent) : events), [events, errorsOnly]);
+  const droppedCount = events.length - failures.length;
+
+  const lastIndex = Math.max(failures.length - 1, 0);
+  const atEnd = failures.length === 0 || cursor >= lastIndex;
   const atStart = cursor <= 0;
 
   // Auto-play advances one persisted event per tick and stops at the end.
   useEffect(() => {
-    if (!playing || events.length === 0) return;
+    if (!playing || failures.length === 0) return;
     const timer = setInterval(() => {
       setCursor((c) => (c + 1 > lastIndex ? c : c + 1));
     }, PLAY_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [playing, lastIndex, events.length]);
+  }, [playing, lastIndex, failures.length]);
 
   useEffect(() => {
     if (playing && atEnd) setPlaying(false);
   }, [playing, atEnd]);
 
-  const revealed = useMemo(() => events.slice(0, cursor + 1), [events, cursor]);
+  const revealed = useMemo(() => failures.slice(0, cursor + 1), [failures, cursor]);
   const rendered = useMemo(() => revealed.slice(-MAX_RENDERED_ROWS), [revealed]);
   const hiddenRows = revealed.length - rendered.length;
-  const current = events.length > 0 ? events[Math.min(cursor, lastIndex)] : null;
+  const current = failures.length > 0 ? failures[Math.min(cursor, lastIndex)] : null;
   const issueCount = useMemo(() => events.filter((e) => isRunIssueEvent(e)).length, [events]);
 
   const toggleErrors = () => {
@@ -112,13 +118,13 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
             {loading
               ? "Loading this run's event stream…"
               : errorsOnly
-                ? `Errors only — ${events.length} issue event${events.length === 1 ? "" : "s"} of the ${RUN_ISSUE_EVENT_TYPES.length} failure-bearing types`
+                ? `Errors only — ${failures.length} failure event${failures.length === 1 ? "" : "s"}${droppedCount > 0 ? ` · ${droppedCount} non-failure row${droppedCount === 1 ? "" : "s"} of the failure-bearing types hidden` : ""}${complete ? "" : " (partial page — more may exist)"}`
                 : `${events.length} event${events.length === 1 ? "" : "s"} loaded${complete ? "" : " (partial — more exist)"}`}
             {!loading && !errorsOnly && !complete && events.length > 0 && " · older/later events were not loaded"}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Btn variant="ghost" onClick={toggleErrors} title="Ask the server only for the event types that can carry failures, then keep the ones whose own status says so">
+          <Btn variant="ghost" onClick={toggleErrors} title="Ask the server only for the event types that can carry failures, then keep only the rows whose own status reports a failure">
             <AlertTriangle className="size-3.5" /> {errorsOnly ? "Show all events" : "Errors only"}
           </Btn>
           <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
@@ -131,12 +137,14 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
         <ErrorBox message={`Couldn't read this run's event stream — the event count below is unavailable, not zero. (${error})`} onRetry={() => void load()} />
       ) : loading ? (
         <SkeletonList rows={3} />
-      ) : events.length === 0 ? (
+      ) : failures.length === 0 ? (
         <EmptyState
           title={errorsOnly ? "No failure events recorded" : "No events recorded"}
           hint={
             errorsOnly
-              ? "The server was asked only for the failure-bearing event types (run.error, llm.error, subagent.end, and the two stop middlewares) and returned none."
+              ? events.length > 0
+                ? `${events.length} event${events.length === 1 ? "" : "s"} came back from the failure-bearing types, but none of them reports a failure.${complete ? "" : " This page is partial, so more may exist."}`
+                : `The server was asked only for the failure-bearing event types (run.error, llm.error, subagent.end, and the two stop middlewares) and returned none.${complete ? "" : " This page is partial, so more may exist."}`
               : "The run's event stream came back empty."
           }
         />
@@ -153,7 +161,7 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
               Next <ChevronRight className="size-3.5" />
             </Btn>
             <span className="text-[11px] text-muted-foreground font-mono">
-              step {events.length === 0 ? 0 : cursor + 1} / {events.length}
+              step {failures.length === 0 ? 0 : cursor + 1} / {failures.length}
             </span>
             {issueCount > 0 && (
               <span className="text-[11px] text-destructive">{issueCount} error{issueCount === 1 ? "" : "s"} in this stream</span>
@@ -165,7 +173,7 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
             min={0}
             max={lastIndex}
             step={1}
-            value={events.length === 0 ? 0 : Math.min(cursor, lastIndex)}
+            value={failures.length === 0 ? 0 : Math.min(cursor, lastIndex)}
             onChange={(e) => {
               setPlaying(false);
               setCursor(Number(e.target.value));

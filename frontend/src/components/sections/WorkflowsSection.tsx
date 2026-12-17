@@ -362,6 +362,10 @@ function WorkflowsPanel(props: {
   const [runsListError, setRunsListError] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // The action that produced `detailError`, so "Try again" re-runs it. It is
+  // set and cleared together with the message: a retry that does not match the
+  // error on screen would be worse than no button at all.
+  const [detailRetry, setDetailRetry] = useState<(() => void) | null>(null);
   const [events, setEvents] = useState<RunEvents | null>(null);
   const [durableEvents, setDurableEvents] = useState<DurableRunEvents | null>(
     null,
@@ -379,6 +383,22 @@ function WorkflowsPanel(props: {
   const [dynamicExecuting, setDynamicExecuting] = useState(false);
   const [dynamicResult, setDynamicResult] =
     useState<DynamicExecuteResult | null>(null);
+
+  const clearDetailError = () => {
+    setDetailError(null);
+    setDetailRetry(null);
+  };
+
+  /**
+   * Record a failure and the action that can retry it.
+   *
+   * A function is React's updater form, so storing one takes the wrapping
+   * updater: `setDetailRetry(() => retry)` stores `retry` itself.
+   */
+  const failDetail = (e: unknown, retry?: () => void) => {
+    setDetailError(errMsg(e));
+    setDetailRetry(retry ? () => retry : null);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -443,7 +463,7 @@ function WorkflowsPanel(props: {
 
   const loadRun = async (runId: string) => {
     setActiveRunId(runId);
-    setDetailError(null);
+    clearDetailError();
     setEvents(null);
     setDurableEvents(null);
     setReplay(null);
@@ -465,10 +485,11 @@ function WorkflowsPanel(props: {
     const workflowId = hydrateWorkflowId.trim();
     if (!workflowId) {
       setDetailError("Choose the workflow to hydrate.");
+      setDetailRetry(null);
       return;
     }
     setHydrating(true);
-    setDetailError(null);
+    clearDetailError();
     try {
       const report = await hydrateWorkflowEngine(workflowId);
       setHydrateReport(report);
@@ -477,7 +498,7 @@ function WorkflowsPanel(props: {
       );
       await load();
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onHydrate());
     } finally {
       setHydrating(false);
       try {
@@ -491,7 +512,7 @@ function WorkflowsPanel(props: {
   };
 
   const onRegister = async () => {
-    setDetailError(null);
+    clearDetailError();
     try {
       // The backend generates the workflow id; only the name is required.
       if (!draft.name.trim())
@@ -514,28 +535,28 @@ function WorkflowsPanel(props: {
       props.onShowCreateChange(false);
       await load();
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onRegister());
     }
   };
 
   const onStartRun = async (workflowId: string) => {
-    setDetailError(null);
+    clearDetailError();
     try {
       const run = await startWorkflowRun(workflowId);
       setRuns((prev) => ({ ...prev, [run.run_id]: run }));
       setActiveRunId(run.run_id);
       props.onNotice(`Run ${run.run_id} started — status "${run.status}".`);
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onStartRun(workflowId));
     }
   };
 
   const runAct = async (fn: () => Promise<void>) => {
-    setDetailError(null);
+    clearDetailError();
     try {
       await fn();
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void runAct(fn));
     }
   };
 
@@ -628,9 +649,10 @@ function WorkflowsPanel(props: {
     const prompt = (promptOverride ?? dynamicPrompt).trim();
     if (!prompt) {
       setDetailError("Please enter a prompt to perceive.");
+      setDetailRetry(null);
       return;
     }
-    setDetailError(null);
+    clearDetailError();
     try {
       const res = await perceiveDynamicWorkflow(prompt);
       setDynamicPreview(res);
@@ -638,7 +660,7 @@ function WorkflowsPanel(props: {
         `Perceive observed ${res.observed} registered workflow(s)${res.proposal != null ? " and echoed a graph proposal" : " with no graph proposal"}.`,
       );
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onPerceive(promptOverride));
     }
   };
 
@@ -646,10 +668,11 @@ function WorkflowsPanel(props: {
     const prompt = (promptOverride ?? dynamicPrompt).trim();
     if (!prompt) {
       setDetailError("Please enter a prompt to execute.");
+      setDetailRetry(null);
       return;
     }
     setDynamicExecuting(true);
-    setDetailError(null);
+    clearDetailError();
     try {
       const res = await executeDynamicWorkflow({ prompt });
       setDynamicResult(res);
@@ -658,14 +681,14 @@ function WorkflowsPanel(props: {
       );
       await load();
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onDynamicExecute(promptOverride));
     } finally {
       setDynamicExecuting(false);
     }
   };
 
   const onReplan = async (runId: string) => {
-    setDetailError(null);
+    clearDetailError();
     try {
       const res = await replanWorkflowRun(runId, { resume: true });
       // The ext route records a durable request; it patches no graph and
@@ -679,12 +702,12 @@ function WorkflowsPanel(props: {
       );
       await loadRun(runId);
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onReplan(runId));
     }
   };
 
   const onCompensate = async (runId: string) => {
-    setDetailError(null);
+    clearDetailError();
     try {
       const res = await compensateWorkflowRun(runId);
       props.onNotice(
@@ -692,7 +715,7 @@ function WorkflowsPanel(props: {
       );
       await loadRun(runId);
     } catch (e) {
-      setDetailError(errMsg(e));
+      failDetail(e, () => void onCompensate(runId));
     }
   };
 
@@ -728,7 +751,7 @@ function WorkflowsPanel(props: {
   return (
     <div className="space-y-4">
       {detailError && (
-        <ErrorBox message={detailError} onRetry={() => setDetailError(null)} />
+        <ErrorBox message={detailError} onRetry={detailRetry ?? undefined} />
       )}
 
       {props.view === "dynamic" && (
@@ -1523,6 +1546,9 @@ function GoalsPanel(props: {
   const [missionsLoading, setMissionsLoading] = useState(true);
   const [missionsError, setMissionsError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The action that produced `actionError`, so "Try again" re-runs it rather
+  // than merely dismissing the message.
+  const [actionRetry, setActionRetry] = useState<(() => void) | null>(null);
   const [showCreateContract, setShowCreateContract] = useState(false);
   const [newObjective, setNewObjective] = useState("");
   const [plansByContract, setPlansByContract] = useState<
@@ -1576,10 +1602,12 @@ function GoalsPanel(props: {
 
   const act = async (fn: () => Promise<void>) => {
     setActionError(null);
+    setActionRetry(null);
     try {
       await fn();
     } catch (e) {
       setActionError(errMsg(e));
+      setActionRetry(() => () => void act(fn));
     }
   };
 
@@ -1698,7 +1726,7 @@ function GoalsPanel(props: {
   return (
     <div className="space-y-4">
       {actionError && (
-        <ErrorBox message={actionError} onRetry={() => setActionError(null)} />
+        <ErrorBox message={actionError} onRetry={actionRetry ?? undefined} />
       )}
 
       {props.view === "goals" && (
@@ -2103,6 +2131,9 @@ function OpsPanel(props: {
     timeout: 300,
   });
   const [actionError, setActionError] = useState<string | null>(null);
+  // The action that produced `actionError`, so "Try again" re-runs it rather
+  // than merely dismissing the message.
+  const [actionRetry, setActionRetry] = useState<(() => void) | null>(null);
   /** The checkpoint staged for rollback; the ConfirmDialog owns the decision. */
   const [rollbackTarget, setRollbackTarget] = useState<string | null>(null);
 
@@ -2138,10 +2169,12 @@ function OpsPanel(props: {
 
   const act = async (fn: () => Promise<void>) => {
     setActionError(null);
+    setActionRetry(null);
     try {
       await fn();
     } catch (e) {
       setActionError(errMsg(e));
+      setActionRetry(() => () => void act(fn));
     }
   };
 
@@ -2217,7 +2250,7 @@ function OpsPanel(props: {
   return (
     <div className="space-y-4">
       {actionError && (
-        <ErrorBox message={actionError} onRetry={() => setActionError(null)} />
+        <ErrorBox message={actionError} onRetry={actionRetry ?? undefined} />
       )}
 
       {/* Checkpoints — /checkpoints */}

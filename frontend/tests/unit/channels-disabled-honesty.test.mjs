@@ -128,10 +128,23 @@ test("ChannelsSection disables the connect control while a connect is in flight"
   // Shape 5: POST /channels/{provider}/connect mints a pairing code server-side,
   // so an unguarded double-click issues two connect attempts.
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(src, /if \(busyAction\) return;/, "the handler must synchronously refuse a second click");
-  assert.match(src, /setBusyAction\(busyKey\("connect", providerId\)\)/);
-  assert.match(src, /disabled=\{isBusy\(busyKey\("connect", p\.id\)\)\}/);
-  assert.match(src, /finally \{[\s\S]*setBusyAction\(null\)/);
+  assert.match(src, /if \(!beginAction\(key\)\) return;/, "the handler must synchronously refuse a second click of the same action");
+  assert.match(src, /const key = busyKey\("connect", providerId\)/);
+  // The busy lock is one of the reasons the control is disabled; a provider the
+  // server reports as non-connectable is another, so the assertion pins the
+  // busy guard without forbidding the second honest reason.
+  assert.match(src, /disabled=\{[^}]*isBusy\(busyKey\("connect", p\.id\)\)/);
+  assert.match(src, /finally \{\s*endAction\(key\);/);
+});
+
+test("the busy lock is per action, not one global flag", () => {
+  // The old `isBusy` ignored its key (`busyAction !== null`), so one request
+  // disabled every control on the page. The lock now answers for its own key.
+  const src = read("../../src/components/sections/ChannelsSection.tsx");
+  assert.match(src, /const isBusy = \(key: string\) => busyActions\[key\] === true;/, "isBusy must compare the key");
+  assert.doesNotMatch(src, /busyAction !== null/, "no control may render from a global busy flag");
+  assert.match(src, /const beginAction = \(key: string\): boolean => \{/, "the synchronous lock is keyed");
+  assert.match(src, /if \(busyRef\.current\[key\]\) return false;/, "a second click of the SAME action is refused");
 });
 
 test("restart and unlink hold the same lock as connect", () => {
@@ -139,8 +152,7 @@ test("restart and unlink hold the same lock as connect", () => {
   // second DELETE for a link the server already removed 404s.
   const src = read("../../src/components/sections/ChannelsSection.tsx");
   for (const action of ["restart", "unplug"]) {
-    assert.match(src, new RegExp(`if \\(busyAction\\) return;`), `${action} must be guarded`);
-    assert.match(src, new RegExp(`busyKey\\("${action}"`), `${action} must be keyed in the busy lock`);
+    assert.match(src, new RegExp(`const key = busyKey\\("${action}"`), `${action} must be keyed in the busy lock`);
   }
   assert.match(src, /const onRestart = async/);
   assert.match(src, /const onDisconnect = async/);

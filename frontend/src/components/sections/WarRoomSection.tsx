@@ -664,6 +664,7 @@ export function WarRoomSection() {
                   <form onSubmit={handleCreateRfc} className="space-y-2">
                     <input
                       type="text"
+                      aria-label="RFC title"
                       placeholder="RFC Title (e.g. RFC-003: Distributed Vector Indexing)"
                       value={newRfcTitle}
                       onChange={(e) => setNewRfcTitle(e.target.value)}
@@ -671,6 +672,7 @@ export function WarRoomSection() {
                     />
                     <textarea
                       rows={3}
+                      aria-label="Technical proposal and rationale"
                       placeholder="Technical Proposal & Rationale..."
                       value={newRfcProposal}
                       onChange={(e) => setNewRfcProposal(e.target.value)}

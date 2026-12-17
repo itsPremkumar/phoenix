@@ -58,7 +58,11 @@ export function ContextWindowsPanel() {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11px] text-muted-foreground">
-          {windows === null ? "Reading the context-window policy…" : windowSummaryText(windows)}
+          {error
+            ? "The context-window policy could not be read, so nothing is claimed about any model's window."
+            : windows === null
+              ? "Reading the context-window policy…"
+              : windowSummaryText(windows)}
         </p>
         <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
           {loading ? "Refreshing…" : "Refresh"}

@@ -1,7 +1,7 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
@@ -79,17 +79,34 @@ export function ChannelsSection() {
 
   const { flash } = useNoticeTimer(setNotice, 4000);
 
-  // Every mutating control in this section is disabled while its own request is
+  // Every mutating control in this section is disabled while ITS OWN request is
   // in flight, keyed by action so one control's request never freezes the rest
   // of the page. The connect POST is the sharp one — it mints a pairing code
   // server-side, so an unguarded double-click left two connect attempts behind.
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const isBusy = (key: string) => busyAction !== null;
+  // The ref is the synchronous lock (no re-render is guaranteed between two
+  // clicks); the state copy is what the controls render from.
+  const busyRef = useRef<Record<string, true>>({});
+  const [busyActions, setBusyActions] = useState<Record<string, true>>({});
+  const isBusy = (key: string) => busyActions[key] === true;
   const busyKey = (action: string, id: string) => `${action}:${id}`;
+  /** Take the lock for one action; false when that same action is running. */
+  const beginAction = (key: string): boolean => {
+    if (busyRef.current[key]) return false;
+    busyRef.current = { ...busyRef.current, [key]: true };
+    setBusyActions(busyRef.current);
+    return true;
+  };
+  const endAction = (key: string) => {
+    if (!busyRef.current[key]) return;
+    const next = { ...busyRef.current };
+    delete next[key];
+    busyRef.current = next;
+    setBusyActions(next);
+  };
 
   const onActivate = async (providerId: string) => {
-    if (busyAction) return;
-    setBusyAction(busyKey("activate", providerId));
+    const key = busyKey("activate", providerId);
+    if (!beginAction(key)) return;
     try {
       const res = await activateChannel(providerId);
       const health = typeof res.health === "string" ? res.health : "unknown";
@@ -98,13 +115,13 @@ export function ChannelsSection() {
     } catch (e) {
       setActionError(errMsg(e));
     } finally {
-      setBusyAction(null);
+      endAction(key);
     }
   };
 
   const onConnect = async (providerId: string) => {
-    if (busyAction) return;
-    setBusyAction(busyKey("connect", providerId));
+    const key = busyKey("connect", providerId);
+    if (!beginAction(key)) return;
     try {
       const res = await connectProvider(providerId);
       const url = typeof res.url === "string" ? res.url : typeof res.auth_url === "string" ? res.auth_url : null;
@@ -114,13 +131,13 @@ export function ChannelsSection() {
     } catch (e) {
       setActionError(errMsg(e));
     } finally {
-      setBusyAction(null);
+      endAction(key);
     }
   };
 
   const onRestart = async (name: string) => {
-    if (busyAction) return;
-    setBusyAction(busyKey("restart", name));
+    const key = busyKey("restart", name);
+    if (!beginAction(key)) return;
     try {
       const message = await restartChannel(name);
       flash(message);
@@ -128,13 +145,13 @@ export function ChannelsSection() {
     } catch (e) {
       setActionError(errMsg(e));
     } finally {
-      setBusyAction(null);
+      endAction(key);
     }
   };
 
   const onDisconnect = async (connectionId: string) => {
-    if (busyAction) return;
-    setBusyAction(busyKey("unplug", connectionId));
+    const key = busyKey("unplug", connectionId);
+    if (!beginAction(key)) return;
     try {
       // Success is confirmed by the re-read, not painted optimistically: a 2xx
       // on the DELETE is followed by load() so the list reflects the server.
@@ -143,7 +160,7 @@ export function ChannelsSection() {
     } catch (e) {
       setActionError(errMsg(e));
     } finally {
-      setBusyAction(null);
+      endAction(key);
     }
   };
 
@@ -164,8 +181,8 @@ export function ChannelsSection() {
   };
 
   const onSaveRuntimeConfig = async (p: ChannelProvider) => {
-    if (busyAction) return;
-    setBusyAction(busyKey("configure", p.id));
+    const key = busyKey("configure", p.id);
+    if (!beginAction(key)) return;
     try {
       const saved = await saveChannelRuntimeConfig(p.id, configValues);
       const label = p.name || p.id;
@@ -179,7 +196,7 @@ export function ChannelsSection() {
     } catch (e) {
       setActionError(errMsg(e));
     } finally {
-      setBusyAction(null);
+      endAction(key);
     }
   };
 
@@ -289,7 +306,7 @@ export function ChannelsSection() {
                                 disabled={isBusy(busyKey("restart", c.name))}
                                 onClick={() => onRestart(c.name)}
                               >
-                                {busyAction === busyKey("restart", c.name) ? "Restarting…" : "Restart"}
+                                {isBusy(busyKey("restart", c.name)) ? "Restarting…" : "Restart"}
                               </Btn>
                             </div>
                           </SettingsRow>
@@ -349,11 +366,11 @@ export function ChannelsSection() {
                             title={p.connectable === false ? (p.unavailableReason ?? "The server reports this provider cannot connect.") : undefined}
                           >
                             <PlugZap className="size-3.5" />{" "}
-                            {busyAction === busyKey("connect", p.id) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
+                            {isBusy(busyKey("connect", p.id)) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
                           </Btn>
                           {p.configured ? (
                             <Btn variant="ghost" onClick={() => void onActivate(p.id)} disabled={isBusy(busyKey("activate", p.id))}>
-                              {busyAction === busyKey("activate", p.id) ? "Activating…" : "Activate now"}
+                              {isBusy(busyKey("activate", p.id)) ? "Activating…" : "Activate now"}
                             </Btn>
                           ) : null}
                           {p.credentialFields.length > 0 && (
@@ -396,7 +413,7 @@ export function ChannelsSection() {
                             ))}
                             <div className="flex flex-wrap items-center gap-2">
                               <Btn type="submit" variant="primary" disabled={isBusy(busyKey("configure", p.id))}>
-                                {busyAction === busyKey("configure", p.id) ? "Saving…" : "Save credentials"}
+                                {isBusy(busyKey("configure", p.id)) ? "Saving…" : "Save credentials"}
                               </Btn>
                               <span className="text-xs text-agent-ink-secondary">
                                 Stored on the Gateway. A field left as shown keeps its saved value.

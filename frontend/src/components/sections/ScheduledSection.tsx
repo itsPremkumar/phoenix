@@ -349,7 +349,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                 </Field>
                 {draft.schedule_type === "cron" ? (
                   <Field label="Schedule" hint='Cron format. "0 9 * * *" = 9:00 daily.'>
-                    <input value={draft.cron} onChange={(e) => setDraft({ ...draft, cron: e.target.value })} placeholder="0 9 * * *" className={`${inputCls} font-mono`} />
+                    <input value={draft.cron} onChange={(e) => { setDraft({ ...draft, cron: e.target.value }); setPreview([]); }} placeholder="0 9 * * *" className={`${inputCls} font-mono`} />
                   </Field>
                 ) : (
                   <Field label="Every (seconds)" hint="3600 = hourly.">
@@ -357,7 +357,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                   </Field>
                 )}
                 <Field label="Timezone">
-                  <input value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} className={`${inputCls} font-mono`} />
+                  <input value={draft.timezone} onChange={(e) => { setDraft({ ...draft, timezone: e.target.value }); setPreview([]); }} className={`${inputCls} font-mono`} />
                 </Field>
               </div>
               {draft.schedule_type === "cron" && (

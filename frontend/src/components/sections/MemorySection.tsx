@@ -441,6 +441,10 @@ export function MemorySection() {
   const [substrateRecords, setSubstrateRecords] = useState<SubstrateRecord[]>([]);
   const [substrateDetail, setSubstrateDetail] = useState<SubstrateDetail | null>(null);
   const [substrateError, setSubstrateError] = useState<string | null>(null);
+  // A failed substrate ACTION (write, recall, inspect, maintenance) is not a
+  // failed records read. Sharing one state made any action's error repaint the
+  // Records card as "Substrate unavailable", which was false.
+  const [substrateActionError, setSubstrateActionError] = useState<string | null>(null);
   const [substratePillar, setSubstratePillar] = useState("");
   const [substrateCategory, setSubstrateCategory] = useState("");
   const [inspectingSubstrate, setInspectingSubstrate] = useState<string | null>(null);
@@ -628,7 +632,7 @@ export function MemorySection() {
       setSensoryContent("");
       await loadSubstrate();
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -638,10 +642,10 @@ export function MemorySection() {
     setInspectingSubstrate(recordId);
     try {
       setSubstrateDetail(await fetchSubstrateDetail(recordId));
-      setSubstrateError(null);
+      setSubstrateActionError(null);
     } catch (e) {
       setSubstrateDetail(null);
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     }
   };
 
@@ -661,7 +665,7 @@ export function MemorySection() {
       flash(`Substrate record ${result.mode}: ${result.record_id ?? "ok"}`);
       await loadSubstrate();
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -679,7 +683,7 @@ export function MemorySection() {
       });
       setSubRecallHits(hits);
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -695,7 +699,7 @@ export function MemorySection() {
         await inspectSubstrate(recordId);
       }
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -714,7 +718,7 @@ export function MemorySection() {
       await inspectSubstrate(recordId);
       await loadSubstrate();
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -732,7 +736,7 @@ export function MemorySection() {
       await inspectSubstrate(recordId);
       await loadSubstrate();
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -747,7 +751,7 @@ export function MemorySection() {
       flash(`Posted key "${bbKey.trim()}" to blackboard section "${bbSection.trim()}".`);
       setBbEntries(await fetchBlackboardSection(bbSection.trim()));
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -761,7 +765,7 @@ export function MemorySection() {
       flash(`Tombstone-cleared ${cleared} key(s) in section "${bbSection.trim()}".`);
       setBbEntries(await fetchBlackboardSection(bbSection.trim()));
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -782,7 +786,7 @@ export function MemorySection() {
       flash("Registered parametric model entry.");
       setParametricEntries(await fetchParametricRegistry());
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -799,7 +803,7 @@ export function MemorySection() {
       });
       flash(`Recorded feedback (${helpful ? "+1 useful" : "0 unhelpful"}) for strategy ${subRecallStrategy}.`);
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -813,7 +817,7 @@ export function MemorySection() {
       await loadWatermark();
       await loadSubstrate();
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -826,7 +830,7 @@ export function MemorySection() {
       setBundleJsonText(JSON.stringify(bundle, null, 2));
       flash(`Exported substrate bundle (${bundle.records.length} records, ${bundle.associations.length} associations).`);
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -848,7 +852,7 @@ export function MemorySection() {
         await loadSubstrate();
       }
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -861,7 +865,7 @@ export function MemorySection() {
       setBenchmarkReport(report);
       flash(`Benchmark complete across ${report.strategies_evaluated} strategies.`);
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      setSubstrateActionError(errMsg(e));
     } finally {
       setActionBusy(false);
     }
@@ -1770,7 +1774,16 @@ export function MemorySection() {
                 />
 
                 {substrateError && substrateTab !== "records" && (
-                  <ErrorBox message={`Substrate error: ${substrateError}`} onRetry={loadSubstrate} />
+                  <ErrorBox
+                    message={`The substrate records list could not be read: ${substrateError}`}
+                    onRetry={loadSubstrate}
+                  />
+                )}
+                {substrateActionError && (
+                  <ErrorBox
+                    message={`Substrate action failed: ${substrateActionError}`}
+                    onDismiss={() => setSubstrateActionError(null)}
+                  />
                 )}
 
                 {substrateTab === "records" && (
@@ -1812,7 +1825,7 @@ export function MemorySection() {
                         <StateBoundary
                           error={
                             substrateError
-                              ? `Substrate unavailable — failed to load, not empty. (${substrateError})`
+                              ? `The substrate records list could not be read — failed to load, not empty. (${substrateError})`
                               : null
                           }
                           empty={substrateRecords.length === 0}

@@ -173,7 +173,7 @@ export function EmptyState(props: {
   );
 }
 
-export function ErrorBox(props: { message: string; onRetry?: (() => void) | undefined }) {
+export function ErrorBox(props: { message: string; onRetry?: (() => void) | undefined; onDismiss?: (() => void) | undefined }) {
   return (
     <div className="rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs flex items-center gap-2 flex-wrap">
       <span className="flex-1 min-w-40">{props.message}</span>
@@ -184,6 +184,15 @@ export function ErrorBox(props: { message: string; onRetry?: (() => void) | unde
           className="px-2.5 py-1 rounded-lg border border-border text-xs font-medium hover:bg-muted"
         >
           Try again
+        </button>
+      )}
+      {props.onDismiss && (
+        <button
+          type="button"
+          onClick={props.onDismiss}
+          className="px-2.5 py-1 rounded-lg border border-border text-xs font-medium hover:bg-muted"
+        >
+          Dismiss
         </button>
       )}
     </div>
@@ -357,6 +366,11 @@ export function SelectableCard(props: {
   title?: string;
   /** Overrides the default selected/unselected border+background treatment. */
   baseClassName?: string;
+  /**
+   * The group's roving tab stop, injected by `SelectableGroup`. Standalone
+   * cards leave it undefined and stay in the normal tab order.
+   */
+  tabIndex?: number | undefined;
 }) {
   // A caller that supplies `baseClassName` owns its own selected/unselected
   // styling (the model catalog does), so the default is not layered on top.
@@ -373,6 +387,7 @@ export function SelectableCard(props: {
       aria-label={props.ariaLabel}
       title={props.title}
       disabled={props.disabled}
+      tabIndex={props.tabIndex}
       onClick={props.onSelect}
       className={`text-left w-full rounded-xl border p-3.5 transition-all ${treatment} ${
         props.disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
@@ -383,15 +398,90 @@ export function SelectableCard(props: {
   );
 }
 
-/** The accessible wrapper for a set of `SelectableCard`s. */
+/**
+ * The radio a key moves to inside a `SelectableGroup`.
+ *
+ * The WAI-ARIA radio-group pattern: one tab stop, arrows move between radios
+ * (wrapping), Home/End jump to the ends. `current` is `-1` when focus is not on
+ * a radio yet, which the forward keys resolve to the first one.
+ */
+export function nextRadioIndex(key: string, current: number, count: number): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowRight":
+    case "ArrowDown":
+      return current < 0 ? 0 : (current + 1) % count;
+    case "ArrowLeft":
+    case "ArrowUp":
+      return current <= 0 ? count - 1 : current - 1;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+/** The keys a radio group answers; anything else is left to the page. */
+const RADIO_KEYS: ReadonlyArray<string> = [
+  "ArrowRight",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowUp",
+  "Home",
+  "End",
+];
+
+/**
+ * The accessible wrapper for a set of `SelectableCard`s.
+ *
+ * It owns the group's keyboard behaviour, not just its role: the radios used to
+ * be announced as a radiogroup while every card stayed in the tab order and
+ * none of the arrow keys did anything. Now exactly one card is tabbable (the
+ * checked one, or the first when none is) and the arrow keys move focus and
+ * selection together, as a native radio group does.
+ */
 export function SelectableGroup(props: {
   label: string;
   children: React.ReactNode;
   className?: string;
 }) {
+  const items = React.Children.toArray(props.children);
+  const isCard = (
+    child: React.ReactNode,
+  ): child is React.ReactElement<{ selected?: boolean; tabIndex?: number }> =>
+    React.isValidElement(child);
+  const selectedIndex = items.findIndex(
+    (child) => isCard(child) && child.props.selected === true,
+  );
+  const tabStop = selectedIndex === -1 ? 0 : selectedIndex;
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!RADIO_KEYS.includes(event.key)) return;
+    const radios = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not([disabled])'),
+    );
+    if (radios.length === 0) return;
+    event.preventDefault();
+    const current = radios.findIndex((radio) => radio === event.target);
+    const next = nextRadioIndex(event.key, current, radios.length);
+    const node = next === null ? undefined : radios[next];
+    if (!node) return;
+    // Focus first, then activate through the card's own handler: the same
+    // path a click takes, so the group cannot select something the card would
+    // refuse (a disabled or non-selectable entry).
+    node.focus();
+    node.click();
+  };
+
   return (
-    <div role="radiogroup" aria-label={props.label} className={props.className}>
-      {props.children}
+    <div role="radiogroup" aria-label={props.label} className={props.className} onKeyDown={onKeyDown}>
+      {items.map((child, index) =>
+        isCard(child)
+          ? React.cloneElement(child, { tabIndex: index === tabStop ? 0 : -1 })
+          : child,
+      )}
     </div>
   );
 }

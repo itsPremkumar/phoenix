@@ -1980,6 +1980,16 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
   }, [props.threadId, olderCursor]);
 
   if (!props.threadId) {
+    // Embedded: the host page already renders its own h1 and scroll region,
+    // so this renders neither a second page header nor a nested scroller.
+    if (!showPicker) {
+      return (
+        <div className="space-y-3 min-w-0">
+          <h2 className="text-sm font-semibold">Run inspector</h2>
+          <EmptyState title="No conversation selected" hint="Start or pick a chat first — then its runs can be inspected here." />
+        </div>
+      );
+    }
     return (
       <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
         <div className="max-w-6xl mx-auto space-y-4">
@@ -1993,38 +2003,64 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     );
   }
 
+  const reloadControl = (
+    <Btn variant="ghost" onClick={onReload} disabled={state.loadingRun}>
+      <RefreshCw className="size-3.5" /> {state.loadingRun ? "Reading…" : "Reload"}
+    </Btn>
+  );
+  const activeBadge = isActive(state.record?.status ?? null) ? (
+    <Badge tone="blue">
+      <RefreshCw className="size-3 animate-spin" /> this run is still active
+    </Badge>
+  ) : undefined;
+  const inspector = (
+    <RunInspectorView
+      state={{ ...state, showPicker, threadId: props.threadId }}
+      onSelect={onSelect}
+      onReload={onReload}
+      onQueryChange={onQueryChange}
+      onCopyLink={onCopyLink}
+      onRecheckVerification={onRecheckVerification}
+      onLoadOlder={onLoadOlder}
+      canLoadOlder={olderCursor !== null}
+    />
+  );
+  const honestyLine = (
+    <p className="text-xs text-muted-foreground">
+      Everything shown is what the Gateway reported; a measurement it did not make reads as unknown.
+    </p>
+  );
+
+  // Embedded (showPicker suppressed by the host): no second h1 and no nested
+  // scroll container. A compact heading keeps the region named and keeps the
+  // reload control reachable.
+  if (!showPicker) {
+    return (
+      <div className="space-y-4 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold">Run inspector</h2>
+            {activeBadge}
+          </div>
+          {reloadControl}
+        </div>
+        {honestyLine}
+        {inspector}
+      </div>
+    );
+  }
+
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
       <div className="max-w-6xl mx-auto space-y-4">
         <PageHeader
           title="Run inspector"
           description="One run, end to end: the prompt, every tool call, the event timeline, the files it changed, and the tokens it spent."
-          badge={
-            isActive(state.record?.status ?? null) ? (
-              <Badge tone="blue">
-                <RefreshCw className="size-3 animate-spin" /> this run is still active
-              </Badge>
-            ) : undefined
-          }
-          actions={
-            <Btn variant="ghost" onClick={onReload} disabled={state.loadingRun}>
-              <RefreshCw className="size-3.5" /> {state.loadingRun ? "Reading…" : "Reload"}
-            </Btn>
-          }
+          badge={activeBadge}
+          actions={reloadControl}
         />
-        <p className="text-xs text-muted-foreground">
-          Everything shown is what the Gateway reported; a measurement it did not make reads as unknown.
-        </p>
-        <RunInspectorView
-          state={{ ...state, showPicker, threadId: props.threadId }}
-          onSelect={onSelect}
-          onReload={onReload}
-          onQueryChange={onQueryChange}
-          onCopyLink={onCopyLink}
-          onRecheckVerification={onRecheckVerification}
-          onLoadOlder={onLoadOlder}
-          canLoadOlder={olderCursor !== null}
-        />
+        {honestyLine}
+        {inspector}
       </div>
     </div>
   );

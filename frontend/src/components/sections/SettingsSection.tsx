@@ -289,6 +289,11 @@ export function SettingsSection({
   const [operatorDraft, setOperatorDraft] = useState<string>(
     () => currentOperatorIdentity().name ?? "",
   );
+  // What the greeting actually uses: the SAVED identity, never the draft. It is
+  // read during render because `writeOperatorName` updates the cache and the
+  // save/clear handlers re-render, so the preview can never show a name that
+  // was only typed.
+  const savedOperatorName = currentOperatorIdentity().name;
 
   /**
    * Persist the operator's own name.
@@ -585,8 +590,10 @@ export function SettingsSection({
   // property is rejected by `exactOptionalPropertyTypes`, and a null count
   // renders nothing anyway.
   const tabItems = SETTINGS_TABS.map((tab) => {
+    // A count is a measurement: it is omitted while the read is in flight and
+    // when it failed, because an unreadable catalog is not a catalog of zero.
     const count =
-      tab.id === "models" && !modelsLoading
+      tab.id === "models" && !modelsLoading && !modelsUnavailable
         ? models.length
         : tab.id === "providers" && !providersCatalogUnavailable
           ? providersCatalog.length
@@ -699,9 +706,11 @@ export function SettingsSection({
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    {operatorDraft
-                      ? `Greeted as "${operatorDraft}".`
+                    {savedOperatorName
+                      ? `Greeted as "${savedOperatorName}".`
                       : "No name set — Phoenix will not show one."}
+                    {operatorDraft.trim() !== (savedOperatorName ?? "") &&
+                      ` Unsaved draft${operatorDraft.trim() ? ` (“${operatorDraft.trim()}”)` : ""} — save it to change the greeting.`}
                   </p>
                 </div>
               </SettingsRow>
@@ -754,9 +763,11 @@ export function SettingsSection({
                 </div>
                 <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
                   <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Instance & Update</span>
-                  <span className="text-sm font-bold text-foreground mt-0.5 block">{identity?.agentId ?? "unknown"}</span>
+                  <span className="text-sm font-bold text-foreground mt-0.5 block">{identity?.agentId ?? NOT_REPORTED}</span>
                   <span className="text-xs text-muted-foreground mt-1 block">
-                    {`v${identity?.alphaVersion ?? "unknown"} · commit ${identity?.gitCommit ?? "unknown"} · update ${updateState}`}
+                    {identity?.alphaVersion ? `v${identity.alphaVersion}` : `version ${NOT_REPORTED}`}
+                    {` · commit ${identity?.gitCommit ?? NOT_REPORTED}`}
+                    {` · update ${updateState === "unknown" ? NOT_REPORTED : updateState}`}
                   </span>
                 </div>
               </div>
@@ -765,8 +776,16 @@ export function SettingsSection({
             <SettingsCard title="Active Feature Flags" description="Capabilities reported live from the backend Gateway">
               <div className="py-3">
                 <StateBoundary
-                  error={features ? null : "Feature flags currently unreachable from the Gateway."}
+                  // A read in flight is "reading", not "unreachable": the
+                  // failure sentence and its Retry belong to a settled read.
+                  loading={probing && features === null}
+                  error={
+                    !probing && features === null
+                      ? "Feature flags could not be read from the Gateway. This is a failed read, not a build with no features."
+                      : null
+                  }
                   onRetry={loadData}
+                  skeleton={<SkeletonList rows={2} />}
                 >
                   {features ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1009,7 +1028,11 @@ export function SettingsSection({
             </SettingsCard>
 
             <SettingsCard
-              title={`Available Reasoning Models (${models.length})`}
+              title={
+                modelsLoading || modelsUnavailable
+                  ? "Available Reasoning Models"
+                  : `Available Reasoning Models (${models.length})`
+              }
               description="Click any model card to set it as the active reasoning engine."
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-3">
@@ -1047,7 +1070,7 @@ export function SettingsSection({
                 {modelsUnavailable && (
                   <div className="pb-3">
                     <ErrorBox
-                      message="The model catalog could not be read from the Gateway. The entries below are the builtin free models, not the server's catalog."
+                      message="The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none. Any cards still shown are from an earlier read and may be stale."
                       onRetry={loadData}
                     />
                   </div>
@@ -1055,7 +1078,7 @@ export function SettingsSection({
                 <StateBoundary
                   loading={modelsLoading}
                   skeleton={<SkeletonList rows={3} />}
-                  empty={!modelsLoading && models.length === 0}
+                  empty={!modelsLoading && !modelsUnavailable && models.length === 0}
                   emptyState={
                     <EmptyState
                       title="No models listed"

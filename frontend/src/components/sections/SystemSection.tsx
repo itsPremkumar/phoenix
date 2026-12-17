@@ -388,6 +388,11 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
                     </button>
                   ))}
                 </div>
+                {commands.length > 40 && (
+                  <p className="pt-2 text-xs text-agent-ink-tertiary">
+                    Showing the first 40 of {commands.length} shortcuts. Search above to narrow the list.
+                  </p>
+                )}
               </StateBoundary>
             </div>
             {cmdResult && (
