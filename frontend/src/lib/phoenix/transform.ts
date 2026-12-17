@@ -396,12 +396,17 @@ export function createScheduledTaskRequest(body: unknown): Record<string, unknow
   const prompt = str(source.prompt);
   const cron = str(spec.cron);
   const every = typeof spec.every_seconds === "number" ? spec.every_seconds : null;
-  const schedule =
-    source.schedule_type === "every" && every !== null
-      ? { kind: "every", every_seconds: every }
-      : cron
-        ? { kind: "cron", expr: cron }
-        : { kind: "cron", expr: "0 7 * * *" };
+  // The draft contract spells the interval mode "interval" (the runtime calls
+  // the resulting schedule kind "every"). Matching only the runtime spelling
+  // silently turned every interval draft into the default cron below. When the
+  // draft names neither a cadence nor a cron expression, it is forwarded as an
+  // empty cron so the runtime's validation answers with its reason; this
+  // bridge never invents a schedule the operator did not choose.
+  const interval =
+    (source.schedule_type === "interval" || source.schedule_type === "every") && every !== null;
+  const schedule = interval
+    ? { kind: "every", every_seconds: every }
+    : { kind: "cron", expr: cron };
   return {
     name: str(source.title) || "Scheduled task",
     schedule,

@@ -118,7 +118,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
     }
     setSaving(true);
     try {
-      await createScheduledTask({
+      const created = await createScheduledTask({
         title: draft.title.trim(),
         prompt: draft.prompt.trim(),
         schedule_type: draft.schedule_type,
@@ -129,7 +129,9 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
       });
       setDraft(EMPTY_DRAFT);
       setTab("schedules");
-      flash("Scheduled — the agent will run this automatically.");
+      // Name the schedule the server stored, so the notice can never claim a
+      // cadence other than the one that was saved.
+      flash(`Scheduled (${describeSchedule(created)}) — the agent will run this automatically.`);
       await load();
     } catch (e) {
       setActionError(errMsg(e));

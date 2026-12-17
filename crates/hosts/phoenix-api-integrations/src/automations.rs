@@ -82,7 +82,20 @@ pub struct UpdateBody {
 }
 
 fn parse_schedule(value: &Value) -> Result<Schedule, String> {
-    let schedule: Schedule = serde_json::from_value(value.clone())
+    // A client names the cadence; the anchor is the instant the interval
+    // starts, which only the server's clock can say at receipt. Filling a
+    // missing anchor here keeps the HTTP surface on the same rule the tool and
+    // CLI already follow: `every_seconds` alone means "start this interval now".
+    let mut value = value.clone();
+    if let Some(object) = value.as_object_mut() {
+        if object.get("kind").and_then(Value::as_str) == Some("every") && !object.contains_key("anchor") {
+            object.insert(
+                "anchor".into(),
+                Value::String(chrono::Utc::now().to_rfc3339()),
+            );
+        }
+    }
+    let schedule: Schedule = serde_json::from_value(value)
         .map_err(|error| format!("invalid schedule: {error}"))?;
     schedule.validate().map_err(|error| error.to_string())?;
     Ok(schedule)
@@ -347,3 +360,31 @@ pub fn run_json(run: &AutomationRun) -> Value {
 }
 
 use crate::routes::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interval_schedule_without_an_anchor_starts_now() {
+        let parsed = parse_schedule(&json!({"kind": "every", "every_seconds": 60}));
+        assert!(
+            matches!(
+                &parsed,
+                Ok(Schedule::Every {
+                    every_seconds: 60,
+                    anchor,
+                }) if chrono::DateTime::parse_from_rfc3339(anchor).is_ok()
+            ),
+            "an interval schedule is accepted and anchored at receipt: {parsed:?}"
+        );
+    }
+
+    #[test]
+    fn a_cron_schedule_round_trips_unchanged() {
+        assert_eq!(
+            parse_schedule(&json!({"kind": "cron", "expr": "*/1 * * * *"})),
+            Ok(Schedule::cron("*/1 * * * *"))
+        );
+    }
+}

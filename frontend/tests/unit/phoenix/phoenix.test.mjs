@@ -269,6 +269,69 @@ test("a scheduled-task draft becomes the runtime's automation body", () => {
   assert.deepEqual(body.payload, { kind: "agent_message", message: "Summarize the day" });
 });
 
+test("an interval draft stays an interval with its seconds through the runtime's shapes", () => {
+  // The form's contract calls the mode "interval"; the runtime's schedule
+  // kind is "every". Matching only one spelling silently saved the default
+  // cron, so the draft, the request and the stored row are checked together.
+  const body = transform.createScheduledTaskRequest({
+    title: "Scheduler probe",
+    prompt: "Reply with exactly SCHED-FIRED and nothing else.",
+    schedule_type: "interval",
+    schedule_spec: { every_seconds: 60 },
+    timezone: "UTC",
+  });
+  assert.deepEqual(body.schedule, { kind: "every", every_seconds: 60 });
+
+  // What the runtime stores and answers back: the same cadence plus its anchor.
+  const list = transform.scheduledTaskList({
+    data: [{
+      id: "auto-1",
+      name: "Scheduler probe",
+      enabled: true,
+      schedule: { kind: "every", every_seconds: 60, anchor: "2026-12-17T04:00:00Z" },
+      payload: { kind: "agent_message", message: "Reply with exactly SCHED-FIRED and nothing else." },
+      state: { next_run_at: "2026-12-17T04:01:00Z" },
+    }],
+  });
+  assert.equal(list.tasks[0].schedule_type, "every");
+  assert.equal(list.tasks[0].schedule_spec.every_seconds, 60);
+});
+
+test("a cron draft still round-trips as its own expression", () => {
+  const body = transform.createScheduledTaskRequest({
+    title: "Every minute",
+    prompt: "Ping",
+    schedule_type: "cron",
+    schedule_spec: { cron: "*/1 * * * *" },
+    timezone: "UTC",
+  });
+  assert.deepEqual(body.schedule, { kind: "cron", expr: "*/1 * * * *" });
+
+  const list = transform.scheduledTaskList({
+    data: [{
+      id: "auto-2",
+      name: "Every minute",
+      enabled: true,
+      schedule: { kind: "cron", expr: "*/1 * * * *" },
+      payload: { kind: "agent_message", message: "Ping" },
+      state: {},
+    }],
+  });
+  assert.equal(list.tasks[0].schedule_type, "cron");
+  assert.equal(list.tasks[0].schedule_spec.expr, "*/1 * * * *");
+});
+
+test("a draft with no cadence is forwarded empty for the runtime to reject, not defaulted", () => {
+  const body = transform.createScheduledTaskRequest({
+    title: "Empty",
+    prompt: "Ping",
+    schedule_type: "cron",
+    schedule_spec: {},
+    timezone: "UTC",
+  });
+  assert.deepEqual(body.schedule, { kind: "cron", expr: "" });
+});
+
 /* ── The prompt the chat admission carries ──────────────────────────────── */
 
 test("the prompt is taken out of the graph input", () => {
