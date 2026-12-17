@@ -11,7 +11,14 @@
  * vocabulary here never pretends otherwise.
  */
 
-export type Taint = "clean" | "suspect" | "infected";
+/**
+ * A taint-screen verdict.
+ *
+ * `unscreened` is not a fourth shade of clean: it means no screen ran, so the
+ * value must never be collapsed into `clean`. War rooms record no taint
+ * screening today, and their receipts say exactly that.
+ */
+export type Taint = "clean" | "suspect" | "infected" | "unscreened";
 
 /** Never "verified": agreement is not correctness. */
 export type Verification = "consensus_supported" | "consensus_degraded" | "tainted" | "unverified";
@@ -275,6 +282,8 @@ export const TAINT_BADGE: Record<Taint, string> = {
   clean: "text-slate-400",
   suspect: "text-amber-500",
   infected: "text-red-500",
+  // Neither good nor bad: nothing was measured, so it gets no verdict colour.
+  unscreened: "text-muted-foreground",
 };
 
 export const VERIFICATION_BADGE: Record<Verification, string> = {

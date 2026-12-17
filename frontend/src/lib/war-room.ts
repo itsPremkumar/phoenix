@@ -158,21 +158,34 @@ function mapRecordToRun(
     .sort(([a], [b]) => a - b)
     .map(([roundNum, items]) => {
       const stageName = `round_${roundNum}`;
+      // A contribution row is not a receipt: the backend records who said
+      // what and when, and nothing about how the turn executed. Every absent
+      // field says so rather than borrowing the words a measured receipt uses
+      // - "succeeded", "0ms" and "clean" would each be an invented verdict.
       const receipts: MemberReceipt[] = items.map((c, idx) => ({
         stage: stageName,
         participant: c.author ?? "unknown",
-        status: "succeeded",
+        // No execution status exists on the wire.
+        status: "not reported",
         output: c.body ?? "",
         error: "",
         error_type: "",
-        duration_ms: 0,
+        // `formatDuration` renders a non-finite duration as "-"; a measured
+        // zero would claim the contribution took no time.
+        duration_ms: Number.NaN,
         seq: idx + 1,
         persistence_error: "",
-        claims: c.stance ? [c.stance] : [],
+        // A stance is not a claim stated in words; the stance is already
+        // counted in the quorum tally.
+        claims: [],
         self_confidence: null,
-        taint: "clean",
+        // War rooms record no taint screening (the analytics route states
+        // this in its own notes), so the receipt is unscreened - never clean.
+        taint: "unscreened",
         taint_categories: [],
+        // The route reports no serving model per contribution.
         model_id: "",
+        // Nothing was screened, so nothing is known to be tainted either.
         tainted: false,
       }));
       return {
@@ -206,6 +219,9 @@ function mapRecordToRun(
     minority_dissent: Object.keys(dissentText).length > 0 ? { deliberation: dissentText } : {},
     taint_findings: [],
     tainted: false,
+    // A room read from stored records carries no consensus verification and
+    // no taint screen; the header badge must not imply either ran.
+    verification: "unverified",
     final_quorum: quorum,
     transcript_errors: [],
     receipt_loss: [],

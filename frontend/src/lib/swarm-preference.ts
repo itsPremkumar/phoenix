@@ -57,6 +57,33 @@ const SWARM_PREF_NS = "composer.swarm";
 let cachedSwarmRaw: string | null = null;
 let swarmHydrated = false;
 
+/**
+ * The event a failed server write publishes; see the delegation module's
+ * counterpart. The adapter has already rolled its cached value back when this
+ * fires, and the detail carries the same rollback so the composer's React
+ * state can follow it instead of drifting from the store.
+ */
+export const SWARM_PREFERENCE_WRITE_FAILED_EVENT = "phoenix:swarm-preference-write-failed";
+
+export interface SwarmWriteFailure {
+  /** The Gateway's own reason for refusing the write. */
+  reason: string;
+  /** The preference the operator chose, which was not stored. */
+  attempted: SwarmModePreference;
+  /** The preference the store still holds; the optimistic value was rolled back to it. */
+  previous: SwarmModePreference | null;
+}
+
+function failureReason(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error) || "the Gateway refused the write";
+}
+
+function reportWriteFailure(detail: SwarmWriteFailure): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(SWARM_PREFERENCE_WRITE_FAILED_EVENT, { detail }));
+}
+
 export async function hydrateSwarmPreference(): Promise<string | null> {
   swarmHydrated = true;
   const result = await readServerPreference<SwarmModePreference>(SWARM_PREF_NS);
@@ -79,13 +106,22 @@ const serverBackedSwarmStorage: StorageLike = {
   setItem(key: string, value: string): void {
     if (key !== SWARM_MODE_STORAGE_KEY) return;
     const previous = cachedSwarmRaw;
+    const attempted = parseSwarmPreference(value);
     cachedSwarmRaw = value;
     swarmHydrated = true;
     try {
       const parsed = JSON.parse(value) as Record<string, unknown>;
       void writeServerPreference(SWARM_PREF_NS, parsed, () => {
         cachedSwarmRaw = previous;
-      }).catch(() => undefined);
+      }).catch((error: unknown) => {
+        // The store is rolled back by the callback above; publish the same
+        // rollback, with its reason, so the UI can drop its optimistic choice.
+        reportWriteFailure({
+          reason: failureReason(error),
+          attempted: attempted ?? { enabled: false, mode: "auto", concurrency: 4 },
+          previous: parseSwarmPreference(previous),
+        });
+      });
     } catch {
       cachedSwarmRaw = previous;
     }
@@ -97,7 +133,13 @@ const serverBackedSwarmStorage: StorageLike = {
     swarmHydrated = true;
     void writeServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 }, () => {
       cachedSwarmRaw = previous;
-    }).catch(() => undefined);
+    }).catch((error: unknown) => {
+      reportWriteFailure({
+        reason: failureReason(error),
+        attempted: { enabled: false, mode: "auto", concurrency: 4 },
+        previous: parseSwarmPreference(previous),
+      });
+    });
   },
 };
 
@@ -106,11 +148,15 @@ export function defaultStorage(): StorageLike | null {
   return serverBackedSwarmStorage;
 }
 
-export function readStoredSwarmPreference(storage: StorageLike | null | undefined): SwarmModePreference | null {
-  if (!storage) return null;
+/**
+ * Parse one stored blob into a preference, refusing every invalid part.
+ *
+ * Shared with the write-failure path, which reports what the store still held
+ * after a rejected write; a second hand-copied parser would let the two drift.
+ */
+export function parseSwarmPreference(raw: string | null | undefined): SwarmModePreference | null {
+  if (!raw) return null;
   try {
-    const raw = storage.getItem(SWARM_MODE_STORAGE_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SwarmModePreference>;
     if (typeof parsed !== "object" || parsed === null) return null;
     return {
@@ -120,6 +166,15 @@ export function readStoredSwarmPreference(storage: StorageLike | null | undefine
         ? Math.floor(parsed.concurrency)
         : 4,
     };
+  } catch {
+    return null;
+  }
+}
+
+export function readStoredSwarmPreference(storage: StorageLike | null | undefined): SwarmModePreference | null {
+  if (!storage) return null;
+  try {
+    return parseSwarmPreference(storage.getItem(SWARM_MODE_STORAGE_KEY));
   } catch {
     return null;
   }

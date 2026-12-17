@@ -4,10 +4,12 @@ import { get } from "./http";
  * Real-work validation progress: what the agent was actually asked to do, and
  * whether it did it.
  *
- * This is the operator's answer to "is the system working?" and it is fed by
- * `scripts/reliability/alpha_workload_monitor.py`, which submits real tasks to
- * the Gateway's own run routes and then checks for the **side effect**. The
- * Gateway reads that monitor's ledger and serves it at `GET /api/ops/reliability`.
+ * This is the operator's answer to "is the system working?" and it is served at
+ * `GET /api/ops/reliability` from the run rows the Gateway actually read. The
+ * route reports both the run counts (`runs`, `completed`, `failed`,
+ * `cancelled`, `success_rate`) and the workload matrix derived from the same
+ * rows; this client reads either shape and never invents the one that is
+ * absent.
  *
  * The honesty rules this client enforces, each of which has a tempting wrong
  * reading:
@@ -71,6 +73,24 @@ export interface ReliabilityMatrix {
   workloads: ReliabilityWorkload[];
   /** The server's reason in words, for the view to disclose. */
   reasonText: string;
+  /** Run rows the Gateway read (`runs` on the wire), or null when it did not say. */
+  runs: number | null;
+  /** Runs that completed. */
+  completed: number | null;
+  /** Runs that failed. */
+  failed: number | null;
+  /** Runs that were cancelled. */
+  cancelled: number | null;
+  /**
+   * `completed / runs`, or null when it is not measurable.
+   *
+   * A rate over zero runs is NOT a perfect score: the route answered `1.0` for
+   * an empty ledger, and "100%" is the one reading an empty ledger must never
+   * get. The raw wire value is kept only when at least one run exists.
+   */
+  successRate: number | null;
+  /** Why `successRate` is null, when it is. */
+  successRateReason: string | null;
 }
 
 const REASON_TEXT: Record<string, string> = {
@@ -134,18 +154,55 @@ export function toReliability(body: unknown): ReliabilityMatrix {
     if (measured !== null) counts[verdict] = measured;
   }
   const reason = str(d.reason) ?? "unknown";
+
+  // The route's own run counts. They are the primary reading; the matrix
+  // fields are a richer view of the same runs. Each field falls back to the
+  // other shape so an older or newer Gateway still renders a real number
+  // instead of a blank.
+  const runs = num(d.runs);
+  const completed = num(d.completed);
+  const failed = num(d.failed);
+  const cancelled = num(d.cancelled);
+  const total = count(d.total) ?? runs;
+  const passed = count(d.passed) ?? completed;
+  // A run that neither completed nor was cancelled is failed or unverified;
+  // both are "not passing". Derived only when every count needed was reported.
+  const broken =
+    count(d.broken) ??
+    (runs !== null && completed !== null && cancelled !== null
+      ? Math.max(0, runs - completed - cancelled)
+      : null);
+
+  const rawRate = num(d.success_rate);
+  const measuredRuns = runs ?? total;
+  const successRate = measuredRuns === 0 ? null : rawRate;
+  const successRateReason =
+    measuredRuns === 0
+      ? "No runs were recorded, so a success rate would be a rate over nothing - it is not measurable."
+      : rawRate === null
+        ? "The Gateway did not report a success rate."
+        : null;
+
   return {
-    reported: d.reported === true,
+    // A body carrying run counts is an answered read even when the older
+    // payload had no `reported` flag; only an explicit `false` is a failure.
+    reported: d.reported === true || (d.reported === undefined && measuredRuns !== null),
     reason,
     ledgerPath: str(d.ledger_path),
-    total: count(d.total),
-    passed: count(d.passed),
-    broken: count(d.broken),
+    total,
+    passed,
+    broken,
     counts,
     returned: num(d.returned) ?? rows.length,
     truncated: d.truncated === true,
     workloads: rows.map(toWorkload),
     reasonText: REASON_TEXT[reason] ?? `The Gateway reported an unfamiliar reason "${reason}".`,
+    runs,
+    completed,
+    failed,
+    cancelled,
+    successRate,
+    successRateReason,
   };
 }
 
@@ -187,7 +244,19 @@ export function verdictTone(verdict: string): VerdictTone {
   }
 }
 
-/** The headline sentence, which must never read as healthy on an unread matrix. */
+/** A rate as a percentage, without inventing precision the count cannot back. */
+export function formatSuccessRate(rate: number | null): string {
+  if (rate === null || !Number.isFinite(rate)) return "not reported";
+  return `${Math.round(rate * 100)}%`;
+}
+
+/**
+ * The headline sentence, which must never read as healthy on an unread matrix.
+ *
+ * The run counts are rendered when they were reported, and a success rate is
+ * quoted only when it is measurable: an empty ledger's `1.0` is dropped by
+ * `toReliability` rather than shown as a perfect score.
+ */
 export function matrixHeadline(matrix: ReliabilityMatrix): { value: string; tone: VerdictTone["tone"]; detail: string } {
   if (!matrix.reported) {
     return { value: "not reported", tone: "gray", detail: matrix.reasonText };
@@ -202,12 +271,16 @@ export function matrixHeadline(matrix: ReliabilityMatrix): { value: string; tone
       detail: "The ledger is readable but holds no workload yet. Nothing has been validated, so nothing can be reported as passing.",
     };
   }
+  const rate =
+    matrix.successRate === null
+      ? (matrix.successRateReason ?? "The success rate was not reported.")
+      : `Success rate ${formatSuccessRate(matrix.successRate)} (${matrix.completed ?? "?"} completed, ${matrix.failed ?? "?"} failed, ${matrix.cancelled ?? "?"} cancelled of ${matrix.runs ?? total} runs).`;
   return {
     value: `${passed}/${total} passed`,
     tone: broken > 0 ? (passed === 0 ? "red" : "amber") : "green",
     detail:
       broken === 0
-        ? `Every ${total} recorded workload's evidence check passed.`
-        : `${broken} of ${total} recorded workloads did not pass. The verdict is the evidence check's, not the run's status code.`,
+        ? `Every ${total} recorded workload's evidence check passed. ${rate}`
+        : `${broken} of ${total} recorded workloads did not pass. The verdict is the evidence check's, not the run's status code. ${rate}`,
   };
 }

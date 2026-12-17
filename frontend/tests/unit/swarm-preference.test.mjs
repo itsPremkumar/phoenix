@@ -140,3 +140,48 @@ test("composer keeps the topology selector and unique numeric concurrency contro
   assert.match(component, /onModeChange\(e\.target\.value\)/);
   assert.equal((component.match(/id="composer-swarm-concurrency"/g) ?? []).length, 1);
 });
+
+// --- a refused server write is rolled back and named ------------------------
+
+const WRITE_FAILS = `
+export async function readServerPreference() { return { ok: true, value: null }; }
+export async function writeServerPreference(namespace, payload, rollback) {
+  if (rollback) rollback();
+  throw new Error("the Gateway refused the write");
+}
+`;
+
+test("a refused write rolls the swarm preference back and publishes the reason", async () => {
+  const events = [];
+  globalThis.window = {
+    dispatchEvent: (event) => {
+      events.push(event);
+      return true;
+    },
+  };
+  try {
+    const stubbed = await import(
+      moduleUrl("swarm-preference", { stubs: { "./preferences": WRITE_FAILS } })
+    );
+    const storage = stubbed.defaultStorage();
+    const attempted = { enabled: true, mode: "debate", concurrency: 8 };
+    storage.setItem(stubbed.SWARM_MODE_STORAGE_KEY, JSON.stringify(attempted));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(storage.getItem(stubbed.SWARM_MODE_STORAGE_KEY), null, "the optimistic value is rolled back");
+    assert.equal(events.length, 1, "exactly one failure is published");
+    assert.equal(events[0].type, stubbed.SWARM_PREFERENCE_WRITE_FAILED_EVENT);
+    assert.deepEqual(events[0].detail.attempted, attempted);
+    assert.equal(events[0].detail.previous, null);
+    assert.match(events[0].detail.reason, /refused the write/);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("the composer listens for a refused swarm write and rolls it back", () => {
+  const composer = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
+  assert.match(composer, /SWARM_PREFERENCE_WRITE_FAILED_EVENT/);
+  assert.match(composer, /onSwarmModeEnabledChange\?\.\(previous\.enabled\)/);
+  assert.match(composer, /onSwarmModeChange\?\.\(previous\.mode\)/);
+  assert.match(composer, /onSwarmConcurrencyChange\?\.\(previous\.concurrency\)/);
+});

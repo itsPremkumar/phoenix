@@ -132,6 +132,19 @@ test("the toggle patches the row instead of replacing it with the partial respon
   assert.ok(section.includes('aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}'));
 });
 
+test("a skill the server marks missing renders as missing, not as an enabled switch", () => {
+  // The route sends `missing: true` on a row it still records as installed
+  // when the files are gone. A green switch would claim there is something to
+  // turn off; the row must show the missing state instead.
+  assert.match(section, /missing\?: boolean/);
+  assert.match(section, /const missing = isMissing\(s\);/);
+  assert.match(section, /\{missing \? \(/);
+  assert.match(section, />\s*missing\s*</);
+  // ...and a missing row does not inflate the enabled count.
+  assert.match(section, /skills\.filter\(\(s\) => s\.enabled && !isMissing\(s\)\)\.length/);
+  assert.match(section, /missingCount > 0 \? ` · \$\{missingCount\} missing from disk`/);
+});
+
 /* ── Honest states ────────────────────────────────────────────────────── */
 
 test("each domain has its own loading, error and empty state", () => {

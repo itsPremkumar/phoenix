@@ -42,11 +42,18 @@ import { QUICK_KEY_PROVIDERS } from "@/lib/model-menu";
 import { listSubagentCatalog, type SubagentDef } from "@/lib/subagents";
 import {
   DEFAULT_DELEGATION_MODE,
+  DELEGATION_PREFERENCE_WRITE_FAILED_EVENT,
   defaultStorage,
   hydrateDelegationMode,
   reconcileDelegationMode,
   storeDelegationMode,
+  type DelegationWriteFailure,
 } from "@/lib/delegation-preference";
+import {
+  SWARM_PREFERENCE_WRITE_FAILED_EVENT,
+  type SwarmWriteFailure,
+} from "@/lib/swarm-preference";
+import { useNoticeTimer } from "@/lib/use-notice";
 import { getArenaConfig } from "@/lib/arena";
 import {
   buildDelegationGroups,
@@ -615,6 +622,55 @@ export function Composer({
     }
     storeDelegationMode(defaultStorage(), delegationMode);
   }, [delegationMode]);
+
+  /**
+   * Roll the optimistic preference back when its server write is refused.
+   *
+   * The adapters already roll the store's cached value back; the React state
+   * above them is a second copy. Without this listener a rejected write left
+   * the selector showing a mode the server never stored, and the choice
+   * vanished on the next reload with no explanation. The event carries the
+   * previous value and the reason, so the visible state agrees with the store
+   * again and the failure is named instead of silent.
+   */
+  const [preferenceWriteError, setPreferenceWriteError] = useState<string | null>(null);
+  const { flash: flashPreferenceWriteError } = useNoticeTimer(setPreferenceWriteError, 8000);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onDelegationWriteFailed = (event: Event) => {
+      const detail = (event as CustomEvent<DelegationWriteFailure>).detail;
+      const previous = detail.previous ?? DEFAULT_DELEGATION_MODE;
+      // The store is already back on `previous`; skip the write effect that
+      // the rollback state change would otherwise trigger.
+      restoredDelegationModeRef.current = previous;
+      onDelegationModeChange?.(previous);
+      flashPreferenceWriteError(
+        `The delegation mode was not saved: ${detail.reason}. The previous mode was restored.`,
+      );
+    };
+    const onSwarmWriteFailed = (event: Event) => {
+      const detail = (event as CustomEvent<SwarmWriteFailure>).detail;
+      const previous = detail.previous ?? { enabled: false, mode: "auto", concurrency: 4 };
+      onSwarmModeEnabledChange?.(previous.enabled);
+      onSwarmModeChange?.(previous.mode);
+      onSwarmConcurrencyChange?.(previous.concurrency);
+      flashPreferenceWriteError(
+        `The swarm preference was not saved: ${detail.reason}. The previous setting was restored.`,
+      );
+    };
+    window.addEventListener(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, onDelegationWriteFailed);
+    window.addEventListener(SWARM_PREFERENCE_WRITE_FAILED_EVENT, onSwarmWriteFailed);
+    return () => {
+      window.removeEventListener(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, onDelegationWriteFailed);
+      window.removeEventListener(SWARM_PREFERENCE_WRITE_FAILED_EVENT, onSwarmWriteFailed);
+    };
+  }, [
+    onDelegationModeChange,
+    onSwarmModeEnabledChange,
+    onSwarmModeChange,
+    onSwarmConcurrencyChange,
+    flashPreferenceWriteError,
+  ]);
   /**
    * Whether Arena reports itself enabled, read from the Gateway.
    *
@@ -1582,6 +1638,12 @@ export function Composer({
               </details>
             )}
           </ComposerModes>
+
+          {preferenceWriteError && (
+            <p role="alert" className="w-full text-[11px] font-medium text-destructive">
+              {preferenceWriteError}
+            </p>
+          )}
 
           <ComposerModelChip
             models={models}

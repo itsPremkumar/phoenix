@@ -40,6 +40,35 @@ const DELEGATION_PREF_NS = "composer.delegation";
 let cachedDelegationMode: string | null = null;
 let delegationHydrated = false;
 
+/**
+ * The event a failed server write publishes.
+ *
+ * The storage adapter rolls its cached value back before this fires, but the
+ * React state above it is a second copy: a listener is what lets the selector
+ * agree with the store again and name the reason, instead of leaving the
+ * optimistic choice on screen to be lost silently on the next reload.
+ */
+export const DELEGATION_PREFERENCE_WRITE_FAILED_EVENT = "phoenix:delegation-preference-write-failed";
+
+export interface DelegationWriteFailure {
+  /** The Gateway's own reason for refusing the write. */
+  reason: string;
+  /** The mode the operator chose, which was not stored. */
+  attempted: string;
+  /** The mode the store still holds; the optimistic value was rolled back to it. */
+  previous: string | null;
+}
+
+function failureReason(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error) || "the Gateway refused the write";
+}
+
+function reportWriteFailure(detail: DelegationWriteFailure): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(DELEGATION_PREFERENCE_WRITE_FAILED_EVENT, { detail }));
+}
+
 export async function hydrateDelegationMode(): Promise<string | null> {
   delegationHydrated = true;
   const result = await readServerPreference<{ mode?: string | null }>(DELEGATION_PREF_NS);
@@ -66,7 +95,11 @@ const serverBackedStorage: StorageLike = {
     delegationHydrated = true;
     void writeServerPreference(DELEGATION_PREF_NS, { mode: value }, () => {
       cachedDelegationMode = previous;
-    }).catch(() => undefined);
+    }).catch((error: unknown) => {
+      // The store is rolled back by the callback above; publish the same
+      // rollback, with its reason, so the UI can drop its optimistic mode.
+      reportWriteFailure({ reason: failureReason(error), attempted: value, previous });
+    });
   },
   removeItem(key: string): void {
     if (key !== DELEGATION_MODE_STORAGE_KEY) return;
@@ -75,7 +108,13 @@ const serverBackedStorage: StorageLike = {
     delegationHydrated = true;
     void writeServerPreference(DELEGATION_PREF_NS, { mode: null }, () => {
       cachedDelegationMode = previous;
-    }).catch(() => undefined);
+    }).catch((error: unknown) => {
+      reportWriteFailure({
+        reason: failureReason(error),
+        attempted: DEFAULT_DELEGATION_MODE,
+        previous,
+      });
+    });
   },
 };
 

@@ -21,6 +21,7 @@ import {
   summariseRun,
   taintedReceipts,
   unmetStages,
+  TAINT_BADGE,
   VERIFICATION_BADGE,
 } from "../../src/lib/war-room-model.ts";
 
@@ -70,6 +71,24 @@ test("a failed read is not turned into an empty list", () => {
   // `get`/`send` reject; the client must not catch and default to [].
   assert.doesNotMatch(clientSource, /catch[\s\S]{0,120}return \[\]/);
   assert.doesNotMatch(clientSource, /\.catch\(\(\) => \[\]\)/);
+});
+
+test("a contribution is never dressed as a measured receipt", () => {
+  // The backend's contribution row carries no status, duration, model or taint
+  // field. Each must read as absent rather than as a passing measurement.
+  assert.doesNotMatch(clientSource, /status: "succeeded"/);
+  assert.doesNotMatch(clientSource, /duration_ms: 0\b/);
+  assert.doesNotMatch(clientSource, /taint: "clean"/);
+  assert.match(clientSource, /status: "not reported"/);
+  assert.match(clientSource, /duration_ms: Number\.NaN/);
+  assert.match(clientSource, /taint: "unscreened"/);
+  // The run header discloses that no verification ran.
+  assert.match(clientSource, /verification: "unverified"/);
+});
+
+test("an unscreened taint is a distinct word from clean, with its own badge", () => {
+  assert.ok(TAINT_BADGE.unscreened, "unscreened needs a badge class");
+  assert.notEqual(TAINT_BADGE.unscreened, TAINT_BADGE.clean, "unscreened must not borrow clean's colour");
 });
 
 test("the view id is registered in all three required places", () => {

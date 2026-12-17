@@ -26,7 +26,7 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 
 const calls = [];
 const STUB_URL = controllableHttpStubUrl();
-const { toReliability, fetchReliability, verdictTone, matrixHeadline } = await import(
+const { toReliability, fetchReliability, verdictTone, matrixHeadline, formatSuccessRate } = await import(
   moduleUrl("reliability", { stubs: { "./http": STUB_URL } })
 );
 const { setHttpHandler } = await import(STUB_URL);
@@ -261,4 +261,70 @@ test("the headline attributes the verdict to the evidence check, not the status 
   // A run can end status=success and still have performed no work; the
   // headline must not let the status code stand in for the check.
   assert.match(matrixHeadline(toReliability(HEALTHY)).detail, /evidence check's, not the run's status code/);
+});
+
+/* ── The route's own run counts ─────────────────────────────────────────── */
+
+// The five fields `GET /api/ops/reliability` actually sends. The matrix fields
+// above are a richer view of the same rows; either shape must render.
+const RUN_COUNTS = { runs: 4, completed: 3, failed: 1, cancelled: 0, success_rate: 0.75 };
+
+test("the five run-count fields are read as real numbers", () => {
+  const matrix = toReliability(RUN_COUNTS);
+  assert.equal(matrix.reported, true, "a payload carrying counts is an answered read");
+  assert.equal(matrix.runs, 4);
+  assert.equal(matrix.completed, 3);
+  assert.equal(matrix.failed, 1);
+  assert.equal(matrix.cancelled, 0);
+  assert.equal(matrix.successRate, 0.75);
+  assert.equal(matrix.total, 4, "total falls back to the run count");
+  assert.equal(matrix.passed, 3, "passed falls back to completed");
+  assert.equal(matrix.broken, 1, "not passing is runs - completed - cancelled");
+  const headline = matrixHeadline(matrix);
+  assert.equal(headline.value, "3/4 passed");
+  assert.equal(headline.tone, "amber");
+  assert.match(headline.detail, /75%/);
+});
+
+test("a zero-run success rate of 1.0 is NOT a perfect score", () => {
+  // The old route answered success_rate 1.0 for an empty ledger. A rate over
+  // nothing is not measurable, and "100%" is the one reading it must not get.
+  const matrix = toReliability({ runs: 0, completed: 0, failed: 0, cancelled: 0, success_rate: 1.0 });
+  assert.equal(matrix.successRate, null);
+  assert.match(matrix.successRateReason, /not measurable/);
+  const headline = matrixHeadline(matrix);
+  assert.equal(headline.value, "no workloads yet");
+  assert.equal(headline.tone, "gray");
+  assert.doesNotMatch(`${headline.value} ${headline.detail}`, /100%|perfect/i);
+});
+
+test("a success rate over real runs is kept, including a measured zero", () => {
+  assert.equal(toReliability({ ...RUN_COUNTS, success_rate: 0 }).successRate, 0);
+  assert.equal(toReliability({ ...RUN_COUNTS, success_rate: 1 }).successRate, 1);
+});
+
+test("an absent success rate is null with the reason, never zero", () => {
+  const matrix = toReliability({ runs: 2, completed: 1, failed: 1, cancelled: 0 });
+  assert.equal(matrix.successRate, null);
+  assert.match(matrix.successRateReason, /did not report/);
+});
+
+test("a body with no counts at all is not reported", () => {
+  const matrix = toReliability({});
+  assert.equal(matrix.reported, false);
+  assert.equal(matrix.total, null);
+  assert.equal(matrix.successRate, null);
+});
+
+test("the richer matrix payload keeps its own counts when both shapes arrive", () => {
+  const matrix = toReliability({ ...HEALTHY, runs: 3, completed: 2, failed: 1, cancelled: 0, success_rate: 2 / 3 });
+  assert.equal(matrix.total, 3, "the explicit matrix total is the measured row count");
+  assert.equal(matrix.passed, 2);
+  assert.equal(matrix.broken, 1);
+});
+
+test("a rate formats as a percentage without inventing precision", () => {
+  assert.equal(formatSuccessRate(0.755), "76%");
+  assert.equal(formatSuccessRate(0), "0%");
+  assert.equal(formatSuccessRate(null), "not reported");
 });

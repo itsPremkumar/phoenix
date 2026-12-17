@@ -8,6 +8,22 @@ import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "
 import { errMsg } from "@/lib/http";
 import { Search, RefreshCw, Download } from "lucide-react";
 
+/**
+ * A skill row as the server sends it.
+ *
+ * `missing` is set on a row the Gateway still has recorded as installed but
+ * whose files it could not find. The shared `Skill` type does not declare it
+ * yet; reading it structurally keeps this page honest without reshaping the
+ * row or casting anything.
+ */
+type SkillRow = Skill & { missing?: boolean };
+
+/** True when the server said the skill's files are missing. */
+function isMissing(skill: Skill): boolean {
+  const row: SkillRow = skill;
+  return row.missing === true;
+}
+
 /** The page's real domains: the installed skill roster and the proposals awaiting review. */
 type SkillsTab = "library" | "proposals";
 
@@ -84,7 +100,10 @@ export function SkillsSection() {
   const filtered = skills.filter((s) =>
     `${s.name} ${s.description}`.toLowerCase().includes(search.toLowerCase())
   );
-  const enabledCount = skills.filter((s) => s.enabled).length;
+  // A missing skill cannot be enabled: its files are gone, so counting the
+  // server's `enabled: true` row as enabled would overstate the roster.
+  const enabledCount = skills.filter((s) => s.enabled && !isMissing(s)).length;
+  const missingCount = skills.filter(isMissing).length;
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
@@ -159,7 +178,10 @@ export function SkillsSection() {
                   <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-agent-ink-secondary" />
                   <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skills…" className={`${inputCls} pl-8`} aria-label="Search skills" />
                 </div>
-                <span className="text-xs text-agent-ink-secondary self-center">{enabledCount} of {skills.length} enabled</span>
+                <span className="text-xs text-agent-ink-secondary self-center">
+                  {enabledCount} of {skills.length} enabled
+                  {missingCount > 0 ? ` · ${missingCount} missing from disk` : ""}
+                </span>
               </div>
 
               {readBoundary({
@@ -174,24 +196,49 @@ export function SkillsSection() {
                 skeletonRows: 5,
                 children: (
                   <div className="divide-y divide-agent-line-subtle">
-                    {filtered.map((s) => (
-                      <SettingsRow key={s.name} label={s.name} {...(s.description ? { description: s.description } : {})}>
-                        <div className="flex items-center gap-2 flex-wrap justify-end">
-                          {s.source && <Badge tone="gray">{s.source}</Badge>}
-                          {s.version && <Badge tone="gray">v{s.version}</Badge>}
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={s.enabled}
-                            aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}
-                            onClick={() => toggle(s)}
-                            className={`relative w-10 h-6 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${s.enabled ? "bg-agent-accent-1" : "bg-agent-surface-raised"}`}
-                          >
-                            <span className={`absolute top-0.5 size-5 rounded-full bg-agent-surface-card shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`} />
-                          </button>
-                        </div>
-                      </SettingsRow>
-                    ))}
+                    {filtered.map((s) => {
+                      const missing = isMissing(s);
+                      return (
+                        <SettingsRow
+                          key={s.name}
+                          label={s.name}
+                          {...(missing
+                            ? {
+                                description: `Recorded as installed, but its skill files are missing from this deployment${s.description ? ` - ${s.description}` : ""}.`,
+                              }
+                            : s.description
+                              ? { description: s.description }
+                              : {})}
+                        >
+                          <div className="flex items-center gap-2 flex-wrap justify-end">
+                            {s.source && <Badge tone="gray">{s.source}</Badge>}
+                            {s.version && <Badge tone="gray">v{s.version}</Badge>}
+                            {missing ? (
+                              // The server said the files are gone. A green
+                              // switch would claim there is something to turn
+                              // off, so the row shows the missing state instead.
+                              <Badge
+                                tone="amber"
+                                title="The server still lists this skill as installed, but its files are missing, so there is nothing to enable."
+                              >
+                                missing
+                              </Badge>
+                            ) : (
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={s.enabled}
+                                aria-label={`${s.enabled ? "Disable" : "Enable"} skill ${s.name}`}
+                                onClick={() => toggle(s)}
+                                className={`relative w-10 h-6 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${s.enabled ? "bg-agent-accent-1" : "bg-agent-surface-raised"}`}
+                              >
+                                <span className={`absolute top-0.5 size-5 rounded-full bg-agent-surface-card shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`} />
+                              </button>
+                            )}
+                          </div>
+                        </SettingsRow>
+                      );
+                    })}
                   </div>
                 ),
               })}
