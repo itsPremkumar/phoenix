@@ -317,17 +317,20 @@ fn take_name(arguments: &str) -> Option<String> {
 }
 
 async fn fleet_bots(state: &AppState) -> Response {
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("bots", error.to_string(), json!({})),
+    };
     let mut rows = Vec::with_capacity(bots.len());
     for bot in &bots {
-        let unread = state.store.bot_inbox_unread_count(&bot.id).await.unwrap_or(0);
-        let last = state
-            .store
-            .bot_inbox(&bot.id, false, 1)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .next();
+        let unread = match state.store.bot_inbox_unread_count(&bot.id).await {
+            Ok(unread) => unread,
+            Err(error) => return fail("bots", error.to_string(), json!({ "bot": bot.name })),
+        };
+        let last = match state.store.bot_inbox(&bot.id, false, 1).await {
+            Ok(messages) => messages.into_iter().next(),
+            Err(error) => return fail("bots", error.to_string(), json!({ "bot": bot.name })),
+        };
         rows.push(json!({
             "name": bot.name,
             "display_name": bot.display_name,
@@ -384,7 +387,16 @@ async fn bot_pause_resume(state: &AppState, name: Option<&str>, pause: bool) -> 
             json!({}),
         );
     };
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => {
+            return fail(
+                if pause { "bot:pause" } else { "bot:resume" },
+                error.to_string(),
+                json!({}),
+            )
+        }
+    };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
         return fail(
             if pause { "bot:pause" } else { "bot:resume" },
@@ -419,7 +431,10 @@ async fn bot_delete(state: &AppState, name: Option<&str>) -> Response {
     let Some(name) = name else {
         return fail("bot:delete", "usage: /bot delete <name>".into(), json!({}));
     };
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("bot:delete", error.to_string(), json!({})),
+    };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
         return fail("bot:delete", format!("bot '{name}' not found"), json!({ "name": name }));
     };
@@ -434,7 +449,10 @@ async fn bot_evolve_cmd(state: &AppState, name: Option<&str>) -> Response {
     let Some(name) = name else {
         return fail("bot:evolve", "usage: /bot evolve <name>".into(), json!({}));
     };
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("bot:evolve", error.to_string(), json!({})),
+    };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
         return fail("bot:evolve", format!("bot '{name}' not found"), json!({ "name": name }));
     };
@@ -455,12 +473,21 @@ async fn bot_inbox_cmd(state: &AppState, name: Option<&str>) -> Response {
     let Some(name) = name else {
         return fail("bot:inbox", "usage: /bot inbox <name>".into(), json!({}));
     };
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("bot:inbox", error.to_string(), json!({})),
+    };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
         return fail("bot:inbox", format!("bot '{name}' not found"), json!({ "name": name }));
     };
-    let unread = state.store.bot_inbox_unread_count(&bot.id).await.unwrap_or(0);
-    let messages = state.store.bot_inbox(&bot.id, false, 10).await.unwrap_or_default();
+    let unread = match state.store.bot_inbox_unread_count(&bot.id).await {
+        Ok(unread) => unread,
+        Err(error) => return fail("bot:inbox", error.to_string(), json!({ "name": name })),
+    };
+    let messages = match state.store.bot_inbox(&bot.id, false, 10).await {
+        Ok(messages) => messages,
+        Err(error) => return fail("bot:inbox", error.to_string(), json!({ "name": name })),
+    };
     ok(
         "bot:inbox",
         format!("'{name}' has {unread} unread message(s)"),
@@ -485,7 +512,10 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
         let Some(routine_name) = routine_target else {
             return fail("bot:routines", "usage: /bot routines <name> run <routine>".into(), json!({ "name": name }));
         };
-        let routines = state.bot_config().list_routines(name).await.unwrap_or_default();
+        let routines = match state.bot_config().list_routines(name).await {
+            Ok(routines) => routines,
+            Err(error) => return fail("bot:routines", error.to_string(), json!({ "name": name })),
+        };
         let Some(routine) = routines.into_iter().find(|r| r.name == routine_name) else {
             return fail("bot:routines", format!("routine '{routine_name}' not found for '{name}'"), json!({ "name": name, "routine": routine_name }));
         };
@@ -512,7 +542,20 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
             Err(error) => return fail("bot:routines", error.to_string(), json!({ "name": name, "routine": routine_name })),
         };
         let ran_at = chrono::Utc::now().to_rfc3339();
-        let _ = state.bot_config().mark_routine_run(name, &routine.name, &ran_at).await;
+        if let Err(error) = state
+            .bot_config()
+            .mark_routine_run(name, &routine.name, &ran_at)
+            .await
+        {
+            return fail(
+                "bot:routines",
+                format!(
+                    "Routine '{}' was queued for '{name}' (message {}) but its run marker was not saved: {error}",
+                    routine.name, delivered.id
+                ),
+                json!({ "name": name, "routine": routine.name, "delivered": delivered.id }),
+            );
+        }
         crate::routes::collaboration::live::publish_named_event(
             name,
             "routine",
@@ -525,7 +568,10 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
             json!({ "bot": name, "routine": routine.name, "delivered": delivered.id, "ran_at": ran_at }),
         );
     }
-    let routines = state.bot_config().list_routines(name).await.unwrap_or_default();
+    let routines = match state.bot_config().list_routines(name).await {
+        Ok(routines) => routines,
+        Err(error) => return fail("bot:routines", error.to_string(), json!({ "name": name })),
+    };
     ok(
         "bot:routines",
         format!("{} routine(s) for '{name}'", routines.len()),
@@ -538,7 +584,10 @@ async fn bot_skills_cmd(state: &AppState, arguments: &str) -> Response {
     let Some(name) = tokens.next() else {
         return fail("bot:skills", "usage: /bot skills <name> [add <skill>]".into(), json!({}));
     };
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("bot:skills", error.to_string(), json!({})),
+    };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
         return fail("bot:skills", format!("bot '{name}' not found"), json!({ "name": name }));
     };
@@ -582,7 +631,10 @@ async fn bot_skills_cmd(state: &AppState, arguments: &str) -> Response {
 }
 
 async fn fleet_health(state: &AppState) -> Response {
-    let bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 1000).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("fleet:health", error.to_string(), json!({})),
+    };
     let active = bots.iter().filter(|b| b.state == "active").count();
     let sleeping = bots.iter().filter(|b| b.state == "sleeping").count();
     let paused = bots.iter().filter(|b| b.state == "suspended").count();
@@ -611,7 +663,7 @@ async fn fleet_pause(state: &AppState, reason: &str) -> Response {
             "The fleet kill switch is already engaged".into(),
             json!({ "active": true, "reason": switch.reason }),
         ),
-        _ => {
+        Ok(_) => {
             let reason_text = if reason.trim().is_empty() { "engaged via /fleet pause".to_string() } else { reason.to_string() };
             match state.store.set_kill_switch(true, Some(reason_text.as_str()), "operator").await {
                 Ok(row) => ok(
@@ -622,6 +674,7 @@ async fn fleet_pause(state: &AppState, reason: &str) -> Response {
                 Err(error) => fail("fleet:pause", error.to_string(), json!({})),
             }
         }
+        Err(error) => fail("fleet:pause", error.to_string(), json!({})),
     }
 }
 
@@ -632,7 +685,7 @@ async fn fleet_resume(state: &AppState) -> Response {
             "The fleet kill switch is already released".into(),
             json!({ "active": false }),
         ),
-        _ => match state
+        Ok(_) => match state
             .store
             .set_kill_switch(false, Some("released via /fleet resume"), "operator")
             .await
@@ -644,6 +697,7 @@ async fn fleet_resume(state: &AppState) -> Response {
             ),
             Err(error) => fail("fleet:resume", error.to_string(), json!({})),
         },
+        Err(error) => fail("fleet:resume", error.to_string(), json!({})),
     }
 }
 
@@ -709,11 +763,10 @@ fn routine_json(routine: &phoenix_storage_surrealdb::BotRoutineRow) -> Value {
 }
 
 async fn board_metrics(state: &AppState) -> Response {
-    let tasks = state
-        .store
-        .list_tasks_by_board("default", 500)
-        .await
-        .unwrap_or_default();
+    let tasks = match state.store.list_tasks_by_board("default", 500).await {
+        Ok(tasks) => tasks,
+        Err(error) => return fail("board", error.to_string(), json!({})),
+    };
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
     for task in &tasks {
         *counts.entry(task.column_id.clone()).or_default() += 1;
@@ -832,16 +885,26 @@ async fn card_move(
             .unwrap_or_default();
         for dep in deps {
             if let Some(dep_id) = dep.as_str() {
-                if let Ok(Some(dep_task)) = state.store.get_task_by_record_id(dep_id).await {
-                    if dep_task.state != "completed" && dep_task.column_id != "done" {
+                match state.store.get_task_by_record_id(dep_id).await {
+                    Ok(Some(dep_task)) => {
+                        if dep_task.state != "completed" && dep_task.column_id != "done" {
+                            return fail(
+                                cmd_name,
+                                format!(
+                                    "Card '{card_id}' cannot move to done: blocked by unfinished dependency '{dep_id}' ({})",
+                                    dep_task.column_id
+                                ),
+                                json!({ "id": card_id, "blocked_by": dep_id }),
+                            );
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
                         return fail(
                             cmd_name,
-                            format!(
-                                "Card '{card_id}' cannot move to done: blocked by unfinished dependency '{dep_id}' ({})",
-                                dep_task.column_id
-                            ),
+                            format!("Card '{card_id}' cannot be checked for done: dependency '{dep_id}' read failed: {error}"),
                             json!({ "id": card_id, "blocked_by": dep_id }),
-                        );
+                        )
                     }
                 }
             }
@@ -887,11 +950,10 @@ async fn card_move(
 }
 
 async fn card_list(state: &AppState, column: Option<&str>) -> Response {
-    let tasks = state
-        .store
-        .list_tasks_by_board("default", 300)
-        .await
-        .unwrap_or_default();
+    let tasks = match state.store.list_tasks_by_board("default", 300).await {
+        Ok(tasks) => tasks,
+        Err(error) => return fail("card:list", error.to_string(), json!({})),
+    };
     let now = chrono::Utc::now();
     let rows: Vec<Value> = tasks
         .iter()
@@ -947,11 +1009,10 @@ async fn card_time(state: &AppState, arguments: &str) -> Response {
 }
 
 async fn recurring_list(state: &AppState) -> Response {
-    let raw = state
-        .store
-        .kv_get("plugin.kanban.recurring.v1:default")
-        .await
-        .unwrap_or(None);
+    let raw = match state.store.kv_get("plugin.kanban.recurring.v1:default").await {
+        Ok(raw) => raw,
+        Err(error) => return fail("recurring:list", error.to_string(), json!({})),
+    };
     let defs: Value = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(json!([]));
     ok(
         "recurring:list",
@@ -964,11 +1025,10 @@ async fn recurring_set(state: &AppState, arguments: &str) -> Response {
     if arguments.trim().is_empty() {
         return fail("recurring:set", "usage: /recurring set <title>".into(), json!({}));
     }
-    let raw = state
-        .store
-        .kv_get("plugin.kanban.recurring.v1:default")
-        .await
-        .unwrap_or(None);
+    let raw = match state.store.kv_get("plugin.kanban.recurring.v1:default").await {
+        Ok(raw) => raw,
+        Err(error) => return fail("recurring:set", error.to_string(), json!({})),
+    };
     let mut defs: Vec<Value> = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
     let def = json!({
         "id": format!("rec-{}", uuid::Uuid::new_v4()),
@@ -994,11 +1054,10 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
     let Some(def_id) = def_id else {
         return fail("recurring:instantiate", "usage: /recurring instantiate <def-id>".into(), json!({}));
     };
-    let raw = state
-        .store
-        .kv_get("plugin.kanban.recurring.v1:default")
-        .await
-        .unwrap_or(None);
+    let raw = match state.store.kv_get("plugin.kanban.recurring.v1:default").await {
+        Ok(raw) => raw,
+        Err(error) => return fail("recurring:instantiate", error.to_string(), json!({ "def_id": def_id })),
+    };
     let mut defs: Vec<Value> = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
     let Some(def) = defs.iter_mut().find(|def| def["id"] == json!(def_id)) else {
         return fail("recurring:instantiate", format!("definition '{def_id}' not found"), json!({ "def_id": def_id }));
@@ -1054,14 +1113,13 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
 async fn rooms(state: &AppState, owner: &str) -> Response {
     // Only root rooms of the caller's owner are listed, as with the previous
     // `list_groups(None, 50)` call.
-    let groups = state
-        .groups()
-        .list_groups_for_owner(owner, 50)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|group| group.parent_id.is_none())
-        .collect::<Vec<_>>();
+    let groups = match state.groups().list_groups_for_owner(owner, 50).await {
+        Ok(groups) => groups,
+        Err(error) => return fail("rooms", error.to_string(), json!({})),
+    }
+    .into_iter()
+    .filter(|group| group.parent_id.is_none())
+    .collect::<Vec<_>>();
     let rows: Vec<Value> = groups
         .iter()
         .map(|group| json!({ "name": group.name, "state": group.state, "description": group.description }))
@@ -1139,8 +1197,10 @@ async fn say(state: &AppState, owner: &str, arguments: &str, context: Option<&Va
         }
         (room.to_string(), content)
     };
-    let Some(group) = state.groups().get_group_by_name_for_owner(&room, owner).await.ok().flatten() else {
-        return fail("say", format!("room '{room}' not found"), json!({ "room": room }));
+    let group = match state.groups().get_group_by_name_for_owner(&room, owner).await {
+        Ok(Some(group)) => group,
+        Ok(None) => return fail("say", format!("room '{room}' not found"), json!({ "room": room })),
+        Err(error) => return fail("say", error.to_string(), json!({ "room": room })),
     };
     let message = phoenix_storage_surrealdb::GroupMessageRow {
         id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
@@ -1212,13 +1272,10 @@ async fn poll(state: &AppState, arguments: &str, thread_room: &str) -> Response 
         return fail("poll", "a poll needs at least two options separated by ';'".into(), json!({}));
     }
     let key = format!("plugin.messages.polls.v1:{}", room);
-    let mut polls: Vec<Value> = state
-        .store
-        .kv_get(&key)
-        .await
-        .unwrap_or(None)
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    let mut polls: Vec<Value> = match state.store.kv_get(&key).await {
+        Ok(raw) => raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default(),
+        Err(error) => return fail("poll", error.to_string(), json!({ "room": room })),
+    };
     let poll = json!({
         "id": format!("poll_{}", uuid::Uuid::now_v7().simple()),
         "room": room,
@@ -1248,13 +1305,10 @@ async fn pin(state: &AppState, arguments: &str, thread_room: &str) -> Response {
         return fail("pin", "usage: /pin <message-id>".into(), json!({}));
     };
     let key = format!("plugin.messages.pinlinks.v1:{room}");
-    let mut links: Vec<Value> = state
-        .store
-        .kv_get(&key)
-        .await
-        .unwrap_or(None)
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    let mut links: Vec<Value> = match state.store.kv_get(&key).await {
+        Ok(raw) => raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default(),
+        Err(error) => return fail("pin", error.to_string(), json!({ "room": room })),
+    };
     let link = json!({
         "id": format!("plnk_{}", uuid::Uuid::now_v7().simple()),
         "message_id": message_id,
@@ -1583,7 +1637,12 @@ async fn resume_session(state: &AppState, owner: &str, thread_arg: Option<&str>)
     };
     match repo.get_thread(thread_id).await {
         Ok(Some(thread)) => {
-            let messages = repo.list_messages(thread_id, 5).await.unwrap_or_default();
+            let messages = match repo.list_messages(thread_id, 5).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    return fail("resume", error.to_string(), json!({ "thread_id": raw_id }))
+                }
+            };
             ok(
                 "resume",
                 format!(
@@ -1725,19 +1784,23 @@ async fn context_budget(state: &AppState, owner: &str, thread_raw: &str) -> Resp
         .map(|m| m.id.clone())
         .unwrap_or_else(|| "default".to_string());
 
-    let (history_messages, history_tokens) = if let Ok(thread_id) = std::str::FromStr::from_str(thread_raw.trim()) {
-        let msgs = conv_repo(state, owner).list_messages(thread_id, 5000).await.unwrap_or_default();
-        let chars: usize = msgs
-            .iter()
-            .map(|m| {
-                serde_json::to_string(&m.parts)
-                    .map(|s| s.chars().count())
-                    .unwrap_or(0)
-            })
-            .sum();
-        (msgs.len(), chars.div_ceil(4))
-    } else {
-        (0, 0)
+    let (history_messages, history_tokens) = match std::str::FromStr::from_str(thread_raw.trim()) {
+        Ok(thread_id) => {
+            let msgs = match conv_repo(state, owner).list_messages(thread_id, 5000).await {
+                Ok(msgs) => msgs,
+                Err(error) => return fail("context", error.to_string(), json!({})),
+            };
+            let chars: usize = msgs
+                .iter()
+                .map(|m| {
+                    serde_json::to_string(&m.parts)
+                        .map(|s| s.chars().count())
+                        .unwrap_or(0)
+                })
+                .sum();
+            (msgs.len(), chars.div_ceil(4))
+        }
+        Err(_) => (0, 0),
     };
     let system_tokens = 1_200usize;
     let total_used = system_tokens + tools_tokens + history_tokens;
@@ -1829,7 +1892,10 @@ async fn tools_off(state: &AppState, _principal: &Principal, arguments: &str) ->
     };
     let bot_name = tokens.next();
     if let Some(bot_name) = bot_name {
-        let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+        let bots = match state.store.list_bots(None, None, 500).await {
+            Ok(bots) => bots,
+            Err(error) => return fail("tools:off", error.to_string(), json!({ "tool": tool })),
+        };
         if let Some(bot) = bots.iter().find(|b| b.name == bot_name) {
             let mut caps: Vec<String> = serde_json::from_str(&bot.capabilities).unwrap_or_default();
             caps.retain(|c| c != tool);
@@ -1857,12 +1923,15 @@ async fn tools_off(state: &AppState, _principal: &Principal, arguments: &str) ->
 }
 
 async fn permissions(state: &AppState, owner: &str) -> Response {
-    let pending = state
+    let pending = match state
         .approval_repository
         .scoped_to(owner)
         .list_pending_approvals(50)
         .await
-        .unwrap_or_default();
+    {
+        Ok(pending) => pending,
+        Err(error) => return fail("permissions", error.to_string(), json!({})),
+    };
     let pending_rows: Vec<Value> = pending
         .iter()
         .map(|p| json!({ "id": p.id, "tool": p.tool, "reason": p.reason }))
@@ -1919,9 +1988,13 @@ async fn config_summary(state: &AppState) -> Response {
 }
 
 async fn mcp(state: &AppState, principal: &Principal) -> Response {
-    let servers = match crate::routes::parity::mcp_ledger_for(state, principal) {
-        Ok(ledger) => ledger.list("mcp_server", None, 200).await.unwrap_or_default(),
-        Err(_) => Vec::new(),
+    let ledger = match crate::routes::parity::mcp_ledger_for(state, principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let servers = match ledger.list("mcp_server", None, 200).await {
+        Ok(servers) => servers,
+        Err(error) => return fail("mcp", error.to_string(), json!({})),
     };
     let rows: Vec<Value> = servers
         .iter()
@@ -1950,7 +2023,10 @@ async fn evolve(state: &AppState, name: Option<&str>, context: Option<&Value>) -
                 .and_then(Value::as_str)
                 .map(str::to_string)
         });
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("evolve", error.to_string(), json!({})),
+    };
     let bot = match resolved_name.as_deref() {
         Some(target) => bots.iter().find(|b| b.name == target || b.id == target).cloned(),
         None if bots.len() == 1 => bots.into_iter().next(),
@@ -1985,11 +2061,10 @@ async fn evolve(state: &AppState, name: Option<&str>, context: Option<&Value>) -
 /// itself here.
 async fn evolve_all(state: &AppState, owner: &str) -> Response {
     let _ = owner;
-    let bots = state
-        .store
-        .list_bots(Some("active"), None, 500)
-        .await
-        .unwrap_or_default();
+    let bots = match state.store.list_bots(Some("active"), None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("evolve:all", error.to_string(), json!({})),
+    };
     if bots.is_empty() {
         return fail("evolve:all", "no active bots to evolve".into(), json!({}));
     }
@@ -2028,20 +2103,21 @@ async fn evolution(state: &AppState, name: Option<&str>) -> Response {
     let Some(name) = name else {
         return fail("evolution", "usage: /evolution <bot-name>".into(), json!({}));
     };
-    let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("evolution", error.to_string(), json!({})),
+    };
     let Some(bot) = bots.iter().find(|b| b.name == name).cloned() else {
         return fail("evolution", format!("bot '{name}' not found"), json!({ "name": name }));
     };
-    let proposals = state
-        .store
-        .list_bot_profile_proposals(&bot.id, None, 50)
-        .await
-        .unwrap_or_default();
-    let revisions = state
-        .store
-        .list_bot_profile_revisions(&bot.id, 50)
-        .await
-        .unwrap_or_default();
+    let proposals = match state.store.list_bot_profile_proposals(&bot.id, None, 50).await {
+        Ok(proposals) => proposals,
+        Err(error) => return fail("evolution", error.to_string(), json!({ "name": name })),
+    };
+    let revisions = match state.store.list_bot_profile_revisions(&bot.id, 50).await {
+        Ok(revisions) => revisions,
+        Err(error) => return fail("evolution", error.to_string(), json!({ "name": name })),
+    };
     ok(
         "evolution",
         format!(
@@ -2071,19 +2147,26 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
         Ok(totals) => totals,
         Err(error) => return fail("cost", error.to_string(), json!({})),
     };
-    let bots = state.store.list_bots(None, None, 100).await.unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 100).await {
+        Ok(bots) => bots,
+        Err(error) => return fail("cost", error.to_string(), json!({})),
+    };
     let mut per_bot = Vec::new();
+    let mut per_bot_errors = Vec::new();
     for bot in &bots {
-        if let Ok(usage) = state.bots().bot_usage_totals(&bot.id).await {
-            if usage.runs > 0 || usage.cost_micros > 0 {
-                per_bot.push(json!({
-                    "bot": bot.name,
-                    "runs": usage.runs,
-                    "input_tokens": usage.input_tokens,
-                    "output_tokens": usage.output_tokens,
-                    "cost_usd": usage.cost_micros as f64 / 1_000_000.0,
-                }));
+        match state.bots().bot_usage_totals(&bot.id).await {
+            Ok(usage) => {
+                if usage.runs > 0 || usage.cost_micros > 0 {
+                    per_bot.push(json!({
+                        "bot": bot.name,
+                        "runs": usage.runs,
+                        "input_tokens": usage.input_tokens,
+                        "output_tokens": usage.output_tokens,
+                        "cost_usd": usage.cost_micros as f64 / 1_000_000.0,
+                    }));
+                }
             }
+            Err(error) => per_bot_errors.push(json!({ "bot": bot.name, "error": error.to_string() })),
         }
     }
     // AL-06: `cost_micros` is only the sum of priced rows. When any row was
@@ -2097,10 +2180,18 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
         Some(usd) => format!("${usd:.4}"),
         None => "unknown (some usage had no known price)".to_string(),
     };
+    let per_bot_note = if per_bot_errors.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; {} bot usage read(s) failed and are listed under per_bot_errors",
+            per_bot_errors.len()
+        )
+    };
     ok(
         "cost",
         format!(
-            "Total cost: {cost_summary} ({} requests, {} in / {} out tokens, {} bot(s) with recorded usage)",
+            "Total cost: {cost_summary} ({} requests, {} in / {} out tokens, {} bot(s) with recorded usage){per_bot_note}",
             totals.requests,
             totals.input_tokens,
             totals.output_tokens,
@@ -2112,6 +2203,7 @@ async fn cost_report(state: &AppState, owner: &str) -> Response {
             "cost_unknown": totals.cost_unknown,
             "totals": serde_json::to_value(&totals).unwrap_or(Value::Null),
             "per_bot": per_bot,
+            "per_bot_errors": per_bot_errors,
         }),
     )
 }
@@ -2200,14 +2292,17 @@ async fn review_diff(
 async fn model_cmd(state: &AppState, arguments: &str, thread_raw: &str) -> Response {
     let target = arguments.trim();
     if target.is_empty() {
-        let session_model = if !thread_raw.trim().is_empty() {
-            state
+        let session_model = if thread_raw.trim().is_empty() {
+            None
+        } else {
+            match state
                 .store
                 .kv_get(&format!("session.model.v1:{}", thread_raw.trim()))
                 .await
-                .unwrap_or(None)
-        } else {
-            None
+            {
+                Ok(model) => model,
+                Err(error) => return fail("model", error.to_string(), json!({})),
+            }
         };
         let rows: Vec<Value> = state
             .config

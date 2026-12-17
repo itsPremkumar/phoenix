@@ -3,7 +3,7 @@ use std::str::FromStr;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use phoenix_core::RunId;
 use serde::Deserialize;
@@ -183,10 +183,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/notifications/unread-count", get(unread_count))
         .route("/api/notifications/read-all", post(read_all))
         .route("/api/notifications/{notification_id}/read", post(read_one))
-        // Test notification inserts a row; POST only (a GET let prefetchers
-        // and link scanners create notifications). Keep GET as a compatibility
-        // alias until all clients migrate.
-        .route("/api/notifications/test", post(test_notification).get(test_notification))
+        .route(
+            "/api/notifications/{notification_id}",
+            delete(dismiss_notification),
+        )
+        // Test notification inserts a row, so it is POST only: a GET let
+        // prefetchers and link scanners create notifications.
+        .route("/api/notifications/test", post(test_notification))
         .route("/api/benchmarks/suites", get(benchmark_suites))
         .route("/api/benchmarks/results", get(benchmark_results))
         .route("/api/benchmarks/suites/{name}/run", post(run_benchmark))
@@ -1661,25 +1664,13 @@ fn artifact_json(artifact: &phoenix_storage_surrealdb::artifacts::ArtifactLineag
     })
 }
 
-async fn list_notifications(
-    State(state): State<AppState>,
-    principal: Principal,
-    Query(query): Query<NotificationQuery>,
-) -> Response {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let notifications = match notifications(&state, &principal)
-        .list_notifications(query.state.as_deref(), limit)
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
-    let records = notifications
-        .iter()
-        .map(notification_contract)
-        .collect::<Vec<_>>();
-    let records = phoenix_contracts::sort_newest_first(records);
-    let filter = phoenix_contracts::NotificationFilter {
+/// Upper bound the notification repository serves in one query. Used when an
+/// in-memory filter is active so the page limit is applied after the filter,
+/// not before it (a SQL `LIMIT 5` would otherwise hide older matches).
+const NOTIFICATION_SCAN_LIMIT: usize = 1000;
+
+fn notification_filter(query: &NotificationQuery) -> phoenix_contracts::NotificationFilter {
+    phoenix_contracts::NotificationFilter {
         unread_only: query.unread_only,
         kinds: query
             .types
@@ -1694,8 +1685,52 @@ async fn list_notifications(
             })
             .unwrap_or_default(),
         min_priority: query.min_priority.clone(),
+    }
+}
+
+fn notification_scan_limit(
+    page_limit: usize,
+    filter: &phoenix_contracts::NotificationFilter,
+) -> usize {
+    let filtered =
+        filter.unread_only || !filter.kinds.is_empty() || filter.min_priority.is_some();
+    if filtered {
+        NOTIFICATION_SCAN_LIMIT.max(page_limit)
+    } else {
+        page_limit
+    }
+}
+
+fn notification_page(
+    rows: &[NotificationRow],
+    filter: &phoenix_contracts::NotificationFilter,
+    page_limit: usize,
+) -> Vec<phoenix_contracts::NotificationRecord> {
+    let records = rows
+        .iter()
+        .map(notification_contract)
+        .collect::<Vec<_>>();
+    let records = phoenix_contracts::sort_newest_first(records);
+    let records = phoenix_contracts::filter_notifications(records, filter);
+    records.into_iter().take(page_limit).collect()
+}
+
+async fn list_notifications(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<NotificationQuery>,
+) -> Response {
+    let page_limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let filter = notification_filter(&query);
+    let scan_limit = notification_scan_limit(page_limit, &filter);
+    let notifications = match notifications(&state, &principal)
+        .list_notifications(query.state.as_deref(), scan_limit)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let records = phoenix_contracts::filter_notifications(records, &filter);
+    let records = notification_page(&notifications, &filter, page_limit);
     let list = phoenix_contracts::NotificationList {
         count: records.len() as u64,
         notifications: records,
@@ -1828,6 +1863,21 @@ async fn read_one(
         .await
     {
         Ok(true) => Json(json!({"id": notification_id, "read": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn dismiss_notification(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(notification_id): Path<String>,
+) -> Response {
+    match notifications(&state, &principal)
+        .delete_notification(&notification_id)
+        .await
+    {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -2555,3 +2605,79 @@ fn credential_json(request: &CredentialRequestRow) -> Value {
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notification_row(id: &str, kind: &str, created_at: &str) -> NotificationRow {
+        NotificationRow {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            title: id.to_string(),
+            body: None,
+            subject: "{}".into(),
+            state: "unread".into(),
+            read_at: None,
+            created_at: created_at.to_string(),
+        }
+    }
+
+    fn at(offset_seconds: i64) -> String {
+        let base = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        (base + chrono::Duration::seconds(offset_seconds)).to_rfc3339()
+    }
+
+    #[test]
+    fn a_filtered_page_scans_past_the_page_limit_before_cutting() {
+        // 300 newer activity rows hide 8 older info rows from a SQL LIMIT 5.
+        let mut rows = Vec::new();
+        for index in 0..300 {
+            rows.push(notification_row(
+                &format!("activity-{index}"),
+                "activity",
+                &at(10_000 + index),
+            ));
+        }
+        for index in 0..8 {
+            rows.push(notification_row(&format!("info-{index}"), "info", &at(index)));
+        }
+        let filter = phoenix_contracts::NotificationFilter {
+            kinds: vec!["info".to_string()],
+            ..phoenix_contracts::NotificationFilter::default()
+        };
+        let page_limit = 5;
+
+        // The old pipeline limited in SQL first; filtering that page finds none.
+        let limited_first = notification_page(&rows[..page_limit], &filter, page_limit);
+        assert!(limited_first.is_empty());
+
+        let scan_limit = notification_scan_limit(page_limit, &filter);
+        assert_eq!(scan_limit, NOTIFICATION_SCAN_LIMIT);
+        let page = notification_page(&rows[..rows.len().min(scan_limit)], &filter, page_limit);
+        assert_eq!(page.len(), 5);
+        assert!(page.iter().all(|row| row.kind == "info"));
+    }
+
+    #[test]
+    fn an_unfiltered_page_keeps_the_requested_limit() {
+        let filter = phoenix_contracts::NotificationFilter::default();
+        assert_eq!(notification_scan_limit(25, &filter), 25);
+    }
+
+    #[test]
+    fn every_in_memory_filter_requests_the_wide_scan() {
+        let unread = phoenix_contracts::NotificationFilter {
+            unread_only: true,
+            ..phoenix_contracts::NotificationFilter::default()
+        };
+        let priority = phoenix_contracts::NotificationFilter {
+            min_priority: Some("high".to_string()),
+            ..phoenix_contracts::NotificationFilter::default()
+        };
+        assert_eq!(notification_scan_limit(5, &unread), NOTIFICATION_SCAN_LIMIT);
+        assert_eq!(notification_scan_limit(5, &priority), NOTIFICATION_SCAN_LIMIT);
+    }
+}

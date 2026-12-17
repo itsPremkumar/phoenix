@@ -1773,6 +1773,12 @@ impl crate::NotificationRepository for Store {
     async fn read_notification(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories.notifications.read_notification(id).await
     }
+    async fn delete_notification(&self, id: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .notifications
+            .delete_notification(id)
+            .await
+    }
     async fn read_all_notifications(&self) -> phoenix_core::Result<usize> {
         self.repositories
             .notifications

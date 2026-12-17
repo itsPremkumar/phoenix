@@ -1121,20 +1121,32 @@ async fn replay_quarantine(
 }
 
 async fn system_durability(State(state): State<AppState>) -> Response {
-    let runs = state
-        .workflows()
-        .list_workflow_runs(None, 1000)
-        .await
-        .unwrap_or_default();
+    let runs = match state.workflows().list_workflow_runs(None, 1000).await {
+        Ok(runs) => runs,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     let running = runs
         .iter()
         .filter(|run| matches!(run.state.as_str(), "running" | "waiting" | "suspended"))
         .count();
+    // Read the engine from the live configuration instead of asserting it.
+    let engine = match serde_json::to_value(state.config.database.engine) {
+        Ok(engine) => engine,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    // Phoenix has no in-process journal: durability belongs to the external
+    // store, and this read-only route runs no barrier, so it reports what it
+    // actually observed (the store answers a health probe) instead of
+    // claiming a durability it did not measure.
+    let store_reachable = match state.store.health_check().await {
+        Ok(()) => json!(true),
+        Err(error) => json!({ "reachable": false, "error": error.to_string() }),
+    };
     Json(json!({
-        "durable": true,
-        // The active install runs on SurrealDB, not SQLite. The old literal
-        // misled operators reading the durability/feature surface.
-        "engine": "surrealdb",
+        "engine": engine,
+        "durable": Value::Null,
+        "durability_reported": false,
+        "store_reachable": store_reachable,
         "runs": runs.len(),
         "in_flight": running,
     }))
@@ -1142,32 +1154,35 @@ async fn system_durability(State(state): State<AppState>) -> Response {
 }
 
 async fn system_executors(State(state): State<AppState>) -> Response {
-    let workflows = state
-        .workflows()
-        .list_workflows(1000)
-        .await
-        .unwrap_or_default();
+    let workflows = match state.workflows().list_workflows(1000).await {
+        Ok(workflows) => workflows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     let mut executors: Vec<String> = workflows.iter().map(|w| w.executor.clone()).collect();
     executors.sort();
     executors.dedup();
-    Json(json!({"data": executors})).into_response()
+    Json(json!({"data": executors, "count": executors.len()})).into_response()
 }
 
 async fn system_registries(State(state): State<AppState>) -> Response {
-    let workflows = state
-        .workflows()
-        .list_workflows(1000)
-        .await
-        .unwrap_or_default();
-    let triggers = state
-        .workflows()
-        .list_workflow_triggers(None)
-        .await
-        .unwrap_or_default();
+    let workflows = match state.workflows().list_workflows(1000).await {
+        Ok(workflows) => workflows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let triggers = match state.workflows().list_workflow_triggers(None).await {
+        Ok(triggers) => triggers,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let runs = match state.workflows().list_workflow_runs(None, 1000).await {
+        Ok(runs) => runs,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     Json(json!({
         "workflows": workflows.len(),
         "triggers": triggers.len(),
-        "runs": state.workflows().list_workflow_runs(None, 1).await.unwrap_or_default().len(),
+        "runs": runs.len(),
+        // The repository serves at most this many rows per list call.
+        "runs_limit": 1000,
     }))
     .into_response()
 }
