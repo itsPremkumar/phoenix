@@ -7,7 +7,8 @@ use axum::{Json, Router};
 use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState, ThreadId};
 use phoenix_storage_surrealdb::TaskRepository;
 use phoenix_storage_surrealdb::{
-    BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow,
+    BotModelConfigRow, BotRoutineRow, BotRow, GoalRow, ManagedSubagentRow, MessageRow,
+    SwarmIncidentRow, TaskRow, WorkforceEventRow,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -124,9 +125,15 @@ pub fn router() -> Router<AppState> {
         .route("/api/subagents", get(list_subagents).post(create_subagent))
         .route(
             "/api/subagents/{name}",
-            get(get_subagent)
-                .put(update_subagent)
-                .delete(delete_subagent),
+            get(get_subagent).put(update_subagent),
+        )
+        // The managed-subagent store has no delete operation, so the old
+        // DELETE (which only cancelled) is an explicit cancel: the row stays,
+        // its state says cancelled, and the route no longer claims a removal
+        // that never happened.
+        .route(
+            "/api/subagents/{name}/cancel",
+            post(cancel_managed_subagent),
         )
         .route("/api/subagents/plan", post(plan_subagents))
         .route("/api/subagents/control", get(subagent_control))
@@ -161,14 +168,17 @@ async fn bot_companies(
     Path(bot_id): Path<String>,
     principal: crate::Principal,
 ) -> Response {
-    let handle = bot_id.trim().to_ascii_lowercase();
-    if handle.is_empty() || handle.len() > 128 {
-        return crate::api_error(StatusCode::BAD_REQUEST, "invalid bot name");
-    }
+    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let handle = bot.name.trim().to_ascii_lowercase();
     let owner = crate::memory_owner_for_principal(&principal);
+    // A failed company read is NOT "no employment": answer with the store's
+    // own refusal instead of an empty list the UI would read as "unemployed".
     let docs = match super::companies::list_company_docs(&state, &owner, 500).await {
         Ok(docs) => docs,
-        Err(_) => Vec::new(),
+        Err((status, detail)) => return crate::api_error(status, &detail),
     };
     let companies: Vec<Value> = docs
         .iter()
@@ -201,10 +211,11 @@ async fn bot_projects(
     Path(bot_id): Path<String>,
     principal: crate::Principal,
 ) -> Response {
-    let handle = bot_id.trim().to_ascii_lowercase();
-    if handle.is_empty() || handle.len() > 128 {
-        return crate::api_error(StatusCode::BAD_REQUEST, "invalid bot name");
-    }
+    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let handle = bot.name.trim().to_ascii_lowercase();
     let Some(repository) = state.project_repository.as_ref() else {
         return crate::api_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -256,10 +267,13 @@ async fn bot_projects(
 #[derive(Debug, Deserialize)]
 pub struct Capabilities {
     pub capabilities: Vec<String>,
+    /// Absent means "leave the stored toolsets alone": only a field the
+    /// request actually declares may be patched.
     #[serde(default)]
-    pub toolsets: Vec<String>,
+    pub toolsets: Option<Vec<String>>,
+    /// Same contract as `toolsets`.
     #[serde(default)]
-    pub skills: Vec<String>,
+    pub skills: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -309,12 +323,6 @@ pub struct UpdateSubagent {
     pub state: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct LimitQuery {
-    #[serde(default)]
-    pub limit: Option<usize>,
-}
-
 async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     match state.bot_service().get_capabilities(&bot_id).await {
         Ok(caps) => Json(json!(caps)).into_response(),
@@ -336,17 +344,23 @@ async fn set_bot_capabilities(
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let patch = phoenix_core::BotPatch {
-        capabilities: Some(body.capabilities.clone()),
-        toolsets: Some(body.toolsets.clone()),
-        skills: Some(body.skills.clone()),
+        capabilities: Some(body.capabilities),
+        toolsets: body.toolsets,
+        skills: body.skills,
         ..Default::default()
     };
-    match state.bot_service().patch_bot(&bot_id, patch, "operator").await {
-        Ok(_) => Json(json!({
-            "bot_id": bot_id,
-            "capabilities": body.capabilities,
-            "toolsets": body.toolsets,
-            "skills": body.skills,
+    match state
+        .bot_service()
+        .patch_bot(&bot_id, patch, "operator")
+        .await
+    {
+        // Report the stored profile, not the request: a field the request did
+        // not declare keeps its previous value and must not be echoed as [].
+        Ok(updated) => Json(json!({
+            "bot_id": updated.id,
+            "capabilities": updated.capabilities,
+            "toolsets": updated.toolsets,
+            "skills": updated.skills,
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
@@ -470,6 +484,461 @@ async fn set_bot_subagent_preset(
     }
 }
 
+/// Top-level keys the per-bot model block may carry. Anything else is not
+/// consumed by the resolver, so it is rejected instead of silently stored.
+const MODEL_CONFIG_KEYS: &[&str] = &["primary", "fallbacks", "sampling", "counsel", "mixture"];
+const COUNSEL_KEYS: &[&str] = &["enabled", "members", "rounds", "quorum", "effort"];
+const MIXTURE_KEYS: &[&str] = &[
+    "enabled",
+    "references",
+    "aggregator",
+    "strategy",
+    "max_workers",
+];
+const MAX_FALLBACKS: usize = 5;
+const MAX_MIXTURE_REFERENCES: usize = 5;
+const MAX_COUNSEL_MEMBERS: usize = 5;
+const MAX_COUNSEL_ROUNDS: u64 = 5;
+const MAX_MIXTURE_WORKERS: u64 = 8;
+const MIXTURE_STRATEGIES: &[&str] = &["parallel", "sequential"];
+
+fn config_issue(code: &str, field: &str, message: String) -> Value {
+    json!({
+        "code": code,
+        "field": field,
+        "message": message,
+        "severity": "error",
+    })
+}
+
+fn known_models_text(known_models: &[String]) -> String {
+    if known_models.is_empty() {
+        "this install declares no models".to_string()
+    } else {
+        format!("known models: {}", known_models.join(", "))
+    }
+}
+
+/// A model reference is usable when it names a configured model. `inherit`
+/// means "fall through to the next precedence level" and is always allowed.
+fn model_reference_issues(
+    field: &str,
+    reference: &str,
+    known_models: &[String],
+    issues: &mut Vec<Value>,
+) {
+    let reference = reference.trim();
+    if reference.is_empty() {
+        issues.push(config_issue(
+            "empty_model",
+            field,
+            "model references must not be empty".into(),
+        ));
+        return;
+    }
+    if reference != "inherit" && !known_models.iter().any(|model| model == reference) {
+        issues.push(config_issue(
+            "unknown_model",
+            field,
+            format!(
+                "`{reference}` is not a configured model ({})",
+                known_models_text(known_models)
+            ),
+        ));
+    }
+}
+
+/// Sampling parameters are provider knobs, never a place for credentials.
+/// Keys are matched by whole segment (`api_key`, `hf-token`, `apiKey`) so a
+/// legitimate parameter such as `max_tokens` is not mistaken for a token.
+fn credential_shaped_config_key(key: &str) -> bool {
+    const EXACT_SEGMENTS: &[&str] = &[
+        "key",
+        "auth",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "apikey",
+        "authorization",
+        "bearer",
+        "credential",
+    ];
+    const COMPACT_MARKERS: &[&str] = &[
+        "apikey",
+        "authtoken",
+        "accesstoken",
+        "refreshtoken",
+        "secretkey",
+        "privatekey",
+        "accesskey",
+        "authorization",
+        "bearer",
+        "password",
+    ];
+    let normalized = key.trim().to_ascii_lowercase();
+    let compact: String = normalized
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    normalized
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|segment| !segment.is_empty())
+        .any(|segment| EXACT_SEGMENTS.contains(&segment))
+        || COMPACT_MARKERS
+            .iter()
+            .any(|marker| compact.contains(marker))
+}
+
+fn sampling_issues(sampling: &Value, issues: &mut Vec<Value>) {
+    let Some(object) = sampling.as_object() else {
+        issues.push(config_issue(
+            "invalid_type",
+            "sampling",
+            "sampling must be an object of scalar parameters".into(),
+        ));
+        return;
+    };
+    for (key, value) in object {
+        if credential_shaped_config_key(key) {
+            issues.push(config_issue(
+                "credential_shaped_key",
+                &format!("sampling.{key}"),
+                format!(
+                    "`{key}` looks like a credential. Sampling parameters must never carry secrets; credentials belong in provider configuration."
+                ),
+            ));
+            continue;
+        }
+        if !value.is_string() && !value.is_number() && !value.is_boolean() && !value.is_null() {
+            issues.push(config_issue(
+                "invalid_sampling_value",
+                &format!("sampling.{key}"),
+                format!("`{key}` must be a string, number, boolean or null"),
+            ));
+        }
+    }
+}
+
+fn counsel_issues(counsel: &Value, known_models: &[String], issues: &mut Vec<Value>) {
+    let Some(object) = counsel.as_object() else {
+        issues.push(config_issue(
+            "invalid_type",
+            "counsel",
+            "counsel must be an object".into(),
+        ));
+        return;
+    };
+    for key in object.keys() {
+        if !COUNSEL_KEYS.contains(&key.as_str()) {
+            issues.push(config_issue(
+                "unknown_field",
+                &format!("counsel.{key}"),
+                format!(
+                    "`{key}` is not a counsel field (allowed: {})",
+                    COUNSEL_KEYS.join(", ")
+                ),
+            ));
+        }
+    }
+    if let Some(enabled) = object.get("enabled") {
+        if !enabled.is_boolean() && !enabled.is_null() {
+            issues.push(config_issue(
+                "invalid_type",
+                "counsel.enabled",
+                "counsel.enabled must be a boolean".into(),
+            ));
+        }
+    }
+    let mut member_count = 0;
+    match object.get("members") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(members)) => {
+            member_count = members.len();
+            if members.len() > MAX_COUNSEL_MEMBERS {
+                issues.push(config_issue(
+                    "too_many_counsel_members",
+                    "counsel.members",
+                    format!(
+                        "at most {MAX_COUNSEL_MEMBERS} counsel members are supported; got {}",
+                        members.len()
+                    ),
+                ));
+            }
+            for (index, member) in members.iter().enumerate() {
+                match member {
+                    Value::String(reference) => model_reference_issues(
+                        &format!("counsel.members[{index}]"),
+                        reference,
+                        known_models,
+                        issues,
+                    ),
+                    _ => issues.push(config_issue(
+                        "invalid_type",
+                        &format!("counsel.members[{index}]"),
+                        "each counsel member must be a model name string".into(),
+                    )),
+                }
+            }
+        }
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "counsel.members",
+            "counsel.members must be an array of model names".into(),
+        )),
+    }
+    match object.get("rounds") {
+        None | Some(Value::Null) => {}
+        Some(Value::Number(number)) => match number.as_u64() {
+            Some(rounds) if (1..=MAX_COUNSEL_ROUNDS).contains(&rounds) => {}
+            Some(rounds) => issues.push(config_issue(
+                "invalid_counsel_rounds",
+                "counsel.rounds",
+                format!("counsel.rounds must be between 1 and {MAX_COUNSEL_ROUNDS}; got {rounds}"),
+            )),
+            None => issues.push(config_issue(
+                "invalid_counsel_rounds",
+                "counsel.rounds",
+                "counsel.rounds must be a positive integer".into(),
+            )),
+        },
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "counsel.rounds",
+            "counsel.rounds must be a positive integer".into(),
+        )),
+    }
+    match object.get("quorum") {
+        None | Some(Value::Null) => {}
+        Some(Value::Number(number)) => match number.as_u64() {
+            Some(quorum)
+                if quorum <= MAX_COUNSEL_MEMBERS as u64
+                    && (member_count == 0 || quorum <= member_count as u64) => {}
+            Some(quorum) => issues.push(config_issue(
+                "invalid_counsel_quorum",
+                "counsel.quorum",
+                format!(
+                    "counsel.quorum must not exceed the member count; got {quorum} for {member_count} members"
+                ),
+            )),
+            None => issues.push(config_issue(
+                "invalid_counsel_quorum",
+                "counsel.quorum",
+                "counsel.quorum must be a non-negative integer".into(),
+            )),
+        },
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "counsel.quorum",
+            "counsel.quorum must be a non-negative integer".into(),
+        )),
+    }
+    if let Some(effort) = object.get("effort") {
+        if !effort.is_string() && !effort.is_null() {
+            issues.push(config_issue(
+                "invalid_type",
+                "counsel.effort",
+                "counsel.effort must be a string or null".into(),
+            ));
+        }
+    }
+}
+
+fn mixture_issues(mixture: &Value, known_models: &[String], issues: &mut Vec<Value>) {
+    let Some(object) = mixture.as_object() else {
+        issues.push(config_issue(
+            "invalid_type",
+            "mixture",
+            "mixture must be an object".into(),
+        ));
+        return;
+    };
+    for key in object.keys() {
+        if !MIXTURE_KEYS.contains(&key.as_str()) {
+            issues.push(config_issue(
+                "unknown_field",
+                &format!("mixture.{key}"),
+                format!(
+                    "`{key}` is not a mixture field (allowed: {})",
+                    MIXTURE_KEYS.join(", ")
+                ),
+            ));
+        }
+    }
+    if let Some(enabled) = object.get("enabled") {
+        if !enabled.is_boolean() && !enabled.is_null() {
+            issues.push(config_issue(
+                "invalid_type",
+                "mixture.enabled",
+                "mixture.enabled must be a boolean".into(),
+            ));
+        }
+    }
+    match object.get("references") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(references)) => {
+            if references.len() > MAX_MIXTURE_REFERENCES {
+                issues.push(config_issue(
+                    "too_many_mixture_references",
+                    "mixture.references",
+                    format!(
+                        "at most {MAX_MIXTURE_REFERENCES} mixture references are supported; got {}",
+                        references.len()
+                    ),
+                ));
+            }
+            for (index, reference) in references.iter().enumerate() {
+                match reference {
+                    Value::String(reference) => model_reference_issues(
+                        &format!("mixture.references[{index}]"),
+                        reference,
+                        known_models,
+                        issues,
+                    ),
+                    _ => issues.push(config_issue(
+                        "invalid_type",
+                        &format!("mixture.references[{index}]"),
+                        "each mixture reference must be a model name string".into(),
+                    )),
+                }
+            }
+        }
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "mixture.references",
+            "mixture.references must be an array of model names".into(),
+        )),
+    }
+    match object.get("aggregator") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(aggregator)) => {
+            if !aggregator.trim().is_empty() {
+                model_reference_issues("mixture.aggregator", aggregator, known_models, issues);
+            }
+        }
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "mixture.aggregator",
+            "mixture.aggregator must be a model name string or null".into(),
+        )),
+    }
+    if let Some(strategy) = object.get("strategy") {
+        match strategy.as_str() {
+            Some(strategy) if MIXTURE_STRATEGIES.contains(&strategy) => {}
+            _ => issues.push(config_issue(
+                "invalid_mixture_strategy",
+                "mixture.strategy",
+                format!(
+                    "mixture.strategy must be one of {}",
+                    MIXTURE_STRATEGIES.join(", ")
+                ),
+            )),
+        }
+    }
+    match object.get("max_workers") {
+        None | Some(Value::Null) => {}
+        Some(Value::Number(number)) => match number.as_u64() {
+            Some(workers) if (1..=MAX_MIXTURE_WORKERS).contains(&workers) => {}
+            _ => issues.push(config_issue(
+                "invalid_mixture_workers",
+                "mixture.max_workers",
+                format!(
+                    "mixture.max_workers must be an integer between 1 and {MAX_MIXTURE_WORKERS}"
+                ),
+            )),
+        },
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "mixture.max_workers",
+            "mixture.max_workers must be an integer".into(),
+        )),
+    }
+}
+
+/// Validate one per-bot model block against the configured model list.
+/// Returns the issue rows the API reports; an empty list means `valid: true`.
+fn model_config_issues(raw_config: &Value, known_models: &[String]) -> Vec<Value> {
+    let mut issues = Vec::new();
+    let Some(object) = raw_config.as_object() else {
+        issues.push(config_issue(
+            "invalid_config",
+            "config",
+            "the model configuration must be a JSON object".into(),
+        ));
+        return issues;
+    };
+    for key in object.keys() {
+        if !MODEL_CONFIG_KEYS.contains(&key.as_str()) {
+            issues.push(config_issue(
+                "unknown_field",
+                key,
+                format!(
+                    "`{key}` is not a model configuration field (allowed: {})",
+                    MODEL_CONFIG_KEYS.join(", ")
+                ),
+            ));
+        }
+    }
+    match object.get("primary") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(primary)) => {
+            if !primary.trim().is_empty() {
+                model_reference_issues("primary", primary, known_models, &mut issues);
+            }
+        }
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "primary",
+            "primary must be a model name string".into(),
+        )),
+    }
+    match object.get("fallbacks") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(fallbacks)) => {
+            if fallbacks.len() > MAX_FALLBACKS {
+                issues.push(config_issue(
+                    "too_many_fallbacks",
+                    "fallbacks",
+                    format!(
+                        "at most {MAX_FALLBACKS} fallbacks are supported; got {}",
+                        fallbacks.len()
+                    ),
+                ));
+            }
+            for (index, fallback) in fallbacks.iter().enumerate() {
+                match fallback {
+                    Value::String(reference) => model_reference_issues(
+                        &format!("fallbacks[{index}]"),
+                        reference,
+                        known_models,
+                        &mut issues,
+                    ),
+                    _ => issues.push(config_issue(
+                        "invalid_type",
+                        &format!("fallbacks[{index}]"),
+                        "each fallback must be a model name string".into(),
+                    )),
+                }
+            }
+        }
+        Some(_) => issues.push(config_issue(
+            "invalid_type",
+            "fallbacks",
+            "fallbacks must be an array of model names".into(),
+        )),
+    }
+    if let Some(sampling) = object.get("sampling") {
+        sampling_issues(sampling, &mut issues);
+    }
+    if let Some(counsel) = object.get("counsel") {
+        counsel_issues(counsel, known_models, &mut issues);
+    }
+    if let Some(mixture) = object.get("mixture") {
+        mixture_issues(mixture, known_models, &mut issues);
+    }
+    issues
+}
+
 fn resolve_model_config_envelope(
     bot_name: &str,
     bot_model: Option<&str>,
@@ -522,6 +991,9 @@ fn resolve_model_config_envelope(
         "default"
     };
 
+    let issues = model_config_issues(&raw_config, &known_models);
+    let valid = issues.is_empty();
+
     json!({
         "name": bot_name,
         "model": bot_model,
@@ -542,92 +1014,50 @@ fn resolve_model_config_envelope(
             },
             "precedence": ["request", "bot.model_config", "bot.model", "custom_agent", "default"],
             "limits": {
-                "max_fallbacks": 5,
-                "max_mixture_references": 5,
-                "max_counsel_members": 5,
-                "max_counsel_rounds": 5,
-                "max_mixture_workers": 8,
-                "mixture_strategies": ["parallel", "sequential"]
+                "max_fallbacks": MAX_FALLBACKS,
+                "max_mixture_references": MAX_MIXTURE_REFERENCES,
+                "max_counsel_members": MAX_COUNSEL_MEMBERS,
+                "max_counsel_rounds": MAX_COUNSEL_ROUNDS,
+                "max_mixture_workers": MAX_MIXTURE_WORKERS,
+                "mixture_strategies": MIXTURE_STRATEGIES,
             }
         },
-        "issues": [],
-        "valid": true,
+        "issues": issues,
+        "valid": valid,
         "known_models": known_models,
     })
 }
 
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
     // Never advertise models the install has not configured. An empty list
     // means "no models configured", not a fabricated catalogue (HC-04).
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
     known_models.sort();
 
-    let (bot_name, bot_model, raw_config) = match state
-        .bots()
-        .get_bot(&bot_id)
+    let raw_config = match state
+        .bot_config()
+        .get_model_config(&bot.id)
         .await
         .ok()
         .flatten()
-        .or(state.bots().get_bot_by_name(&bot_id).await.ok().flatten())
+        .or(state
+            .bot_config()
+            .get_model_config(&bot.name)
+            .await
+            .ok()
+            .flatten())
     {
-        Some(b) => {
-            let raw = if let Some(row) = state
-                .bot_config()
-                .get_model_config(&b.id)
-                .await
-                .ok()
-                .flatten()
-                .or(state
-                    .bot_config()
-                    .get_model_config(&b.name)
-                    .await
-                    .ok()
-                    .flatten())
-            {
-                serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
-            } else {
-                json!({})
-            };
-            (b.name, b.model, raw)
-        }
-        None => {
-            let all_bots = state
-                .store
-                .list_bots(None, None, 1000)
-                .await
-                .unwrap_or_default();
-            if let Some(b) = all_bots
-                .into_iter()
-                .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
-            {
-                let raw = if let Some(row) = state
-                    .bot_config()
-                    .get_model_config(&b.id)
-                    .await
-                    .ok()
-                    .flatten()
-                    .or(state
-                        .bot_config()
-                        .get_model_config(&b.name)
-                        .await
-                        .ok()
-                        .flatten())
-                {
-                    serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
-                } else {
-                    json!({})
-                };
-                (b.name, b.model, raw)
-            } else {
-                let fallback_model = state.config.default_model.clone();
-                (bot_id.clone(), fallback_model, json!({}))
-            }
-        }
+        Some(row) => serde_json::from_str::<Value>(&row.params).unwrap_or(json!({})),
+        None => json!({}),
     };
 
     Json(resolve_model_config_envelope(
-        &bot_name,
-        bot_model.as_deref(),
+        &bot.name,
+        bot.model.as_deref(),
         raw_config,
         known_models,
     ))
@@ -639,30 +1069,18 @@ async fn set_bot_model_config(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => {
-                let all_bots = state
-                    .store
-                    .list_bots(None, None, 1000)
-                    .await
-                    .unwrap_or_default();
-                match all_bots
-                    .into_iter()
-                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
-                {
-                    Some(b) => b,
-                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-                }
-            }
-        },
+    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
 
     let raw_config = if let Some(cfg) = body.get("config").and_then(|v| v.as_object()) {
         Value::Object(cfg.clone())
-    } else if body.is_object() && !body.as_object().unwrap().contains_key("model") {
+    } else if body.is_object()
+        && !body
+            .as_object()
+            .is_some_and(|object| object.contains_key("model"))
+    {
         body.clone()
     } else {
         let mut obj = serde_json::Map::new();
@@ -671,6 +1089,32 @@ async fn set_bot_model_config(
         }
         Value::Object(obj)
     };
+
+    // Never advertise models the install has not configured. An empty list
+    // means "no models configured", not a fabricated catalogue (HC-04).
+    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
+    known_models.sort();
+
+    let envelope = resolve_model_config_envelope(
+        &bot.name,
+        bot.model.as_deref(),
+        raw_config.clone(),
+        known_models,
+    );
+    if envelope["valid"] != json!(true) {
+        // Fail closed: an unknown model, an unknown field or a
+        // credential-shaped sampling key is refused, never stored.
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "detail": {
+                    "message": "The model configuration was rejected.",
+                    "issues": envelope["issues"].clone(),
+                }
+            })),
+        )
+            .into_response();
+    }
 
     let primary_model = raw_config
         .get("primary")
@@ -686,20 +1130,11 @@ async fn set_bot_model_config(
         updated_at: chrono::Utc::now().to_rfc3339(),
     };
 
-    let _ = state.bot_config().set_model_config(&config_row).await;
+    if let Err(error) = state.bot_config().set_model_config(&config_row).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
 
-    // Never advertise models the install has not configured. An empty list
-    // means "no models configured", not a fabricated catalogue (HC-04).
-    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
-    known_models.sort();
-
-    Json(resolve_model_config_envelope(
-        &bot.name,
-        bot.model.as_deref(),
-        raw_config,
-        known_models,
-    ))
-    .into_response()
+    Json(envelope).into_response()
 }
 
 async fn clear_bot_model_config(
@@ -728,25 +1163,9 @@ async fn preview_bot_model_config(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => {
-                let all_bots = state
-                    .store
-                    .list_bots(None, None, 1000)
-                    .await
-                    .unwrap_or_default();
-                match all_bots
-                    .into_iter()
-                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
-                {
-                    Some(b) => b,
-                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-                }
-            }
-        },
+    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
     };
 
     let raw_config = if let Some(cfg) = body.get("config").and_then(|v| v.as_object()) {
@@ -760,24 +1179,21 @@ async fn preview_bot_model_config(
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
     known_models.sort();
 
-    let full_envelope = resolve_model_config_envelope(
+    // Same envelope as the read: the preview reports the real issues instead
+    // of a hard-coded `valid: true`.
+    Json(resolve_model_config_envelope(
         &bot.name,
         bot.model.as_deref(),
-        raw_config.clone(),
+        raw_config,
         known_models,
-    );
-
-    Json(json!({
-        "name": bot.name,
-        "config": raw_config,
-        "resolved": full_envelope["resolved"].clone(),
-        "issues": [],
-        "valid": true,
-    }))
+    ))
     .into_response()
 }
 
 async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    if let Err(response) = super::workforce::bot_or_404(&state, &bot_id).await {
+        return response;
+    }
     let routines = state
         .bot_config()
         .list_routines(&bot_id)
@@ -882,6 +1298,16 @@ async fn update_bot_routine(
     }
 }
 
+/// The delete answer: the routine was removed, and no scheduler task existed
+/// to retire (a routine has no task record in this build).
+fn routine_deletion_json(routine_name: &str) -> Value {
+    json!({
+        "routine": routine_name,
+        "removed": true,
+        "task_deletion": "no_task_recorded",
+    })
+}
+
 async fn delete_bot_routine(
     State(state): State<AppState>,
     Path((bot_id, routine_name)): Path<(String, String)>,
@@ -891,7 +1317,10 @@ async fn delete_bot_routine(
         .delete_routine(&bot_id, &routine_name)
         .await
     {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        // A routine has no scheduler task in this build, so the answer says so
+        // instead of an empty 204 body the panel could only read as
+        // "the task's disposal was not reported".
+        Ok(true) => Json(routine_deletion_json(&routine_name)).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "routine not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -940,14 +1369,18 @@ fn routine_is_due(routine: &BotRoutineRow, now: chrono::DateTime<chrono::Utc>) -
 async fn bot_routines_due(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
+    Query(query): Query<super::workforce::LimitQuery>,
 ) -> Response {
+    if let Err(response) = super::workforce::bot_or_404(&state, &bot_id).await {
+        return response;
+    }
     let routines = state
         .bot_config()
         .list_routines(&bot_id)
         .await
         .unwrap_or_default();
     let now = chrono::Utc::now();
-    let rows: Vec<Value> = routines
+    let mut rows: Vec<Value> = routines
         .iter()
         .map(|routine| {
             let (due, reason) = routine_is_due(routine, now);
@@ -957,6 +1390,9 @@ async fn bot_routines_due(
             value
         })
         .collect();
+    // `?limit=` is declared by the scheduler client, so it is honoured with the
+    // same rule as every other list route instead of being silently ignored.
+    rows.truncate(query.resolve(100));
     let due_count = rows
         .iter()
         .filter(|row| row["due"] == json!(true))
@@ -1135,6 +1571,12 @@ async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<Strin
     .into_response()
 }
 async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    // Unknown handles are a 404 here like every other per-bot read. Group
+    // membership is keyed by the bot's canonical name, so resolve first.
+    let bot = match super::workforce::bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
     let groups = state
         .store
         .list_groups(None, 1000)
@@ -1144,7 +1586,7 @@ async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -
     for group in groups {
         if state
             .store
-            .is_group_member(&group.id, &bot_id)
+            .is_group_member(&group.id, &bot.name)
             .await
             .unwrap_or(false)
         {
@@ -1152,7 +1594,7 @@ async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -
         }
     }
     Json(json!({
-        "bot": bot_id,
+        "bot": bot.name,
         "rooms": Vec::<Value>::new(),
         "unreadable": Vec::<Value>::new(),
         "rooms_checked": 0,
@@ -1605,7 +2047,90 @@ async fn ensure_canonical_bot_thread(
     Ok(thread_id)
 }
 
-async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+/// How many stored messages the fallback read pulls when the typed
+/// conversation repository is not bound. The store's message read is
+/// oldest-first, so the newest rows are only reachable by reading a window and
+/// taking its tail; the answer reports when that window filled.
+const CHAT_HISTORY_READ_WINDOW: usize = 5000;
+
+/// The readable text of one stored message: text parts joined, and any other
+/// part kind named in brackets so a tool call is not silently dropped.
+fn message_body(parts: &Value) -> String {
+    match parts {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|item| match item {
+                Value::String(text) => Some(text.clone()),
+                Value::Object(fields) => fields
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        fields
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .map(|kind| format!("[{kind}]"))
+                    }),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// One canonical-thread message in the shape the detail page renders
+/// (`sender` / `body` / `created_at`) while keeping the stored row's own fields
+/// (`role`, `parts`, `run_id`, ...) beside them.
+fn chat_message_json(row: MessageRow) -> Value {
+    let mut value = phoenix_agent::runs_surface::message_json(row);
+    let parts = value.get("parts").cloned().unwrap_or(Value::Null);
+    let sender = value
+        .get("name")
+        .filter(|name| !name.is_null())
+        .or_else(|| value.get("role"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    if let Value::Object(fields) = &mut value {
+        fields.insert("sender".into(), sender);
+        fields.insert("body".into(), json!(message_body(&parts)));
+    }
+    value
+}
+
+/// The newest messages of one thread, oldest-first, plus whether the read
+/// window filled (so "recent" is never silently a prefix of the oldest rows).
+async fn recent_thread_messages(
+    state: &AppState,
+    principal: &Principal,
+    thread_id: ThreadId,
+    limit: usize,
+) -> phoenix_core::Result<(Vec<MessageRow>, bool)> {
+    if let Some(repository) = state.conversation_repository.as_ref() {
+        let owner = memory_owner_for_principal(principal);
+        let rows = repository
+            .scoped_to(&owner)
+            .list_recent_messages(thread_id, limit)
+            .await?;
+        return Ok((rows, false));
+    }
+    let rows = state
+        .store
+        .list_messages(thread_id, CHAT_HISTORY_READ_WINDOW)
+        .await?;
+    let truncated = rows.len() == CHAT_HISTORY_READ_WINDOW;
+    let start = rows.len().saturating_sub(limit);
+    Ok((rows[start..].to_vec(), truncated))
+}
+
+async fn bot_chat(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    principal: crate::Principal,
+    Query(query): Query<super::workforce::LimitQuery>,
+) -> Response {
     let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
         Some(b) => b,
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
@@ -1626,31 +2151,62 @@ async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
             }
         },
     };
-    let canonical_thread_id = match ensure_canonical_bot_thread(&state, &bot).await {
-        Ok(thread_id) => thread_id.to_string(),
+    let canonical_thread = match ensure_canonical_bot_thread(&state, &bot).await {
+        Ok(thread_id) => thread_id,
         Err(error) => return phoenix_error(error),
     };
+    let limit = query.resolve(50);
+    let (rows, truncated) =
+        match recent_thread_messages(&state, &principal, canonical_thread, limit).await {
+            Ok(read) => read,
+            Err(error) => return phoenix_error(error),
+        };
+    let recent: Vec<Value> = rows.into_iter().map(chat_message_json).collect();
     Json(json!({
         "bot_id": bot.id,
         "bot_name": bot.name,
-        "canonical_thread_id": canonical_thread_id,
-        "unread_count": 0,
-        "recent": Vec::<Value>::new(),
+        "canonical_thread_id": canonical_thread.to_string(),
+        // Thread message rows carry no read marker, so thread unread is NOT
+        // measured: the field is null, never a literal zero, and the basis
+        // says where unread is actually counted (the bot inbox).
+        "unread_count": Value::Null,
+        "unread_basis": "thread messages carry no read marker; unread direct messages are counted by the bot inbox",
+        "recent": recent,
+        "recent_count": recent.len(),
+        "recent_truncated": truncated,
+        "recent_basis": "newest messages of the canonical thread, oldest first",
         "soul": bot.soul,
         "role": bot.role,
     }))
     .into_response()
 }
 
-async fn bot_dm_schema(State(_state): State<AppState>) -> Response {
-    Json(json!({
+/// The DM request contract, published once.
+///
+/// The route reads `to` (aliases `target` / `recipient`) and `message` (alias
+/// `content`). The schema advertises exactly those canonical names - it used to
+/// advertise `content` while the route required `message` - and lists the
+/// accepted aliases beside each field instead of publishing a second name.
+fn dm_schema_fields() -> Value {
+    json!({
         "fields": {
-            "to": {"type": "string", "required": true},
-            "content": {"type": "string", "required": true, "maxLength": 16000},
-            "kind": {"type": "string", "enum": ["note", "question", "answer", "handoff", "report", "decision"]},
+            "to": {"type": "string", "required": true, "aliases": ["target", "recipient"]},
+            "message": {
+                "type": "string",
+                "required": true,
+                "maxLength": phoenix_core::MAX_MESSAGE_CHARS,
+                "aliases": ["content"],
+            },
+            "kind": {
+                "type": "string",
+                "enum": ["note", "observation", "status", "question", "handoff", "report", "decision"],
+            },
         }
-    }))
-    .into_response()
+    })
+}
+
+async fn bot_dm_schema(State(_state): State<AppState>) -> Response {
+    Json(dm_schema_fields()).into_response()
 }
 
 async fn bot_departments(State(state): State<AppState>) -> Response {
@@ -1682,11 +2238,67 @@ pub struct BotEventsFilterQuery {
     pub target: Option<String>,
 }
 
+/// Apply every declared filter to a page of bot events.
+///
+/// `actor` and `target` both name a subject by handle or record id, resolved
+/// against the roster so a handle filter also matches events stored under the
+/// bot's record id. `event_type` matches the event kind case-insensitively.
+/// An unresolvable reference still filters (it just matches less), so a typo
+/// yields an empty page instead of silently returning everything.
+fn retain_matching_events(
+    events: &mut Vec<WorkforceEventRow>,
+    bots: &[BotRow],
+    actor: Option<&str>,
+    event_type: Option<&str>,
+    target: Option<&str>,
+) {
+    let subjects = |reference: &str| -> Vec<String> {
+        let reference = reference.trim();
+        if reference.is_empty() {
+            return Vec::new();
+        }
+        bots.iter()
+            .filter(|bot| {
+                bot.id.eq_ignore_ascii_case(reference)
+                    || bot.name.eq_ignore_ascii_case(reference)
+            })
+            .flat_map(|bot| [bot.id.to_lowercase(), bot.name.to_lowercase()])
+            .collect()
+    };
+    if let Some(actor) = actor {
+        let actor = actor.trim().to_lowercase();
+        let actor_aliases = subjects(&actor);
+        events.retain(|event| {
+            event
+                .actor
+                .as_deref()
+                .is_some_and(|value| value.eq_ignore_ascii_case(&actor))
+                || event.entity_id.eq_ignore_ascii_case(&actor)
+                || actor_aliases
+                    .iter()
+                    .any(|alias| event.entity_id.eq_ignore_ascii_case(alias))
+        });
+    }
+    if let Some(event_type) = event_type {
+        events.retain(|event| event.kind.eq_ignore_ascii_case(event_type.trim()));
+    }
+    if let Some(target) = target {
+        let target = target.trim().to_lowercase();
+        let target_aliases = subjects(&target);
+        events.retain(|event| {
+            event.entity_id.eq_ignore_ascii_case(&target)
+                || target_aliases
+                    .iter()
+                    .any(|alias| event.entity_id.eq_ignore_ascii_case(alias))
+        });
+    }
+}
+
 async fn bot_events(
     State(state): State<AppState>,
     Query(query): Query<BotEventsFilterQuery>,
 ) -> Response {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = super::workforce::resolved_limit(query.limit, 100);
     let bots = match state.store.list_bots(None, None, 1000).await {
         Ok(bots) => bots,
         Err(error) => return phoenix_error(error),
@@ -1701,28 +2313,13 @@ async fn bot_events(
     }
     events.sort_by(|left, right| right.created_at.cmp(&left.created_at));
 
-    if let Some(actor) = &query.actor {
-        let actor_clean = actor.trim().to_lowercase();
-        let matching_bot_id = bots
-            .iter()
-            .find(|b| b.name.eq_ignore_ascii_case(&actor_clean))
-            .map(|b| b.id.clone());
-        events.retain(|e| {
-            e.actor
-                .as_ref()
-                .map(|a| a.eq_ignore_ascii_case(&actor_clean))
-                .unwrap_or(false)
-                || e.entity_id.eq_ignore_ascii_case(&actor_clean)
-                || matching_bot_id
-                    .as_ref()
-                    .map(|id| e.entity_id.eq_ignore_ascii_case(id))
-                    .unwrap_or(false)
-        });
-    }
-
-    if let Some(event_type) = &query.event_type {
-        events.retain(|e| e.kind.eq_ignore_ascii_case(event_type));
-    }
+    retain_matching_events(
+        &mut events,
+        &bots,
+        query.actor.as_deref(),
+        query.event_type.as_deref(),
+        query.target.as_deref(),
+    );
 
     events.truncate(limit);
     let events_json: Vec<Value> = events
@@ -1732,6 +2329,9 @@ async fn bot_events(
                 "id": event.id,
                 "entity_kind": event.entity_kind,
                 "entity_id": event.entity_id,
+                // The event's subject: what `?target=` filters on and what the
+                // detail page renders. For bot events it is the bot's id.
+                "target": event.entity_id,
                 "seq": event.seq,
                 "sequence": event.seq,
                 "kind": event.kind,
@@ -3954,13 +4554,22 @@ async fn update_subagent(
     Json(subagent_json(&subagent)).into_response()
 }
 
-async fn delete_subagent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+/// Cancels a managed subagent by name.
+///
+/// This is deliberately not a delete: the managed-subagent repository has no
+/// removal operation, and a cancelled row is still the record of the work that
+/// was done. The route answers the state it set instead of a 204 that implied
+/// the row was gone.
+async fn cancel_managed_subagent(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
     match state
         .managed_subagents()
         .set_state(&name, "cancelled")
         .await
     {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(true) => Json(json!({"id": name, "state": "cancelled"})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -4167,6 +4776,16 @@ fn routine_json(routine: &BotRoutineRow) -> Value {
         "runs": routine.runs,
         "created_at": routine.created_at,
         "updated_at": routine.updated_at,
+        // The client contract carries a scheduler-task slot beside each
+        // routine. This build creates no scheduler task for a routine - the
+        // routine row is the only record and the run/due routes act on it
+        // directly - so the slot is answered explicitly rather than omitted:
+        // the table reads "no task recorded" instead of "scheduled but never
+        // due", and pause/resume (which need a task id) stay hidden.
+        "task_id": Value::Null,
+        "owner_user_id": Value::Null,
+        "task": Value::Null,
+        "task_error": Value::Null,
     })
 }
 
@@ -4539,5 +5158,245 @@ mod canonical_thread_tests {
         assert_ne!(first, canonical_bot_thread_id("bot_beta"));
         // It is a normal thread id the storage and routes accept.
         assert_eq!(first.to_string().parse::<ThreadId>().ok(), Some(first));
+    }
+}
+
+#[cfg(test)]
+mod model_config_validation_tests {
+    use super::*;
+
+    fn codes(issues: &[Value]) -> Vec<&str> {
+        issues
+            .iter()
+            .filter_map(|issue| issue["code"].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn capability_scope_patches_only_the_fields_the_request_declares() {
+        let capabilities_only: Capabilities =
+            serde_json::from_value(json!({"capabilities": ["read"]}))
+                .expect("a capabilities-only body deserializes");
+        // Absent is not empty: an undeclared field must stay unpatched.
+        assert_eq!(capabilities_only.toolsets, None);
+        assert_eq!(capabilities_only.skills, None);
+
+        let declared: Capabilities = serde_json::from_value(
+            json!({"capabilities": ["read"], "toolsets": ["filesystem"], "skills": []}),
+        )
+        .expect("a fully declared body deserializes");
+        assert_eq!(declared.toolsets, Some(vec!["filesystem".to_string()]));
+        // An explicit empty list is a declaration and must still be patched.
+        assert_eq!(declared.skills, Some(Vec::new()));
+    }
+
+    #[test]
+    fn unknown_models_unknown_fields_and_credential_shaped_sampling_are_issues() {
+        let issues = model_config_issues(
+            &json!({
+                "primary": "not-a-model",
+                "mystery": true,
+                "sampling": {"api_key": "sk-live", "max_tokens": 256, "temperature": 0.2}
+            }),
+            &["fast-model".to_string()],
+        );
+        let codes = codes(&issues);
+        assert!(codes.contains(&"unknown_model"), "issues: {issues:?}");
+        assert!(codes.contains(&"unknown_field"), "issues: {issues:?}");
+        assert!(
+            codes.contains(&"credential_shaped_key"),
+            "issues: {issues:?}"
+        );
+        // A legitimate sampling knob is not mistaken for a credential.
+        assert!(
+            !issues
+                .iter()
+                .any(|issue| issue["field"] == json!("sampling.max_tokens")),
+            "issues: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn a_well_formed_configuration_has_no_issues() {
+        let issues = model_config_issues(
+            &json!({
+                "primary": "fast-model",
+                "fallbacks": ["fast-model"],
+                "sampling": {"temperature": 0.2},
+                "counsel": {"enabled": true, "members": ["fast-model"], "rounds": 2, "quorum": 1},
+                "mixture": {
+                    "enabled": false,
+                    "references": ["fast-model"],
+                    "strategy": "sequential",
+                    "max_workers": 2
+                }
+            }),
+            &["fast-model".to_string()],
+        );
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+    }
+
+    #[test]
+    fn counsel_and_mixture_limits_are_enforced() {
+        let known: Vec<String> = (0..6).map(|index| format!("model-{index}")).collect();
+        let issues = model_config_issues(
+            &json!({
+                "counsel": {"members": known, "rounds": 9, "quorum": 6},
+                "mixture": {"references": known, "strategy": "round-robin", "max_workers": 9}
+            }),
+            &known,
+        );
+        let codes = codes(&issues);
+        for expected in [
+            "too_many_counsel_members",
+            "invalid_counsel_rounds",
+            "invalid_counsel_quorum",
+            "too_many_mixture_references",
+            "invalid_mixture_strategy",
+            "invalid_mixture_workers",
+        ] {
+            assert!(codes.contains(&expected), "{expected} missing: {issues:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bot_surface_honesty_tests {
+    use super::*;
+
+    fn bot(id: &str, name: &str) -> BotRow {
+        BotRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            display_name: None,
+            role: "coder".to_owned(),
+            state: "active".to_owned(),
+            model: None,
+            soul: None,
+            department: "engineering".to_owned(),
+            capabilities: "[]".to_owned(),
+            toolsets: "[]".to_owned(),
+            skills: "[]".to_owned(),
+            budget: None,
+            max_concurrency: 1,
+            paused_reason: None,
+            paused_at: None,
+            last_heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            metadata: None,
+            created_at: "2026-12-17T00:00:00Z".to_owned(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    fn event(entity_id: &str, actor: Option<&str>, kind: &str) -> WorkforceEventRow {
+        WorkforceEventRow {
+            id: format!("evt-{entity_id}-{kind}"),
+            entity_kind: "bot".to_owned(),
+            entity_id: entity_id.to_owned(),
+            seq: 1,
+            kind: kind.to_owned(),
+            from_state: None,
+            to_state: None,
+            actor: actor.map(str::to_owned),
+            message: None,
+            payload: "{}".to_owned(),
+            created_at: "2026-12-17T00:00:00Z".to_owned(),
+        }
+    }
+
+    fn routine() -> BotRoutineRow {
+        BotRoutineRow {
+            id: "brtn_1".to_owned(),
+            bot_name: "alpha".to_owned(),
+            name: "standup".to_owned(),
+            steps: "[\"report\"]".to_owned(),
+            trigger: "{\"schedule_type\":\"interval\",\"spec\":{\"every_seconds\":60}}".to_owned(),
+            state: "active".to_owned(),
+            runs: 0,
+            created_at: "2026-12-17T00:00:00Z".to_owned(),
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn a_chat_message_exposes_the_sender_and_readable_body() {
+        let row = MessageRow {
+            id: "msg-1".to_owned(),
+            thread_id: "thread-1".to_owned(),
+            role: "assistant".to_owned(),
+            parts: json!([
+                {"type": "text", "text": "first"},
+                {"type": "tool_call"}
+            ])
+            .to_string(),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: "2026-12-17T00:00:00Z".to_owned(),
+            run_id: None,
+        };
+        let value = chat_message_json(row);
+        assert_eq!(value["sender"], json!("assistant"));
+        // Text is joined and a non-text part is named, never silently dropped.
+        assert_eq!(value["body"], json!("first\n[tool_call]"));
+        assert_eq!(value["created_at"], json!("2026-12-17T00:00:00Z"));
+        assert_eq!(value["role"], json!("assistant"));
+    }
+
+    #[test]
+    fn a_routine_answer_carries_an_explicit_empty_task_slot() {
+        let value = routine_json(&routine());
+        for key in ["task", "task_id", "owner_user_id", "task_error"] {
+            assert!(value.get(key).is_some(), "{key} must be explicit");
+            assert_eq!(value[key], Value::Null, "{key} must be null");
+        }
+        let deleted = routine_deletion_json("standup");
+        assert_eq!(deleted["routine"], json!("standup"));
+        assert_eq!(deleted["removed"], json!(true));
+        // No scheduler task exists, so none may be claimed retired.
+        assert_eq!(deleted["task_deletion"], json!("no_task_recorded"));
+    }
+
+    #[test]
+    fn every_declared_event_filter_is_applied() {
+        let bots = vec![bot("bot-1", "alpha"), bot("bot-2", "beta")];
+        let mut events = vec![
+            event("bot-1", Some("operator"), "bot.paused"),
+            event("bot-2", Some("operator"), "bot.paused"),
+            event("beta", Some("alpha"), "bot.resumed"),
+        ];
+        // `target` used to be accepted and ignored; a handle resolves to both
+        // the id and the name rows are stored under.
+        retain_matching_events(&mut events, &bots, None, None, Some("beta"));
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| event.entity_id != "bot-1"));
+        retain_matching_events(&mut events, &bots, Some("alpha"), None, None);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "bot.resumed");
+        // The event type is matched case-insensitively.
+        retain_matching_events(&mut events, &bots, None, Some("BOT.RESUMED"), None);
+        assert_eq!(events.len(), 1);
+        // An unresolvable reference filters to nothing, never to everything.
+        retain_matching_events(&mut events, &bots, None, None, Some("nobody"));
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn the_dm_schema_publishes_the_field_the_route_reads() {
+        let schema = dm_schema_fields();
+        let fields = &schema["fields"];
+        assert!(fields.get("message").is_some());
+        // `content` is an accepted alias, not a second published name.
+        assert!(fields.get("content").is_none());
+        assert_eq!(
+            fields["message"]["maxLength"],
+            json!(phoenix_core::MAX_MESSAGE_CHARS)
+        );
+        assert_eq!(fields["message"]["aliases"][0], json!("content"));
+        assert_eq!(fields["to"]["aliases"][0], json!("target"));
     }
 }

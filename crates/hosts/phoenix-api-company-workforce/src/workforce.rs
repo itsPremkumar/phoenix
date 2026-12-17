@@ -21,6 +21,17 @@ use crate::{api_error, phoenix_error, AppState, ScopedAppState};
 
 const ACTOR: &str = "operator";
 
+/// Hard ceiling for every `?limit=` in this crate. One rule, applied by
+/// [`resolved_limit`]: an absent limit takes the route's own default, a
+/// malformed one is refused by the `Query` extractor (400), and a valid one is
+/// clamped to `1..=MAX_QUERY_LIMIT` instead of reaching a repository raw.
+pub(crate) const MAX_QUERY_LIMIT: usize = 500;
+
+/// The one query-limit rule shared by every list route in this crate.
+pub(crate) fn resolved_limit(requested: Option<usize>, default: usize) -> usize {
+    requested.unwrap_or(default).clamp(1, MAX_QUERY_LIMIT)
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots", get(list_bots).post(create_bot))
@@ -740,7 +751,7 @@ async fn resolve_bot_id_for_owner(
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "bot not found"))
 }
 
-async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
+pub(crate) async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
     if let Ok(Some(bot)) = state.bots().get_bot(bot_id).await {
         return Ok(bot);
     }
@@ -813,10 +824,42 @@ struct AutoForgeRequest {
     model: Option<String>,
 }
 
+/// The success answer for an auto-forged bot.
+///
+/// Only what happened is reported: the profile was registered and its memory
+/// initialized. No smoke turn was taken, so `smoke_tested` stays false, the
+/// step list carries no `smoke_test`, and the forge service's own warning is
+/// repeated verbatim - a green probe badge over an untested bot is exactly the
+/// claim this payload must not make.
+fn auto_forge_success_body(
+    bot: &BotRow,
+    data: &Value,
+    capabilities: usize,
+    skills: usize,
+    elapsed_seconds: f64,
+) -> Value {
+    json!({
+        "ok": true,
+        "name": bot.name,
+        "reason": "",
+        "alive": true,
+        "smoke_tested": false,
+        "rolled_back": false,
+        "steps": ["spec_synthesis", "duplicate_check", "register_profile", "initialize_memory"],
+        "warnings": ["no smoke probe was run; the bot has not yet taken a turn"],
+        "rollback_report": [],
+        "elapsed_seconds": elapsed_seconds,
+        "reply": format!("Successfully forged domain specialist @{} with {} capabilities and {} skills.", bot.name, capabilities, skills),
+        "data": data,
+        "bot": data,
+    })
+}
+
 async fn auto_forge_bot(
     State(state): State<AppState>,
     Json(input): Json<AutoForgeRequest>,
 ) -> Response {
+    let started = std::time::Instant::now();
     let spec = phoenix_bot::synthesize_specialist_spec(&input.prompt);
     let department = input
         .department
@@ -869,23 +912,16 @@ async fn auto_forge_bot(
     {
         Ok(bot) => {
             let data = bot_json(&bot);
+            let elapsed_seconds = round_seconds(started.elapsed().as_secs_f64());
             (
                 StatusCode::CREATED,
-                Json(json!({
-                    "ok": true,
-                    "name": bot.name,
-                    "reason": "",
-                    "alive": true,
-                    "smoke_tested": true,
-                    "rolled_back": false,
-                    "steps": ["spec_synthesis", "duplicate_check", "register_profile", "initialize_memory", "smoke_test"],
-                    "warnings": [],
-                    "rollback_report": [],
-                    "elapsed_seconds": 0.28,
-                    "reply": format!("Successfully forged and activated domain specialist @{} with {} capabilities and {} skills.", bot.name, spec.capabilities.len(), spec.skills.len()),
-                    "data": data,
-                    "bot": data,
-                })),
+                Json(auto_forge_success_body(
+                    &bot,
+                    &data,
+                    spec.capabilities.len(),
+                    spec.skills.len(),
+                    elapsed_seconds,
+                )),
             )
                 .into_response()
         }
@@ -943,7 +979,7 @@ async fn list_bots(State(state): State<AppState>, Query(query): Query<ListBotsQu
         .list_bots(
             query.status.as_deref(),
             query.department.as_deref(),
-            query.limit.unwrap_or(200),
+            resolved_limit(query.limit, 200),
         )
         .await
     {
@@ -974,7 +1010,7 @@ struct WorkerListQuery {
 }
 
 async fn list_workers(state: ScopedAppState, Query(query): Query<WorkerListQuery>) -> Response {
-    let limit = query.limit.unwrap_or(250).clamp(1, 500);
+    let limit = resolved_limit(query.limit, 250);
     let bots = match state.bots().list_bots(None, None, limit).await {
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
@@ -1127,11 +1163,21 @@ fn redact_profile_text(config: &phoenix_config::Config, value: &str) -> String {
 async fn bot_profile_revisions(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
+    Query(query): Query<LimitQuery>,
 ) -> Response {
-    if let Err(response) = bot_or_404(&state, &bot_id).await {
-        return response;
-    }
-    match state.bots().list_bot_profile_revisions(&bot_id, 100).await {
+    // The path may carry the bot NAME; the ledger rows are keyed by the
+    // resolved record id, so query with that and never the raw path string.
+    let bot = match bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    // `?limit=` is declared by the ledger client, so it is honoured here with
+    // the same rule as every other list route instead of being silently ignored.
+    match state
+        .bots()
+        .list_bot_profile_revisions(&bot.id, query.resolve(100))
+        .await
+    {
         Ok(rows) => Json(json!({"data": rows})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -1142,12 +1188,19 @@ async fn bot_profile_proposals(
     Path(bot_id): Path<String>,
     Query(query): Query<ProfileProposalQuery>,
 ) -> Response {
-    if let Err(response) = bot_or_404(&state, &bot_id).await {
-        return response;
-    }
+    // Same as revisions: proposals are stored under the bot's record id even
+    // when the route is addressed by name.
+    let bot = match bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
     match state
         .store
-        .list_bot_profile_proposals(&bot_id, query.state.as_deref(), query.limit.unwrap_or(100))
+        .list_bot_profile_proposals(
+            &bot.id,
+            query.state.as_deref(),
+            resolved_limit(query.limit, 100),
+        )
         .await
     {
         Ok(rows) => Json(json!({"data": rows})).into_response(),
@@ -1343,8 +1396,14 @@ async fn bot_heartbeat(
 }
 
 #[derive(Deserialize)]
-struct LimitQuery {
-    limit: Option<usize>,
+pub struct LimitQuery {
+    pub limit: Option<usize>,
+}
+
+impl LimitQuery {
+    pub(crate) fn resolve(&self, default: usize) -> usize {
+        resolved_limit(self.limit, default)
+    }
 }
 
 async fn bot_events(
@@ -1357,7 +1416,7 @@ async fn bot_events(
     }
     match state
         .store
-        .bot_events(&bot_id, query.limit.unwrap_or(100))
+        .bot_events(&bot_id, query.resolve(100))
         .await
     {
         Ok(rows) => {
@@ -1373,23 +1432,58 @@ async fn bot_events(
     }
 }
 
+/// Per-bot pause rows for the kill-switch read: lowercased-name -> why it is
+/// stopped. A bot is paused when the store recorded either half of the pause
+/// record: `paused_at` (maintained by `pause_bot`/`resume_bot`) or a
+/// `paused_reason` (the same condition the bot projection and the dispatchable
+/// check use). Reading only `paused_at` left a row the profile calls paused
+/// without any kill-switch entry, so the UI could not classify it. A missing
+/// reason is reported as an operator pause rather than silently dropped.
+fn paused_bots_json(bots: &[BotRow]) -> serde_json::Map<String, Value> {
+    let mut paused = serde_json::Map::new();
+    for bot in bots
+        .iter()
+        .filter(|bot| bot.paused_at.is_some() || bot.paused_reason.is_some())
+    {
+        paused.insert(
+            bot.name.to_ascii_lowercase(),
+            json!({
+                "id": bot.id,
+                "reason": bot.paused_reason.clone().unwrap_or_else(|| "paused by an operator".into()),
+                "paused_at": bot.paused_at,
+            }),
+        );
+    }
+    paused
+}
+
 async fn get_kill_switch(State(state): State<AppState>) -> Response {
-    match state.bots().get_kill_switch().await {
-        Ok(switch) => Json(json!({
+    let switch = match state.bots().get_kill_switch().await {
+        Ok(switch) => switch,
+        Err(error) => return phoenix_error(error),
+    };
+    let bots = match state.bots().list_bots(None, None, 1000).await {
+        Ok(bots) => bots,
+        Err(error) => return phoenix_error(error),
+    };
+    let paused_bots = paused_bots_json(&bots);
+    let paused_count = paused_bots.len();
+    Json(json!({
+        "active": switch.active,
+        "reason": switch.reason,
+        "changed_at": switch.changed_at,
+        "global_kill_switch_active": switch.active,
+        "paused_bots": paused_bots,
+        "paused_count": paused_count,
+        "data": {
             "active": switch.active,
             "reason": switch.reason,
             "changed_at": switch.changed_at,
-            "global_kill_switch_active": switch.active,
-            "paused_bots": {},
-            "data": {
-                "active": switch.active,
-                "reason": switch.reason,
-                "changed_at": switch.changed_at,
-            }
-        }))
-        .into_response(),
-        Err(error) => phoenix_error(error),
-    }
+            "paused_bots": paused_bots,
+            "paused_count": paused_count,
+        }
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1425,6 +1519,9 @@ async fn set_kill_switch(
 struct DmRequest {
     #[serde(alias = "target", alias = "recipient")]
     to: String,
+    /// The canonical field name is `message` (what the DM schema publishes and
+    /// the client sends); `content` stays accepted as a compatibility alias.
+    #[serde(alias = "content")]
     message: String,
     #[serde(default)]
     kind: Option<String>,
@@ -1492,7 +1589,7 @@ async fn bot_inbox(
         .bot_inbox(
             &bot.id,
             query.unread_only.unwrap_or(true),
-            query.limit.unwrap_or(100),
+            resolved_limit(query.limit, 100),
         )
         .await
     {
@@ -2542,7 +2639,11 @@ async fn list_swarms(
         None => None,
     };
     match swarm_repository(&state, &principal)
-        .list_swarms(goal_id, query.state.as_deref(), query.limit.unwrap_or(200))
+        .list_swarms(
+            goal_id,
+            query.state.as_deref(),
+            resolved_limit(query.limit, 200),
+        )
         .await
     {
         Ok(rows) => {
@@ -2789,7 +2890,7 @@ async fn swarm_events(
     if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
-    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let limit = query.resolve(50);
     match repository.swarm_events(&swarm_id, limit).await {
         Ok(mut rows) => {
             rows.sort_by_key(|row| row.seq);
@@ -2973,7 +3074,7 @@ async fn swarm_messages(
     }
     match state
         .agent_messages()
-        .list_agent_messages(Some(&swarm_id), None, query.limit.unwrap_or(100))
+        .list_agent_messages(Some(&swarm_id), None, query.resolve(100))
         .await
     {
         Ok(rows) => {
@@ -3744,5 +3845,130 @@ mod tests {
         assert_eq!(row["task_id"], "t-1");
         assert_eq!(row["worker"], "bot-1");
         assert_eq!(row["timestamp"], "2026-10-29T00:00:00Z");
+    }
+
+    fn bot_row(
+        id: &str,
+        name: &str,
+        paused_reason: Option<&str>,
+        paused_at: Option<&str>,
+    ) -> BotRow {
+        BotRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            display_name: None,
+            role: "coder".to_owned(),
+            state: "active".to_owned(),
+            model: None,
+            soul: None,
+            department: "engineering".to_owned(),
+            capabilities: "[]".to_owned(),
+            toolsets: "[]".to_owned(),
+            skills: "[]".to_owned(),
+            budget: None,
+            max_concurrency: 1,
+            paused_reason: paused_reason.map(str::to_owned),
+            paused_at: paused_at.map(str::to_owned),
+            last_heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            metadata: None,
+            created_at: "2026-12-17T00:00:00Z".to_owned(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn kill_switch_reports_each_paused_bot_with_its_reason() {
+        let bots = vec![
+            bot_row("bot-1", "Alpha", None, None),
+            bot_row(
+                "bot-2",
+                "Beta",
+                Some("maintenance window"),
+                Some("2026-12-17T00:00:00Z"),
+            ),
+            // A pause recorded without a reason still has to surface.
+            bot_row("bot-3", "Gamma", None, Some("2026-12-17T01:00:00Z")),
+            // The projection calls a bot paused on `paused_reason` alone; the
+            // kill-switch read must classify that same row, not drop it.
+            bot_row("bot-4", "Delta", Some("quota exhausted"), None),
+        ];
+        let paused = paused_bots_json(&bots);
+        assert_eq!(paused.len(), 3);
+        assert!(paused.get("alpha").is_none());
+        assert_eq!(paused["beta"]["reason"], json!("maintenance window"));
+        assert_eq!(paused["beta"]["id"], json!("bot-2"));
+        assert_eq!(paused["gamma"]["reason"], json!("paused by an operator"));
+        assert_eq!(paused["delta"]["reason"], json!("quota exhausted"));
+        assert_eq!(paused["delta"]["paused_at"], Value::Null);
+    }
+
+    #[test]
+    fn every_list_limit_follows_one_rule() {
+        assert_eq!(resolved_limit(None, 100), 100);
+        assert_eq!(resolved_limit(Some(0), 100), 1);
+        assert_eq!(resolved_limit(Some(25), 100), 25);
+        assert_eq!(resolved_limit(Some(MAX_QUERY_LIMIT), 100), MAX_QUERY_LIMIT);
+        assert_eq!(resolved_limit(Some(usize::MAX), 100), MAX_QUERY_LIMIT);
+        // A malformed limit is refused by the Query extractor, never defaulted.
+        assert!(serde_json::from_value::<LimitQuery>(json!({"limit": "abc"})).is_err());
+        assert_eq!(
+            serde_json::from_value::<LimitQuery>(json!({"limit": 50}))
+                .map(|query| query.resolve(100))
+                .unwrap_or_default(),
+            50
+        );
+    }
+
+    #[test]
+    fn a_dm_accepts_the_published_field_and_its_legacy_alias() {
+        let published: DmRequest =
+            serde_json::from_value(json!({"to": "helper", "message": "ping"})).unwrap_or_else(|_| {
+                DmRequest {
+                    to: String::new(),
+                    message: String::new(),
+                    kind: None,
+                    swarm_id: None,
+                    correlation_id: None,
+                    payload: None,
+                }
+            });
+        assert_eq!(published.to, "helper");
+        assert_eq!(published.message, "ping");
+        let legacy: DmRequest = serde_json::from_value(json!({"target": "helper", "content": "ping"}))
+            .unwrap_or_else(|_| DmRequest {
+                to: String::new(),
+                message: String::new(),
+                kind: None,
+                swarm_id: None,
+                correlation_id: None,
+                payload: None,
+            });
+        assert_eq!(legacy.to, "helper");
+        assert_eq!(legacy.message, "ping");
+    }
+
+    #[test]
+    fn auto_forge_does_not_claim_a_smoke_test_it_never_ran() {
+        let bot = bot_row("bot-9", "forged", None, None);
+        let body = auto_forge_success_body(&bot, &json!({"id": "bot-9"}), 3, 2, 0.125);
+        assert_eq!(body["smoke_tested"], json!(false));
+        assert!(
+            !body["steps"]
+                .as_array()
+                .is_some_and(|steps| steps.iter().any(|step| step == "smoke_test")),
+            "steps must not claim a smoke_test: {}",
+            body["steps"]
+        );
+        assert_eq!(body["elapsed_seconds"], json!(0.125));
+        assert!(body["warnings"][0]
+            .as_str()
+            .is_some_and(|warning| warning.contains("no smoke probe")));
+        assert!(body["reply"]
+            .as_str()
+            .is_some_and(|reply| !reply.contains("activated")));
     }
 }
