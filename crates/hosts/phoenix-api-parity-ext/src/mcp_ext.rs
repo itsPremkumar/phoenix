@@ -15,6 +15,15 @@ use crate::AppState;
 const SERVER: &str = "mcp_server";
 const CACHE: &str = "mcp_cache_reset";
 
+/// The server ledger is configuration, not the running registry.
+///
+/// The in-process MCP registry and the tool specs registered from it are built
+/// at start from the runtime configuration; a ledger write does not rebuild
+/// them, so every CRUD response says so instead of implying a live change.
+const STAGED_RUNTIME_NOTE: &str = "this endpoint writes the durable MCP configuration \
+     ledger only; the running MCP registry and its registered tools are rebuilt at the next \
+     start, so the change is staged until then";
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/mcp/config", put(replace_config).patch(patch_config))
@@ -156,11 +165,14 @@ async fn replace_config(
         Ok(result) => ok(json!({
             "replaced": replace,
             "result": result,
+            "applies_on_restart": true,
+            "runtime": "staged",
             "detail": if replace {
                 "servers absent from the body were deleted"
             } else {
                 "upsert only; pass `replace: true` to delete servers omitted from the body"
             },
+            "runtime_note": STAGED_RUNTIME_NOTE,
         })),
         Err(response) => response,
     }
@@ -209,9 +221,13 @@ async fn patch_config(
                 )
                 .await;
                 match ledger.get(SERVER, name).await {
-                    Ok(Some(record)) => {
-                        ok(json!({"patched": true, "server": record_json(&record)}))
-                    }
+                    Ok(Some(record)) => ok(json!({
+                        "patched": true,
+                        "server": record_json(&record),
+                        "applies_on_restart": true,
+                        "runtime": "staged",
+                        "runtime_note": STAGED_RUNTIME_NOTE,
+                    })),
                     Ok(None) => not_found(format!("MCP server `{name}`")),
                     Err(error) => map_error(error),
                 }
@@ -220,7 +236,13 @@ async fn patch_config(
         };
     }
     match apply(&ledger, &body, false, true).await {
-        Ok(result) => ok(json!({"patched": true, "result": result})),
+        Ok(result) => ok(json!({
+            "patched": true,
+            "result": result,
+            "applies_on_restart": true,
+            "runtime": "staged",
+            "runtime_note": STAGED_RUNTIME_NOTE,
+        })),
         Err(response) => response,
     }
 }
@@ -273,7 +295,13 @@ async fn update_server(
         Ok(()) => {
             let _ = journal(&ledger, SERVER, &name, "server_updated", json!({})).await;
             match ledger.get(SERVER, &name).await {
-                Ok(Some(record)) => ok(record_json(&record)),
+                Ok(Some(record)) => {
+                    let mut value = record_json(&record);
+                    value["applies_on_restart"] = json!(true);
+                    value["runtime"] = json!("staged");
+                    value["runtime_note"] = json!(STAGED_RUNTIME_NOTE);
+                    ok(value)
+                }
                 Ok(None) => not_found(format!("server `{name}`")),
                 Err(error) => map_error(error),
             }
@@ -294,7 +322,28 @@ async fn delete_server(
     match ledger.delete(SERVER, &server_name).await {
         Ok(true) => {
             let _ = journal(&ledger, SERVER, &server_name, "server_deleted", json!({})).await;
-            ok(json!({"name": server_name, "deleted": true}))
+            // The registry is built from runtime configuration at start, not
+            // from this ledger, so report truthfully whether a live entry with
+            // the same id still serves its tools.
+            let live_registry_entry = state
+                .tools
+                .mcp_registry()
+                .configured_servers()
+                .await
+                .iter()
+                .any(|server| server.id.as_str() == server_name.as_str());
+            ok(json!({
+                "name": server_name,
+                "deleted": true,
+                "applies_on_restart": true,
+                "runtime": "staged",
+                "live_registry_entry": live_registry_entry,
+                "runtime_note": if live_registry_entry {
+                    "the running MCP registry still serves a server with this id and its tools until restart; only the ledger row was deleted"
+                } else {
+                    STAGED_RUNTIME_NOTE
+                },
+            }))
         }
         Ok(false) => not_found(format!("server `{server_name}`")),
         Err(error) => map_error(error),

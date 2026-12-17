@@ -781,6 +781,32 @@ async fn redeem_binding(
         "created_at": now,
         "updated_at": now,
     });
+    // Consume the one-time code before minting the connection. The write is a
+    // compare-and-set on the version that was just read, so of two racing
+    // redemptions exactly one wins and the other is refused instead of minting
+    // a second connection from the same code.
+    let mut consumed = pending.body.clone();
+    consumed["consumed"] = json!(true);
+    consumed["consumed_by"] = json!(connection_id);
+    consumed["consumed_at"] = json!(now);
+    let consumed_record = match ledger
+        .put(
+            BINDING_STATE,
+            &pending.record_id,
+            "consumed",
+            consumed,
+            Some(pending.version),
+        )
+        .await
+    {
+        Ok(record) => record,
+        Err(phoenix_core::PhoenixError::Invalid(message))
+            if message.starts_with("version_conflict") =>
+        {
+            return conflict("this binding code was already redeemed; connect again for a new one");
+        }
+        Err(error) => return map_error(error),
+    };
     match ledger
         .put_and_append_event(
             CONNECTION,
@@ -794,19 +820,6 @@ async fn redeem_binding(
         .await
     {
         Ok((record, _)) => {
-            let mut consumed = pending.body.clone();
-            consumed["consumed"] = json!(true);
-            consumed["consumed_by"] = json!(connection_id);
-            consumed["consumed_at"] = json!(now);
-            let _ = ledger
-                .put(
-                    BINDING_STATE,
-                    &pending.record_id,
-                    "consumed",
-                    consumed,
-                    Some(pending.version),
-                )
-                .await;
             let _ = journal(
                 &ledger,
                 CONNECTION,
@@ -822,7 +835,29 @@ async fn redeem_binding(
                 "note": "the binding is durable; a live adapter picks it up on its next reconcile or through /activate",
             }))
         }
-        Err(error) => map_error(error),
+        Err(error) => {
+            // The connection could not be minted. Restore the code with the
+            // version the consume produced so the failure does not burn the
+            // only redemption; if even that fails, report it loudly because
+            // the code is now lost.
+            if let Err(rollback) = ledger
+                .put(
+                    BINDING_STATE,
+                    &pending.record_id,
+                    "pending",
+                    pending.body,
+                    Some(consumed_record.version),
+                )
+                .await
+            {
+                tracing::error!(
+                    binding = %pending.record_id,
+                    %rollback,
+                    "a failed channel connection left its binding code consumed"
+                );
+            }
+            map_error(error)
+        }
     }
 }
 
@@ -995,6 +1030,11 @@ async fn disconnect_channel(
 ) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
     if let Ok(Some(connection)) = ledger.get(CONNECTION, &connection_id).await {
+        let provider = connection
+            .body
+            .get("provider")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         match mutate_with_state(
             &ledger,
             CONNECTION,
@@ -1009,21 +1049,46 @@ async fn disconnect_channel(
         .await
         {
             Ok(_) => {
+                // The adapter serves the provider, not one connection: only
+                // stop it when no other connected binding still needs it.
+                let live_adapter_stopped = match provider.as_deref() {
+                    Some(provider) => match ledger.list(CONNECTION, Some("connected"), 200).await {
+                        Ok(remaining)
+                            if remaining.iter().any(|row| {
+                                row.body.get("provider").and_then(Value::as_str)
+                                    == Some(provider)
+                            }) =>
+                        {
+                            false
+                        }
+                        Ok(_) => state.channels.write().await.unregister(provider),
+                        Err(error) => {
+                            tracing::warn!(
+                                %error,
+                                provider,
+                                "other channel connections could not be checked; the live adapter is kept"
+                            );
+                            false
+                        }
+                    },
+                    None => false,
+                };
                 let _ = journal(
                     &ledger,
                     CONNECTION,
                     &connection_id,
                     "channel_connection_closed",
                     json!({
-                        "provider": connection.body.get("provider"),
+                        "provider": provider,
                     }),
                 )
                 .await;
                 return ok(json!({
                     "connection_id": connection_id,
-                    "provider": connection.body.get("provider"),
+                    "provider": provider,
                     "status": "disconnected",
-                    "detail": "the binding is revoked; the runtime adapter is not rebuilt until its next reconcile or /activate",
+                    "live_adapter_stopped": live_adapter_stopped,
+                    "detail": "the binding is revoked and the live adapter is unregistered; no delivery continues for this provider in this process",
                 }));
             }
             Err(response) => return response,
@@ -1053,6 +1118,7 @@ async fn disconnect_channel(
     .await
     {
         Ok(_) => {
+            let live_adapter_stopped = state.channels.write().await.unregister(&channel);
             let _ = journal(
                 &ledger,
                 RUNTIME,
@@ -1067,7 +1133,8 @@ async fn disconnect_channel(
                 "disabled": true,
                 "previous_state": record.state,
                 "applies_on_restart": true,
-                "detail": "the runtime configuration is disabled; the adapter is not rebuilt until the next start",
+                "live_adapter_stopped": live_adapter_stopped,
+                "detail": "the runtime configuration is disabled and the live adapter is unregistered; it is not rebuilt until the next start",
             }))
         }
         Err(response) => response,

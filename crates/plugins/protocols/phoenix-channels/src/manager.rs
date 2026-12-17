@@ -228,6 +228,16 @@ impl ChannelManager {
         self.configs.insert(channel.to_string(), config);
     }
 
+    /// Remove a channel's adapter and configuration so it stops delivering.
+    ///
+    /// Returns whether an adapter was registered. Queued outbox entries for
+    /// the channel fail as "not configured" instead of being delivered by a
+    /// transport the operator has disconnected.
+    pub fn unregister(&mut self, channel: &str) -> bool {
+        self.configs.remove(channel);
+        self.adapters.remove(channel).is_some()
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }
@@ -562,6 +572,16 @@ mod tests {
             is_bot: false,
         };
         assert!(!manager.is_allowed("fake", &principal));
+    }
+
+    #[test]
+    fn unregistering_a_channel_stops_its_delivery() {
+        let mut manager = manager();
+        assert!(manager.adapter("fake").is_some());
+        assert!(manager.unregister("fake"));
+        assert!(manager.adapter("fake").is_none());
+        assert!(manager.config("fake").is_none());
+        assert!(!manager.unregister("fake"));
     }
 
     #[test]
