@@ -348,7 +348,14 @@ matching automated test (frontend unit or Rust crate test). Record all four.
 | D-17 | M-03/M-04 | S2 | Group room with 2 bot members: mentioning both yields only a canned "Acknowledged by @bot ... standing by" system line; no bot run is created (`/api/runs` shows none) and no actual answer appears | investigate subagent dispatched |
 | D-18 | M-01 | S3 | `/bots/` with an empty handle renders a completely blank page instead of the bot list or a "select a bot" state | open |
 | D-19 | M-03 | S2 | The system ACK writes the shared reply-admission key (`plugin.bot_reply.admission.v1:{group}:{message}:{bot}`), so a later real reply for the same mention is refused as a duplicate even though no reply ever existed | fix subagent running |
-| D-20 | M-02 | S2 | In a bot's workspace rail the Projects list is unfiltered (all projects shown for every bot) even though per-project membership exists; the rail documents bot-scoped threads but not projects | fix subagent running |
+| D-20 | M-02 | S2 | In a bot's workspace rail the Projects list is unfiltered (all projects shown for every bot) even though per-project membership exists; the rail documents bot-scoped threads but not projects | fixed `5628ed8f` (membership-scoped, no chat-history inference) |
+| D-21 | PR-02 | S2 | `POST /projects/{id}/agents` answered `added:true` while the SCHEMAFULL crew table rejected the row (event-only `sequence` column), so presence/crew/members stayed empty | fixed `7440ea21` + `480589c9`; live re-verified (presence count=2) |
+| D-22 | MS-06 | S3 | Members dialog header said "0 members" while listing 2 rows; the roster API omits its count fields | fixed `37eb0e94` |
+| D-23 | PR-03 | S2 | A project with 2 crew members had no group room and the Room button could not create one; no serve-side provisioning exists | fixed `a148b8e5`; live re-verified (room opens, 2 members) |
+| D-24 | U-22 | S2 | Slash commands with arguments could not be submitted (palette consumed Enter and stripped args; busy guard was silent) | fixed `54a64e23`; live re-verified (`/bot:create helper-bot` forged the bot) |
+| D-25 | Bot setup | S2 | A multi-step bot-configuration prompt hit the tool-step limit and changed nothing (role/soul/room/routine all unchanged) | subagent investigating |
+| D-26 | M-06 | S2 | Moving an existing conversation into a project was client-side only ("1 chats" chip) and vanished on reload; the project Conversations list stayed 0 | subagent fixing |
+| D-27 | Bot profile | S3 | Settings tab rendered the 8,629-option model picker unconditionally (269,129 chars) | fixed `128983b6` (2,633 chars live) |
 
 ### Improvements
 
