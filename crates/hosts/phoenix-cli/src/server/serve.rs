@@ -3159,12 +3159,7 @@ async fn run_claimed_group_bot_turn(
             return;
         }
     }
-    let prompt = phoenix_groupchat::bot_turn_prompt(
-        &room.name,
-        &turn.bot,
-        &source.from_bot,
-        &source.content,
-    );
+    let prompt = turn.prompt(&room.name, &source.from_bot, &source.content);
     let executed =
         match tokio::time::timeout(deps.timeout, runner.execute_turn(thread_id, &prompt)).await {
             Ok(Ok(row)) => {
