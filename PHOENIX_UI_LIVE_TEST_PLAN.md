@@ -396,6 +396,64 @@ routine tools.
 All S1/S2 closed, every FAIL re-run and passed, UI + API + DB + logs agreeing on the happy path,
 and the round's cases appended to the ledger with exact evidence.
 
+## Tier 10 - UI/UX remediation plan (project-based surfaces)
+
+### Principles applied
+Honesty (unknown is never 0, "not reported" is never a value), no dead controls, every page
+keeps a way back, one number per fact, progressive disclosure for huge panels, bot attribution
+on every bot-produced row, and empty states that explain rather than shrug.
+
+### Issue inventory (evidence-based, from this session)
+Bot profile: back nav/stat cards/chips/settings disclosure **fixed** `128983b6`; open - expanded
+model picker still lists 8,629 options, canonical thread id "not reported", assistant rows not
+attributed to the bot that produced them, run records carry no bot id.
+Projects: room envelope and Room button **fixed** `21323eb1`/`a148b8e5`; instructions/folder
+**fixed** `e2d11dd8`/`ecacf31b`; binding **fixed** `3cc7e1e7`; open - folder-less projects cannot
+own conversations (D-30 in progress), project card counts vs crew, list filters (team crews /
+single agent / unstaffed), description and instructions share one stored column.
+Bot workspace rail: project scoping and member count **fixed** `5628ed8f`/`37eb0e94`; open - no
+rename/delete for conversations, destructive "Erase local history" affordance.
+Messages room: member count **fixed**; open - ACK rows styled as full messages, room identity
+repeated thrice, "not reported/not read yet" noise, Files tab capability note.
+Board: open - "Connecting" for ~15s before "Live" (I-11), stage-move combobox interaction, cards
+re-render under live sync (unstable refs), legacy vs plugin card sources.
+Chat shell: open - model picker over 9,049 entries without a free/keyless filter or probe (I-1),
+@ palette mixes bots and agent personas ambiguously (D-15), execution mode not persisted across
+reload, no send queue while a run is active (D-14), transcript bot attribution (I-14).
+Global: "not reported" vs "not set" jargon, missing breadcrumb/back standard, inconsistent
+empty states, unnamed controls, no single error-display standard (ErrorBox + retry).
+
+### Workstreams (each owns disjoint files; each ends with evidence)
+- **W1 bot profile & attribution** - canonical thread shown; bot id on assistant rows and run
+  records; model picker filter + probe. Files: `frontend/src/components/bots/**`, chat transcript
+  components, run record projection (report if backend field needed).
+- **W2 projects & conversations** - D-30: default/editable folder, "Start conversation", crew
+  sharing; card counts agree with crew; list filters real. Files: ProjectsSection, project-hub,
+  projects.ts, ChatView, api.ts, projects.rs.
+- **W3 workspace rail & sidebar** - conversation rename/delete (if the API supports it, else
+  report), safer destructive actions, consistent row actions. Files: BotWorkspaceRail,
+  ThreadSidebar, projects.ts.
+- **W4 messages room** - ACK as compact system notice, single room identity, honest capability
+  lines, details tabs polish. Files: messages components, useMessagesWorkspace.
+- **W5 board** - measured handshake state instead of an open-ended "Connecting", stable card keys
+  under live sync, stage control reachable, one card source. Files: KanbanSection, kanban.ts.
+- **W6 chat shell & composer** - model picker filter/probe, @ palette bot vs agent clarity,
+  execution mode persisted, queued send instead of a silent block, "Suggestions unknown" copy.
+  Files: Composer, ModelMenu, mention-palette, ChatView (coordinate with W2).
+- **W7 global shell & a11y** - one back/breadcrumb pattern, jargon unification ("not set"),
+  empty-state standard, named controls, ErrorBox everywhere, Ctrl+K unchanged. Files: shell
+  components, ui.tsx.
+- **W8 verification & evidence** - per surface: DOM assertions, text-size measurements (e.g.
+  Settings < 30k chars), zero console errors, screenshot on FAIL; ledger rows with exact counts.
+
+### Sequencing
+W2 already running (D-30). W1/W4/W5 can run now (disjoint files). W6 after W2 releases ChatView.
+W3/W7 after W1/W4 to avoid file collisions. W8 continuously, per landed lane.
+
+### Exit criteria
+Every inventory row is fixed or explicitly deferred with a reason; each surface re-checked live
+with zero console errors and agreeing UI/API/DB values; the ledger records exact evidence.
+
 ## Live register (updated as the loop runs)
 
 ### Defects
