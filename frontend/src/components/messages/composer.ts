@@ -74,3 +74,24 @@ export function composerState(input: ComposerStateInput): ComposerState {
       : `Message ${input.kind === "group" ? "the group" : input.title}…`,
   };
 }
+
+/**
+ * Insert `insert` at `caret`, clamped to the text.
+ *
+ * The @ button used to append at the end, so pressing it mid-sentence moved
+ * the tag - and the operator's next words - away from where they were writing.
+ * The returned caret follows the inserted text; an out-of-range offset is
+ * clamped rather than trusted, because the draft may have changed since the
+ * caret was recorded.
+ */
+export function insertAtCaret(
+  text: string,
+  caret: number,
+  insert: string,
+): { text: string; caret: number } {
+  const at = Math.max(0, Math.min(caret, text.length));
+  return {
+    text: `${text.slice(0, at)}${insert}${text.slice(at)}`,
+    caret: at + insert.length,
+  };
+}

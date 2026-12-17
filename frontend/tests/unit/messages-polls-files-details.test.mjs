@@ -435,7 +435,7 @@ const RETAINED_DETAILS = [
   "Recent team events",
   "Room actions",
   "Delete group",
-  "Leave room",
+  "Close conversation",
   "GroupProfilePanel",
   "ConfirmDialog",
 ];
@@ -446,7 +446,7 @@ test("Details retains every old row and action, with its confirms", () => {
   }
   assert.match(DETAILS, /<ConfirmDialog/);
   assert.equal(occurrences(DETAILS, /<ConfirmDialog/g), 2);
-  assert.match(DETAILS, /title="Leave this room\?"/);
+  assert.match(DETAILS, /title="Close this conversation\?"/);
   assert.match(DETAILS, /title="Delete this group\?"/);
   // The old reads stay wired.
   for (const call of [

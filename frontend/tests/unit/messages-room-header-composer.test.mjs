@@ -328,7 +328,7 @@ const RETAINED_HEADER_TEXT = [
   "members",
   "Search this conversation",
   "More room actions",
-  "Leave room",
+  "Close conversation",
 ];
 
 const RETAINED_HEADER_CONTROLS = [
@@ -369,7 +369,7 @@ test("every composer and header action survived the diet", () => {
     );
   }
   // Actions owned by neighbouring panels stay reachable in the workspace.
-  for (const elsewhere of ["Pinned to this room", "Leave room", "Search chats…"]) {
+  for (const elsewhere of ["Pinned to this room", "Close conversation", "Search chats…"]) {
     assert.ok(
       WORKSPACE.includes(elsewhere),
       `"${elsewhere}" must remain reachable in the workspace`,

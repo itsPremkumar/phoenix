@@ -276,11 +276,11 @@ export function DetailsPane(props: {
           </Btn>
         )}
         <Btn variant="danger" onClick={() => setConfirmLeave(true)}>
-          Leave room
+          Close conversation
         </Btn>
         <p className="text-xs text-muted-foreground">
-          Leaving closes the room here. The group and its history stay on the
-          server; open it again from the list.
+          Closing hides the conversation here. The group and its history stay on
+          the server; open it again from the list.
         </p>
         <ConfirmDialog
           open={confirmDeleteRoom}
@@ -301,9 +301,9 @@ export function DetailsPane(props: {
             setConfirmLeave(false);
             setSel(null);
           }}
-          title="Leave this room?"
+          title="Close this conversation?"
           description="The conversation closes here. Nothing is deleted, and the room keeps its members and history."
-          confirmLabel="Leave room"
+          confirmLabel="Close conversation"
         />
       </section>
     </div>

@@ -249,7 +249,7 @@ const RETAINED_BLOCK_TITLES = [
   "Ask the room…",
   "Option A, Option B, Option C",
   // The rail's own destructive action.
-  "Leave room",
+  "Close conversation",
 ];
 
 test("every block the old details pane rendered still has a tab home", () => {
@@ -387,7 +387,7 @@ test("details renders room metadata as labelled rows, not raw JSON", () => {
 });
 
 test("details keeps the destructive actions, including Leave", () => {
-  assert.match(DETAILS, /Leave room/);
+  assert.match(DETAILS, /Close conversation/);
   assert.match(DETAILS, /<ConfirmDialog/);
 });
 

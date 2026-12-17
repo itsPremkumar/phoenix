@@ -6,9 +6,9 @@
 // come from `room-header.ts`; this component only renders that answer and the
 // actions. Every action the header had - back, the member roster, the details
 // rail toggle - is still here, joined by a conversation search and a more menu
-// that keeps Leave room reachable without a browser confirm.
+// that keeps closing the conversation reachable without a browser confirm.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -77,6 +77,36 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  /** The more-actions menu and its trigger, for outside-click dismissal. */
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // An open menu owns Escape and a click anywhere else closes it. Escape is
+  // stopped here because the workspace dispatcher would otherwise also clear
+  // the composer draft - one keypress, two unrelated effects.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        menuRef.current &&
+        target instanceof Node &&
+        !menuRef.current.contains(target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   // The shell mounts this header only for an open conversation.
   if (!sel) return null;
@@ -280,7 +310,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
         >
           <Info className="size-4" aria-hidden="true" />
         </button>
-        <div className="relative shrink-0">
+        <div className="relative shrink-0" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((open) => !open)}
@@ -317,7 +347,7 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
                 }}
                 className="w-full rounded-lg px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10"
               >
-                Leave room
+                Close conversation
               </button>
             </div>
           )}
@@ -364,9 +394,9 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
           setConfirmLeave(false);
           setSel(null);
         }}
-        title="Leave this room?"
+        title="Close this conversation?"
         description="The conversation closes here. Nothing is deleted, and the room keeps its members and history."
-        confirmLabel="Leave room"
+        confirmLabel="Close conversation"
       />
     </>
   );

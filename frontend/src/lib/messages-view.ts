@@ -124,6 +124,47 @@ export function unreadLabel(unread: number): string {
   return unread > 99 ? "99+" : String(unread);
 }
 
+/**
+ * The open room's read state: which room the transcript belongs to, and
+ * whether it is readable, failed, or still being read.
+ */
+export interface RoomReadState {
+  name: string;
+  state: "ok" | "failed" | "loading";
+}
+
+/**
+ * The state a room re-read starts from.
+ *
+ * A live message/edit/reaction event re-reads the room already on screen. It
+ * used to reset the read to `loading`, which replaced the transcript - and the
+ * operator's scroll position - with "Reading #room…" on every event. A room
+ * whose transcript was already read stays readable until the re-read settles;
+ * a first read, a retry after failure and a switch to another room still show
+ * the loading state honestly. Returning `prev` unchanged also lets the caller's
+ * `setState` bail out of a needless render.
+ */
+export function reReadRoomState(
+  prev: RoomReadState | null,
+  name: string,
+): RoomReadState {
+  if (prev && prev.name === name && prev.state === "ok") return prev;
+  return { name, state: "loading" };
+}
+
+/**
+ * The Kanban board a room's cards belong to.
+ *
+ * A room bound to a company files its cards on that company's board - the same
+ * `company:<id>` scope the board view lists - and only an unscoped room uses
+ * the shared board. Creating on `default` regardless is how a project-scoped
+ * room's card disappeared from the board its own project reads.
+ */
+export function roomBoardId(companyId: string | null | undefined): string {
+  const id = companyId?.trim();
+  return id ? `company:${id}` : "default";
+}
+
 /** One author continuing: the header names them once, not on every row. */
 export interface MessageRun<T> {
   sender: string;

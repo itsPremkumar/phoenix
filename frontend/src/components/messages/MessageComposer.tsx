@@ -11,7 +11,7 @@
 // hide: in an A2A room you are not a participant of, watching must not look
 // like speaking.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AtSign,
   Building2,
@@ -38,7 +38,7 @@ import {
 import { errMsg } from "@/lib/http";
 import { countMentionTokens } from "@/lib/agent-mentions";
 import { Btn, inputCls } from "@/components/ui";
-import { composerState } from "./composer";
+import { composerState, insertAtCaret } from "./composer";
 import { FOCUS_RING, initials } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -52,6 +52,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     activeProject,
     activeTitle,
     chooseMention,
+    caret,
     composerRef,
     draft,
     forwarding,
@@ -89,6 +90,51 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     typingWho,
   } = model;
   const [menu, setMenu] = useState<"attach" | "overflow" | null>(null);
+  /**
+   * Where the input's caret must land after the next render.
+   *
+   * The @ button is a click, so inserting at the caret is not enough: the
+   * input has lost focus and its selection is stale. This is set with the
+   * insertion and applied once the draft is on screen - not with a timer.
+   */
+  const [focusCaret, setFocusCaret] = useState<number | null>(null);
+  /** The composer card: the menus' trigger and bodies all live inside it. */
+  const composerCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (focusCaret === null) return;
+    const input = composerRef.current;
+    input?.focus();
+    input?.setSelectionRange(focusCaret, focusCaret);
+    setFocusCaret(null);
+  }, [focusCaret, draft]);
+
+  // An open composer menu owns Escape and a click outside closes it. Escape is
+  // stopped here so the workspace dispatcher cannot also clear the draft.
+  useEffect(() => {
+    if (!menu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        composerCardRef.current &&
+        target instanceof Node &&
+        !composerCardRef.current.contains(target)
+      ) {
+        setMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menu]);
 
   // The shell mounts this composer only for an open conversation.
   if (!sel) return null;
@@ -102,11 +148,17 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
 
   /** Open the @ palette at the caret without making the operator type it. */
   const insertMention = () => {
-    const next = `${draft}@`;
-    setDraft(next);
-    setCaret(next.length);
+    const applied = insertAtCaret(draft, caret, "@");
+    setDraft(applied.text);
+    setCaret(applied.caret);
     setMentionDismissed(false);
+    setFocusCaret(applied.caret);
   };
+
+  /** Rooms a forward can target: every group but the open one. */
+  const forwardDestinations = rooms
+    .filter((r) => r.name !== (sel.kind === "group" ? sel.name : null))
+    .slice(0, 8);
 
   return (
     <footer className="shrink-0 p-3 border-t border-border/60 bg-card/40">
@@ -143,17 +195,35 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               </Btn>
             </div>
             {rooms.length > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Existing groups:{" "}
-                {rooms
-                  .filter(
-                    (r) =>
-                      r.name !== (sel?.kind === "group" ? sel.name : null),
-                  )
-                  .map((r) => r.name)
-                  .slice(0, 8)
-                  .join(", ") || "none yet"}
-              </p>
+              <div
+                className="flex flex-wrap items-center gap-1"
+                data-forward-destinations
+              >
+                <span className="text-xs text-muted-foreground">
+                  Existing groups:
+                </span>
+                {forwardDestinations.length === 0 ? (
+                  <span className="text-xs text-muted-foreground">
+                    none yet
+                  </span>
+                ) : (
+                  forwardDestinations.map((r) => (
+                    <button
+                      key={r.name}
+                      type="button"
+                      onClick={() => setForwardRoom(r.name)}
+                      aria-pressed={forwardRoom === r.name}
+                      className={`rounded-full border px-1.5 py-0.5 text-xs motion-safe:transition-colors motion-reduce:transition-none dur-fast ${
+                        forwardRoom === r.name
+                          ? "border-primary/60 bg-primary/15 text-primary"
+                          : "border-border/60 bg-muted/40 text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      {r.name}
+                    </button>
+                  ))
+                )}
+              </div>
             )}
           </div>
         )}
@@ -252,7 +322,10 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
             inside a single focus-ring card, so the keyboard focus state is the
             whole control rather than adjacent boxes. The @ palette opens above
             it, anchored to the card. */}
-        <div className="relative rounded-2xl border border-border/70 bg-card elev-1 motion-safe:transition-colors motion-reduce:transition-none dur-fast focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20">
+        <div
+          ref={composerCardRef}
+          className="relative rounded-2xl border border-border/70 bg-card elev-1 motion-safe:transition-colors motion-reduce:transition-none dur-fast focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20"
+        >
           {mentionRows.length > 0 && (
             <div
               id="messages-mention-palette"

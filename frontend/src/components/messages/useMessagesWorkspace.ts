@@ -72,7 +72,11 @@ import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profi
 import { useAsyncRead } from "@/lib/use-async-read";
 import { runCouncil, CouncilStrategy } from "@/lib/deliberation";
 import { clockTime, dayLabel as sharedDayLabel } from "@/lib/time";
-import { isInboundToUser } from "@/lib/messages-view";
+import {
+  isInboundToUser,
+  reReadRoomState,
+  type RoomReadState,
+} from "@/lib/messages-view";
 import { orgEvents } from "@/lib/teamops";
 import { asList, errMsg, get } from "@/lib/http";
 import { createPollActions } from "./poll-actions";
@@ -226,10 +230,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * error box sat at the very bottom of the page, below the composer. This is
    * the same three-state model `TeamOpsSection.openMessages` already uses.
    */
-  const [roomRead, setRoomRead] = useState<{
-    name: string;
-    state: "ok" | "failed" | "loading";
-  } | null>(null);
+  const [roomRead, setRoomRead] = useState<RoomReadState | null>(null);
   const [roomReadError, setRoomReadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [kind, setKind] = useState<string>("discussion");
@@ -731,7 +732,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
 
   const openRoom = async (name: string) => {
     setSel({ kind: "group", name });
-    setRoomRead({ name, state: "loading" });
+    // A live event re-reads the room already on screen. Resetting the read to
+    // "loading" unmounted the transcript and its scroll position on every
+    // message, so an already-readable room keeps its state until the re-read
+    // settles (a failed re-read still reports its failure).
+    setRoomRead((prev) => reReadRoomState(prev, name));
     setRoomReadError(null);
     // The roster is fetched alongside the transcript, and settles on its own:
     // a failed member read must not blank a room whose messages arrived fine.
@@ -1916,7 +1921,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     ensureRosterAgent(props.threadId, name)
       .then(() => {
         setNewDm("");
-        load();
+        // Registering the agent is not opening the conversation: open the
+        // direct thread with them, seeded with whatever history is already
+        // loaded, so the control does what its label says.
+        openDm(name, dms.find((d) => d.peer === name)?.messages ?? []);
+        return load();
       })
       .catch((er) => setError(errMsg(er)));
   };

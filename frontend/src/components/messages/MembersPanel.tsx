@@ -98,8 +98,16 @@ export function MembersPanel(props: {
     <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
       <p className="text-xs font-bold flex items-center gap-1.5">
         <Users className="size-3" aria-hidden="true" />
-        Members in this group
-        <span className="font-normal text-muted-foreground">· {headline}</span>
+        {/* A direct thread is not a group: its roster is the two participants,
+            stated rather than measured, so the group copy and its membership
+            headline would both be wrong here. */}
+        {isGroup ? "Members in this group" : "Members in this direct chat"}
+        <span className="font-normal text-muted-foreground">
+          ·{" "}
+          {isGroup
+            ? headline
+            : `${activePresence.length} ${activePresence.length === 1 ? "member" : "members"}`}
+        </span>
       </p>
 
       {isGroup && activeRosterError && (
@@ -182,8 +190,10 @@ export function MembersPanel(props: {
       )}
 
       {/* Add a bot to the room. The picker lists registry bots that are not
-          members yet; adding one is live to every open room via the stream. */}
-      {workspaceProps.botNames.length > 0 && (
+          members yet; adding one is live to every open room via the stream.
+          A direct thread takes no added members - the control used to render
+          there disabled forever, which reads as a broken button. */}
+      {isGroup && workspaceProps.botNames.length > 0 && (
         <div className="flex items-center gap-1.5 pt-1">
           <select
             value={addMemberDraft}

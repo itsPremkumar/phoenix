@@ -18,9 +18,9 @@ import {
 import { OPERATOR, REACTION_EMOJI, kindTone, senderColor, type ChatMsg, type RoomPoll } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
-import { groupMessageRuns, type MessageRun } from "@/lib/messages-view";
+import { groupMessageRuns, roomBoardId, type MessageRun } from "@/lib/messages-view";
 import { absoluteStamp } from "@/lib/time";
-import { Btn, EmptyState, ErrorBox } from "@/components/ui";
+import { Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
 import { Avatar } from "./Avatar";
 import { BubbleAction } from "./shared";
 import { PollCard } from "./PollCard";
@@ -36,7 +36,10 @@ type TranscriptItem =
 
 export function RoomTranscript({ model }: { model: MessagesModel }) {
   const {
+    activeCompany,
+    activeConv,
     activeMsgs,
+    activeProject,
     answerCard,
     atBottomRef,
     avatarByName,
@@ -84,6 +87,10 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   // depends on whether a conversation is open.
   const [flash, setFlash] = React.useState<string | null>(null);
   const [jumpMiss, setJumpMiss] = React.useState<string | null>(null);
+  // Confirmation for an action whose effect lands on another surface (the
+  // kanban card). The board is a different view, so "nothing happened" and
+  // "the card went to another board" looked identical without this.
+  const [cardNotice, setCardNotice] = React.useState<string | null>(null);
   const openKey = sel
     ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.peer}`
     : "";
@@ -92,7 +99,16 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   React.useEffect(() => {
     setFlash(null);
     setJumpMiss(null);
+    setCardNotice(null);
   }, [openKey]);
+
+  // The card confirmation is transient: it reports where the card landed,
+  // it is not a second status line for the room.
+  React.useEffect(() => {
+    if (!cardNotice) return;
+    const timer = window.setTimeout(() => setCardNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [cardNotice]);
 
   // The highlight is transient: it marks where the hit landed, it is not a
   // second selection.
@@ -195,6 +211,15 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           >
             Dismiss
           </button>
+        </div>
+      )}
+      {cardNotice && (
+        <div
+          role="status"
+          data-kanban-card-notice
+          className="shrink-0 mx-4 sm:mx-8 mt-3"
+        >
+          <Notice message={cardNotice} />
         </div>
       )}
               <div
@@ -680,7 +705,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                             narrow bubble, and without a bound it spilled
                                             left over the bubble's own sender line. */}
                                           {!m.deleted && (
-                                            <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
+                                            <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover/95 backdrop-blur px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 [@media(pointer:coarse)]:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
                                               <BubbleAction
                                                 title="Reply"
                                                 onClick={() => setReplyTo(m)}
@@ -753,20 +778,39 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                                         if (!sel || sel.kind !== "group") return;
                                                         const roomName = sel.name;
                                                         const cardMsg = m;
-                                                        void createPluginCard("default", {
+                                                        // File the card where the room lives: a
+                                                        // project-scoped room's company owns a board,
+                                                        // and the card carries the project binding so
+                                                        // the board's own filters find it.
+                                                        const boardId = roomBoardId(
+                                                          activeConv?.companyId ?? null,
+                                                        );
+                                                        void createPluginCard(boardId, {
                                                           title:
                                                             cardMsg.content.slice(0, 80) ||
                                                             `From #${roomName}`,
                                                           description: cardMsg.content,
                                                           status: "todo",
                                                           assignee: null,
+                                                          project_id: activeConv?.projectId ?? null,
+                                                          project_name: activeProject?.name ?? null,
+                                                          company_id: activeConv?.companyId ?? null,
                                                         })
                                                           .then((created) =>
                                                             updatePluginCard(created.id, {
                                                               evidence: `#${roomName} · by ${cardMsg.sender} · ${cardMsg.id}`,
                                                             }),
                                                           )
-                                                          .then(() => setError(null))
+                                                          .then(() => {
+                                                            setError(null);
+                                                            setCardNotice(
+                                                              `Card created on ${
+                                                                boardId === "default"
+                                                                  ? "the shared board"
+                                                                  : `${activeCompany?.name ?? boardId} board`
+                                                              }${activeProject ? ` · ${activeProject.name}` : ""}.`,
+                                                            );
+                                                          })
                                                           .catch((e) =>
                                                             setError(errMsg(e)),
                                                           );
