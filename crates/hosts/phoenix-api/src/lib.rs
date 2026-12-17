@@ -1664,10 +1664,7 @@ async fn authenticate(
                 }
                 if let Some(room) = group_name_from_path(&path) {
                     let owner = memory_owner_for_principal(&principal);
-                    match group_repository
-                        .get_group_by_name_for_owner(room, &owner)
-                        .await
-                    {
+                    match resolve_group_room(group_repository.as_ref(), &room, &owner).await {
                         Ok(Some(group)) => {
                             request
                                 .extensions_mut()
@@ -1682,7 +1679,7 @@ async fn authenticate(
                             #[allow(deprecated)]
                             let legacy = match phoenix_storage_surrealdb::GroupGraphAdminRepository::get_group_by_name(
                                 admin_group_repository.as_ref(),
-                                room,
+                                &room,
                             )
                             .await
                             {
@@ -1756,20 +1753,178 @@ fn unauthorized(detail: &str, path: &str, request_id: &str) -> Response {
     response
 }
 
-/// Extract the room name from the `/api/groups/{name}...` route family.
+/// Extract the room key from the `/api/groups/{name}...` route family.
 /// Collection-level routes are not room scoped and must not be checked here.
-fn group_name_from_path(path: &str) -> Option<&str> {
+///
+/// The segment is percent-decoded exactly once, matching what Axum's `Path`
+/// extractor hands the handler, so `UI%20Loop%20Room` is checked as
+/// `UI Loop Room` instead of failing before the handler can resolve it.
+fn group_name_from_path(path: &str) -> Option<String> {
     let rest = path.strip_prefix("/api/groups/")?;
     let name = rest.split('/').next()?;
-    if name.is_empty()
-        || matches!(
-            name,
-            "tree" | "by-project" | "mentions" | "templates" | "from-template"
-        )
-    {
+    if name.is_empty() {
+        return None;
+    }
+    let name = percent_decode_path_segment(name);
+    if matches!(
+        name.as_str(),
+        "tree" | "by-project" | "mentions" | "templates" | "from-template"
+    ) {
         return None;
     }
     Some(name)
+}
+
+/// The owner-scoped listing cap the room endpoints already use elsewhere.
+const GROUP_ROOM_LOOKUP_LIMIT: usize = 10_000;
+
+/// Resolve a `/api/groups/{name}` key to one of `owner`'s rooms.
+///
+/// `{name}` is either a display name or the immutable room id the API
+/// publishes as `room_id`, so both are tried. Every lookup is owner-scoped:
+/// an unknown key never falls through to another owner's room.
+async fn resolve_group_room(
+    repository: &dyn phoenix_storage_surrealdb::GroupGraphRepository,
+    key: &str,
+    owner: &str,
+) -> phoenix_core::Result<Option<phoenix_storage_surrealdb::GroupRow>> {
+    if let Some(group) = repository.get_group_by_name_for_owner(key, owner).await? {
+        return Ok(Some(group));
+    }
+    let groups = repository
+        .list_groups_for_owner(owner, GROUP_ROOM_LOOKUP_LIMIT)
+        .await?;
+    Ok(select_room(&groups, key))
+}
+
+/// Pick the room `key` names from an owner's rooms: the display name wins,
+/// then the immutable id.
+///
+/// This mirrors `collaboration::room_lookup::select_room`; the auth layer only
+/// holds the repository trait, not the collaboration `AppState`, so it cannot
+/// call that resolver directly. Keep the two in step.
+fn select_room(
+    groups: &[phoenix_storage_surrealdb::GroupRow],
+    key: &str,
+) -> Option<phoenix_storage_surrealdb::GroupRow> {
+    groups
+        .iter()
+        .find(|group| group.name == key)
+        .or_else(|| groups.iter().find(|group| group.id == key))
+        .cloned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decode percent escapes the same way Axum's `Path` extractor does, so the
+/// key authorized here is the key the handler will actually use. Invalid
+/// escapes and non-UTF-8 byte sequences are left untouched.
+fn percent_decode_path_segment(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'%' {
+            if let (Some(high), Some(low)) = (
+                bytes.get(index + 1).copied().and_then(hex_value),
+                bytes.get(index + 2).copied().and_then(hex_value),
+            ) {
+                decoded.push(high << 4 | low);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(byte);
+        index += 1;
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| segment.to_owned())
+}
+
+#[cfg(test)]
+mod group_room_key_tests {
+    use super::{group_name_from_path, percent_decode_path_segment, select_room};
+    use phoenix_storage_surrealdb::GroupRow;
+
+    fn room(id: &str, name: &str) -> GroupRow {
+        GroupRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            parent_id: None,
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: Some("owner-a".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn the_room_key_is_percent_decoded_once() {
+        assert_eq!(
+            group_name_from_path("/api/groups/UI%20Loop%20Room/messages").as_deref(),
+            Some("UI Loop Room")
+        );
+        // A doubly escaped space stays a literal `%20` after one decode.
+        assert_eq!(
+            group_name_from_path("/api/groups/a%2520b").as_deref(),
+            Some("a%20b")
+        );
+    }
+
+    #[test]
+    fn an_immutable_room_id_is_kept_verbatim() {
+        assert_eq!(
+            group_name_from_path("/api/groups/grp_01a27f69aa7476a191b9d2b2a4389c7e/tree")
+                .as_deref(),
+            Some("grp_01a27f69aa7476a191b9d2b2a4389c7e")
+        );
+    }
+
+    #[test]
+    fn collection_routes_are_not_room_scoped() {
+        assert_eq!(group_name_from_path("/api/groups"), None);
+        assert_eq!(group_name_from_path("/api/groups/"), None);
+        assert_eq!(group_name_from_path("/api/groups/tree"), None);
+        // Reserved segments are recognized after decoding, as the handler sees them.
+        assert_eq!(group_name_from_path("/api/groups/%74ree"), None);
+    }
+
+    #[test]
+    fn invalid_escapes_are_left_untouched() {
+        assert_eq!(percent_decode_path_segment("%ZZ"), "%ZZ");
+        assert_eq!(percent_decode_path_segment("%A"), "%A");
+        // Overlapping escapes decode greedily, exactly like `percent_encoding`.
+        assert_eq!(percent_decode_path_segment("%A%20"), "%A ");
+    }
+
+    #[test]
+    fn an_owner_listing_resolves_the_published_room_id() {
+        let groups = vec![room("grp_01", "UI Loop Room"), room("grp_02", "Other")];
+        assert_eq!(
+            select_room(&groups, "grp_01").map(|group| group.name),
+            Some("UI Loop Room".to_owned())
+        );
+        assert_eq!(select_room(&groups, "grp_missing"), None);
+    }
+
+    #[test]
+    fn the_display_name_wins_when_it_collides_with_another_rooms_id() {
+        let groups = vec![room("grp_01", "target"), room("target", "named-like-an-id")];
+        assert_eq!(
+            select_room(&groups, "target").map(|group| group.id),
+            Some("grp_01".to_owned())
+        );
+    }
 }
 
 fn is_public_auth_route(path: &str) -> bool {
@@ -5535,6 +5690,54 @@ struct RunSettings {
     autonomous: Option<bool>,
 }
 
+/// The composer's "Default (auto-routed)" choice sends the literal sentinel
+/// `default`, not a model id. It means "no explicit override": the run uses the
+/// configured default model and its ordered fallback chain. A model genuinely
+/// configured under that name still resolves normally, and an empty string is
+/// never a model.
+const AUTO_MODEL_SENTINEL: &str = "default";
+
+fn normalize_model_choice(
+    model: Option<String>,
+    is_configured: impl Fn(&str) -> bool,
+) -> Option<String> {
+    model.filter(|model| {
+        let trimmed = model.trim();
+        !trimmed.is_empty() && !(trimmed == AUTO_MODEL_SENTINEL && !is_configured(trimmed))
+    })
+}
+
+#[cfg(test)]
+mod auto_model_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_sentinel_is_not_a_model_override() {
+        assert_eq!(
+            normalize_model_choice(Some("default".into()), |_| false),
+            None
+        );
+    }
+
+    #[test]
+    fn a_real_model_named_default_still_resolves() {
+        assert_eq!(
+            normalize_model_choice(Some("default".into()), |model| model == "default"),
+            Some("default".to_string())
+        );
+    }
+
+    #[test]
+    fn explicit_models_are_kept_and_blank_choices_are_dropped() {
+        assert_eq!(
+            normalize_model_choice(Some("ovhcloud-anonymous/gpt-oss-120b".into()), |_| false),
+            Some("ovhcloud-anonymous/gpt-oss-120b".to_string())
+        );
+        assert_eq!(normalize_model_choice(Some("  ".into()), |_| true), None);
+        assert_eq!(normalize_model_choice(None, |_| true), None);
+    }
+}
+
 fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response> {
     let mut settings = RunSettings {
         model: input.model.clone(),
@@ -5691,6 +5894,11 @@ async fn agent_for_run(
         }
         agent = agent.specialize_for_bot(&bot).map_err(phoenix_error)?;
     }
+    // A bot or caller may store the same auto sentinel; it still means "use
+    // the configured default", never a literal model id.
+    let run_model = normalize_model_choice(run_model, |model| {
+        state.config.resolve_model_id(model).is_some()
+    });
     if let Some(model) = run_model.as_deref() {
         if state.config.resolve_model_id(model).is_none() {
             let Some((config, models)) = saved_model_runtime(state, principal, model).await? else {
@@ -6066,7 +6274,12 @@ async fn prepare_thread_run(
             "thread execution permission is required",
         ));
     }
-    let settings = requested_run_settings(input)?;
+    let mut settings = requested_run_settings(input)?;
+    // "Default (auto-routed)" is a sentinel, not a model id: drop it so the
+    // configured default and its fallback chain resolve the run.
+    settings.model = normalize_model_choice(settings.model, |model| {
+        state.config.resolve_model_id(model).is_some()
+    });
     let thread_id = ThreadId::from_str(raw_id)
         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid thread id"))?;
     let content = thread_run_content(input)?;

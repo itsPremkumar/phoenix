@@ -130,3 +130,36 @@ test("company board mirrors retain the company owner and namespace duplicate tas
   assert.deepEqual(mirrored.map((card) => card.status), ["review", "blocked"]);
   assert.deepEqual(mirrored.map((card) => card.priority), ["high", "urgent"]);
 });
+
+test("a mirror pairs with its server row by durable identity, not by raw spelling", () => {
+  // The board names one card several ways: the plugin store uses the bare task
+  // id, the transitional company aggregate prefixes it `<company>::<task>`, and
+  // a mirror keeps whichever spelling it was written with. The component
+  // already dedupes with cardIdentity (the durable id), so the merge must pair
+  // the same way. A raw-spelling key silently drops the mirror and replaces the
+  // card with a fresh row: the operator's fields are lost, and so is the
+  // version the move path sends back as `expected_updated_at`.
+  const local = [
+    localCard("m", {
+      serverId: "company-a::TASK-1",
+      title: "edited locally",
+      deadline: "2026-06-01",
+      serverVersion: "v1",
+    }),
+  ];
+  const merged = board.mergeServerCards(local, [
+    serverTask("TASK-1", { status: "review", boardId: "default", version: "v2" }),
+  ]);
+
+  assert.equal(merged.length, 1, "one durable card, not a mirror plus a fresh row");
+  assert.equal(merged[0].id, "m", "the mirror is reused");
+  assert.equal(merged[0].title, "edited locally", "the operator's fields survive");
+  assert.equal(merged[0].deadline, "2026-06-01");
+  assert.equal(
+    merged[0].serverId,
+    "TASK-1",
+    "the row's canonical spelling is what the move call addresses",
+  );
+  assert.equal(merged[0].serverBoardId, "default");
+  assert.equal(merged[0].serverVersion, "v2", "the move sends the row's version back");
+});

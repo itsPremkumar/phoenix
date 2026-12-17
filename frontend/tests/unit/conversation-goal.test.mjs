@@ -105,7 +105,7 @@ test("thread goal hydration starts before potentially slow history and archive r
 
   assert.ok(loadMessagesBody, "ChatView must define its thread hydration loader");
   const goalStart = loadMessagesBody.indexOf("void loadGoal();");
-  const historyStart = loadMessagesBody.indexOf("await fetchThreadHistoryResult(threadId)");
+  const historyStart = loadMessagesBody.indexOf('threadReads.read("history"');
   assert.notEqual(goalStart, -1, "the goal read must be started independently");
   assert.notEqual(historyStart, -1, "the history read must remain part of thread hydration");
   assert.ok(goalStart < historyStart, "a slow history read must not delay goal receipt hydration");

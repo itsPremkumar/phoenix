@@ -279,8 +279,10 @@ test("the no-chats empty state can still create the first group", () => {
 });
 
 test("the header renders the breadcrumb for a nested group only", () => {
-  assert.match(messages, /sel\.kind === "group" && crumbs\.length > 0 &&/);
-  assert.match(messages, /GroupBreadcrumbs/);
+  const roomHeader = read("components/messages/RoomHeader.tsx");
+  assert.match(roomHeader, /sel\.kind === "group" && ancestorCrumbs\.length > 0/);
+  assert.match(roomHeader, /<GroupBreadcrumbs/);
+  assert.match(roomHeader, /chain=\{ancestorCrumbs\.slice\(0, -1\)\}/);
 });
 
 test("lifecycle states get a label rather than a raw enum", () => {

@@ -226,6 +226,19 @@ test("a stage move goes through the owner of the card's board and keeps its vers
   );
 });
 
+test("a move into Blocked keeps the requested stage so the reason completes it", () => {
+  // The forward arrow steps through every column, and one of them is Blocked,
+  // which the board refuses to enter without a reason. Opening the editor on
+  // the stage the card is LEAVING discards the click: the stage select still
+  // shows the old column and the reason field is not even rendered, so the
+  // move the operator asked for cannot be completed from that dialog.
+  assert.match(
+    component,
+    /setEditing\(\{ \.\.\.card, status: to \}\)/,
+    "the editor opens on the stage the operator asked for",
+  );
+});
+
 /* ------------------------------------------------ 4. one card source */
 
 test("one row per durable card, with neither source's facts thrown away", () => {

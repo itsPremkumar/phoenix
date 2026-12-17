@@ -1,4 +1,4 @@
-import { listKanbanTasks, moveKanbanTask, KanbanTask as ServerTask } from "./kanban";
+import { listKanbanTasks, moveKanbanTask, durableCardId, KanbanTask as ServerTask } from "./kanban";
 
 const KANBAN_PREF_NS = "ui.kanban_cards";
 
@@ -312,19 +312,34 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
   // key makes the Map retain only the last of them, so every sync silently
   // drops the rest of the user's own board. They are not mirrors, so they are
   // kept in their own list instead of competing for a server-id key.
+  //
+  // Mirrors are keyed by the durable card id, the same identity `cardIdentity`
+  // gives the board: the plugin store spells a card `<task>`, the transitional
+  // company aggregate `<company>::<task>`, and a mirror keeps whichever
+  // spelling it was written with. Keying on the raw string paired only exact
+  // spellings; any other mirror was silently discarded in the leftover sweep
+  // below and replaced by a fresh row, losing the operator's fields and the
+  // version the move path sends back. The caller has already deduped the local
+  // board by this identity, so one mirror per durable id reaches the Map.
   const byServer = new Map<string, Card>();
   const localOnly: Card[] = [];
   for (const c of local) {
-    if (c.serverId) byServer.set(c.serverId, c);
+    const durable = c.serverId ? durableCardId(c.serverId) : "";
+    if (durable) byServer.set(durable, c);
     else localOnly.push(c);
   }
   const out: Card[] = [];
   for (const t of server) {
-    const existing = byServer.get(t.id);
+    const durable = durableCardId(t.id);
+    const existing = byServer.get(durable);
     if (existing) {
       const serverStatus = normalizeStatus(t.status);
       out.push({
         ...existing,
+        // The row read from the store is the card's canonical spelling, and
+        // it is what every write path addresses. A mirror may still carry a
+        // transitional one; adopt the row's instead of sending the old one.
+        serverId: t.id || existing.serverId,
         // The server owns the stage of a card it owns.
         status: serverStatus,
         priority: serverPriority(t.priority) ?? existing.priority,
@@ -351,7 +366,7 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         updatedAt:
           t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : existing.updatedAt,
       });
-      byServer.delete(t.id);
+      byServer.delete(durable);
     } else {
       out.push(serverToCard(t));
     }

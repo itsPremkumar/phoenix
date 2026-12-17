@@ -14,7 +14,7 @@ No mocks. No direct API calls standing in for the UI. The agent sends the prompt
 through the browser, watches the UI, browser console, network traffic, the Vite
 proxy log and the Phoenix backend, and checks the final answer/artifact itself.
 
-## Environment (verified at plan time)
+## Environment (historical run snapshot; reverify before each run)
 
 | Piece | Value |
 |---|---|
@@ -24,6 +24,10 @@ proxy log and the Phoenix backend, and checks the final answer/artifact itself.
 | Database | external SurrealDB `ws://127.0.0.1:8000` |
 | Browser | in-app Chromium via browser tools (explicit `tabID` on every action) |
 | Logs | browser console + network (`/api/*`), Vite log, backend output |
+
+These values describe a prior run, not current service health or permission to test that endpoint.
+Before every run, inspect the current branch/revision, processes, build and fixture receipt. All
+mutating cases use an owned isolated runtime and external test database.
 
 Rules honored: shared checkout - never overwrite other lanes' edits; no commit/push
 without permission; no embedded DB; no lint suppression or test weakening to make a
@@ -137,8 +141,10 @@ Each case: `ID - prompt - expected - verified by`.
 ### Tier 7 - project collaboration: single agent first, then multiple
 
 Every case is prompt-driven in the real UI and verified on four layers at once:
-UI text/DOM, API response, database read-back (through the API after reload), and
-console/network cleanliness. A case passes only when all four agree.
+UI text/DOM, API response, independent read-only database read-back from the
+owned isolated external SurrealDB fixture, and console/network cleanliness. An
+API reread after reload proves the public read path, not the database independently.
+A case passes only when all four agree.
 
 #### Phase P - one agent, end to end (baseline before any multi-agent work)
 - **P-01** Create a project from the UI (name, description, folder, instructions) -> listed in Projects and via `/api/projects`.
@@ -170,8 +176,8 @@ console/network cleanliness. A case passes only when all four agree.
 #### Automation rules for Tier 7
 - I drive every case through the browser with scripted prompts; each script records the prompt, waits on a condition, then asserts UI/API/DB.
 - Assertions are exact (counts, ids, file contents), never "looks fine".
-- A provider outage is BLOCKED after three lanes are tried - never FAIL.
-- Any defect found is filed in the register and fixed by a subagent on exclusive paths, then the same case and a changed variant are re-run.
+- A provider outage is BLOCKED after the authorized sandbox retry budget is exhausted - never FAIL; do not switch to a paid lane automatically.
+- Any defect found is filed in the register, assigned to the integrator and fixed at its owning paths; then the same case and a changed variant are re-run. Serialize shared-checkout changes unless parallel work is explicitly authorized.
 
 ## Tier 8 - full real-time matrix: project + bots + messages + kanban
 
@@ -229,8 +235,8 @@ and the tables below are authoritative. Everything is prompt-driven through the 
 |---|---|
 | L1 UI | exact rendered text, DOM element counts, aria-labels, disabled states via page evaluation |
 | L2 API | the same fact re-read from the gateway (`/api/...`), never the UI's own optimistic copy |
-| L3 DB | read-back after page reload (and after restart when an isolated instance is available) |
-| L4 Logs | server log delta: zero new `ERROR`/failure-pattern lines; browser console zero errors |
+| L3 DB | canonical record/relations read from the isolated fixture through the existing Rust-backed inspection path or a version-matched read-only query; confirm namespace/database identity first |
+| L4 Logs | browser console and owned gateway log delta compared with the preflight baseline; no unexplained new errors, failed writes, retries or secret-bearing lines |
 | L5 Disk | artifacts for file cases: exact path + exact bytes |
 | L6 Realtime | a second tab receives the fact with no reload |
 
@@ -269,10 +275,11 @@ S3 cosmetic (fix after the surface is green). A surface is green only when all i
 closed, every FAIL was re-run and passed, and L1-L4 are clean on the happy path.
 
 ### Fix ownership
-One subagent per defect, exclusive write paths, gates in the report; the lead reviews the diff,
-re-runs the gates, re-runs the original prompt plus a changed variant, then closes the defect.
+The integrator owns one defect at a time, preserves unrelated edits, records the owning paths and
+gates, then re-runs the original prompt plus a changed variant before closing it. Parallel fix
+lanes require separate authorization.
 
-## Defect protocol (closed loop, subagent-owned fixes)
+## Defect protocol (closed loop)
 
 Every failure gets a row: `D-<n>`, case ID, exact prompt, observed vs expected,
 console/network/backend evidence, root cause, owner, gate result, re-run result.
@@ -284,28 +291,27 @@ an open S1/S2.
 Fix loop per defect:
 
 1. Reproduce once and capture evidence (console, network, run record, backend log).
-2. Dispatch a **fix subagent** (`general`) with: the defect row, the owning file
-   paths it may write (exclusive), the acceptance check, and the gates to run.
-   One subagent per defect; never two on the same files.
-3. While it works, continue testing non-overlapping cases.
-4. Review its diff, run the narrowest gate myself (frontend `bun run typecheck` +
-   the matching unit test, or `cargo check -p <crate>` in the shared Cargo slot),
+2. Trace the public caller and owning layer; record the exact files and acceptance checks before editing.
+3. Fix one defect at a time in the owning paths; preserve concurrent edits and do not overlap another owner's changes.
+4. Review the diff, run the required narrow and workspace gates (frontend `bun run typecheck` plus
+   the matching unit test, or the applicable Cargo gates in the serialized build slot),
    then re-run the original prompt and a changed prompt in the browser.
-5. Only then mark the defect CLOSED and record both runs.
+5. Only then mark the defect CLOSED and record both runs. Do not commit or push without explicit permission.
 
 Never weaken tests, suppress lints, or edit another lane's files to close a defect.
 
 ## Connection verification matrix (frontend <-> backend <-> database)
 
 For each row: drive from the UI, then confirm the same fact in the API response
-and in the database (through the API's read path or a `surreal sql` read-only
-SELECT on the live store), so a UI-only illusion cannot pass.
+and independently in the owned isolated external database, so a UI-only
+illusion cannot pass. Never run direct queries or mutations against the shared
+live store; a page reload or API response alone is not an independent database check.
 
 | Layer pair | How it is proven |
 |---|---|
 | Frontend -> backend | browser network panel shows the `/api/*` call; response rendered in the UI |
-| Backend -> database | create a fact in the UI, read it back after a full page reload and after a backend restart |
-| Database durability | the fact survives a refresh of the thread list and appears in `qa`/API reads |
+| Backend -> database | create a fact in the UI, read the canonical row/relations in the isolated database, then reopen it through the UI/API |
+| Database durability | the canonical row survives UI reload and, where required, a restart of the owned isolated gateway; compare exact fields and owner IDs |
 | Realtime path | two browser tabs see the same fact without manual reload |
 | Error propagation | kill a provider/DB path -> UI shows a typed error, not a silent stall |
 
@@ -338,7 +344,7 @@ attribution in run records, D-29 timezone dropped, the residual Phoenix Link con
 Not yet verified live on the latest binary: D-26 project binding, D-28 interval schedules, D-25
 routine tools.
 
-### Rounds (each round = cases -> fix lanes -> gate -> live verify -> commit)
+### Rounds (each round = cases -> owning-layer fix -> gate -> live verify -> evidence update; commit only with permission)
 
 **Round A - bot and room completion** (after the D-17 slice lands)
 - A1 mention in a room -> one run and one reply per targeted bot (D-17)
@@ -389,7 +395,7 @@ routine tools.
 - H1 restart persistence for every round's facts
 - H2 isolated-DB integration suite for touched repositories
 - H3 workspace gates once settled: check, rustc -D warnings, clippy, doc
-- H4 log hygiene: no ERROR lines during the full sweep
+- H4 log hygiene: no unexplained ERROR lines during the full sweep
 - H5 operator config review: `max_steps`, `tool_search`, model choice
 
 ### Exit criteria per round
@@ -460,7 +466,7 @@ with zero console errors and agreeing UI/API/DB values; the ledger records exact
 
 | ID | Case | Sev | Observed | Owner/status |
 |---|---|---|---|---|
-| D-1 | U-02a | S3 | Opening a thread id that no longer exists fires 4x 404 on `/subagent-batches`, `/goal`, `/messages/page`, `/token-usage` plus a console error; the UI recovers but keeps retrying `/subagent-batches` | open |
+| D-1 | U-02a | S3 | Opening a thread id that no longer exists fires 4x 404 on `/subagent-batches`, `/goal`, `/messages/page`, `/token-usage` plus a console error; the UI recovers but keeps retrying `/subagent-batches` | **fixed** `thread-reads.ts` + `ChatView.tsx` (single-flight per thread read, 404 tombstone, once-per-id recovery, explicit navigation re-arms). Unit test RED->GREEN 10/10, typecheck EXIT=0; live re-run: 5 requests total, one per endpoint (4x 404 + network-waits 200), no repeats, URL cleaned |
 | D-2 | U-25 | S2 | A run that failed at provider selection (rate limited) left **no** error in the transcript, no retry button; the user's message sat alone | open |
 | D-3 | U-23 | S2 | Agent roster reports "No agents reported" so the @ mention palette has nothing to resolve | open |
 | D-4 | U-36 | policy | The `shell` tool is not registered because `phoenix.toml` disables it (`allow_shell=false`, `shell_allowlist=[]`, `process_sandbox=disabled`); the agent fell back to `fs_list_dir` | not a defect - operator policy; patch proposed in the register below |
@@ -491,6 +497,14 @@ with zero console errors and agreeing UI/API/DB values; the ledger records exact
 | D-28 | Scheduler | S2 | "Every X seconds" saved as the default cron `0 7 * * *`; the backend interval path also lacked its required anchor | fixed `b9edf011` + `7447118d`; interval live-check pending the rebuild |
 | D-30 | Projects | S2 | Folder-less projects could not own a conversation (chip flipped back to Standalone) and no action started a project conversation | fixed `d08faa1f` (default workspace derived, inline setter, Start conversation, crew share) |
 | D-31 | Rooms | S3 | Share-all re-plans from room membership, so a project-crew bot that is not a room member is settled as skipped | open - mirror crew into room membership or plan from the crew roster |
+| D-32 | B-02 | S2 | Saving bot edits from the detail page silently loses every field: the save sequence PUTs `/api/bots/{name}/subagent-preset` first and that returns 500. Root cause: `SurrealBotRepository::patch_bot` resolves the bot by name but binds the raw caller string as the record id in `UPDATE $id`, so the update matches no row ("bot does not exist for owner"). By UUID the same call returns 200 | **fix applied** `crates/platform/storage/phoenix-storage-swarm-repos/src/repositories/bot_repository.rs` (bind the resolved `current.id`; event `entity_id` uses `current.record_id`); `cargo check -p phoenix-storage-swarm-repos --all-targets -j 1` EXIT=0 (1m08s); live re-verify pending a gateway rebuild/restart (shared instance) |
+| D-33 | B-04 | S3 | An unknown bot handle fans out 11 read endpoints twice (22 console 404s) before showing the honest "profile could not be loaded" state | **fixed** `bot-detail-loader.ts` + `BotDetailView.tsx` (existence-first, single shared read, no section panels or poll on 404). Tests 6/6, typecheck EXIT=0; live re-run: exactly 1 bot-scoped request (was 22), honest state intact, known bot page still fully renders with 0 console errors |
+| D-34 | B-06 | S3 | Bot-mode chat logs `415 Unsupported Media Type` on `GET /api/bots/{name}/match` (console error) | **fix applied** `frontend/src/lib/bots.ts` - `touchBot` now sends `content-type: application/json` with `{}`; the same POST to the gateway returns 200 |
+| D-35 | K-04 | S2 | Kanban stage moves never persist: the card's "Move back/forward" arrows issue no request at all, and saving the Edit-task dialog after changing Stage sends only the dependencies update (stage is dropped). Card stays in its column through the next board poll | **fixed** `KanbanSection.tsx` + `kanban-board.ts`. Corrected root cause (the filed one was disproven): moving into Blocked opened the editor on the stage being left, so the required reason field never rendered and the move was dropped; and `mergeServerCards` keyed mirrors by raw `serverId` spelling instead of durable identity, discarding operator fields/version. Tests 26/26, typecheck EXIT=0; live re-run: Doing → Blocked persisted with history `Doing → Blocked` |
+| D-39 | K-04 | S3 | The blocked reason typed in the editor is kept only in the local mirror: the plugin card row returns `blocked_reason: null` after the save even though the editor re-opens with the text | open - send/persist the reason with the card update |
+| D-36 | U-02a | S3 | A malformed thread id in the URL (`?thread=...dead2`) is answered 400 by every endpoint and is never recovered: 10 requests (network-waits polled 3x), 11 console errors, no cleanup | **fixed** `thread-reads.ts` + `ChatView.tsx` (400 and 404 are verdicts; 401/403/5xx stay transient; recovery claimed once). Tests 13/13; live re-run: 6 requests (network-waits still probes twice from its own in-flight tick), no retry loop, URL cleaned and composer restored |
+| D-37 | B-05 | S2 | `DELETE /api/bots/{name}` returns 500 and deletes nothing; the same delete by record UUID returns 200. Root cause: `delete_bot` in `bot_repository.rs` binds the raw caller string as the record id (`Self::id(id)`) after resolving the bot by name, so the UPDATE/CREATE/DELETE transaction matches no row and the event's `seq` is NONE | **fix applied** `bot_repository.rs` (bind `current.id`/`current.record_id`); `cargo check -p phoenix-storage-swarm-repos --all-targets -j 1` EXIT=0; live re-verify pending a gateway rebuild/restart |
+| D-38 | B-05 | S2 | Deleting a bot leaves dangling references: the bot stays in its project's crew (`/api/projects/{id}/members`) and in the project room's `members` after the record is gone | **fix applied** `bot_repository.rs` `delete_bot` transaction now cascades owner-scoped crew rows (`phoenix_project_crew`) and room member documents (`phoenix_group_document`, `domain='member'`), matching the `bot_model_config`/`bot_routine` cascade precedent; new isolated-DB test `deleting_a_bot_clears_only_its_crew_and_room_memberships` (RED->GREEN, keeper bot and other owner survive). Residual: existing dangling rows are not repaired; `owner_id = NONE` legacy groups untouched; live re-verify pending a gateway rebuild/restart |
 
 ### Improvements
 
@@ -527,6 +541,7 @@ These upgrade the methodology itself; each one is now part of the loop, not a su
 
 - OpenRouter free models share one per-account daily quota (13 models, all 429; $10 credits -> 1000/day).
 - "Muse"/"Ember" are not OpenRouter free models; `muse-spark` exists only under other providers.
+- The board SSE stream (`/api/plugins/phoenix.kanban.core/v1/events/stream`) answers headers immediately when called directly on the gateway (`curl -N` -> 200 `text/event-stream`), but the Vite dev proxy on :3000 holds the response, so the board shows "No live stream (Ns) · Retry" in the dev UI while polling every 12s still keeps it current. Board live-sync cases can only be verified against the gateway-served UI or after the proxy is fixed; the stream itself works.
 
 ## Out of scope for this plan (tracked elsewhere)
 

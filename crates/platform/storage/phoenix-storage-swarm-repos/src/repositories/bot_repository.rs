@@ -481,8 +481,11 @@ impl BotRepository for SurrealBotRepository {
             "updated_at = time::now()",
             "event_seq = (event_seq ?? 0) + 1",
         ];
+        // The caller may address the bot by name; the UPDATE must target the
+        // resolved record, never the raw caller string.
+        let target = current.id.clone();
         let mut params = vec![
-            ("id", value(Self::id(id))),
+            ("id", value(target.clone())),
             ("owner", value(self.owner_id.clone())),
         ];
         let mut values = Vec::new();
@@ -596,7 +599,7 @@ impl BotRepository for SurrealBotRepository {
         let revision_record_id =
             RecordId::new("bot_profile_revision", uuid::Uuid::new_v4().to_string());
         let owner_id = self.owner_id.clone();
-        let bot_id = id.to_string();
+        let bot_id = current.record_id.clone();
         let actor = actor.to_string();
         let payload = serde_json::to_string(&serde_json::json!({"changed": values}))
             .map_err(Self::storage_error)?;
@@ -901,6 +904,11 @@ impl BotRepository for SurrealBotRepository {
                 entity: "bot",
                 id: id.to_string(),
             })?;
+        // The bot row and every dependent row live in one transaction, so the
+        // bot cannot disappear while its references survive. Crew rows are
+        // keyed `{project_id}:{agent}`, and room members are group documents
+        // keyed by bot name; both are owner-scoped here so deleting this
+        // owner's bot never touches another owner's rows.
         self.core
             .engine()
             .execute_with(
@@ -909,13 +917,15 @@ impl BotRepository for SurrealBotRepository {
                  CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $bumped[0].event_seq, kind: 'bot.deleted', from_state: $from_state, to_state: NONE, actor: $actor, message: 'bot deleted', payload: '{}', created_at: time::now() }; \
                  DELETE FROM bot_model_config WHERE owner_id = $owner AND bot_name = $name; \
                  DELETE FROM bot_routine WHERE owner_id = $owner AND bot_name = $name; \
+                 DELETE FROM phoenix_project_crew WHERE owner_id = $owner AND (record_id = project_id + ':' + $name OR record_id = project_id + ':' + $bot_id); \
+                 DELETE FROM phoenix_group_document WHERE domain = 'member' AND (key1 = $name OR key1 = $bot_id) AND group_id IN (SELECT VALUE record_id FROM phoenix_group WHERE owner_id = $owner); \
                  DELETE FROM bot WHERE id = $id AND owner_id = $owner; \
                  COMMIT TRANSACTION;",
                 vec![
-                    ("id", value(Self::id(id))),
+                    ("id", value(current.id.clone())),
                     ("owner", value(self.owner_id.clone())),
                     ("event_id", value(uuid::Uuid::new_v4().to_string())),
-                    ("bot_id", value(id.to_string())),
+                    ("bot_id", value(current.record_id.clone())),
                     ("from_state", value(current.state.clone())),
                     ("actor", value(actor.to_string())),
                     ("name", value(current.name.clone())),
@@ -1443,6 +1453,112 @@ mod tests {
             shared.transactions_started(),
             3,
             "two patches plus exactly one retry of the raced transaction"
+        );
+    }
+
+    /// A deleted bot leaves no crew or room membership behind, and rows that
+    /// belong to another bot or another owner survive the cascade.
+    #[tokio::test]
+    async fn deleting_a_bot_clears_only_its_crew_and_room_memberships() {
+        async fn count(engine: &crate::SurrealEngine, query: &str) -> i64 {
+            let rows: Vec<CountRecord> = engine.query_with(query, vec![]).await.unwrap();
+            rows.first().map_or(0, |row| row.total)
+        }
+
+        let engine = crate::SurrealEngine::open_isolated().await.unwrap();
+        let owner = SurrealBotRepository::new(SurrealCoreStore::new(engine.clone()), "local-user");
+        for name in ["doomed", "keeper"] {
+            owner
+                .create_bot(BotSpec {
+                    name,
+                    display_name: None,
+                    role: "coder",
+                    soul: None,
+                    model: None,
+                    department: None,
+                    capabilities: &[],
+                    toolsets: &[],
+                    skills: &[],
+                    budget: None,
+                    max_concurrency: 1,
+                    metadata: None,
+                    actor: "operator",
+                })
+                .await
+                .unwrap();
+        }
+        engine
+            .execute_with(
+                "CREATE type::record('phoenix_project_crew', 'proj_test:doomed') CONTENT { record_id: 'proj_test:doomed', owner_id: 'local-user', project_id: 'proj_test', payload: '{\"project_id\":\"proj_test\",\"agent\":\"doomed\"}' }; \
+                 CREATE type::record('phoenix_project_crew', 'proj_test:keeper') CONTENT { record_id: 'proj_test:keeper', owner_id: 'local-user', project_id: 'proj_test', payload: '{\"project_id\":\"proj_test\",\"agent\":\"keeper\"}' }; \
+                 CREATE type::record('phoenix_project_crew', 'proj_other:doomed') CONTENT { record_id: 'proj_other:doomed', owner_id: 'other-user', project_id: 'proj_other', payload: '{\"project_id\":\"proj_other\",\"agent\":\"doomed\"}' }; \
+                 CREATE type::record('phoenix_group', 'grp_test') CONTENT { record_id: 'grp_test', name: 'test-room', state: 'active', policy: '{}', owner_id: 'local-user', created_at: '2026-01-01T00:00:00Z' }; \
+                 CREATE type::record('phoenix_group', 'grp_other') CONTENT { record_id: 'grp_other', name: 'other-room', state: 'active', policy: '{}', owner_id: 'other-user', created_at: '2026-01-01T00:00:00Z' }; \
+                 CREATE type::record('phoenix_group_document', 'member-doomed') CONTENT { record_id: 'member-doomed', domain: 'member', group_id: 'grp_test', key1: 'doomed', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' }; \
+                 CREATE type::record('phoenix_group_document', 'member-keeper') CONTENT { record_id: 'member-keeper', domain: 'member', group_id: 'grp_test', key1: 'keeper', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' }; \
+                 CREATE type::record('phoenix_group_document', 'member-other-owner') CONTENT { record_id: 'member-other-owner', domain: 'member', group_id: 'grp_other', key1: 'doomed', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' };",
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        assert!(owner.delete_bot("doomed", "operator").await.unwrap());
+
+        assert!(owner.get_bot("doomed").await.unwrap().is_none());
+        assert!(owner.get_bot("keeper").await.unwrap().is_some());
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM phoenix_project_crew WHERE owner_id = 'local-user' AND record_id = 'proj_test:doomed' GROUP ALL;"
+            )
+            .await,
+            0,
+            "the deleted bot is gone from its project crew"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM phoenix_project_crew WHERE owner_id = 'local-user' AND record_id = 'proj_test:keeper' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's crew row survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM phoenix_project_crew WHERE owner_id = 'other-user' AND record_id = 'proj_other:doomed' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's crew row survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM phoenix_group_document WHERE domain = 'member' AND record_id = 'member-doomed' GROUP ALL;"
+            )
+            .await,
+            0,
+            "the deleted bot is gone from its room members"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM phoenix_group_document WHERE domain = 'member' AND record_id = 'member-keeper' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's room membership survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM phoenix_group_document WHERE domain = 'member' AND record_id = 'member-other-owner' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's room membership survives"
         );
     }
 }

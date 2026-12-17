@@ -1,11 +1,12 @@
 import { defineConfig } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : join(tmpdir(), "opencode");
-const output = join(parent, `phoenix-browser-verification-${randomUUID()}`);
+// Keep run receipts under the repository's ignored test-results tree. The
+// user temp/opencode directory can be readable yet reject Node's mkdir on
+// Windows, which prevents even Playwright's --list discovery from starting.
+const output = join(import.meta.dirname, "test-results", `phoenix-browser-verification-${randomUUID()}`);
 mkdirSync(output, { recursive: true });
 
 // The UI smoke spec may target an already-running dev server (Vite on 5173,

@@ -184,6 +184,7 @@ async function send(
     setThreads: setter("threads"),
     setActiveThreadId: setter("activeThreadId"),
     pendingProjectId: null,
+    draftProjectScope: (projectId) => ({ projectId, workspace: null }),
     localThreadMetaRef: { current: {} },
     upsertLocalThread: async () => {},
     remapThreadId: async () => null,

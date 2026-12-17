@@ -303,7 +303,11 @@ export function uniqueDepartments(bots: BotProfile[]): string[] {
 /** Tell the server this bot was invoked in a run (updates last_active/version). Best-effort. */
 export async function touchBot(name: string): Promise<void> {
   try {
-    await apiFetch(`/bots/${encodeURIComponent(name)}/match`, { method: "POST" });
+    await apiFetch(`/bots/${encodeURIComponent(name)}/match`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
   } catch {
     /* offline or not permitted — never block chatting */
   }

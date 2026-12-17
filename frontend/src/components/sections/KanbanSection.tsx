@@ -593,7 +593,11 @@ export function KanbanSection(props: {
     if (card.status === to) return;
     if (busyCard) return;
     if (to === "blocked" && !card.blockedReason.trim()) {
-      setEditing({ ...card });
+      // The editor is where the reason is collected. Open it on the stage the
+      // operator asked for, not the one the card is leaving: the reason field
+      // only renders for a blocked card, so the old snapshot made the click a
+      // dead end (and the next save put the stage straight back).
+      setEditing({ ...card, status: to });
       setError("A blocked card needs a reason — added it in the editor.");
       return;
     }

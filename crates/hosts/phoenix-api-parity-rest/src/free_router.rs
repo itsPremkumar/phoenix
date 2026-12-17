@@ -285,6 +285,37 @@ async fn save_router_state(
     Ok(())
 }
 
+/// Enabled providers that are *declared* keyless, in configuration order.
+///
+/// An empty resolved API key is not a declaration: a keyed provider whose
+/// environment variable is unset also resolves to an empty secret, and
+/// treating it as free routed anonymous chat traffic at a provider that only
+/// answers with a key. The profile's `auth_type: none` is the declaration, so
+/// a legacy provider without a profile is not assumed free.
+pub(crate) fn keyless_gateways(
+    configured: Vec<phoenix_config::ProviderConfig>,
+    profiles: &phoenix_config::profile::ProviderProfileRegistry,
+    authority: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    use phoenix_config::profile::AuthType;
+    let mut gateways: Vec<(String, String)> = configured
+        .into_iter()
+        .filter(|provider| provider.enabled)
+        .filter(|provider| {
+            profiles
+                .get(&provider.id)
+                .is_some_and(|profile| profile.auth_type == AuthType::None)
+        })
+        .map(|provider| (provider.id, provider.base_url))
+        .collect();
+    for (id, base_url) in authority {
+        if !gateways.iter().any(|(existing, _)| existing == &id) {
+            gateways.push((id, base_url));
+        }
+    }
+    gateways
+}
+
 fn keyless_providers(state: &AppState) -> Result<Vec<(String, String)>, Response> {
     let configured = state.config.resolve_providers().map_err(|error| {
         crate::api_error(
@@ -292,20 +323,13 @@ fn keyless_providers(state: &AppState) -> Result<Vec<(String, String)>, Response
             format!("the provider configuration could not be resolved: {error}"),
         )
     })?;
-    let mut gateways: Vec<(String, String)> = configured
+    let profiles = state.config.provider_profiles();
+    let authority = state
+        .config
+        .keyless_authority_providers()
         .into_iter()
-        .filter(|provider| provider.enabled && provider.api_key.is_empty())
-        .map(|provider| (provider.id.clone(), provider.base_url))
-        .collect();
-    // Authority keyless providers (`auth_type: none`) are keyless by
-    // declaration whether or not a legacy block declared them; a keyed
-    // provider with an unset env var must not be treated as keyless.
-    for kp in state.config.keyless_authority_providers() {
-        if !gateways.iter().any(|(id, _)| id == &kp.id) {
-            gateways.push((kp.id, kp.base_url));
-        }
-    }
-    Ok(gateways)
+        .map(|kp| (kp.id, kp.base_url));
+    Ok(keyless_gateways(configured, &profiles, authority))
 }
 
 async fn free_chat_completion(
@@ -1001,5 +1025,63 @@ mod tests {
             .candidates("auto", None, &order, &documented, 0.0)
             .expect("candidates");
         assert_eq!(pairs, vec![("a".to_string(), "third".to_string())]);
+    }
+
+    fn provider(id: &str) -> phoenix_config::ProviderConfig {
+        phoenix_config::ProviderConfig {
+            id: id.to_string(),
+            base_url: format!("https://{id}.example/v1"),
+            ..Default::default()
+        }
+    }
+
+    fn profiles() -> phoenix_config::profile::ProviderProfileRegistry {
+        let mut profiles = phoenix_config::profile::ProviderProfileRegistry::new();
+        let loaded = profiles.load_toml(
+            r#"
+[[provider]]
+name = "keyless"
+auth_type = "none"
+
+[[provider]]
+name = "keyed"
+auth_type = "api_key"
+"#,
+        );
+        assert!(loaded.is_ok(), "the test profile catalogue must parse");
+        profiles
+    }
+
+    #[test]
+    fn an_unset_key_is_not_a_keyless_declaration() {
+        let gateways = keyless_gateways(
+            vec![provider("keyed"), provider("keyless"), provider("unprofiled")],
+            &profiles(),
+            [],
+        );
+        assert_eq!(
+            gateways,
+            vec![("keyless".to_string(), "https://keyless.example/v1".to_string())],
+            "only the declared keyless provider may be offered to the free router"
+        );
+    }
+
+    #[test]
+    fn authority_keyless_providers_join_without_duplicates() {
+        let gateways = keyless_gateways(
+            vec![provider("keyless")],
+            &profiles(),
+            [
+                ("keyless".to_string(), "https://keyless.example/v1".to_string()),
+                ("vireonix".to_string(), "https://vireonix.example/v1".to_string()),
+            ],
+        );
+        assert_eq!(
+            gateways,
+            vec![
+                ("keyless".to_string(), "https://keyless.example/v1".to_string()),
+                ("vireonix".to_string(), "https://vireonix.example/v1".to_string()),
+            ]
+        );
     }
 }

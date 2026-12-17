@@ -34,7 +34,6 @@ import { Building2 } from "lucide-react";
 import { botDisplayName, type BotProfile } from "@/types/bots";
 import { archiveBot, deleteBot, runBotSmoke, botSmokeBadge } from "@/lib/bots";
 import {
-  fetchBotDetail,
   fetchBotEvents,
   fetchKanbanTasks,
   kanbanTasksFor,
@@ -64,6 +63,7 @@ import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
 import { BotScreenPanel } from "./BotScreenPanel";
 import { CapabilityScopePanel } from "./CapabilityScopePanel";
+import { loadBotDetail } from "./bot-detail-loader";
 import { Modal } from "@/components/ui";
 import { BotDetailPanel } from "@/components/chat-shell/BotDetailPanel";
 import {
@@ -202,6 +202,11 @@ function TabPanel({ tab, active, children }: { tab: HubTabId; active: HubTabId; 
 export function BotDetailView({ name }: { name: string }) {
   const [bundle, setBundle] = useState<BotDetailBundle | null>(null);
   const [loading, setLoading] = useState(true);
+  // The existence read's 404: the handle names no bot. While this is set the
+  // section panels are not mounted at all - each of them would probe a bot
+  // that is not there, which is exactly the duplicated 404 storm this page
+  // used to produce before it resolved the bot first.
+  const [missing, setMissing] = useState<string | null>(null);
   // The board is fleet-wide and lives behind its own client, so it is its own
   // read with its own failure — never folded into `fetchBotDetail`, where a
   // board outage would take the profile down with it.
@@ -252,9 +257,17 @@ export function BotDetailView({ name }: { name: string }) {
         if (!fresh()) return;
         setKanban({ state: "error", reason: errText(err) });
       });
-    const detail = await fetchBotDetail(name);
-    if (!fresh()) return;
-    setBundle(detail);
+    const result = await loadBotDetail(name, fresh);
+    if (result === null) return;
+    if (result.state === "unknown") {
+      // The handle names no bot: keep the honest unknown state and mount no
+      // section panel, so nothing probes the missing bot.
+      setMissing(result.reason);
+      setBundle(null);
+    } else {
+      setMissing(null);
+      setBundle(result.bundle);
+    }
     setLoading(false);
   }, [name]);
 
@@ -322,6 +335,8 @@ export function BotDetailView({ name }: { name: string }) {
   // a live log must not depend on re-running the whole 14-read fan-out. A
   // failed poll keeps the last good log; the next tick retries.
   useEffect(() => {
+    // Nothing to poll for a handle that names no bot.
+    if (missing !== null) return;
     const tick = () => {
       if (typeof document === "undefined" || document.visibilityState !== "visible") return;
       const token = generation.current;
@@ -340,9 +355,9 @@ export function BotDetailView({ name }: { name: string }) {
     };
     const timer = window.setInterval(tick, 10_000);
     return () => window.clearInterval(timer);
-  }, [name]);
+  }, [name, missing]);
 
-  if (loading && !bundle) {
+  if (loading && !bundle && missing === null) {
     return (
       <div className="p-8 text-sm text-muted-foreground" role="status">
         Loading {name}…
@@ -408,28 +423,51 @@ export function BotDetailView({ name }: { name: string }) {
   if (chatMessages && chatMessages.length > 0) tabCounts.chats = chatMessages.length;
   if (assignedTasks && assignedTasks.length > 0) tabCounts.work = assignedTasks.length;
 
+  const header = (
+    <AgentHubHeader
+      name={name}
+      bot={bot}
+      smokeBadge={<SmokeBadge badge={botSmokeBadge(bot)} />}
+      smokeBusy={smokeBusy}
+      deleteBusy={deleteBusy}
+      confirmingDelete={confirmingDelete}
+      archiveBusy={archiveBusy}
+      confirmingArchive={confirmingArchive}
+      onOpenChat={() => navigate(workspaceViewUrl("chat"))}
+      onEdit={() => setEditing(true)}
+      onRunSmoke={() => void runSmoke()}
+      onRefresh={() => void load()}
+      onRequestDelete={() => setConfirmingDelete(true)}
+      onConfirmDelete={() => void runDelete()}
+      onCancelDelete={() => setConfirmingDelete(false)}
+      onRequestArchive={() => setConfirmingArchive(true)}
+      onConfirmArchive={() => void runArchive()}
+      onCancelArchive={() => setConfirmingArchive(false)}
+    />
+  );
+
+  // The existence read answered 404: the handle names no bot. Say so once and
+  // stop - mounting the tab panels would probe every sub-resource of a bot
+  // that is not there, which is the duplicated 404 storm this page fixes.
+  if (missing !== null) {
+    return (
+      <main className="mx-auto w-full max-w-[1180px] space-y-6 px-4 py-6 sm:px-6">
+        {header}
+        <AgentHubSummary items={summary} />
+        <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
+          <p className="text-sm font-medium text-destructive">The bot profile could not be loaded.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Gateway said: <span className="font-mono">{missing}</span>. The identity rows below are unknown,
+            not empty.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto w-full max-w-[1180px] space-y-6 px-4 py-6 sm:px-6">
-      <AgentHubHeader
-        name={name}
-        bot={bot}
-        smokeBadge={<SmokeBadge badge={botSmokeBadge(bot)} />}
-        smokeBusy={smokeBusy}
-        deleteBusy={deleteBusy}
-        confirmingDelete={confirmingDelete}
-        archiveBusy={archiveBusy}
-        confirmingArchive={confirmingArchive}
-        onOpenChat={() => navigate(workspaceViewUrl("chat"))}
-        onEdit={() => setEditing(true)}
-        onRunSmoke={() => void runSmoke()}
-        onRefresh={() => void load()}
-        onRequestDelete={() => setConfirmingDelete(true)}
-        onConfirmDelete={() => void runDelete()}
-        onCancelDelete={() => setConfirmingDelete(false)}
-        onRequestArchive={() => setConfirmingArchive(true)}
-        onConfirmArchive={() => void runArchive()}
-        onCancelArchive={() => setConfirmingArchive(false)}
-      />
+      {header}
 
       {smokeError && (
         <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">

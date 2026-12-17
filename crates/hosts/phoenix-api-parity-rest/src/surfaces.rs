@@ -1929,13 +1929,15 @@ pub async fn free_probe(
         Ok(providers) => providers,
         Err(error) => return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, error),
     };
-    let candidates = configured
+    let profiles = state.config.provider_profiles();
+    let authority = state
+        .config
+        .keyless_authority_providers()
         .into_iter()
-        .filter(|candidate| {
-            candidate.enabled
-                && candidate.api_key.is_empty()
-                && (provider == "all" || candidate.id == provider)
-        })
+        .map(|kp| (kp.id, kp.base_url));
+    let candidates = crate::free_router::keyless_gateways(configured, &profiles, authority)
+        .into_iter()
+        .filter(|(id, _)| provider == "all" || id == &provider)
         .collect::<Vec<_>>();
     if provider != "all" && candidates.is_empty() {
         return bad("the requested provider is not an enabled keyless provider");
@@ -1953,7 +1955,7 @@ pub async fn free_probe(
     let agent = state.agent.clone();
     let probe_ids: Vec<String> = candidates
         .iter()
-        .map(|candidate| candidate.id.clone())
+        .map(|(id, _)| id.clone())
         .collect();
     let probe_results = futures_util::stream::iter(probe_ids)
         .map(|provider_id| {

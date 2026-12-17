@@ -89,6 +89,9 @@ export function assertRustRoutes(required, { files, parityFiles, mounts, read = 
     const root = mount.root === "parity" ? PARITY_SOURCE : API_SOURCE;
     const body = maskRust(routerBody(mount.file, mount.operation ?? "router", read, root)).replace(/\s+/g, "");
     const directMerge = body.includes(`.merge(${mount.contribution})`);
+    const familyMount = mount.family && body.includes(
+      `.mount_host_family("${mount.family}",${mount.contribution})`,
+    );
     const routeGroupMacroStart = body.indexOf("macro_rules!merge_route_group");
     const firstRouteGroupCall = body.indexOf("merge_route_group!(", routeGroupMacroStart);
     const routeGroupMacro = routeGroupMacroStart >= 0 && firstRouteGroupCall >= 0
@@ -97,12 +100,15 @@ export function assertRustRoutes(required, { files, parityFiles, mounts, read = 
     const macroFeedsRouter = routeGroupMacro.includes("router=router.merge(routes);");
     const escapedContribution = mount.contribution.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const macroInvocation = new RegExp(`merge_route_group!\\([^,]*,${escapedContribution}\\);`).test(body);
-    assert.ok(directMerge || (macroFeedsRouter && macroInvocation),
+    assert.ok(directMerge || familyMount || (macroFeedsRouter && macroInvocation),
       `${mount.file} does not compose ${mount.contribution}`);
   }
 }
 
-export const coreMount = (contribution) => ({ file: "lib.rs", operation: "router_with_extras", contribution });
+export const coreMount = (contribution) => ({ file: "lib.rs", operation: "router_with_extras", contribution, family: ({
+  "routes::core::router()": "core",
+  "routes::execution::router()": "execution",
+})[contribution] });
 export const parityMount = (contribution) => ({ file: "routes/mod.rs", root: "parity", contribution });
 
 /**
@@ -120,10 +126,20 @@ export function assertParityWired(read = (file) => readFileSync(file, "utf8")) {
   const lib = read(new URL("../../../crates/hosts/phoenix-api/src/lib.rs", import.meta.url));
   const stripped = lib.replace(/\s+/g, "");
   const viaExtras = stripped.indexOf(".merge(extras.parity_routes.take()");
-  const inCrate = stripped.indexOf(".merge(routes::parity::router())");
+  const inCrate = stripped.indexOf('.mount_host_family("parity",routes::parity::router())');
   const mergeAt = viaExtras !== -1 ? viaExtras : inCrate;
   const layerAt = stripped.indexOf(".layer(auth_middleware.clone())");
   assert.ok(mergeAt !== -1, "lib.rs does not compose the parity router (via extras or in-crate)");
   assert.ok(layerAt !== -1, "lib.rs lost the auth middleware layer");
   assert.ok(mergeAt < layerAt, "the parity router must compose BEFORE the auth middleware layer");
+}
+
+export function assertHostFamilyWired({ file = "lib.rs", operation = "router_with_extras", family, contribution }, read = (path) => readFileSync(path, "utf8")) {
+  const body = maskRust(routerBody(file, operation, read)).replace(/\s+/g, "");
+  const mountAt = body.indexOf(`.mount_host_family("${family}",${contribution})`);
+  assert.notEqual(mountAt, -1, `${file} does not mount ${family} family router ${contribution}`);
+  if (family === "evolution") {
+    const authAt = body.indexOf(".layer(auth_middleware.clone())", mountAt);
+    assert.notEqual(authAt, -1, "evolution routes must be wrapped by auth middleware");
+  }
 }

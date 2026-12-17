@@ -94,7 +94,74 @@ Defects opened: D-1..D-12 in `PHOENIX_UI_LIVE_TEST_PLAN.md`.
 Held back on purpose: the middleware half of D-6 (`crates/hosts/phoenix-api/src/lib.rs`) is gated green (check 0, 6 new tests) but that file also carries another lane's uncommitted edits, so it stays uncommitted until its owner integrates. The D-11 write-conflict fix is still in progress.
 
 
+## 2026-12-17 - UI live preflight + first prompt turn (browser-driven)
+
+Revision `77a4b87e` + local diff; backend `phoenix serve` on 127.0.0.1:8181 (`/api/health` 200, `/api/ops/status` 200 `database:true`); Vite dev UI 127.0.0.1:3000; external SurrealDB ws://127.0.0.1:8000. Model lane: `vireonix/auto` (Auto (Vireonix anonymous)). Plan: `PHOENIX_UI_LIVE_TEST_PLAN.md`.
+
+| Case | Result | Evidence |
+|---|---|---|
+| U-00 preflight | PASS | `/api/health` 200 `{status:ok, version:0.1.0}`; `/api/ops/status` 200 `{database:true}` |
+| U-01 UI load | PASS | shell renders (sidebar 48 nav controls, composer textarea present, 1715 chars body text); 0 console errors; 0 4xx/5xx among 88 first-paint `/api/*` requests |
+| U-02 reload persistence | PASS | reload re-rendered the same shell (1708 chars), composer present, 0 console errors, 0 4xx/5xx |
+| U-02a stale thread pointer | FAIL -> D-1 still open | `/?thread=thr_0199...dead`: 7x 404 (`subagent-batches`, `goal` x2, `messages/page` x2, `runs` x2) + 9 console errors (incl. 2x "Failed to fetch thread history ... thread not found"); UI recovers, composer usable |
+| U-03 layout | PARTIAL / BLOCKED | at the available viewport (912x670): horizontal overflow 0, composer visible (642x36, bottom 556). Narrow/wide resize cannot be exercised - the browser tool set has no viewport control |
+| U-10 `hi` | PASS with observations | typed in the real composer; streamed reply completed and rendered ("Hi! 👋 ..."); `POST /api/threads/thr_b04b1e2b.../runs/stream` 200 (SSE), run settled, 80.4k tokens, 3 tool calls. Observations: the agent called `messages_room_manage` (listed and created a room) for a plain "hi", and a transient 502 on `/suggestions` logged one console error during the turn (endpoint returns 200 `{data:[]}` afterwards) |
+
+D-1: re-observed on this revision (still open in the register). No new defect rows beyond that; the `/suggestions` 502 and the room-creating tool calls are recorded here as evidence for triage.
+
+### Phase 1 - bots (same session)
+
+| Case | Result | Evidence |
+|---|---|---|
+| B-01 create bot | PASS | UI form -> `sweep-bot-d1217a` in `/api/bots` (total 4 -> 5) and in the roster after Refresh; id `d86aa581-7cc8-4efa-8204-c0656e49d498` |
+| B-02 edit bot | FAIL -> D-32 | Save sequence: `PUT /api/bots/sweep-bot-d1217a/subagent-preset` 500 twice; `department` stayed `qa`, `display_name` stayed null, `updated_at` unchanged. By record UUID the same PUT returns 200. Fix applied in `bot_repository.rs`; cargo check EXIT=0; live re-verify pending restart |
+| B-03 palette/room list | PASS (palette) | `@b` in the composer lists all 5 bots (tag rows + "Make this the agent for this chat" rows); note: `fill` does not update the React caret state - type mentions via key events. Room "Bot to add" list not yet checked |
+| B-04 detail page | PASS with D-33 | `/bots/sweep-bot-d1217a` renders every section (identity, runtime, capabilities, tabs); unknown handle shows the honest "could not be loaded ... unknown, not empty" state but fires 11 endpoints x2 = 22 console 404s. `/bots/` (empty handle) redirects to `/?view=bots` and loads the roster - D-18 verified fixed at this revision |
+| B-06 bot mode chat | PASS with attribution defect | Switch row set the chat agent to `sweep-bot-d1217a` (header/rail agree); prompt "Reply with exactly BOTMODE-OK..." answered `BOTMODE-OK. Do not use tools`; bubble is still labeled "Phoenix Assistant" (I-14); 415 console error on `/api/bots/.../match` (D-34); transient `/suggestions` 502 again |
+| B-05 delete bot | FAIL -> D-37 + D-38 | UI More -> Delete -> Confirm: `DELETE /api/bots/sweep-bot-d1217a` 500, bot still in `/api/bots`; the same delete by UUID returned 200 and removed it. After deletion the bot still appeared in the project crew and the room's members |
+
+### Phase 4 - kanban (same session)
+
+| Case | Result | Evidence |
+|---|---|---|
+| Board load | PASS with env note | 3 plugin cards load; live stream reports "No live stream (16s) · Retry" in the dev UI because the Vite proxy holds the SSE response (gateway direct returns 200 text/event-stream); 12s polling keeps the board current. Zero console errors |
+| K-02 create card via form | PASS | "New task" -> title/description/stage Doing/agent sweep-bot -> `POST .../cards` 201; plugin API now lists `card-5dbd6c19-3a8d-458e-87e8-4527e6db8a6f` (4 total) |
+| K-04 move card | FAIL -> D-35 | "Move forward" arrow: no request, stage unchanged in API. Edit dialog Stage Doing -> Done + Save: only a dependencies POST was sent; card still `in_progress`. No move request exists in the network log for either path |
+| K-06 delete card | PASS | Edit task -> Delete removed it: plugin API 3 cards, `Sweep card d1217a` absent |
+| K-04 re-run after fix | PASS | after the D-35 lane's fix: Doing -> forward opens the editor on Blocked with the required reason field; saving persisted `column_id: blocked` and history `Doing → Blocked` in the plugin API. Residual D-39: the reason text stayed local-only (`blocked_reason: null`) |
+| K-07 board stream | observed | the board pill showed "Live" on later loads (the SSE through the Vite proxy is not always held); two-tab board sync not re-run this session |
+
+### Phase 3 - messages (same session)
+
+| Case | Result | Evidence |
+|---|---|---|
+| MS-01 project room opens | PASS | `# project-prj_01a28184...` opens cleanly ("No messages yet", 2 members, composer) - no "Could not read this room", zero console errors |
+| MS-02 send + persist | PASS | UI composer send -> `GET /api/groups/UI%20Loop%20Room/messages` returns `gmsg_01a28426707c757db366d08201fe9db9` author `operator` (11 rows) |
+| MS-03 two-tab live | PASS | second tab (no reload) received `sweep-msg2-d1217a: live delivery check` from the first tab |
+| MS-04 bot mention | PASS with notes | `@builder-bot reply with exactly SWEEP-REPLY-OK...` in the project room: system ACK plus a real bot-authored reply `SWEEP-REPLY-OK` (builder-bot) - D-17/D-19 did not reproduce here; admission did not refuse the reply after the ACK |
+| Room naming wart | observed | Rooms named `#UI Loop Room`, `# #UI Loop Room`, `# ##UI Loop Room` coexist - agent-created rooms get a doubled `#`. Improvement candidate, not filed |
+
+### Phase 2 - projects (same session)
+
+| Case | Result | Evidence |
+|---|---|---|
+| PR-01 create project | PASS (with known wart) | `Sweep Project d1217a` `prj_01a284281a26704b90686493d684033e`: name, folder `...\\sandbox\\sweep-project-d1217a` and instructions marker all persisted correctly (D-13's folder drop gone); `description` still mirrors `instructions` (known merged column) |
+| PR-02 crew add | PASS | `qa-helper` added via Crew roster: UI "Crew 1" and `/api/projects/{id}/members` lists the row (role worker, state active); second add `sweep-bot-d1217a` -> 2 members in UI and API |
+| PR-03 room at 2 members | PARTIAL | No room auto-provisioned at the 2nd member (`/api/groups/by-project/{id}` returned 0). Clicking the project "Room" button created `grp_01a28429691f779186b89fc1dc7324d3` with both members and `project_id` set; Messages then lists it |
+
+### Tier 1 - chat basics (same session)
+
+| Case | Result | Evidence |
+|---|---|---|
+| U-17 stop mid-stream | PASS | long counting prompt -> "Stop generating" clicked after streaming started: stream halted, no spinner, honest note ("stopped locally ... server cancellation is not confirmed here; check Runs before retrying") + "Try again", composer idle |
+
+Fixes applied and verified this session: D-1, D-33, D-35, D-36 (frontend; each with a RED->GREEN unit test and a live browser re-run), D-34 (`frontend/src/lib/bots.ts`; gateway POST returns 200), D-32 and D-37 (`bot_repository.rs`; cargo check EXIT=0), D-38 (`bot_repository.rs` delete cascade; `cargo check -p phoenix-storage-swarm-repos --all-targets -j 1` EXIT=0 and the isolated-DB test `deleting_a_bot_clears_only_its_crew_and_room_memberships` 1 passed / 0 failed EXIT=0 under my own `Run-IsolatedDbTests.ps1` run). Live re-verify of the Rust fixes needs a gateway rebuild/restart (shared instance, not authorized here; the stack was down at the end of the session anyway).
+
 ## Blocked / unrun (with the exact reason)
+
+| Gate | Status | Reason |
+|---|---|---|
+| Per-bot isolation UI cases (BI-03/06/08/10/11) | BLOCKED | the in-app browser disconnected mid-session and the `browser` toolset was removed from the catalog; bot-mode switching cannot be driven without it. API-level parts of Phase 1A recorded in `PHOENIX_AUTONOMOUS_SWEEP_PLAN.md` |
 
 | Gate | Status | Reason |
 |---|---|---|

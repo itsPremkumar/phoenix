@@ -96,6 +96,12 @@ import {
   prepareRegenerate,
   prepareEditRegenerate,
 } from "@/lib/runs";
+import {
+  createThreadReads,
+  httpStatusOf,
+  isUnusableThreadStatus,
+  ThreadGoneError,
+} from "@/lib/thread-reads";
 import { rateMessage } from "@/lib/feedback";
 import {
   suggestionsEnabled,
@@ -1095,6 +1101,12 @@ export default function ChatView({
 
   const localThreadMetaRef = useRef<Record<string, ThreadMeta>>({});
   const historyLoadGenerationRef = useRef(0);
+  // Shared single-flight/liveness state for every read keyed to the open
+  // thread: history, goal, runs and usage. StrictMode mounts each effect twice
+  // in development, and a deep link to a thread the server no longer has used
+  // to fan out one 404 per consumer per mount before the first 404 handler
+  // could clear the selection.
+  const [threadReads] = useState(createThreadReads);
   // Bumped by the reconnect notice's "Reload history" action; the history
   // effect below depends on it, so re-reading the open thread is a real
   // re-read of the same id rather than a no-op state write.
@@ -1514,13 +1526,17 @@ export default function ChatView({
   // The thread the network-bubble timeline is read for. `local-*` ids are
   // browser-only archive rows, and the outage timeline is a server-side durable
   // record, so there is nothing to read for them and asking would be a guaranteed
-  // 404 every poll.
+  // 404 every poll. A thread the server already confirmed unusable is excluded
+  // for the same reason: the recovery is about to clear it.
   const networkWaitThreadId = useMemo(
     () =>
-      activeThreadId && !activeThreadId.startsWith("local-") && !activeThreadId.startsWith("new-")
+      activeThreadId &&
+      !activeThreadId.startsWith("local-") &&
+      !activeThreadId.startsWith("new-") &&
+      !threadReads.isGone(activeThreadId)
         ? activeThreadId
         : null,
-    [activeThreadId],
+    [activeThreadId, threadReads],
   );
   const activeProjectThreadCount = useMemo(
     () =>
@@ -1983,6 +1999,50 @@ export default function ChatView({
       const generation = historyLoadGenerationRef.current + 1;
       historyLoadGenerationRef.current = generation;
       const threadId = activeThreadId!;
+      /**
+       * The server says this id is not a usable conversation: it was deleted
+       * (404), the id is malformed (400), or a stale id was restored from this
+       * computer. Leaving it selected keeps the network-wait poller, the
+       * subagent-batch poller, the goal read and the token-usage read firing
+       * errors forever. Drop it from every place it is persisted and fall back
+       * to a fresh conversation instead.
+       *
+       * Runs at most once per id: the two StrictMode effect instances would
+       * otherwise clear and flash twice for the same dead link.
+       */
+      const recoverMissingThread = () => {
+        if (!threadReads.claimRecovery(threadId)) return;
+        setThreads((previous) =>
+          previous.filter((thread) => thread.thread_id !== threadId),
+        );
+        delete localThreadMetaRef.current[threadId];
+        setActiveThreadId(null);
+        if (typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          if (params.get("thread") === threadId) {
+            params.delete("thread");
+            const search = params.toString();
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+            );
+          }
+        }
+        void persistLocalHistory(
+          () => removeLocalThread(threadId),
+          "The conversation is gone from the server, but its local copy could not be removed.",
+        );
+        flash(
+          "That conversation no longer exists on the server, so it was removed from this computer.",
+        );
+      };
+      // A re-entered dead link recovers from the remembered verdict instead of
+      // repeating the verdict fan-out.
+      if (threadReads.isGone(threadId)) {
+        recoverMissingThread();
+        return;
+      }
       setGoalReadError(null);
       // Never leave a previous conversation's goal and controls attached to
       // this thread while its history and server goal are still loading.
@@ -1997,8 +2057,11 @@ export default function ChatView({
       // history/archive reads. Start it immediately so a slow history request
       // cannot leave a reopened conversation displaying only its cached goal.
       async function loadGoal() {
+        if (threadReads.isGone(threadId)) return;
         try {
-          const threadGoal = await fetchGoal(threadId);
+          const threadGoal = await threadReads.read("goal", threadId, () =>
+            fetchGoal(threadId),
+          );
           if (historyLoadGenerationRef.current !== generation) return;
           setGoalLoading(false);
           setGoalReadError(null);
@@ -2030,6 +2093,9 @@ export default function ChatView({
             );
           }
         } catch (error) {
+          // A tombstoned thread is being recovered by the history read; that
+          // is not a goal failure to report.
+          if (error instanceof ThreadGoneError) return;
           if (historyLoadGenerationRef.current === generation) {
             setGoalLoading(false);
             setGoalDetails(null);
@@ -2040,39 +2106,25 @@ export default function ChatView({
       }
       void loadGoal();
 
-      const history = await fetchThreadHistoryResult(threadId);
+      let history: Awaited<ReturnType<typeof fetchThreadHistoryResult>>;
+      try {
+        history = await threadReads.read("history", threadId, () =>
+          fetchThreadHistoryResult(threadId),
+        );
+      } catch (error) {
+        // Tombstoned between the check above and this call: recover without
+        // asking the server again.
+        if (error instanceof ThreadGoneError) {
+          recoverMissingThread();
+          return;
+        }
+        throw error;
+      }
       if (historyLoadGenerationRef.current !== generation) return;
 
-      if (!history.ok && history.status === 404) {
-        // The server no longer knows this conversation: it was deleted, or a
-        // stale id was restored from this computer. Leaving it selected keeps
-        // the subagent-batch poller, the goal read and the token-usage read
-        // firing 404s forever. Drop it from every place it is persisted and
-        // fall back to a fresh conversation instead.
-        setThreads((previous) =>
-          previous.filter((thread) => thread.thread_id !== threadId),
-        );
-        delete localThreadMetaRef.current[threadId];
-        setActiveThreadId(null);
-        if (typeof window !== "undefined") {
-          const params = new URLSearchParams(window.location.search);
-          if (params.get("thread") === threadId) {
-            params.delete("thread");
-            const search = params.toString();
-            window.history.replaceState(
-              null,
-              "",
-              `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
-            );
-          }
-        }
-        void persistLocalHistory(
-          () => removeLocalThread(threadId),
-          "The conversation is gone from the server, but its local copy could not be removed.",
-        );
-        flash(
-          "That conversation no longer exists on the server, so it was removed from this computer.",
-        );
+      if (!history.ok && isUnusableThreadStatus(history.status)) {
+        threadReads.markGone(threadId);
+        recoverMissingThread();
         return;
       }
 
@@ -2121,7 +2173,9 @@ export default function ChatView({
       }
 
       try {
-        const tokenUsage = await fetchTokenUsage(threadId);
+        const tokenUsage = await threadReads.read("usage", threadId, () =>
+          fetchTokenUsage(threadId),
+        );
         if (historyLoadGenerationRef.current === generation)
           setUsage(tokenUsage);
       } catch {
@@ -2130,7 +2184,7 @@ export default function ChatView({
       if (historyLoadGenerationRef.current === generation) setSuggestions([]);
     }
     void loadMessages();
-  }, [activeThreadId, historyReloadToken]);
+  }, [activeThreadId, historyReloadToken, threadReads]);
 
   /**
    * A run admitted before this page loaded keeps executing on the server, but
@@ -2163,10 +2217,23 @@ export default function ChatView({
     let timer: number | null = null;
     const poll = async () => {
       if (cancelled) return;
+      // A thread the server already confirmed missing must not be read again,
+      // even by a retry timer that outlived its effect.
+      if (threadReads.isGone(threadId)) return;
       let runs: Awaited<ReturnType<typeof listThreadRuns>>;
       try {
-        runs = await listThreadRuns(threadId);
-      } catch {
+        runs = await threadReads.read("runs", threadId, () =>
+          listThreadRuns(threadId),
+        );
+      } catch (error) {
+        // A 400 or 404 is a verdict about the id, not a transient failure:
+        // remember it so the history recovery clears the thread, and never
+        // enter the retry loop.
+        if (isUnusableThreadStatus(httpStatusOf(error))) {
+          threadReads.markGone(threadId);
+          return;
+        }
+        if (threadReads.isGone(threadId)) return;
         // A failed check is not a verdict: keep watching and try again.
         timer = window.setTimeout(() => void poll(), RUN_WATCH_INTERVAL_MS);
         return;
@@ -2223,7 +2290,7 @@ export default function ChatView({
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [activeThreadId, isLoading, historyReloadToken]);
+  }, [activeThreadId, isLoading, historyReloadToken, threadReads]);
 
   // The Gateway attaches the latest completion verdict to the persisted goal
   // when a run ends. Refresh that state once per run so the goal bar reports
@@ -2241,6 +2308,9 @@ export default function ChatView({
 
     let cancelled = false;
     const threadId = activeThreadId;
+    // The thread is already known dead: the history recovery owns it, and a
+    // goal read here would only produce another 404.
+    if (threadReads.isGone(threadId)) return;
     void fetchGoal(threadId).then((threadGoal) => {
       if (cancelled) return;
       setGoalReadError(null);
@@ -2269,7 +2339,7 @@ export default function ChatView({
       if (!cancelled) setGoalReadError(errMsg(error));
     });
     return () => { cancelled = true; };
-  }, [activeThreadId, isLoading]);
+  }, [activeThreadId, isLoading, threadReads]);
 
   // Restore this conversation's specialist bot once bots are known.
   useEffect(() => {
@@ -3877,6 +3947,10 @@ export default function ChatView({
 
   const openThread = (id: string) => {
     stopVoiceForNavigation();
+    // An explicit navigation re-probes a thread this session saw 404: the
+    // server may have restored it, and a remembered verdict must not hide a
+    // real conversation.
+    threadReads.forget(id);
     // A project picked for an unsent draft does not carry over to the thread
     // that is actually opened; the thread's own server project is the truth.
     setPendingProjectId(null);
