@@ -402,26 +402,29 @@ export interface ProactiveEngineConfig {
   __raw?: Record<string, unknown>;
 }
 
+/**
+ * The engine status the plugin reports, named after what it measured.
+ *
+ * `cards_emitted` and `pending_cards` are different facts: an engine can emit
+ * nothing and still hold a backlog in its inbox, so the panel shows both rather
+ * than letting "0 emitted" read as "nothing waiting". Only counters the server
+ * actually sends are represented here; nothing is filled in with a zero.
+ */
 export interface ProactiveEngineStatus {
   enabled: boolean;
   kill_switch: boolean;
-  judgment_mode: ProactiveJudgmentMode;
-  autonomous_mode: ProactiveAutonomousMode;
   attention_state: ProactiveAttentionState;
   ticks_run: number;
   signals_observed: number;
   cards_emitted: number;
-  cards_digested: number;
-  autonomous_actions: number;
-  dropped_by_gate: number;
-  deferred_by_gate: number;
-  model_judgments: number;
+  cards_batched: number;
+  briefs_rendered: number;
+  anomalies_raised: number;
+  trust_changes: number;
   dispatched?: number;
   dispatch_failures?: number;
   shadow_cards?: number;
   pending_cards: number;
-  insights_stored: number;
-  anomalies_last_tick: number;
 }
 
 export interface ProactiveTrustRecord {
@@ -491,33 +494,29 @@ type WireEngineStatus = {
 };
 
 // The plugin returns { engine: EngineStatus, kill_switch_engaged, pending_cards }
-// with snake_case counters, while the UI reads a flattened, renamed shape.
-// Without this every dashboard stat rendered "undefined".
+// with snake_case counters. Each UI number below is one wire field, renamed
+// only where the UI's name is clearer; a field the server does not send is
+// absent, never a hardcoded 0. `pending_cards` is the inbox backlog and stays
+// separate from `cards_emitted` so the two are read as the different facts
+// they are. judgment/autonomous mode live in config, not status.
 function normalizeStatus(payload: WireEngineStatus | null): ProactiveEngineStatus | null {
   if (!payload || typeof payload !== "object" || !payload.engine) return null;
   const e = payload.engine;
   return {
     enabled: e.running ?? false,
     kill_switch: payload.kill_switch_engaged ?? false,
-    // judgment/autonomous mode live in config, not status; the UI reads them
-    // from engineConfig. These are type-satisfying placeholders only.
-    judgment_mode: "heuristic" as ProactiveJudgmentMode,
-    autonomous_mode: "off" as ProactiveAutonomousMode,
     attention_state: (e.attention_state as ProactiveAttentionState) ?? "available",
     ticks_run: e.total_ticks ?? 0,
     signals_observed: e.signals_processed ?? 0,
     cards_emitted: e.suggestions_emitted ?? 0,
-    cards_digested: e.cards_batched ?? 0,
-    autonomous_actions: e.trust_changes ?? 0,
-    dropped_by_gate: 0,
-    deferred_by_gate: 0,
-    model_judgments: e.briefs_rendered ?? 0,
+    cards_batched: e.cards_batched ?? 0,
+    briefs_rendered: e.briefs_rendered ?? 0,
+    anomalies_raised: e.anomalies_raised ?? 0,
+    trust_changes: e.trust_changes ?? 0,
     ...(e.dispatched !== undefined ? { dispatched: e.dispatched } : {}),
     ...(e.dispatch_failures !== undefined ? { dispatch_failures: e.dispatch_failures } : {}),
     ...(e.shadow_cards !== undefined ? { shadow_cards: e.shadow_cards } : {}),
     pending_cards: payload.pending_cards ?? 0,
-    insights_stored: 0,
-    anomalies_last_tick: e.anomalies_raised ?? 0,
   };
 }
 

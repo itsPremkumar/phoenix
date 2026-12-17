@@ -514,10 +514,11 @@ export function ProactiveSection() {
                       <StatCard label="Ticks Run" value={String(engineStatus.ticks_run)} />
                       <StatCard label="Signals Seen" value={String(engineStatus.signals_observed)} />
                       <StatCard label="Cards Emitted" value={String(engineStatus.cards_emitted)} />
+                      <StatCard label="Cards Pending" value={String(engineStatus.pending_cards)} />
                       <StatCard label="Kanban Dispatched" value={engineStatus.dispatched == null ? "—" : String(engineStatus.dispatched)} />
                       <StatCard label="Shadow Cards" value={engineStatus.shadow_cards == null ? "—" : String(engineStatus.shadow_cards)} />
                       <StatCard label="Dispatch Failures" value={engineStatus.dispatch_failures == null ? "—" : String(engineStatus.dispatch_failures)} />
-                      <StatCard label="Autonomous Acts" value={String(engineStatus.autonomous_actions)} />
+                      <StatCard label="Trust Changes" value={String(engineStatus.trust_changes)} />
                     </div>
                   )}
                 </StateBoundary>
