@@ -71,6 +71,14 @@ export interface ChannelProvider {
   description: string;
   configured: boolean;
   /**
+   * Whether the server says a connect attempt can succeed (`connectable`), or
+   * `null` when the payload did not say. `false` is the server's own refusal:
+   * the section disables Connect and shows `unavailableReason` instead.
+   */
+  connectable: boolean | null;
+  /** The server's own sentence for a provider that cannot connect, or `null`. */
+  unavailableReason: string | null;
+  /**
    * The fields the server will accept for this provider
    * (`POST /api/channels/{provider}/runtime-config` values), taken from
    * `GET /api/channels/providers`. Empty when the server sent none — the
@@ -116,6 +124,13 @@ export async function listProviders(): Promise<ChannelProviderCatalog> {
       name: String(pick(p, ["name", "display_name"], "")),
       description: String(pick(p, ["description"], "")),
       configured: Boolean(pick(p, ["configured", "connected"], false)),
+      // `connectable: false` is the server refusing the connect outright; an
+      // absent flag is unknown (null), never silently false.
+      connectable: typeof p.connectable === "boolean" ? p.connectable : null,
+      unavailableReason:
+        typeof p.unavailable_reason === "string" && p.unavailable_reason.length > 0
+          ? p.unavailable_reason
+          : null,
       credentialFields: asList(p.credential_fields, ["fields"])
         .map((f) => ({
           name: String(pick(f, ["name"], "")),

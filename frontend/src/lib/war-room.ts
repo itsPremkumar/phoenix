@@ -20,7 +20,6 @@ import {
   type Analytics,
   type ContributionDraft,
   type MemberReceipt,
-  type QuorumDecision,
   type RunListItem,
   type RunStatus,
   type StageResult,
@@ -51,12 +50,6 @@ interface BackendWarContribution {
   stance?: string;
   body?: string;
   created_at?: string;
-}
-
-interface BackendWarTally {
-  supports?: number;
-  opposes?: number;
-  unsure?: number;
 }
 
 function mapRoomState(state: string | undefined): RunStatus | "unreadable" {
@@ -94,12 +87,8 @@ function mapRecordToListItem(record: BackendWarRoomRecord, room = "war-room"): R
 function mapRecordToRun(
   record: BackendWarRoomRecord,
   contributions: BackendWarContribution[],
-  tally: BackendWarTally | undefined,
   roomScope = "war-room",
 ): WarRoomRun {
-  const agreeing: string[] = [];
-  const dissenting: string[] = [];
-  const isolated: string[] = [];
   const dissentText: Record<string, string> = {};
   const byRound = new Map<number, BackendWarContribution[]>();
   for (const c of contributions) {
@@ -108,51 +97,13 @@ function mapRecordToRun(
     list.push(c);
     byRound.set(r, list);
     const author = c.author ?? "unknown";
-    if (c.stance === "supports") {
-      if (!agreeing.includes(author)) agreeing.push(author);
-    } else if (c.stance === "opposes") {
-      if (!dissenting.includes(author)) dissenting.push(author);
-      if (c.body) dissentText[author] = c.body;
-    } else if (!isolated.includes(author)) {
-      isolated.push(author);
-    }
+    if (c.stance === "opposes" && c.body) dissentText[author] = c.body;
   }
-  const agree = tally?.supports ?? agreeing.length;
-  const disagree = tally?.opposes ?? dissenting.length;
-  const amend = tally?.unsure ?? isolated.length;
-  const totalVotes = agree + disagree + amend;
-  const passed = record.state === "agreed" || record.state === "closed" || record.state === "succeeded";
-  const quorum: QuorumDecision | null =
-    totalVotes > 0 || tally
-      ? {
-          stage: "deliberation",
-          policy: record.policy ?? "any",
-          required_votes: 1,
-          eligible_voters: totalVotes,
-          agree,
-          disagree,
-          amend,
-          total_votes: totalVotes,
-          passed,
-          proposal_id: record.id,
-          engine_status: record.state ?? "open",
-          engine_agrees_with_policy: passed,
-          consensus: {
-            agreeing,
-            dissenting,
-            isolated,
-            unparsed: [],
-            agreed_claims: [],
-            dissent_text: dissentText,
-            correlated_groups: {},
-            correlation_adjusted: false,
-            agreement_ratio: totalVotes > 0 ? agree / totalVotes : 0,
-          },
-          collusion: { flagged: false, similarity: 0, reasons: [], redundant_members: [] },
-          taint_findings: [],
-          human_line: `${agree} support, ${disagree} oppose, ${amend} unsure (${record.policy ?? "any"})`,
-        }
-      : null;
+  // The stored-room route sends the room record, its contributions and a
+  // stance tally - never a quorum decision. No `required_votes`, eligible
+  // voter count or pass/fail verdict was measured, so none is invented here:
+  // the header reports no recorded quorum, the policy is still the run's
+  // strategy, and every contribution stays readable in the transcript.
 
   const stages: StageResult[] = Array.from(byRound.entries())
     .sort(([a], [b]) => a - b)
@@ -175,8 +126,8 @@ function mapRecordToRun(
         duration_ms: Number.NaN,
         seq: idx + 1,
         persistence_error: "",
-        // A stance is not a claim stated in words; the stance is already
-        // counted in the quorum tally.
+        // A stance is not a claim stated in words; the stance stays on the
+        // transcript message, and no quorum decision is recorded to count it.
         claims: [],
         self_confidence: null,
         // War rooms record no taint screening (the analytics route states
@@ -222,7 +173,7 @@ function mapRecordToRun(
     // A room read from stored records carries no consensus verification and
     // no taint screen; the header badge must not imply either ran.
     verification: "unverified",
-    final_quorum: quorum,
+    final_quorum: null,
     transcript_errors: [],
     receipt_loss: [],
   };
@@ -252,11 +203,10 @@ export async function fetchWarRoom(runId: string, room?: string): Promise<WarRoo
     run?: WarRoomRun;
     data?: BackendWarRoomRecord;
     contributions?: BackendWarContribution[];
-    tally?: BackendWarTally;
   }>(`/api/war-rooms/${encodeURIComponent(runId)}${query}`);
   if (data.run) return data.run;
   if (data.data) {
-    return mapRecordToRun(data.data, data.contributions ?? [], data.tally, room ?? "war-room");
+    return mapRecordToRun(data.data, data.contributions ?? [], room ?? "war-room");
   }
   throw new Error(`War room ${runId} returned an empty response.`);
 }
@@ -304,7 +254,7 @@ export async function createWarRoom(question: string, policy: WarRoomPolicy = "a
   if (!data.data) {
     throw new Error("The war room was created but the server returned no record.");
   }
-  return mapRecordToRun(data.data, [], undefined);
+  return mapRecordToRun(data.data, []);
 }
 
 export interface ContributionReceipt {
@@ -346,5 +296,5 @@ export async function closeWarRoom(runId: string): Promise<WarRoomRun> {
   if (!data.data) {
     throw new Error(`War room ${runId} was closed but the server returned no record.`);
   }
-  return mapRecordToRun(data.data, [], undefined);
+  return mapRecordToRun(data.data, []);
 }

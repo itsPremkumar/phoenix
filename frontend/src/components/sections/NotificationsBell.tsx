@@ -26,6 +26,7 @@ import {
   showDesktopNotification,
   updateNotificationPreferences,
   type NotificationPreferences,
+  type NotificationPreferencesRead,
   type NotificationRecord,
 } from "@/lib/notifications";
 
@@ -76,7 +77,7 @@ export function NotificationsBell(props: {
   /** The badge label the server published with the count. */
   const [unreadBadge, setUnreadBadge] = useState<string>("");
   const [unreadError, setUnreadError] = useState<string | null>(null);
-  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [prefs, setPrefs] = useState<NotificationPreferencesRead | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
 
   const [open, setOpen] = useState(false);
@@ -375,20 +376,29 @@ export function NotificationsBell(props: {
                   <label className="flex items-center gap-2 text-[11px]">
                     <input
                       type="checkbox"
-                      checked={prefs.enabled !== false}
-                      disabled={busy}
+                      checked={prefs.enabled_reported && prefs.enabled !== false}
+                      disabled={busy || !prefs.enabled_reported}
                       onChange={(e) => void setPreference({ enabled: e.target.checked })}
                     />
                     Notifications on
+                    {!prefs.enabled_reported && (
+                      <span className="text-[9px] text-muted-foreground">not reported by the server</span>
+                    )}
                   </label>
                   <label className="flex items-center gap-2 text-[11px]">
                     <input
                       type="checkbox"
-                      checked={prefs.sound_enabled !== false}
-                      disabled={busy || prefs.enabled === false}
+                      // No sound preference row exists means the switch was never
+                      // read: an unchecked, disabled box says unknown, while a
+                      // checked one would claim sound is on.
+                      checked={prefs.sound_reported && prefs.sound_enabled !== false}
+                      disabled={busy || !prefs.sound_reported || prefs.enabled === false}
                       onChange={(e) => void setPreference({ sound_enabled: e.target.checked })}
                     />
                     <Volume2 className="size-3" aria-hidden="true" /> Notification sound
+                    {!prefs.sound_reported && (
+                      <span className="text-[9px] text-muted-foreground">not reported by the server</span>
+                    )}
                   </label>
                   <div className="flex items-center gap-2 text-[11px]">
                     <input

@@ -1494,9 +1494,20 @@ export function terminalStatusLabel(status: string | null): string {
   return status;
 }
 
-/** True only for a status the run record actually reported as complete. */
+/**
+ * Terminal statuses a run record reports for a run that ended normally.
+ *
+ * `success` is what the Gateway writes for a chat run; durable run records
+ * also report `completed`. Both are the server's vocabulary for "finished
+ * without an error" - a status it never uses is not accepted just because it
+ * sounds positive: `PARTIALLY_COMPLETED` is not in this set, and neither is a
+ * trailing-space variant, so neither earns a success badge or a recheck.
+ */
+const TERMINAL_SUCCESS_STATUSES = new Set(["success", "completed"]);
+
+/** True only for a status the run record actually reported as a terminal success. */
 export function isTerminalSuccess(status: string | null): boolean {
-  return status === "success";
+  return status !== null && TERMINAL_SUCCESS_STATUSES.has(status);
 }
 
 /**

@@ -328,3 +328,59 @@ test("a failed transcript read is a failure, not an empty transcript", async () 
   // would render "No transcript available", which claims nothing was recorded.
   assert.match(detail.props.transcriptError, /transcript store offline/);
 });
+
+test("a stored-room read invents no quorum threshold or verdict", async () => {
+  const hooks = await loadFile("react-hooks");
+  const { WarRoomRunsSection } = await loadFile("WarRoomRunsSection");
+  const model = await import(warRoomModelRef);
+
+  setHttpHandler((path) => {
+    if (path === "/api/war-rooms") {
+      return { data: [{ id: "A", question: "Topic A", state: "agreed", policy: "any" }] };
+    }
+    if (path.startsWith("/api/war-rooms/A?")) {
+      return {
+        data: { id: "A", question: "Topic A", state: "agreed", policy: "any" },
+        contributions: [
+          { id: "c1", author: "alice", stance: "supports", body: "yes", round: 1 },
+          { id: "c2", author: "bob", stance: "opposes", body: "no", round: 1 },
+        ],
+        // The route sends a stance tally, never a quorum decision: no
+        // required_votes, no eligible voters, no pass/fail verdict.
+        tally: { supports: 1, opposes: 1, unsure: 0 },
+      };
+    }
+    if (path.includes("/transcript")) return { messages: [], count: 0, gap_free: true };
+    throw new Error(`unexpected request ${path}`);
+  });
+
+  const mounted = await hooks.mount(WarRoomRunsSection, {});
+  const button = collect(mounted, (el) => el.type === "button" && typeof el.props.onClick === "function")[0];
+  assert.ok(button, "the run row is clickable");
+  button.props.onClick();
+  const tree = await hooks.rerender(WarRoomRunsSection, {});
+
+  const detail = collect(tree, (el) => typeof el.type === "function" && el.type.name === "RunDetail")[0];
+  assert.ok(detail);
+  const run = detail.props.run;
+  assert.equal(run.final_quorum, null, "no quorum decision was sent, so none is reported");
+  assert.ok(run.stages.every((stage) => stage.quorum === null), "stages carry no invented quorum either");
+  // The header says no quorum was recorded, and still names the policy.
+  const summary = model.summariseRun(run);
+  assert.match(summary, /no quorum recorded/);
+  assert.match(summary, /\(any\)/);
+  assert.doesNotMatch(summary, /\d+\/\d+ agreed/);
+});
+
+test("a duration percentile over zero closed rooms is not a measured zero", async () => {
+  const { durationTile } = await loadFile("WarRoomRunsSection");
+  // The analytics route sends count beside p50/p95; with no closed room both
+  // percentiles are 0.0 and printing "0ms" would claim a measurement.
+  const empty = durationTile({ count: 0, p50: 0, p95: 0, max: 0 });
+  assert.equal(empty.value, "not measured");
+  assert.match(empty.sub, /no room has closed/);
+  const measured = durationTile({ count: 2, p50: 0.5, p95: 1.2, max: 2 });
+  assert.equal(measured.value, "1.2s");
+  assert.match(measured.sub, /p50 500ms/);
+  assert.match(measured.sub, /2 closed rooms/);
+});

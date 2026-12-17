@@ -23,7 +23,7 @@
  * | `declared_input_window: null` | *not declared*, never `0` — an unmeasured window is not an empty one |
  * | `usable_input_window: null` | *not derivable*, because the size of the room is unknown |
  * | `clamped: true` | amber, naming the floor the reserve was clamped to |
- * | `escalation_candidate: null` | *none larger declared*, distinct from escalation being switched off |
+ * | `escalation_candidate: null` | *not reported* — no larger-window comparison was sent |
  * | `escalation_enabled: null` | *not reported* — no policy section at all, not "disabled" |
  * | an unrecognised `reason` string | rendered verbatim |
  */

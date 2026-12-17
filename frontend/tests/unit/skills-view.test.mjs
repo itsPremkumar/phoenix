@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -106,9 +107,28 @@ test("the header sentence, controls and both forms are retained", () => {
 
 test("the enabled count and the proposal review sentence are retained", () => {
   assert.match(section, /\{enabledCount\} of \{skills\.length\} enabled/);
-  assert.match(section, /Review requested \(\{proposals\.length\}\) — the agent proposes new skills, you approve them\./);
+  // The count is only a count when the read answered; a failed read says so.
+  assert.match(
+    section,
+    /Review requested \(\{readAnswered \? proposals\.length : "not read"\}\) — the agent proposes new skills, you approve them\./,
+  );
   assert.match(section, />Approve</);
   assert.match(section, />Reject</);
+});
+
+test("a failed proposals read rejects instead of rendering as zero proposals", async () => {
+  // The client used to catch every failure and return [], which the page then
+  // rendered as "No proposals waiting" - a failure wearing an empty state.
+  const httpUrl = controllableHttpStubUrl();
+  const skills = await import(moduleUrl("skills", { stubs: { "./http": httpUrl } }));
+  const { setHttpHandler } = await import(httpUrl);
+  setHttpHandler(() => {
+    throw new Error("proposals store offline");
+  });
+  await assert.rejects(skills.listProposals(), /proposals store offline/);
+  // An answered empty list is still a measured zero.
+  setHttpHandler(() => ({ proposals: [] }));
+  assert.deepEqual(await skills.listProposals(), []);
 });
 
 test("the library still filters on name and description", () => {

@@ -342,7 +342,12 @@ export function ChannelsSection() {
                         </div>
                         {p.description && <p className="text-xs text-agent-ink-secondary mt-1 line-clamp-2">{p.description}</p>}
                         <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <Btn variant="ghost" onClick={() => onConnect(p.id)} disabled={isBusy(busyKey("connect", p.id))}>
+                          <Btn
+                            variant="ghost"
+                            onClick={() => onConnect(p.id)}
+                            disabled={p.connectable === false || isBusy(busyKey("connect", p.id))}
+                            title={p.connectable === false ? (p.unavailableReason ?? "The server reports this provider cannot connect.") : undefined}
+                          >
                             <PlugZap className="size-3.5" />{" "}
                             {busyAction === busyKey("connect", p.id) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
                           </Btn>
@@ -361,6 +366,11 @@ export function ChannelsSection() {
                             </button>
                           )}
                         </div>
+                        {p.connectable === false && (
+                          <p className="mt-1.5 text-xs text-agent-ink-secondary">
+                            Cannot connect: {p.unavailableReason ?? "the server did not say why"}
+                          </p>
+                        )}
                         {configuringId === p.id && (
                           <form
                             className="mt-2 space-y-2 border-t border-agent-line-subtle pt-2"

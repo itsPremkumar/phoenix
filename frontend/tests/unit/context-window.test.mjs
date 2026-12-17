@@ -219,7 +219,7 @@ test("a clamped reserve is disclosed, not shown as a clean derivation", () => {
   assert.equal(view.clamped, true);
   assert.equal(view.tone, "amber");
   assert.equal(view.usableText, "1,024");
-  assert.equal(view.escalationText, "none larger declared");
+  assert.equal(view.escalationText, "not reported");
 });
 
 test("a healthy window renders green with its escalation target named", () => {

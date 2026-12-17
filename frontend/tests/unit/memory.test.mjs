@@ -431,13 +431,13 @@ test("fetchLifecycleWatermark queries the substrate route and returns the waterm
   assert.ok(!calls[1].path.includes("owner="), "the server ignores an owner parameter");
 });
 
-test("fetchLifecycleWatermark returns null on failure", async () => {
+test("fetchLifecycleWatermark rejects on failure instead of reading as no watermark", async () => {
   const { memory } = loadMemory(() => {
     throw new Error("service unavailable");
   });
 
-  const res = await memory.fetchLifecycleWatermark();
-  assert.equal(res, null);
+  // A 503 is not "no watermark recorded yet": the caller shows the failure.
+  await assert.rejects(memory.fetchLifecycleWatermark(), /service unavailable/);
 });
 
 test("promoteSensoryFrame posts to the sensory promote route", async () => {

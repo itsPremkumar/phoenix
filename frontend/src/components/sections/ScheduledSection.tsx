@@ -38,6 +38,29 @@ function tabLabel(id: ScheduledTab): string {
 }
 
 /**
+ * The schedule line's next-run words.
+ *
+ * A stored `next_run_at` is not automatically a future run: a paused, completed
+ * or failed job keeps the timestamp it had when it stopped, and a past
+ * timestamp on a live job is overdue. Only a future timestamp on a live job is
+ * "next" - the others are labelled for what they are.
+ */
+export function nextRunLabel(
+  task: Pick<ScheduledTask, "status" | "next_run">,
+  now: number = Date.now(),
+): string {
+  if (!task.next_run) return "";
+  const at = new Date(task.next_run);
+  if (Number.isNaN(at.getTime())) return ` • next run unreadable: ${task.next_run}`;
+  const when = at.toLocaleString();
+  if (task.status === "paused" || task.status === "completed" || task.status === "failed") {
+    return ` • not scheduled (${task.status}); stored next run: ${when}`;
+  }
+  if (at.getTime() <= now) return ` • next run overdue since ${when}`;
+  return ` • next: ${when}`;
+}
+
+/**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
  * Inactive panels are hidden, not unmounted: a half-written schedule, the cron
@@ -250,7 +273,7 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                       </div>
                       <p className="mt-1 text-xs text-agent-ink-secondary line-clamp-2">{t.prompt}</p>
                       <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">
-                        {describeSchedule(t)}{t.timezone ? ` • ${t.timezone}` : ""}{t.next_run ? ` • next: ${new Date(t.next_run).toLocaleString()}` : ""}
+                        {describeSchedule(t)}{t.timezone ? ` • ${t.timezone}` : ""}{nextRunLabel(t)}
                       </p>
                       {t.last_status && <p className="mt-1 text-xs text-agent-ink-tertiary">Last run: <span className="font-medium text-agent-ink-primary">{t.last_status}</span></p>}
                       <div className="mt-2.5 flex flex-wrap gap-2">

@@ -115,6 +115,12 @@ export interface IntegrationHealth {
   manifest_found: boolean | null;
   manifest_version: string | null;
   coverage: Record<string, ClassCoverage>;
+  /**
+   * True when the payload carried a coverage block at all. The Rust host's
+   * plugin-row answer carries none, and `coverage: {}` from it must not be
+   * counted as "zero coverage classes measured".
+   */
+  coverage_reported: boolean;
   autonomy: AutonomyStatus;
   event_bus: EventBusStatus;
   peer_network: PeerNetworkSummary;
@@ -251,6 +257,8 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
   const rows = Array.isArray(d.data) ? d.data : null;
 
   const coverage: Record<string, ClassCoverage> = {};
+  const coverageReported =
+    d.coverage !== null && typeof d.coverage === "object" && !Array.isArray(d.coverage);
   const rawCoverage = rec(d.coverage);
   for (const [section, value] of Object.entries(rawCoverage)) {
     const c = rec(value);
@@ -295,6 +303,7 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
     manifest_found: manifestFound,
     manifest_version: envelopeOptStr(d.manifest_version),
     coverage,
+    coverage_reported: coverageReported,
     autonomy: toAutonomy(d.autonomy),
     event_bus: toEventBus(d.event_bus),
     peer_network: toPeerNetwork(d.peer_network),

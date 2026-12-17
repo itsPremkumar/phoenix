@@ -222,6 +222,7 @@ test("the envelope is normalised, not passed through: capabilities sort and unwi
   assert.deepEqual(health.unwired, ["war_room_tool"], "the unwired list must reach the UI verbatim");
   assert.deepEqual(health.capabilities.map((c) => c.id), ["alpha", "zulu"], "capabilities are sorted by id");
   assert.equal(health.capabilities_reported, true);
+  assert.equal(health.coverage_reported, true, "a coverage block was sent");
   // absent optional `error` stays absent, never coerced to a string
   assert.equal(health.capabilities[0].error, undefined);
 });
@@ -296,6 +297,7 @@ test("the Rust host's plugin rows are mapped, and an unreported manifest is null
   assert.equal(health.peer_network.reported, false);
   assert.deepEqual(health.capabilities, []);
   assert.equal(health.capabilities_reported, false, "no catalog was sent, so the panel must not claim an empty one");
+  assert.equal(health.coverage_reported, false, "no coverage block was sent, so the tab must not count zero classes");
   assert.deepEqual(health.unwired, []);
 });
 
@@ -311,6 +313,35 @@ test("the unwired badge refuses a count when the manifest was not reported", () 
   assert.match(markup, />unwired unknown</);
   assert.doesNotMatch(markup, GREEN);
   assert.doesNotMatch(markup, />0</);
+});
+
+test("a capability ratio and a coverage count appear only when their block was sent", async () => {
+  // The Rust host's plugin-row answer carries neither block. Rendering
+  // "Capabilities 0/0 enabled" or a "(0)" tab count there claims a measurement
+  // that never happened.
+  const section = await loadUrl(sectionUrl);
+  const unmeasured = {
+    capabilities: [],
+    capabilities_reported: false,
+    coverage: {},
+    coverage_reported: false,
+  };
+  assert.equal(section.capabilitySummary(unmeasured), "not reported");
+  assert.equal(section.coverageTabCount(unmeasured), null);
+  assert.equal(section.coverageTabCount(null), null);
+
+  // An explicitly empty block IS a measured zero and keeps its number.
+  const measuredEmpty = { ...unmeasured, capabilities_reported: true, coverage_reported: true };
+  assert.equal(section.capabilitySummary(measuredEmpty), "0/0 enabled");
+  assert.equal(section.coverageTabCount(measuredEmpty), 0);
+
+  const measured = {
+    ...measuredEmpty,
+    capabilities: [{ enabled: true }, { enabled: false }],
+    coverage: { tools: {} },
+  };
+  assert.equal(section.capabilitySummary(measured), "1/2 enabled");
+  assert.equal(section.coverageTabCount(measured), 1);
 });
 
 test("plugin inventory reads the Rust host route and preserves lifecycle and health", async () => {

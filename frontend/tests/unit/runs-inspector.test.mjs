@@ -629,6 +629,18 @@ test("an unknown status string is preserved verbatim and never snapped to a know
   assert.equal(inspector.terminalStatusLabel(null), "terminal status not reported");
 });
 
+test("the terminal success vocabulary is the server's, not a guess from how a word sounds", () => {
+  // `success` is the chat-run status; durable records also report `completed`.
+  assert.equal(inspector.isTerminalSuccess("success"), true);
+  assert.equal(inspector.isTerminalSuccess("completed"), true);
+  // A partial completion is not a success, and a case or whitespace variant is
+  // a different string the server never sent.
+  assert.equal(inspector.isTerminalSuccess("PARTIALLY_COMPLETED"), false);
+  assert.equal(inspector.isTerminalSuccess("partial"), false);
+  assert.equal(inspector.isTerminalSuccess("success "), false);
+  assert.equal(inspector.isTerminalSuccess("failed"), false);
+});
+
 /* ══ 3. The transcript, the prompt and the answer ═══════════════════════════ */
 
 test("the transcript maps the prompt, the tool call and the final answer in order", async () => {
@@ -1392,6 +1404,24 @@ test("a successful run without declared acceptance criteria does not offer a rec
   });
   assert.match(markup, /No acceptance criteria were declared/);
   assert.doesNotMatch(markup, /Recheck evidence/);
+});
+
+test("a completed run with measured acceptance evidence still offers a recheck", () => {
+  // The badge has always been green for `completed`; the recheck control was
+  // gated on `success` alone, so the operator saw a finished run with no way
+  // to measure it again.
+  const markup = renderView({
+    ...BASE_STATE,
+    record: inspector.toRunRecord({ ...SUCCESS_RUN, status: "completed" }),
+    verification: {
+      status: "verified",
+      reason: null,
+      evaluator: "run_tool_readback",
+      criteria: [],
+      history: [],
+    },
+  });
+  assert.match(markup, /Recheck evidence/);
 });
 
 /* ══ 11. The whole view, on a real run ══════════════════════════════════════ */

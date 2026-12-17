@@ -953,6 +953,7 @@ function AnalyticsPanel({
   error: string | null;
   onRetry: () => void;
 }) {
+  const duration = analytics ? durationTile(analytics.duration_seconds) : null;
   return (
     <StateBoundary
       loading={analytics === null && error === null}
@@ -960,17 +961,13 @@ function AnalyticsPanel({
       skeleton={<SkeletonList rows={4} />}
       onRetry={onRetry}
     >
-      {analytics && (
+      {analytics && duration && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="Runs" value={String(analytics.runs)} sub={`${analytics.unreadable} unreadable`} />
             <StatCard label="Tainted runs" value={String(analytics.tainted_runs)} sub="screened contributions flagged" />
             <StatCard label="Stages with dissent" value={String(analytics.stages_with_dissent)} sub="minority views preserved" />
-            <StatCard
-              label="Duration p95"
-              value={formatDuration(analytics.duration_seconds.p95 * 1000)}
-              sub={`p50 ${formatDuration(analytics.duration_seconds.p50 * 1000)}`}
-            />
+            <StatCard label="Duration p95" value={duration.value} sub={duration.sub} />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Distribution title="By status" data={analytics.by_status} />
@@ -980,6 +977,25 @@ function AnalyticsPanel({
       )}
     </StateBoundary>
   );
+}
+
+/**
+ * The duration tiles' words.
+ *
+ * A percentile over zero closed rooms is not "0ms": no duration exists to
+ * summarise, so the tile must not present a measured zero. The server sends
+ * `count` beside the percentiles; when it is zero (or absent) the tile says
+ * so instead of printing a number it did not measure.
+ */
+export function durationTile(d: Analytics["duration_seconds"]): { value: string; sub: string } {
+  if (!(d.count > 0)) {
+    return { value: "not measured", sub: "no room has closed yet, so there is no duration to summarise" };
+  }
+  const rooms = `${d.count} closed room${d.count === 1 ? "" : "s"}`;
+  return {
+    value: formatDuration(d.p95 * 1000),
+    sub: `p50 ${formatDuration(d.p50 * 1000)} · ${rooms}`,
+  };
 }
 
 function Distribution({ title, data }: { title: string; data: Record<string, number> }) {

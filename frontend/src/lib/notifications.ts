@@ -84,7 +84,20 @@ export async function markAllNotificationsRead(): Promise<number> {
   return typeof d.marked_read === "number" ? d.marked_read : 0;
 }
 
-export async function fetchNotificationPreferences(): Promise<NotificationPreferences & { valid_types?: string[] }> {
+/**
+ * The preferences read, plus whether each switch was actually reported.
+ *
+ * The route answers one row per stored kind. A kind with no row is not "on":
+ * `sound_reported` / `enabled_reported` are false and the bell renders the
+ * switch as unknown instead of checked.
+ */
+export interface NotificationPreferencesRead extends NotificationPreferences {
+  valid_types?: string[];
+  enabled_reported: boolean;
+  sound_reported: boolean;
+}
+
+export async function fetchNotificationPreferences(): Promise<NotificationPreferencesRead> {
   const d = await get<Record<string, unknown>>("/notifications/preferences");
   // The backend returns a list of per-kind rows under `data`, not a single
   // preferences document. Map it into the shape the bell renders.
@@ -94,9 +107,14 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
   const types = Object.fromEntries(
     kinds.map((r) => [String(r.kind ?? ""), r.enabled !== false]),
   );
+  const allRow = rows.find((r) => r.kind === "all");
+  const soundRow = rows.find((r) => r.kind === "sound");
   return {
-    enabled: rows.find((r) => r.kind === "all")?.enabled !== false,
-    sound_enabled: rows.find((r) => r.kind === "sound")?.enabled !== false,
+    enabled: allRow?.enabled !== false,
+    sound_enabled: soundRow?.enabled !== false,
+    // Absence of a row is an unmeasured switch, not an enabled one.
+    enabled_reported: allRow !== undefined,
+    sound_reported: soundRow !== undefined,
     types,
     ...(Array.isArray(d.valid_types) ? { valid_types: d.valid_types as string[] } : {}),
   };
@@ -104,7 +122,7 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
 
 export async function updateNotificationPreferences(
   patch: Partial<NotificationPreferences>,
-): Promise<NotificationPreferences> {
+): Promise<NotificationPreferencesRead> {
   // The route requires { preferences: { <kind>: { enabled, channel } } };
   // sending a flat patch was rejected with HTTP 422.
   const preferences: Record<string, Record<string, unknown>> = {};

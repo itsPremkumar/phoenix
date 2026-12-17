@@ -47,21 +47,25 @@ export interface SkillProposal {
   reason?: string | undefined;
 }
 
+/**
+ * The proposals awaiting review.
+ *
+ * A failed read rejects with the server's reason: `[]` must only ever mean the
+ * server answered with no proposals, never that the proposals could not be
+ * read. (The route itself is another lane's; this client keeps the failure
+ * distinguishable from a measured zero.)
+ */
 export async function listProposals(): Promise<SkillProposal[]> {
-  try {
-    const d = await get<unknown>("/skills/proposals");
-    return asList(d, ["proposals", "data"]).map((p, i) => ({
-      id: String(pick(p, ["id", "proposal_id"], `proposal-${i}`)),
-      name: String(pick(p, ["name", "skill_name"], "")),
-      // proposal_json emits title/rationale/body/state — the old keys left
-      // every review row blank and permanently "pending".
-      description: String(pick(p, ["description", "reason", "title", "rationale", "body"], "")),
-      status: String(pick(p, ["status", "state"], "proposed")),
-      reason: typeof p.reason === "string" ? p.reason : typeof p.rationale === "string" ? p.rationale : undefined,
-    }));
-  } catch {
-    return [];
-  }
+  const d = await get<unknown>("/skills/proposals");
+  return asList(d, ["proposals", "data"]).map((p, i) => ({
+    id: String(pick(p, ["id", "proposal_id"], `proposal-${i}`)),
+    name: String(pick(p, ["name", "skill_name"], "")),
+    // proposal_json emits title/rationale/body/state — the old keys left
+    // every review row blank and permanently "pending".
+    description: String(pick(p, ["description", "reason", "title", "rationale", "body"], "")),
+    status: String(pick(p, ["status", "state"], "proposed")),
+    reason: typeof p.reason === "string" ? p.reason : typeof p.rationale === "string" ? p.rationale : undefined,
+  }));
 }
 
 export async function approveProposal(id: string): Promise<void> {

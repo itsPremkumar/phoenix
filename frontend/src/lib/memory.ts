@@ -970,6 +970,9 @@ export interface SensoryPromoteResponse {
  * workspace; it reads no `owner` query parameter. The argument is therefore a
  * workspace: sending it as `owner` was silently ignored, and the default
  * workspace's watermark came back labelled with a name that was never queried.
+ *
+ * A failed read rejects with the route's own reason. `null` means only that the
+ * route answered with no body - a 503 must never render as "no watermark yet".
  */
 export async function fetchLifecycleWatermark(
   workspace?: string,
@@ -977,15 +980,11 @@ export async function fetchLifecycleWatermark(
   const params = new URLSearchParams();
   if (workspace) params.set("workspace", workspace);
   const suffix = params.toString() ? `?${params.toString()}` : "";
-  try {
-    const body = await get<LifecycleWatermarkResponse | null>(
-      `/memory/substrate/lifecycle/watermark${suffix}`,
-    );
-    if (!body || typeof body !== "object") return null;
-    return body;
-  } catch {
-    return null;
-  }
+  const body = await get<LifecycleWatermarkResponse | null>(
+    `/memory/substrate/lifecycle/watermark${suffix}`,
+  );
+  if (!body || typeof body !== "object") return null;
+  return body;
 }
 
 /** Promote a sensory frame into an episodic memory record (`POST /api/memory/substrate/sensory/promote`). */

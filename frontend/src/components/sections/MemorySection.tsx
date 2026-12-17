@@ -589,8 +589,11 @@ export function MemorySection() {
     try {
       const res = await fetchLifecycleWatermark(watermarkWorkspace.trim() || undefined);
       setLifecycleWatermark(res?.watermark ?? null);
+      setAuxErrors((prev) => ({ ...prev, watermark: null }));
     } catch (e) {
-      setSubstrateError(errMsg(e));
+      // Kept on the watermark card: a failed watermark read is not a failure of
+      // the substrate records list beside it.
+      setAuxErrors((prev) => ({ ...prev, watermark: errMsg(e) }));
     } finally {
       setWatermarkLoading(false);
     }

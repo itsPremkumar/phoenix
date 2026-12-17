@@ -100,6 +100,19 @@ test("the empty-state action still opens the create form", () => {
   assert.match(section, /title="Nothing scheduled"[\s\S]*?action=\{<Btn onClick=\{\(\) => setTab\("new"\)\}>/);
 });
 
+test("a stale next_run_at is not called the next run", () => {
+  // The row printed `next: <stored timestamp>` unconditionally: a paused or
+  // completed job advertised a run that will never happen, and an overdue
+  // active job looked scheduled.
+  assert.match(section, /export function nextRunLabel\(/);
+  assert.match(section, /task\.status === "paused" \|\| task\.status === "completed" \|\| task\.status === "failed"/);
+  assert.match(section, /not scheduled \(\$\{task\.status\}\); stored next run:/);
+  assert.match(section, /next run overdue since/);
+  assert.match(section, /next run unreadable/);
+  // The unconditional interpolation is gone; the row goes through the helper.
+  assert.match(section, /\{describeSchedule\(t\)\}\{t\.timezone \? ` • \$\{t\.timezone\}` : ""\}\{nextRunLabel\(t\)\}/);
+});
+
 test("a schedule's Run history action still reads that schedule's runs", () => {
   assert.match(section, /onClick=\{\(\) => onRuns\(t\.id\)\}/);
   assert.match(section, /aria-label=\{`Run history for \$\{selectedTask\?\.title \?\? runsFor\}`\}/);

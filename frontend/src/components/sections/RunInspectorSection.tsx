@@ -95,7 +95,7 @@ type Tone = "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "i
  */
 function statusTone(status: string | null): Tone {
   if (status === null) return "gray";
-  if (status === "success" || status === "completed") return "green";
+  if (isTerminalSuccess(status)) return "green";
   if (status === "running" || status === "pending" || status === "queued" || status === "in_progress") return "blue";
   if (status === "error" || status === "failed" || status === "timed_out" || status === "interrupted") return "red";
   return "gray";

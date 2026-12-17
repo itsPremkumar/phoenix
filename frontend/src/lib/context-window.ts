@@ -190,7 +190,10 @@ export function modelWindowView(r: ContextWindowRow): ModelWindowView {
     declaredText: declared.toLocaleString(),
     usableText: r.usableInputWindow === null ? "not reported" : r.usableInputWindow.toLocaleString(),
     reservedText,
-    escalationText: r.escalationCandidate ?? "none larger declared",
+    // No larger-window comparison is sent by either envelope today, so a
+    // missing candidate is "not reported" - never "none larger declared",
+    // which would assert a comparison that never ran.
+    escalationText: r.escalationCandidate ?? "not reported",
     // Only an explicit `clamped: false` is a healthy derivation; a reserve the
     // server never evaluated is unknown, not green.
     tone: r.clamped === true ? "amber" : r.clamped === false ? "green" : "grey",

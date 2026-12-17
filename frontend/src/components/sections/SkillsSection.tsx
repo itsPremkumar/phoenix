@@ -263,7 +263,9 @@ export function SkillsSection() {
         <SkillsTabPanel id="proposals" active={tab === "proposals"}>
           <SettingsCard title="Proposals">
             <div className="py-3 space-y-2">
-              <p className="text-xs font-semibold">Review requested ({proposals.length}) — the agent proposes new skills, you approve them.</p>
+              <p className="text-xs font-semibold">
+                Review requested ({readAnswered ? proposals.length : "not read"}) — the agent proposes new skills, you approve them.
+              </p>
               {readBoundary({
                 hasData: proposals.length > 0,
                 empty: proposals.length === 0,

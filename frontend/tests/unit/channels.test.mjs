@@ -346,6 +346,37 @@ test("a provider row with no credential fields maps to none — the form invents
   const [provider] = (await listProviders()).providers;
   assert.deepEqual(provider.credentialFields, []);
   assert.deepEqual(provider.credentialValues, {});
+  // Absent connectability is unknown, never a silent `false`.
+  assert.equal(provider.connectable, null);
+  assert.equal(provider.unavailableReason, null);
+});
+
+test("a provider the server marks non-connectable keeps its reason", async () => {
+  // channels_ext.rs sends `connectable` and `unavailable_reason` on every row;
+  // dropping them offered a Connect button the server was certain to refuse.
+  const reason = "WeCom has no Phoenix delivery transport; credentials and health are recorded, delivery is refused.";
+  setResponses([
+    {
+      body: {
+        enabled: true,
+        providers: [
+          { id: "wecom", name: "WeCom", configured: false, connectable: false, unavailable_reason: reason },
+          { id: "telegram", name: "Telegram", configured: true, connectable: true, unavailable_reason: null },
+        ],
+      },
+    },
+  ]);
+  const [wecom, telegram] = (await listProviders()).providers;
+  assert.equal(wecom.connectable, false);
+  assert.equal(wecom.unavailableReason, reason);
+  assert.equal(telegram.connectable, true);
+  assert.equal(telegram.unavailableReason, null);
+});
+
+test("the chat-app card disables Connect on a non-connectable provider and shows the reason", () => {
+  const section = read("../../src/components/sections/ChannelsSection.tsx");
+  assert.match(section, /disabled=\{p\.connectable === false \|\| isBusy\(busyKey\("connect", p\.id\)\)\}/);
+  assert.match(section, /Cannot connect: \{p\.unavailableReason \?\? "the server did not say why"\}/);
 });
 
 test("saveChannelRuntimeConfig POSTs the provider's own route with a values envelope", async () => {

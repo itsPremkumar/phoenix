@@ -372,6 +372,31 @@ function loopRuntimeNote(health: IntegrationHealth): string {
   return `${health.autonomy.loops.filter((l) => l.enabled).length}/${health.autonomy.loops.length} enabled at runtime`;
 }
 
+/**
+ * The Manifest-coverage tab's count.
+ *
+ * `null` when the endpoint sent no coverage block: the Rust host's plugin-row
+ * answer carries none, and counting its absent block as 0 would render an
+ * unmeasured "(0)" beside the tab.
+ */
+export function coverageTabCount(health: IntegrationHealth | null): number | null {
+  if (health === null || !health.coverage_reported) return null;
+  return Object.keys(health.coverage).length;
+}
+
+/**
+ * The "Capabilities" row's words.
+ *
+ * A ratio only when a capability catalog was actually reported; otherwise the
+ * row says so instead of claiming "0/0 enabled" for a catalog that never
+ * arrived.
+ */
+export function capabilitySummary(health: IntegrationHealth): string {
+  if (!health.capabilities_reported) return "not reported";
+  const enabled = health.capabilities.filter((capability) => capability.enabled).length;
+  return `${enabled}/${health.capabilities.length} enabled`;
+}
+
 export function IntegrationSection() {
   const [health, setHealth] = useState<IntegrationHealth | null>(null);
   const [loading, setLoading] = useState(true);
@@ -402,13 +427,12 @@ export function IntegrationSection() {
   const capabilitiesReported = health?.capabilities_reported ?? false;
   const kinds = Array.from(new Set(caps.map((c) => c.kind))).sort();
   const shown = kindFilter === "all" ? caps : caps.filter((c) => c.kind === kindFilter);
-  const enabledCount = caps.filter((c) => c.enabled).length;
 
   /* A count appears only when its read actually answered: an absent list is not
      a count of zero. Plugins own their read inside the panel, so their tab has
      no page-level count. */
   const tabCounts: Record<IntegrationTab, number | null> = {
-    coverage: health === null ? null : Object.keys(health.coverage).length,
+    coverage: coverageTabCount(health),
     runtime: health === null || !health.autonomy.reported ? null : health.autonomy.loops.length,
     capabilities: health === null || !health.capabilities_reported ? null : caps.length,
     plugins: null,
@@ -477,7 +501,13 @@ export function IntegrationSection() {
                     {Object.keys(health.coverage).length === 0 ? (
                       <EmptyState
                         title="No coverage reported"
-                        hint="The Gateway returned no coverage classes; with no readable manifest there is nothing to diff."
+                        hint={
+                          !health.coverage_reported
+                            ? "The endpoint sent no manifest coverage block, so no coverage class was measured."
+                            : health.manifest_found === true
+                              ? "The manifest declares no classes to cover."
+                              : "The Gateway returned no coverage classes; with no readable manifest there is nothing to diff."
+                        }
                       />
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -528,7 +558,7 @@ export function IntegrationSection() {
                     </div>
                   )}
                   <SettingsRow label="Capabilities">
-                    <span className="text-xs text-muted-foreground">{enabledCount}/{caps.length} enabled</span>
+                    <span className="text-xs text-muted-foreground">{capabilitySummary(health)}</span>
                   </SettingsRow>
                   {health.generated_at && (
                     <SettingsRow label="Generated">
