@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Project } from "@/lib/projects";
 import { projectOptionLabel } from "@/lib/project-labels";
-import { projectStatusText } from "@/lib/chat-shell";
+import { pluralCount, projectStatusText } from "@/lib/chat-shell";
 import { threadTitle } from "@/lib/threads-ext";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import type { Thread } from "@/types/chat";
@@ -149,7 +149,7 @@ export function ProjectDropdownMenu({
           <Folder className="size-3.5 text-primary shrink-0" />
           <span className="font-semibold text-foreground truncate max-w-40">{projectName}</span>
           <span className="text-[11px] text-muted-foreground shrink-0">
-            • {project ? `${threadCount} chats` : "No project"}
+            • {project ? pluralCount(threadCount, "chat") : "No project"}
           </span>
           <ChevronDown
             className={`size-3 text-muted-foreground transition-transform dur-fast ${
@@ -176,7 +176,7 @@ export function ProjectDropdownMenu({
                   {projectName}
                 </span>
                 <span className="text-[11px] text-muted-foreground block truncate">
-                  {project ? `${threadCount} conversations in project` : "Individual chat outside any project"}
+                  {project ? `${pluralCount(threadCount, "conversation")} in project` : "Individual chat outside any project"}
                 </span>
               </div>
             </div>
@@ -267,7 +267,7 @@ export function ProjectDropdownMenu({
                   <div className="min-w-0">
                     <span className="font-medium block truncate">Existing project conversations</span>
                     <span className="text-[11px] text-muted-foreground block truncate">
-                      {threadCount > 0 ? `${threadCount} conversations recorded` : "No chats in this project yet"}
+                      {threadCount > 0 ? `${pluralCount(threadCount, "conversation")} recorded` : "No chats in this project yet"}
                     </span>
                   </div>
                 </div>

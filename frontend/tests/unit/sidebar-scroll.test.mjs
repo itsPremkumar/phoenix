@@ -101,12 +101,12 @@ test("Show more / Show fewer stay available on both lists", () => {
   // The manual override is the feature: the cap is a default, not a wall.
   assert.match(
     rail,
-    /Show \{hiddenStandalone\} more chats\.\.\./,
+    /Show \{pluralCount\(hiddenStandalone, "more chat"\)\}\.\.\./,
     "the standalone list needs its Show more control",
   );
   assert.match(
     rail,
-    /Show \{hiddenProjects\} more projects\.\.\./,
+    /Show \{pluralCount\(hiddenProjects, "more project"\)\}\.\.\./,
     "the project list needs its Show more control",
   );
   assert.equal(

@@ -20,7 +20,7 @@ import {
 import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { Project } from "@/lib/projects";
-import { WorkspaceView } from "@/lib/workspace-view";
+import { botDetailUrl, WorkspaceView } from "@/lib/workspace-view";
 import { botPresence, contextSentence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
 import { BotGlyph, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
@@ -107,7 +107,18 @@ export function ProjectContextHeader(props: ProjectContextHeaderProps) {
           onSelectBot={onSelectBot}
           onNewConversation={() => onNewConversation(project?.id ?? null)}
           onNewProject={onNewProject || (() => onOpenView("projects"))}
-          onViewConversations={() => {}}
+          /**
+           * The row is drawn unconditionally by the menu, so an empty handler
+           * is a dead control rather than a hidden one. A bot's conversations
+           * live on its own page (`/bots/:name` - Groups & rooms, direct
+           * messages), a real route reached by URL like every other bot-page
+           * link. With no bot selected there is no such page; the Messages
+           * workspace is the conversations view, so the row still lands.
+           */
+          onViewConversations={() => {
+            if (bot) window.location.assign(botDetailUrl(bot.name));
+            else onOpenView("messages");
+          }}
           onViewProjects={() => onOpenView("projects")}
           onOpenSettings={() => onOpenView("bots")}
           onOpenView={onOpenView}

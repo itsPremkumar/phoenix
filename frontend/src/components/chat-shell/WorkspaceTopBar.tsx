@@ -9,6 +9,7 @@ import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/opera
 import type { WorkspaceView } from "@/lib/workspace-view";
 import { useBrowserSession } from "@/components/BrowserSessionGate";
 import { hasOpenOverlay } from "@/lib/a11y";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 export interface WorkspaceTopBarProps {
   onOpenSearch: () => void;
@@ -75,16 +76,17 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onOpenSearch, searchShortcutEnabled]);
 
-  // Click outside listener for dropdowns
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
-        setProfileOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  // The profile panel's dismissal is the app-wide floating-menu behaviour
+  // (outside mousedown, Escape with focus returned to the trigger), not a
+  // private mousedown listener: the hand-rolled copy here never handled
+  // Escape at all, so a keyboard user could open the panel and not close it.
+  // In-place panel, so the one root is both refs, exactly as the other
+  // chat-shell dropdowns do it.
+  useFloatingMenu(profileRef, profileRef, {
+    open: profileOpen,
+    setOpen: setProfileOpen,
+    focusTriggerOnEscape: true,
+  });
 
   return (
     <header data-dense-controls="" data-lion-pet-keepout="" className="h-14 border-b border-border/60 bg-card/60 backdrop-blur-md px-4 flex items-center justify-between gap-4 shrink-0 z-30 select-none">
@@ -178,15 +180,17 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
           <button
             type="button"
             onClick={() => setProfileOpen((v) => !v)}
-            className="size-8 rounded-full bg-primary text-primary-foreground font-bold text-xs flex items-center justify-center elev-1 hover:opacity-90 transition-opacity ring-2 ring-background focus:outline-none"
+            className="size-8 rounded-full bg-primary text-primary-foreground font-bold text-xs flex items-center justify-center elev-1 hover:opacity-90 transition-opacity ring-2 ring-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
             title={userName ? `Operator: ${userName}` : `${ANONYMOUS_LABEL} — no name configured`}
             aria-label={userName ? `Operator profile: ${userName}` : "Operator profile menu"}
+            aria-expanded={profileOpen}
+            aria-controls={profileOpen ? "operator-profile-menu" : undefined}
           >
             {userInitials || ANONYMOUS_INITIALS}
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-card elev-3 p-2 text-xs z-50 animate-in fade-in zoom-in-95 dur-fast">
+            <div id="operator-profile-menu" className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-card elev-3 p-2 text-xs z-50 animate-in fade-in zoom-in-95 dur-fast">
               {/* Both lines used to be invented: the name was `"MK"`, and the
                   role read "Operator • Lead Administrator" as a flat string
                   regardless of whether anything had authorised anything. Phoenix

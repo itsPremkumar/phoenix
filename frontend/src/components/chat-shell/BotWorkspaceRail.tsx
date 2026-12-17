@@ -49,6 +49,7 @@ import {
   countLoadedProjectConversations,
   dedupeBots,
   groupConversations,
+  pluralCount,
   presenceLabel,
   projectStatusText,
   railRowFor,
@@ -672,7 +673,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                     onClick={() => setShowAllStandalone(true)}
                     className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
                   >
-                    Show {hiddenStandalone} more chats...
+                    Show {pluralCount(hiddenStandalone, "more chat")}...
                   </button>
                 ) : showAllStandalone &&
                   standalone.length > SIDEBAR_ROW_LIMIT ? (
@@ -1164,7 +1165,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                     onClick={() => setShowAllProjects(true)}
                     className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
                   >
-                    Show {hiddenProjects} more projects...
+                    Show {pluralCount(hiddenProjects, "more project")}...
                   </button>
                 ) : showAllProjects &&
                   displayedProjectRows.length > SIDEBAR_ROW_LIMIT ? (

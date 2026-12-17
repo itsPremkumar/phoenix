@@ -168,6 +168,35 @@ function FieldList({
   );
 }
 
+/**
+ * Fields the bot update route refuses.
+ *
+ * The PATCH authority is `BotPatch`
+ * (crates/kernel/phoenix-core/src/workforce.rs): it is `deny_unknown_fields`
+ * and declares only display_name, role, soul, model, department, capabilities,
+ * toolsets, skills, budget, max_concurrency and metadata. The keys below exist
+ * on the profile READ but not on the update request, so an editor for them
+ * could only ever end in a 422. They stay visible - the value is still worth
+ * reading - but locked, and the reason says so instead of implying the write
+ * would work.
+ *
+ * `bot-detail-panel.test.mjs` parses this set, `BOT_FIELDS` and `BotPatch`
+ * together, so a field the route learns to accept fails the test until it is
+ * unlocked here.
+ */
+const REJECTED_BY_BOT_PATCH: ReadonlySet<string> = new Set([
+  "avatar",
+  "reports_to",
+  "succession_fallback",
+  "responsibilities",
+  "routines",
+  "status",
+  "reputation_score",
+  "task_stats",
+  "heartbeat",
+  "last_active",
+]);
+
 function Field({
   field,
   original,
@@ -186,7 +215,8 @@ function Field({
   const id = `bot-field-${field.key}`;
   // A field the PATCH surface refuses renders locked: an input that can never
   // save is a control that lies about what it can do.
-  const locked = disabled || field.readOnly === true;
+  const rejectedByPatch = REJECTED_BY_BOT_PATCH.has(field.key);
+  const locked = disabled || field.readOnly === true || rejectedByPatch;
 
   const label = (
     <label htmlFor={id} className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
@@ -200,10 +230,14 @@ function Field({
           set by operator
         </span>
       )}
-      {field.readOnly && (
+      {(field.readOnly || rejectedByPatch) && (
         <span
           className="inline-flex items-center gap-1 text-[9px] font-normal px-1.5 py-0.5 rounded bg-muted text-muted-foreground"
-          title="The server's PATCH route refuses this field; the hint below names where it is written."
+          title={
+            rejectedByPatch
+              ? "The bot update route does not accept this field."
+              : "The server's PATCH route refuses this field; the hint below names where it is written."
+          }
         >
           <Lock className="size-2.5" />
           not editable here
@@ -212,7 +246,16 @@ function Field({
     </label>
   );
 
-  const hint = <p className="text-[11px] text-muted-foreground/80">{field.hint}</p>;
+  const hint = (
+    <>
+      <p className="text-[11px] text-muted-foreground/80">{field.hint}</p>
+      {rejectedByPatch && (
+        <p className="text-[11px] text-muted-foreground/80">
+          The bot update route does not accept this field; it is shown for reading only.
+        </p>
+      )}
+    </>
+  );
 
   if (field.kind === "longtext") {
     return (

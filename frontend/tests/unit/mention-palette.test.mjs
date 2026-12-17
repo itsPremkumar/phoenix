@@ -89,6 +89,29 @@ test("an empty roster's lone refused @everyone row is explained, and kept", () =
   );
 });
 
+test("an unread roster is never claimed to be empty", () => {
+  // While the roster is loading or its read failed, the palette knows nothing
+  // about how many bots exist. The "No bots available - create one in Bots"
+  // heading is a claim about the fleet, and rendering it beside the caller's
+  // own "Bot roster unavailable" note told the operator two different things.
+  for (const state of ["loading", "unavailable"]) {
+    const sections = mentionSections([everyone([])], state);
+    assert.equal(
+      sections.some((section) => /No bots available/.test(section.label)),
+      false,
+      `${state}: the empty-roster claim must wait for a readable roster`,
+    );
+    assert.equal(
+      sections.flatMap((section) => section.rows).length,
+      1,
+      `${state}: the refused row stays rendered`,
+    );
+  }
+  // A readable roster that is genuinely empty keeps the guidance.
+  const ready = mentionSections([everyone([])], "ready");
+  assert.match(ready[0].label, /No bots available/);
+});
+
 test("a refused @everyone with real targets keeps its row and adds no empty state", () => {
   // Over the fan-out ceiling is a refusal too, but the roster is not empty;
   // claiming "No agents available" there would be false.

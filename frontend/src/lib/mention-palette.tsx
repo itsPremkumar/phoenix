@@ -43,8 +43,24 @@ function emptySection(label: string): MentionSection {
   };
 }
 
-/** Rows grouped under their section heading, for the palette body. */
-export function mentionSections(rows: MentionRow[]): MentionSection[] {
+/** How a roster read stands, from the caller that owns it. */
+export type MentionRosterState = "loading" | "ready" | "unavailable";
+
+/**
+ * Rows grouped under their section heading, for the palette body.
+ *
+ * `rosterState` is load-bearing: the "No bots available" heading is a claim
+ * about the fleet, and it may only be made from a roster that was actually
+ * read. While the read is in flight, or after it failed, the caller already
+ * says which state it is in ("Reading the bot roster…" / "Bot roster
+ * unavailable — …"); repeating the empty-roster claim beside that note would
+ * contradict it. The default keeps every caller that has no roster state to
+ * report (the Messages palette) exactly as it was.
+ */
+export function mentionSections(
+  rows: MentionRow[],
+  rosterState: MentionRosterState = "ready",
+): MentionSection[] {
   if (rows.length === 0) {
     // A query that matched nothing says so. It must not claim the roster is
     // empty: the same silence is produced by a typo against a full roster.
@@ -65,8 +81,13 @@ export function mentionSections(rows: MentionRow[]): MentionSection[] {
   // `buildMentionRows` always emits an `@everyone` row, even for an empty
   // roster, where it resolves nobody and is refused. A lone refused row is a
   // dead end; the roster being empty is known from its zero targets, so the
-  // palette also says how to make the next tag possible.
-  if (rows.every((row) => row.mode === "everyone" && row.resolves.length === 0)) {
+  // palette also says how to make the next tag possible. That inference is only
+  // valid for a roster that was read: an unreadable one also produces zero
+  // targets, and "create one in Bots" would be advice based on a failed read.
+  if (
+    rosterState === "ready" &&
+    rows.every((row) => row.mode === "everyone" && row.resolves.length === 0)
+  ) {
     sections.unshift(emptySection("No bots available - create one in Bots"));
   }
   return sections;

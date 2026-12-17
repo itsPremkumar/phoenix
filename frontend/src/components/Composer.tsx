@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
+import React, { useRef, useEffect, useState, useMemo, useCallback, useId } from "react";
 import {
   Send,
   Square,
@@ -709,6 +709,18 @@ export function Composer({
   const [caret, setCaret] = useState<number>(0);
 
   /**
+   * The id base for the two keyboard-driven palettes.
+   *
+   * Focus stays in the textarea while the palettes are navigated, so the
+   * highlighted row can only be announced through `aria-activedescendant` -
+   * which needs stable option ids that stay unique when two composers share a
+   * page.
+   */
+  const paletteIdBase = useId();
+  const mentionListboxId = `${paletteIdBase}-mention`;
+  const slashListboxId = `${paletteIdBase}-slash`;
+
+  /**
    * Slash command family expansion state.
    * Tracks which command families are expanded to show subcommands.
    */
@@ -868,7 +880,32 @@ export function Composer({
   const mentionRows: MentionRow[] = mentionFilter ? mentionFilter.visible : [];
 
   /** Rows grouped under their section heading, for the palette body. */
-  const sections = useMemo(() => mentionSections(mentionRows), [mentionRows]);
+  const sections = useMemo(
+    () => mentionSections(mentionRows, mentionAgentsState),
+    [mentionRows, mentionAgentsState],
+  );
+
+  /**
+   * The option the textarea is announcing, if a palette is open.
+   *
+   * The textarea keeps focus while ↑↓ move the highlight, so this attribute is
+   * the only thing a screen reader can follow: without it the list is visual
+   * only. The `@` palette wins when both could be derived, matching the key
+   * handler's order (they cannot actually be open together).
+   */
+  const activeMentionRow = mentionTrigger ? mentionRows[mentionIndex] : undefined;
+  const activeDescendant = activeMentionRow
+    ? `${mentionListboxId}-${activeMentionRow.id}`
+    : visibleSuggestions.length > 0 && visibleSuggestions[selectedIndex]
+      ? `${slashListboxId}-${selectedIndex}`
+      : undefined;
+  // `aria-activedescendant` is only meaningful when the textarea also owns the
+  // listbox the option lives in, so the same choice names it here.
+  const activeListboxId = activeMentionRow
+    ? mentionListboxId
+    : visibleSuggestions.length > 0
+      ? slashListboxId
+      : undefined;
 
   /**
    * The persistent strip under the input, and why it is not optional.
@@ -1186,10 +1223,18 @@ export function Composer({
             </div>
           )}
 
-          <div className="max-h-64 overflow-y-auto p-1">
+          <div className="max-h-64 overflow-y-auto p-1" role="listbox" aria-label="Tag a bot">
             {sections.map((section) => (
-              <div key={section.id} className="mb-1 last:mb-0">
-                <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+              <div
+                key={section.id}
+                role="group"
+                aria-label={section.label}
+                className="mb-1 last:mb-0"
+              >
+                <div
+                  aria-hidden="true"
+                  className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70"
+                >
                   {section.icon}
                   <span>{section.label}</span>
                 </div>
@@ -1198,11 +1243,14 @@ export function Composer({
                   return (
                     <button
                       key={row.id}
+                      id={`${mentionListboxId}-${row.id}`}
                       type="button"
+                      role="option"
+                      aria-selected={index === mentionIndex}
+                      aria-disabled={disabled || undefined}
                       disabled={disabled}
                       onClick={() => selectMention(row)}
                       title={row.refusal || `Insert ${row.token}`}
-                      aria-selected={index === mentionIndex}
                       className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
                         disabled
                           ? "opacity-55 cursor-not-allowed"
@@ -1290,12 +1338,17 @@ export function Composer({
           <div
             ref={paletteListRef}
             className="max-h-80 overflow-y-auto p-1 divide-y divide-border/20"
+            role="listbox"
+            aria-label="Slash commands"
           >
             {visibleSuggestions.map((cmd, idx) => (
               <button
                 key={cmd.command}
+                id={`${slashListboxId}-${idx}`}
                 data-palette-index={idx}
                 type="button"
+                role="option"
+                aria-selected={idx === selectedIndex}
                 onClick={() => selectCommand(cmd)}
                 className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
                   idx === selectedIndex
@@ -1332,6 +1385,26 @@ export function Composer({
               <> · hiding {hiddenByToggle} row(s) the registry reports with no bound handler</>
             )}
           </div>
+        </div>
+      )}
+
+      {/* The "runnable only" filter hid every match.
+
+          The checkbox lives inside the palette above, so when the filter
+          hides the last row the palette unmounts and takes the only control
+          that could turn it back off with it. This notice is outside that
+          conditional and offers the undo directly. */}
+      {runnableOnly && suggestions.length > 0 && visibleSuggestions.length === 0 && (
+        <div className="absolute bottom-full mb-2 left-3 right-3 rounded-xl border border-border bg-popover/95 backdrop-blur-md elev-3 px-3 py-2 text-[11px] text-muted-foreground z-50">
+          All {suggestions.length} matching command{suggestions.length === 1 ? "" : "s"} are
+          hidden by “runnable only”.
+          <button
+            type="button"
+            onClick={() => setRunnableOnly(false)}
+            className="ml-1.5 font-semibold text-primary hover:underline"
+          >
+            Show them
+          </button>
         </div>
       )}
 
@@ -1557,6 +1630,8 @@ export function Composer({
           rows={1}
           aria-label="Message the agent"
           aria-describedby={authoritativeStatus ? "composer-tag-status" : undefined}
+          aria-controls={activeListboxId}
+          aria-activedescendant={activeDescendant}
           className="w-full resize-none bg-transparent px-3 py-2 text-sm focus:outline-none placeholder:text-muted-foreground max-h-48 text-foreground"
         />
 

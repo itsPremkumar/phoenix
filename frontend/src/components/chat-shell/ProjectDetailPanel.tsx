@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Activity,
   ExternalLink,
@@ -13,7 +13,6 @@ import {
   ShieldCheck,
   X,
   Plus,
-  Upload,
   FolderPlus,
   Folder,
   ChevronDown,
@@ -30,6 +29,7 @@ import {
   projectQuickActions,
   projectStatusText,
   projectConversationRows,
+  conversationListClaim,
   type QuickAction,
   type ProjectConversationRow,
   UNAVAILABLE_SOURCES,
@@ -39,6 +39,7 @@ import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
 import { WorkspaceView } from "@/lib/workspace-view";
 import { get } from "@/lib/http";
 import { Badge, Btn, SkeletonList } from "@/components/ui";
+import { nextInspectorTabIndex } from "@/components/chat/ChatInspector";
 import {
   CountTile,
   Failed,
@@ -87,15 +88,22 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   } = props;
 
   const [tab, setTab] = useState<"overview" | "conversations" | "files" | "tasks" | "settings">("overview");
+  // The tab row and its panel need ids that stay unique when the inspector
+  // column and the legacy shell both mount this panel.
+  const tabIdBase = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [threads, setThreads] = useState<ProjectThread[] | null>(null);
   const [threadsError, setThreadsError] = useState<string | null>(null);
-  const [loadingThreads, setLoadingThreads] = useState(false);
+  // Starts loading: the read effect runs on mount, and a `false` first paint
+  // would flash "No conversations in this project yet" before it began.
+  const [loadingThreads, setLoadingThreads] = useState(true);
   const [quickResult, setQuickResult] = useState<{ route: string; ok: boolean; text: string } | null>(null);
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
 
   const loadThreads = useCallback(async () => {
     if (!project) {
       setThreads([]);
+      setLoadingThreads(false);
       return;
     }
     setLoadingThreads(true);
@@ -119,6 +127,15 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   }, [project?.id]);
 
   const rows: ProjectConversationRow[] = threads ? projectConversationRows(threads) : [];
+  // One decision for both lists in this panel. The conversation read can be
+  // in flight, failed, empty or populated, and each is a different claim; the
+  // Overview strip used to check emptiness before checking the error, so a
+  // failed read rendered as "No conversations in this project yet."
+  const conversationClaim = conversationListClaim({
+    loading: loadingThreads && threads === null,
+    error: threadsError,
+    count: rows.length,
+  });
   const phase: string | null = null;
 
   const runQuickAction = async (action: QuickAction) => {
@@ -259,16 +276,37 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
 
       {/* ── 2. Segmented Pill Tabs ───────────────────────────────────── */}
       <div className="p-2 border-b border-border/50 shrink-0">
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5" role="tablist">
-          {tabs.map(([id, label, icon, count]) => {
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5" role="tablist" aria-label="Project inspector">
+          {tabs.map(([id, label, icon, count], index) => {
             const isSelected = tab === id;
             return (
               <button
                 key={id}
+                ref={(node) => {
+                  tabRefs.current[index] = node;
+                }}
                 type="button"
                 role="tab"
+                id={`${tabIdBase}-tab-${id}`}
                 aria-selected={isSelected}
+                /* Only the rendered panel exists, so only the selected tab may
+                   claim to control one; a dangling aria-controls is worse than
+                   none because AT follows it into nothing. */
+                aria-controls={isSelected ? `${tabIdBase}-panel` : undefined}
+                tabIndex={isSelected ? 0 : -1}
                 onClick={() => setTab(id)}
+                onKeyDown={(event) => {
+                  // Roving focus: arrows, Home and End move both the selection
+                  // and the focus. The reducer is the chat inspector's own, so
+                  // the two tab rows in this app cannot drift apart.
+                  const next = nextInspectorTabIndex(index, event.key, tabs.length);
+                  if (next === null) return;
+                  event.preventDefault();
+                  const target = tabs[next];
+                  if (!target) return;
+                  setTab(target[0]);
+                  tabRefs.current[next]?.focus();
+                }}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 cursor-pointer ${
                   isSelected
                     ? "bg-primary text-primary-foreground font-semibold shadow-xs"
@@ -293,7 +331,12 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
       </div>
 
       {/* ── 3. Tab Contents ──────────────────────────────────────────── */}
-      <div className="p-3 space-y-4 flex-1 overflow-y-auto">
+      <div
+        id={`${tabIdBase}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabIdBase}-tab-${tab}`}
+        className="p-3 space-y-4 flex-1 overflow-y-auto"
+      >
         {/* OVERVIEW TAB (Mirrors the Reference Design) */}
         {tab === "overview" && (
           <div className="space-y-4">
@@ -363,9 +406,15 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 </button>
               </div>
 
-              {loadingThreads && threads === null ? (
+              {conversationClaim === "error" ? (
+                <Failed
+                  what="Recent conversations"
+                  reason={threadsError || "The read failed without a reason."}
+                  onRetry={() => void loadThreads()}
+                />
+              ) : conversationClaim === "loading" ? (
                 <SkeletonList rows={2} />
-              ) : rows.length === 0 ? (
+              ) : conversationClaim === "empty" ? (
                 <div className="rounded-xl border border-dashed border-border/70 p-3 text-center text-xs text-muted-foreground">
                   No conversations in this project yet.
                 </div>
@@ -413,8 +462,12 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                   onClick={() => onOpenView("files")}
                   className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-border/70 bg-card hover:bg-muted text-foreground text-xs font-medium transition-colors cursor-pointer"
                 >
-                  <Upload className="size-3.5 text-muted-foreground" />
-                  <span>Add Files</span>
+                  {/* FilesSection reads one conversation's workspace and there is
+                      no project-scoped upload entry point, so this says what it
+                      does - opens the Files view - rather than promising an
+                      upload it cannot perform. */}
+                  <FileText className="size-3.5 text-muted-foreground" />
+                  <span>Open Files</span>
                 </button>
 
                 {onNewProject && (
@@ -470,16 +523,22 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 onClick={() => void loadThreads()}
                 disabled={loadingThreads}
                 className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted text-xs"
+                aria-label="Refresh conversations"
+                title="Refresh conversations"
               >
                 <RefreshCw className={`size-3 ${loadingThreads ? "animate-spin" : ""}`} />
               </button>
             </div>
 
-            {loadingThreads && threads === null ? (
+            {conversationClaim === "loading" ? (
               <SkeletonList rows={3} />
-            ) : threadsError ? (
-              <Failed what="Conversations" reason={threadsError} onRetry={() => void loadThreads()} />
-            ) : rows.length === 0 ? (
+            ) : conversationClaim === "error" ? (
+              <Failed
+                what="Conversations"
+                reason={threadsError || "The read failed without a reason."}
+                onRetry={() => void loadThreads()}
+              />
+            ) : conversationClaim === "empty" ? (
               <ServerSaidNothing what="No conversations recorded in this project." />
             ) : (
               <ul className="space-y-1.5">
@@ -589,6 +648,8 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
           onClick={() => void load()}
           disabled={loading}
           className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+          aria-label="Refresh task counters"
+          title="Refresh task counters"
         >
           <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} />
         </button>

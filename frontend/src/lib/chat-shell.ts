@@ -84,6 +84,17 @@ export function countTitle(value: Count | number | null | undefined, source: str
     : `${source}: the Gateway did not report a value. This is not a measurement of zero.`;
 }
 
+/**
+ * A count with its noun: `1 chat`, `2 chats`.
+ *
+ * Counted nouns were written inline as `${n} chats`, which reads "1 chats" the
+ * moment a project holds exactly one conversation. The plural is a parameter
+ * because not every noun takes a bare `s` (`more chat` is one of them).
+ */
+export function pluralCount(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 /* ── bot presence ───────────────────────────────────────────────────────── */
 
 /**
@@ -450,6 +461,32 @@ export function projectConversationRows(
       whenText: relative ?? "time not reported",
     };
   });
+}
+
+/* ── conversation list claims ───────────────────────────────────────────── */
+
+/**
+ * What a conversation list may say right now.
+ *
+ * The four states are four different claims, and the order here is the whole
+ * point: a failed read is `error` even when it produced zero rows, because
+ * "the Gateway did not answer" and "this project has no conversations" are
+ * opposite facts. A list that checks emptiness first renders the second after
+ * the first, which claims a project was measured empty when nothing was
+ * measured at all. `loading` outranks `empty` for the same reason: a read in
+ * flight has not answered "none" yet.
+ */
+export type ConversationListClaim = "loading" | "error" | "empty" | "rows";
+
+export function conversationListClaim(input: {
+  loading: boolean;
+  error: string | null;
+  count: number;
+}): ConversationListClaim {
+  if (input.error) return "error";
+  if (input.loading) return "loading";
+  if (input.count > 0) return "rows";
+  return "empty";
 }
 
 /* ── the one-line "where am I" sentence ─────────────────────────────────── */

@@ -63,11 +63,11 @@ const RETAINED = [
   // Chats - both groups, their manual expansion and their project controls.
   [RAIL, /aria-label="Standalone conversations"/, "the standalone chat group"],
   [RAIL, /visibleStandalone\.map/, "the standalone chat rows"],
-  [RAIL, /Show \{hiddenStandalone\} more chats\.\.\./, "standalone Show more"],
+  [RAIL, /Show \{pluralCount\(hiddenStandalone, "more chat"\)\}\.\.\./, "standalone Show more"],
   [RAIL, /aria-label="Projects"/, "the project group"],
   [RAIL, /projThreads\.map/, "the nested project chat rows"],
   [RAIL, /<ProjectDropdownMenu/, "the per-project menu"],
-  [RAIL, /Show \{hiddenProjects\} more projects\.\.\./, "projects Show more"],
+  [RAIL, /Show \{pluralCount\(hiddenProjects, "more project"\)\}\.\.\./, "projects Show more"],
   [RAIL, /<NewProjectDialog/, "the create-project dialog"],
   // Search - the roster owns the box and both result lists.
   [ROSTER, /aria-label="Search conversations"/, "the conversations search box"],

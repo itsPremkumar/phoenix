@@ -18,6 +18,13 @@ const presetControl = readFileSync(
   new URL("../../src/components/chat-shell/BotSubagentPresetControl.tsx", import.meta.url),
   "utf8",
 );
+const fieldSchema = readFileSync(new URL("../../src/lib/bot-fields.ts", import.meta.url), "utf8");
+// The PATCH authority itself, not a copy of it: `BotPatch` is what the route
+// deserializes, and it is `deny_unknown_fields`, so a key it lacks is a 422.
+const patchAuthority = readFileSync(
+  new URL("../../../crates/kernel/phoenix-core/src/workforce.rs", import.meta.url),
+  "utf8",
+);
 
 test("the update client refuses an empty body, because the server rejects it", () => {
   assert.match(
@@ -99,4 +106,65 @@ test("the existing bot editor mounts the plugin-owned subagent preset control", 
   assert.match(presetControl, /saveBotSubagentPreset\(/);
   assert.match(presetControl, /role="alert"/);
   assert.match(presetControl, /role="status"/);
+});
+
+/** The keys `BotPatch` deserializes - the only keys the update route accepts. */
+function patchAcceptedFields() {
+  const struct = patchAuthority.match(/pub struct BotPatch \{([\s\S]*?)\n\}/);
+  assert.ok(struct, "BotPatch must exist in phoenix-core/src/workforce.rs");
+  return [...struct[1].matchAll(/pub (\w+):/g)].map((match) => match[1]).sort();
+}
+
+/** The keys the panel's field schema renders. */
+function schemaFields() {
+  const block = fieldSchema.match(/export const BOT_FIELDS[\s\S]*?\] as const;/);
+  assert.ok(block, "BOT_FIELDS must exist in lib/bot-fields.ts");
+  return [...block[0].matchAll(/^\s+key: "(\w+)",$/gm)].map((match) => match[1]).sort();
+}
+
+/** The keys the panel declares the update route refuses. */
+function rejectedFields() {
+  const block = panel.match(/const REJECTED_BY_BOT_PATCH[^=]*= new Set\(\[([\s\S]*?)\]\);/);
+  assert.ok(block, "the panel must declare which profile keys the update route refuses");
+  return [...block[1].matchAll(/"(\w+)"/g)].map((match) => match[1]).sort();
+}
+
+test("a field the bot update route refuses is locked, never offered as editable", () => {
+  // THE DEFECT. Ten controls (avatar, reports_to, succession_fallback,
+  // responsibilities, routines, status, reputation_score, task_stats,
+  // heartbeat, last_active) were editable, but BotPatch has no such fields and
+  // the route is deny_unknown_fields: every save touching one was a 422.
+  const accepted = new Set(patchAcceptedFields());
+  const expected = schemaFields().filter((key) => !accepted.has(key));
+  assert.deepEqual(
+    rejectedFields(),
+    expected,
+    "the panel's locked set must equal exactly (schema fields - fields BotPatch accepts); " +
+      "a BotPatch field added server-side must be unlocked here, and a schema field the " +
+      "route refuses must not stay editable",
+  );
+  assert.ok(expected.length > 0, "the comparison must not be vacuous");
+});
+
+test("a locked field carries the reason, and a locked control cannot be edited", () => {
+  assert.match(
+    panel,
+    /const rejectedByPatch = REJECTED_BY_BOT_PATCH\.has\(field\.key\);/,
+    "the lock is decided per field from the declared set",
+  );
+  assert.match(
+    panel,
+    /const locked = disabled \|\| field\.readOnly === true \|\| rejectedByPatch;/,
+    "every input kind is disabled through the one `locked` flag",
+  );
+  assert.match(
+    panel,
+    /The bot update route does not accept this field\./,
+    "the reason is the honest one: the route, not the user, refuses the field",
+  );
+  assert.match(
+    panel,
+    /title=\{\s*rejectedByPatch\s*\?/,
+    "the badge's tooltip must report the route refusal for these fields",
+  );
 });

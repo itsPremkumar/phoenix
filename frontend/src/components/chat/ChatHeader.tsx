@@ -33,6 +33,7 @@ import { WorkspaceView } from "@/lib/workspace-view";
 import {
   botPresence,
   conversationTitle,
+  pluralCount,
   presenceLabel,
   projectStatusText,
 } from "@/lib/chat-shell";
@@ -260,7 +261,7 @@ export function ChatHeader(props: ChatHeaderProps) {
           )}
           {typeof projectThreadCount === "number" ? (
             <span className="text-xs text-muted-foreground/80">
-              · {projectThreadCount} chats
+              · {pluralCount(projectThreadCount, "chat")}
             </span>
           ) : null}
         </span>
