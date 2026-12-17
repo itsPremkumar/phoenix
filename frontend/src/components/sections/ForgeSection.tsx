@@ -20,7 +20,7 @@ import {
 import type { PolicyRule, PolicyDecision, ApprovalRequest } from "@/lib/policy";
 import { listBenchmarkSuites, listBenchmarkResults, runBenchmarkSuite } from "@/lib/benchmarks";
 import type { BenchmarkSuite, BenchmarkCaseResult, BenchmarkRunReport } from "@/lib/benchmarks";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, subTabIds, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
@@ -314,6 +314,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   return (
     <div className="space-y-4">
       <SubTabs
+        id="forge-workshop"
+        ariaLabel="Workshop view"
         value={view}
         onChange={(v) => setView(v === "authoring" ? "authoring" : "proposals")}
         tabs={[
@@ -322,226 +324,232 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         ]}
       />
 
-      {view === "proposals" && (
-        <SettingsCard title="Evolution proposals">
-          <div className="py-3">
-            <StateBoundary
-              loading={loading}
-              error={error ? `Couldn't load workshop proposals — they are unavailable, not empty. (${error})` : null}
-              empty={rows.length === 0}
-              emptyState={
-                <EmptyState
-                  title="No proposals yet"
-                  hint="No skill evolution has been proposed through the workshop. Proposals only appear after POST /api/skills/workshop/evolution."
-                />
-              }
-              skeleton={<SkeletonList rows={4} />}
-              onRetry={load}
-            >
-              <div className="space-y-2">
-                {actionError && <ErrorBox message={actionError} />}
-                {rows.map((p) => (
-                  <div key={p.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge tone={statusTone(p.status)}>{p.status}</Badge>
-                      <span className="text-xs font-semibold">{p.skill_name || "(unnamed skill)"}</span>
-                      <span className="text-xs font-mono text-muted-foreground">
-                        candidate v{p.candidate_version || "?"}
-                        {p.base_version ? ` (base v${p.base_version})` : ""}
-                      </span>
-                      <BasisChips record={p} />
-                    </div>
-
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {p.evidence.length === 0 ? (
-                        <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
-                      ) : (
-                        p.evidence.map((e, i) => (
-                          <Badge key={`${e.ref}-${i}`} tone="cyan">
-                            {e.ref || "(evidence without ref)"}
-                          </Badge>
-                        ))
-                      )}
-                    </div>
-
-                    {p.evaluation ? (
-                      <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-semibold">Offline evaluation</span>
-                          {typeof p.evaluation.validation_kind === "string" && (
-                            <Badge tone={p.evaluation.validation_kind === "structural-only" ? "amber" : "blue"}>
-                              {p.evaluation.validation_kind}
-                            </Badge>
-                          )}
-                          {typeof p.evaluation.checks_passed === "number" && (
-                            <span className="text-xs text-muted-foreground">
-                              {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks passed
-                            </span>
-                          )}
-                          {typeof p.evaluation.score === "number" && (
-                            <span className="text-xs text-muted-foreground">score {p.evaluation.score}</span>
-                          )}
-                        </div>
-                        {p.evaluation.validation_kind === "structural-only" && (
-                          <p className="text-xs text-agent-status-attention">
-                            Structural checks only — runtime behavior was not executed.
-                          </p>
-                        )}
-                        {p.evaluation.error && (
-                          <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
-                        )}
-                        {(p.evaluation.findings ?? []).map((f, i) => (
-                          <p key={i} className="text-xs text-muted-foreground">
-                            {f}
-                          </p>
-                        ))}
+      <div
+        role="tabpanel"
+        id={subTabIds("forge-workshop", view).panel}
+        aria-labelledby={subTabIds("forge-workshop", view).tab}
+      >
+        {view === "proposals" && (
+          <SettingsCard title="Evolution proposals">
+            <div className="py-3">
+              <StateBoundary
+                loading={loading}
+                error={error ? `Couldn't load workshop proposals — they are unavailable, not empty. (${error})` : null}
+                empty={rows.length === 0}
+                emptyState={
+                  <EmptyState
+                    title="No proposals yet"
+                    hint="No skill evolution has been proposed through the workshop. Proposals only appear after POST /api/skills/workshop/evolution."
+                  />
+                }
+                skeleton={<SkeletonList rows={4} />}
+                onRetry={load}
+              >
+                <div className="space-y-2">
+                  {actionError && <ErrorBox message={actionError} />}
+                  {rows.map((p) => (
+                    <div key={p.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge tone={statusTone(p.status)}>{p.status}</Badge>
+                        <span className="text-xs font-semibold">{p.skill_name || "(unnamed skill)"}</span>
+                        <span className="text-xs font-mono text-muted-foreground">
+                          candidate v{p.candidate_version || "?"}
+                          {p.base_version ? ` (base v${p.base_version})` : ""}
+                        </span>
+                        <BasisChips record={p} />
                       </div>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        No offline evaluation recorded yet — this candidate is unverified.
-                      </p>
-                    )}
 
-                    {p.moderation ? (
-                      <p className="text-xs text-muted-foreground">
-                        moderation: <Badge tone="gray">{p.moderation.status ?? "unknown"}</Badge>{" "}
-                        {p.moderation.model ? `model ${p.moderation.model}` : "no model configured"}
-                        {p.moderation.reason ? ` — ${p.moderation.reason}` : ""}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">No moderation result recorded.</p>
-                    )}
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {p.evidence.length === 0 ? (
+                          <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
+                        ) : (
+                          p.evidence.map((e, i) => (
+                            <Badge key={`${e.ref}-${i}`} tone="cyan">
+                              {e.ref || "(evidence without ref)"}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
 
-                    {(p.notes ?? []).length > 0 && (
-                      <ul className="space-y-0.5">
-                        {(p.notes ?? []).map((n, i) => (
-                          <li key={i} className="text-xs text-muted-foreground">
-                            • {n}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                      {p.evaluation ? (
+                        <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-semibold">Offline evaluation</span>
+                            {typeof p.evaluation.validation_kind === "string" && (
+                              <Badge tone={p.evaluation.validation_kind === "structural-only" ? "amber" : "blue"}>
+                                {p.evaluation.validation_kind}
+                              </Badge>
+                            )}
+                            {typeof p.evaluation.checks_passed === "number" && (
+                              <span className="text-xs text-muted-foreground">
+                                {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks passed
+                              </span>
+                            )}
+                            {typeof p.evaluation.score === "number" && (
+                              <span className="text-xs text-muted-foreground">score {p.evaluation.score}</span>
+                            )}
+                          </div>
+                          {p.evaluation.validation_kind === "structural-only" && (
+                            <p className="text-xs text-agent-status-attention">
+                              Structural checks only — runtime behavior was not executed.
+                            </p>
+                          )}
+                          {p.evaluation.error && (
+                            <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
+                          )}
+                          {(p.evaluation.findings ?? []).map((f, i) => (
+                            <p key={i} className="text-xs text-muted-foreground">
+                              {f}
+                            </p>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          No offline evaluation recorded yet — this candidate is unverified.
+                        </p>
+                      )}
 
-                    {p.reject_reason && (
-                      <p className="text-xs text-destructive">reject reason: {p.reject_reason}</p>
-                    )}
+                      {p.moderation ? (
+                        <p className="text-xs text-muted-foreground">
+                          moderation: <Badge tone="gray">{p.moderation.status ?? "unknown"}</Badge>{" "}
+                          {p.moderation.model ? `model ${p.moderation.model}` : "no model configured"}
+                          {p.moderation.reason ? ` — ${p.moderation.reason}` : ""}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">No moderation result recorded.</p>
+                      )}
 
-                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                      <Btn
-                        variant="ghost"
-                        disabled={busyId === p.id}
-                        onClick={() => onEvaluate(p)}
-                        ariaLabel="Evaluate: run the offline validation + moderation pass"
-                      >
-                        Evaluate
-                      </Btn>
-                      <Btn
-                        disabled={busyId === p.id}
-                        onClick={() => onPromote(p)}
-                        ariaLabel="Promote: requires explicit approval; auto-promote is off"
-                      >
-                        <Check className="size-3.5" /> Promote
-                      </Btn>
-                      <Btn
-                        variant="danger"
-                        disabled={busyId === p.id}
-                        onClick={() => onRollback(p)}
-                        ariaLabel="Rollback: restore the retained pre-promotion body"
-                      >
-                        <RotateCcw className="size-3.5" /> Rollback
-                      </Btn>
+                      {(p.notes ?? []).length > 0 && (
+                        <ul className="space-y-0.5">
+                          {(p.notes ?? []).map((n, i) => (
+                            <li key={i} className="text-xs text-muted-foreground">
+                              • {n}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {p.reject_reason && (
+                        <p className="text-xs text-destructive">reject reason: {p.reject_reason}</p>
+                      )}
+
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        <Btn
+                          variant="ghost"
+                          disabled={busyId === p.id}
+                          onClick={() => onEvaluate(p)}
+                          ariaLabel="Evaluate: run the offline validation + moderation pass"
+                        >
+                          Evaluate
+                        </Btn>
+                        <Btn
+                          disabled={busyId === p.id}
+                          onClick={() => onPromote(p)}
+                          ariaLabel="Promote: requires explicit approval; auto-promote is off"
+                        >
+                          <Check className="size-3.5" /> Promote
+                        </Btn>
+                        <Btn
+                          variant="danger"
+                          disabled={busyId === p.id}
+                          onClick={() => onRollback(p)}
+                          ariaLabel="Rollback: restore the retained pre-promotion body"
+                        >
+                          <RotateCcw className="size-3.5" /> Rollback
+                        </Btn>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </StateBoundary>
-          </div>
-        </SettingsCard>
-      )}
-
-      {view === "authoring" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <SettingsCard title="Distill & publish a draft">
-            <div className="py-3 space-y-2">
-              <Field label="Skill name">
-                <input className={inputCls} value={dName} onChange={(e) => setDName(e.target.value)} placeholder="research" />
-              </Field>
-              <Field label="Description">
-                <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="What this skill does" />
-              </Field>
-              <Field label="Steps (JSON array)" hint='e.g. [{"op": "read"}, {"op": "summarize"}]'>
-                <textarea className={`${inputCls} font-mono h-20`} value={dSteps} onChange={(e) => setDSteps(e.target.value)} />
-              </Field>
-              <div className="flex gap-1.5 flex-wrap">
-                <Btn disabled={busy} onClick={onDistill}>
-                  Distill draft
-                </Btn>
-                <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: publishes exactly the markdown shown below">
-                  <Plus className="size-3.5" /> Publish
-                </Btn>
-              </div>
-              {formError && <ErrorBox message={formError} />}
-
-              {draft && (
-                <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-semibold">Draft: {String(draft.name ?? dName)}</span>
-                    {typeof draft.is_valid === "boolean" && (
-                      <Badge tone={draft.is_valid ? "green" : "amber"}>
-                        is_valid: {String(draft.is_valid)}
-                      </Badge>
-                    )}
-                    <BasisChips record={draft} />
-                  </div>
-                  {draftFindings.map((f, i) => (
-                    <p key={i} className="text-xs text-muted-foreground">
-                      {String(f)}
-                    </p>
                   ))}
-                  <Field label="Markdown to publish (exactly what is written)" hint="Publishing writes a real file via the gateway; 409/422 answers surface above.">
-                    <textarea
-                      className={`${inputCls} font-mono h-32`}
-                      value={pMarkdown}
-                      onChange={(e) => setPMarkdown(e.target.value)}
-                    />
-                  </Field>
                 </div>
-              )}
-
-              <p className="text-xs text-muted-foreground">
-                Distill is a draft builder only — nothing is written until Publish. Publish answers with{" "}
-                <span className="font-mono">{"{status, name, path}"}</span> or a 409/422 rejection.
-              </p>
+              </StateBoundary>
             </div>
           </SettingsCard>
+        )}
 
-          <SettingsCard title="Propose an evolution (201 — active skill untouched)">
-            <div className="py-3 space-y-2">
-              <Field label="Existing skill name">
-                <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
-              </Field>
-              <Field label="Candidate markdown" hint="The full replacement body for the skill.">
-                <textarea
-                  className={`${inputCls} font-mono h-24`}
-                  value={propCandidate}
-                  onChange={(e) => setPropCandidate(e.target.value)}
-                  placeholder={"# research\n..."}
-                />
-              </Field>
-              <Field label="Evidence references (one per line)" hint='e.g. run:abc123, benchmark:workforce-smoke@v1'>
-                <textarea
-                  className={`${inputCls} font-mono h-16`}
-                  value={propEvidence}
-                  onChange={(e) => setPropEvidence(e.target.value)}
-                />
-              </Field>
-              <Btn disabled={busy} onClick={onPropose}>
-                Propose
-              </Btn>
-            </div>
-          </SettingsCard>
-        </div>
-      )}
+        {view === "authoring" && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <SettingsCard title="Distill & publish a draft">
+              <div className="py-3 space-y-2">
+                <Field label="Skill name">
+                  <input className={inputCls} value={dName} onChange={(e) => setDName(e.target.value)} placeholder="research" />
+                </Field>
+                <Field label="Description">
+                  <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="What this skill does" />
+                </Field>
+                <Field label="Steps (JSON array)" hint='e.g. [{"op": "read"}, {"op": "summarize"}]'>
+                  <textarea className={`${inputCls} font-mono h-20`} value={dSteps} onChange={(e) => setDSteps(e.target.value)} />
+                </Field>
+                <div className="flex gap-1.5 flex-wrap">
+                  <Btn disabled={busy} onClick={onDistill}>
+                    Distill draft
+                  </Btn>
+                  <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: publishes exactly the markdown shown below">
+                    <Plus className="size-3.5" /> Publish
+                  </Btn>
+                </div>
+                {formError && <ErrorBox message={formError} />}
+
+                {draft && (
+                  <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-semibold">Draft: {String(draft.name ?? dName)}</span>
+                      {typeof draft.is_valid === "boolean" && (
+                        <Badge tone={draft.is_valid ? "green" : "amber"}>
+                          is_valid: {String(draft.is_valid)}
+                        </Badge>
+                      )}
+                      <BasisChips record={draft} />
+                    </div>
+                    {draftFindings.map((f, i) => (
+                      <p key={i} className="text-xs text-muted-foreground">
+                        {String(f)}
+                      </p>
+                    ))}
+                    <Field label="Markdown to publish (exactly what is written)" hint="Publishing writes a real file via the gateway; 409/422 answers surface above.">
+                      <textarea
+                        className={`${inputCls} font-mono h-32`}
+                        value={pMarkdown}
+                        onChange={(e) => setPMarkdown(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                )}
+
+                <p className="text-xs text-muted-foreground">
+                  Distill is a draft builder only — nothing is written until Publish. Publish answers with{" "}
+                  <span className="font-mono">{"{status, name, path}"}</span> or a 409/422 rejection.
+                </p>
+              </div>
+            </SettingsCard>
+
+            <SettingsCard title="Propose an evolution (201 — active skill untouched)">
+              <div className="py-3 space-y-2">
+                <Field label="Existing skill name">
+                  <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
+                </Field>
+                <Field label="Candidate markdown" hint="The full replacement body for the skill.">
+                  <textarea
+                    className={`${inputCls} font-mono h-24`}
+                    value={propCandidate}
+                    onChange={(e) => setPropCandidate(e.target.value)}
+                    placeholder={"# research\n..."}
+                  />
+                </Field>
+                <Field label="Evidence references (one per line)" hint='e.g. run:abc123, benchmark:workforce-smoke@v1'>
+                  <textarea
+                    className={`${inputCls} font-mono h-16`}
+                    value={propEvidence}
+                    onChange={(e) => setPropEvidence(e.target.value)}
+                  />
+                </Field>
+                <Btn disabled={busy} onClick={onPropose}>
+                  Propose
+                </Btn>
+              </div>
+            </SettingsCard>
+          </div>
+        )}
+      </div>
 
       <ConfirmDialog
         open={confirming !== null}

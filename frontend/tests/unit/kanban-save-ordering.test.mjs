@@ -49,6 +49,26 @@ test("the card update returns the row's current version", async () => {
   );
 });
 
+test("a card read reports the row's current version", async () => {
+  setHttpHandler(async (path, method) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/plugins/phoenix.kanban.core/v1/cards/card-1");
+    return {
+      id: "card-1",
+      title: "Blocked card",
+      status: "blocked",
+      updated_at: "2026-12-17T15:20:00.000000000Z",
+    };
+  });
+
+  const row = await kanban.getPluginKanbanCard("card-1");
+  assert.equal(
+    row.version,
+    "2026-12-17T15:20:00.000000000Z",
+    "the re-read returns the row's version for the next compare-and-set",
+  );
+});
+
 test("a save that changes both fields and stage moves with the post-patch version", () => {
   assert.match(
     component,
@@ -57,7 +77,17 @@ test("a save that changes both fields and stage moves with the post-patch versio
   );
   assert.match(
     component,
-    /moveOnServer\(\s*existing,\s*next\.status,\s*`[^`]*`,\s*patchedVersion,\s*\)/,
+    /getPluginKanbanCard\(existing\.serverId\)/,
+    "a patch answer without a version is followed by a re-read of the row",
+  );
+  assert.match(
+    component,
+    /moveOnServer\(\s*existing,\s*next\.status,\s*`[^`]*`,\s*moveVersion,\s*\)/,
     "the move must not fall back to the version read before the patch",
+  );
+  assert.match(
+    component,
+    /stage was not changed/,
+    "when no current version can be confirmed the move is refused and said so",
   );
 });

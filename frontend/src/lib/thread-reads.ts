@@ -12,7 +12,10 @@
  * This module centralises the three decisions:
  *
  *  - `read()` is single-flight per (operation, thread): concurrent callers
- *    share one request instead of fanning out.
+ *    share one request instead of fanning out. A caller may pass the
+ *    generation (reload epoch) it belongs to: a read never joins an older
+ *    generation, so a reload issued while an older read is still in flight
+ *    starts its own request instead of applying the older response.
  *  - once the server has answered a thread-scoped read with a verdict about
  *    the id - HTTP 400 (malformed) or 404 (no such thread) - `markGone()`
  *    remembers it: later reads reject with `ThreadGoneError` without touching
@@ -41,10 +44,21 @@ export class ThreadGoneError extends Error {
 export interface ThreadReads {
   /**
    * Run `task` once for every concurrent caller of the same
-   * (operation, thread). Rejects with `ThreadGoneError` without calling
-   * `task` when the thread was already confirmed missing.
+   * (operation, thread) generation. Rejects with `ThreadGoneError` without
+   * calling `task` when the thread was already confirmed missing.
+   *
+   * `generation` is the caller's reload epoch (default 0: no epoch). A read
+   * joins an in-flight read of the same or a newer generation; a read of an
+   * older generation starts its own request and becomes the one later callers
+   * join. The superseded promise still settles for its original callers, whose
+   * own staleness guards discard it.
    */
-  read<T>(operation: string, threadId: string, task: () => Promise<T>): Promise<T>;
+  read<T>(
+    operation: string,
+    threadId: string,
+    task: () => Promise<T>,
+    generation?: number,
+  ): Promise<T>;
   /** Whether the server already delivered a verdict that this thread is unusable. */
   isGone(threadId: string): boolean;
   /** Remember a confirmed-unusable thread so no consumer queries it again. */
@@ -58,23 +72,36 @@ export interface ThreadReads {
   forget(threadId: string): void;
 }
 
+interface InFlightRead {
+  /** The reload epoch the shared request was started for. */
+  generation: number;
+  promise: Promise<unknown>;
+}
+
 export function createThreadReads(): ThreadReads {
-  const inFlight = new Map<string, Promise<unknown>>();
+  const inFlight = new Map<string, InFlightRead>();
   const gone = new Set<string>();
   const recovered = new Set<string>();
 
   return {
-    read<T>(operation: string, threadId: string, task: () => Promise<T>): Promise<T> {
+    read<T>(
+      operation: string,
+      threadId: string,
+      task: () => Promise<T>,
+      generation = 0,
+    ): Promise<T> {
       if (gone.has(threadId)) return Promise.reject(new ThreadGoneError(threadId));
       const key = `${operation}\u0000${threadId}`;
       const existing = inFlight.get(key);
-      if (existing) return existing as Promise<T>;
+      // An in-flight read of the same or a newer generation already answers
+      // this one; an older one must not be applied by a reloaded consumer.
+      if (existing && existing.generation >= generation) return existing.promise as Promise<T>;
       const promise: Promise<T> = task().finally(() => {
         // Identity check: a read started after this one settled must not be
         // evicted by this cleanup.
-        if (inFlight.get(key) === promise) inFlight.delete(key);
+        if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
       });
-      inFlight.set(key, promise);
+      inFlight.set(key, { generation, promise });
       return promise;
     },
     isGone(threadId: string): boolean {

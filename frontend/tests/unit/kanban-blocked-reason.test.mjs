@@ -114,6 +114,32 @@ test("the server's stored blocked reason is read back onto the matching card", (
   assert.equal(merged[1].blockedReason, "kept locally");
 });
 
+test("a full card row's empty reason clears the mirror", () => {
+  const cards = [{ id: "mirror", serverId: "TASK-1", blockedReason: "old reason" }];
+  const merged = kanban.applyServerBlockedReasons(cards, [
+    // The canonical card-store row is the whole stored card, and the
+    // full-card sync route can write (and clear) blocked_reason on it.
+    { id: "TASK-1", cardId: "TASK-1", source: "kanban", blockedReason: null },
+  ]);
+
+  assert.equal(
+    merged[0].blockedReason,
+    "",
+    "an authoritative empty reason must reach the mirror, not be treated as missing",
+  );
+});
+
+test("a row that cannot express the blocked reason leaves the mirror's text alone", () => {
+  const cards = [{ id: "mirror", serverId: "TASK-1", blockedReason: "kept" }];
+  const merged = kanban.applyServerBlockedReasons(cards, [
+    // The transitional aggregate may not expose the field at all, so an
+    // empty value there is "unknown", not evidence of a clear.
+    { id: "TASK-1", cardId: "TASK-1", source: "legacy", blockedReason: null },
+  ]);
+
+  assert.equal(merged[0].blockedReason, "kept");
+});
+
 test("a listed card carries the server's blocked reason", async () => {
   setHttpHandler(async (path, method) => {
     assert.equal(method, "GET");

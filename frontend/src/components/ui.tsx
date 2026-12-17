@@ -745,41 +745,116 @@ export function DetailRow(props: {
 }
 
 /**
+ * The id pair for one `SubTabs` tab and the panel region it drives.
+ *
+ * The strip controls one region whose content follows the selected tab, so
+ * every tab shares the same panel id while each tab keeps its own id. A
+ * consumer renders its active view as
+ * `<div role="tabpanel" id={subTabIds(base, active).panel}
+ * aria-labelledby={subTabIds(base, active).tab}>` and passes the same `base`
+ * as the strip's `id`, so `aria-controls` always resolves to a real element.
+ */
+export function subTabIds(baseId: string, tabId: string): { tab: string; panel: string } {
+  return { tab: `${baseId}-tab-${tabId}`, panel: `${baseId}-panel` };
+}
+
+/**
+ * The tab a key moves to in a horizontal `SubTabs` strip, or `null`.
+ *
+ * ArrowRight/ArrowLeft wrap, Home/End jump to the ends; any other key is not
+ * hijacked (it keeps its normal button behaviour). `activeId` that matches no
+ * tab starts from the first one, mirroring the strip's roving tab stop.
+ */
+export function nextSubTabId(
+  tabs: ReadonlyArray<{ id: string }>,
+  activeId: string,
+  key: string,
+): string | null {
+  if (!tabs.length) return null;
+  const found = tabs.findIndex((tab) => tab.id === activeId);
+  const from = found < 0 ? 0 : found;
+  switch (key) {
+    case "ArrowRight":
+      return tabs[(from + 1) % tabs.length]?.id ?? null;
+    case "ArrowLeft":
+      return tabs[(from - 1 + tabs.length) % tabs.length]?.id ?? null;
+    case "Home":
+      return tabs[0]?.id ?? null;
+    case "End":
+      return tabs[tabs.length - 1]?.id ?? null;
+    default:
+      return null;
+  }
+}
+
+/**
  * The small tab strip for a section's sub-views.
  *
- * One owner for the identical copies `ForgeSection` and `ProtocolsSection`
- * carried. `WorkflowsSection`'s local variant adds `min-h-6` for the
- * comfortable-click floor; it stays local until that difference is reconciled.
+ * One owner for the copies `ForgeSection`, `ProtocolsSection` and
+ * `WorkflowsSection` carried; the local variants' `min-h-6` comfortable-click
+ * floor and per-tab `title` are part of this contract now.
  *
  * The strip is a real ARIA tablist: each control is a `tab` with its selected
- * state announced, so the active view is not conveyed by background colour
- * alone. The consumer owns the matching `tabpanel`s.
+ * state announced and an `aria-controls` link to the panel region, and the
+ * tablist owns a single roving tab stop (Tab enters once, Arrow/Home/End move
+ * inside, wrapping, with focus following selection). The consumer owns the
+ * matching `tabpanel`; see {@link subTabIds} for the id convention.
  */
 export function SubTabs(props: {
   value: string;
   onChange: (v: string) => void;
-  tabs: Array<{ id: string; label: string }>;
-  /** Accessible name for the tablist; without one the strip is announced unnamed. */
-  ariaLabel?: string;
+  tabs: Array<{ id: string; label: string; title?: string }>;
+  /** Accessible name for the tablist. Required: an unnamed tablist is noise. */
+  ariaLabel: string;
+  /** Base id for the tab/panel pairs; defaults to a generated one. */
+  id?: string;
 }) {
+  const generatedId = React.useId();
+  const baseId = props.id ?? generatedId;
+  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const selectedIndex = props.tabs.findIndex((t) => t.id === props.value);
+  const rovingIndex = selectedIndex === -1 ? 0 : selectedIndex;
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const active = props.tabs[rovingIndex];
+    if (!active) return;
+    const next = nextSubTabId(props.tabs, active.id, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    const nextIndex = props.tabs.findIndex((t) => t.id === next);
+    tabRefs.current[nextIndex]?.focus();
+    props.onChange(next);
+  };
+
   return (
     <div
       role="tablist"
       aria-label={props.ariaLabel}
+      onKeyDown={onKeyDown}
       className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap"
     >
-      {props.tabs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          role="tab"
-          aria-selected={props.value === t.id}
-          onClick={() => props.onChange(t.id)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
-        >
-          {t.label}
-        </button>
-      ))}
+      {props.tabs.map((t, index) => {
+        const selected = t.id === props.value;
+        return (
+          <button
+            key={t.id}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
+            id={subTabIds(baseId, t.id).tab}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-controls={subTabIds(baseId, t.id).panel}
+            tabIndex={index === rovingIndex ? 0 : -1}
+            title={t.title}
+            onClick={() => props.onChange(t.id)}
+            className={`px-3 py-1.5 min-h-6 inline-flex items-center rounded-lg text-xs font-semibold ${selected ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+          >
+            {t.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

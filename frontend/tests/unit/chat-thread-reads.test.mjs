@@ -52,6 +52,59 @@ test("two effect instances share one history read instead of fanning out twice",
   assert.deepEqual(await second, { ok: false, status: 404 });
 });
 
+test("a reload with a newer generation supersedes an in-flight read", async () => {
+  const reads = createThreadReads();
+  const older = deferred();
+  const reloaded = deferred();
+  let calls = 0;
+  const olderTask = () => {
+    calls += 1;
+    return older.promise;
+  };
+  const reloadTask = () => {
+    calls += 1;
+    return reloaded.promise;
+  };
+
+  const first = reads.read("history", "thr_1", olderTask);
+  const duplicate = reads.read("history", "thr_1", olderTask);
+  assert.equal(calls, 1, "same-generation callers still share one request");
+  assert.equal(duplicate, first);
+
+  const reload = reads.read("history", "thr_1", reloadTask, 1);
+  assert.equal(calls, 2, "the reload must not join the older read");
+  assert.notEqual(reload, first, "the reload gets its own answer");
+
+  older.resolve("stale history");
+  assert.equal(await first, "stale history", "the old caller still settles");
+  const marker = Symbol("pending");
+  assert.equal(
+    await Promise.race([reload, Promise.resolve(marker)]),
+    marker,
+    "the reload must not settle with the older response",
+  );
+  reloaded.resolve("fresh history");
+  assert.equal(await reload, "fresh history");
+});
+
+test("an older generation joins the newer in-flight read", async () => {
+  const reads = createThreadReads();
+  const request = deferred();
+  let calls = 0;
+  const task = () => {
+    calls += 1;
+    return request.promise;
+  };
+
+  const newer = reads.read("history", "thr_1", task, 2);
+  const older = reads.read("history", "thr_1", task, 1);
+  assert.equal(calls, 1, "the newer read already satisfies the older one");
+  assert.equal(older, newer, "no second request for an older generation");
+
+  request.resolve("ok");
+  assert.equal(await newer, "ok");
+});
+
 test("a confirmed-missing thread is not read again by any consumer", async () => {
   const reads = createThreadReads();
   reads.markGone("thr_dead");
@@ -275,15 +328,20 @@ test("ChatView routes its per-thread reads through the coordinator", () => {
   );
   assert.match(source, /from "@\/lib\/thread-reads"/);
   assert.match(source, /createThreadReads/);
-  assert.match(source, /threadReads\.read\("history"/);
+  assert.match(source, /threadReads\.read\(\s*"history"/);
   assert.match(helper, /export function createThreadReads/);
   for (const operation of ["history", "goal", "runs", "usage"]) {
     assert.match(
       source,
-      new RegExp(`threadReads\\.read\\("${operation}"`),
+      new RegExp(`threadReads\\.read\\(\\s*"${operation}"`),
       `${operation} reads must be single-flight on the open thread`,
     );
   }
+  assert.match(
+    source,
+    /threadReads\.read\(\s*"history",\s*threadId,\s*\(\) => fetchThreadHistoryResult\(threadId\),\s*historyReloadToken,\s*\)/,
+    "the history read carries the reload generation so a reload supersedes an older in-flight read",
+  );
   // Both verdict sources must accept 400 as well as 404, and the recovery must
   // be claimed once through the coordinator.
   assert.match(

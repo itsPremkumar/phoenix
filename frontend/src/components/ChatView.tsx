@@ -38,6 +38,14 @@ import {
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
 import { exportTranscript, exportFilename } from "@/lib/transcript-export";
+import {
+  earlierLabel,
+  ensureIndexVisible,
+  initialStart,
+  nextWindowState,
+  revealEarlier,
+  type TranscriptWindowState,
+} from "@/lib/transcript-window";
 import { collectWorkspaceContent } from "@/lib/workspace-sheet";
 import { TaskList } from "@/components/TaskList";
 import type { SubagentTask } from "@/lib/sse-reducer";
@@ -299,6 +307,14 @@ export default function ChatView({
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // The rendered transcript window (see lib/transcript-window). Kept as state
+  // so a reveal pins it and a thread switch resets it; the render derives the
+  // effective start, so a stale entry never slices the wrong thread.
+  const [windowState, setWindowState] = useState<TranscriptWindowState>({
+    threadId: null,
+    start: 0,
+    pinned: false,
+  });
   // The committed transcript, for async callbacks (the run watcher below)
   // that outlive the render that started them.
   const messagesRef = useRef(messages);
@@ -2059,8 +2075,13 @@ export default function ChatView({
       async function loadGoal() {
         if (threadReads.isGone(threadId)) return;
         try {
-          const threadGoal = await threadReads.read("goal", threadId, () =>
-            fetchGoal(threadId),
+          // The reload token is the read generation: a reload must not join a
+          // goal read started before it and apply the older answer.
+          const threadGoal = await threadReads.read(
+            "goal",
+            threadId,
+            () => fetchGoal(threadId),
+            historyReloadToken,
           );
           if (historyLoadGenerationRef.current !== generation) return;
           setGoalLoading(false);
@@ -2108,8 +2129,11 @@ export default function ChatView({
 
       let history: Awaited<ReturnType<typeof fetchThreadHistoryResult>>;
       try {
-        history = await threadReads.read("history", threadId, () =>
-          fetchThreadHistoryResult(threadId),
+        history = await threadReads.read(
+          "history",
+          threadId,
+          () => fetchThreadHistoryResult(threadId),
+          historyReloadToken,
         );
       } catch (error) {
         // Tombstoned between the check above and this call: recover without
@@ -2173,8 +2197,11 @@ export default function ChatView({
       }
 
       try {
-        const tokenUsage = await threadReads.read("usage", threadId, () =>
-          fetchTokenUsage(threadId),
+        const tokenUsage = await threadReads.read(
+          "usage",
+          threadId,
+          () => fetchTokenUsage(threadId),
+          historyReloadToken,
         );
         if (historyLoadGenerationRef.current === generation)
           setUsage(tokenUsage);
@@ -2419,6 +2446,39 @@ export default function ChatView({
     ? searchMatches.findIndex((m) => m.messageId === searchCurrent.messageId)
     : -1;
 
+  // The current hit's index in the message list, for the transcript window.
+  const hitIndex = searchCurrent
+    ? messages.findIndex((m) => m.id === searchCurrent.messageId)
+    : -1;
+  // The window rendered this pass. An entry recorded for another thread is
+  // ignored until the effect below catches up, so a switch never slices with
+  // the previous thread's position.
+  const effectiveWindow =
+    windowState.threadId === activeThreadId
+      ? windowState
+      : {
+          threadId: activeThreadId,
+          start: initialStart(messages.length),
+          pinned: false,
+        };
+  const windowStart = ensureIndexVisible(
+    effectiveWindow.start,
+    hitIndex >= 0 ? hitIndex : null,
+    messages.length,
+  );
+  // Advance the remembered window after each render: bounded at the live tail,
+  // frozen while the operator reads history, always covering a search hit.
+  useEffect(() => {
+    setWindowState((prev) =>
+      nextWindowState(prev, {
+        threadId: activeThreadId,
+        total: messages.length,
+        hitIndex: hitIndex >= 0 ? hitIndex : null,
+        scrolledUp,
+      }),
+    );
+  }, [activeThreadId, messages.length, hitIndex, scrolledUp]);
+
   /** Step the current hit and scroll it into view. */
   const stepSearch = (direction: 1 | -1) => {
     if (searchMatches.length === 0) return;
@@ -2429,9 +2489,15 @@ export default function ChatView({
     if (!target) return;
     // The message card carries its own anchor; a missing anchor
     // fails silently rather than throwing the transcript.
-    document
-      .querySelector(`[data-message-id="${CSS.escape(target.messageId)}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    //
+    // Deferred one frame: a hit outside the rendered window is only
+    // mounted by the commit that applies the new index (the window
+    // expands to cover it), so querying now could find nothing.
+    requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-message-id="${CSS.escape(target.messageId)}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   };
 
   // Keep the index inside the list as the query or transcript changes.
@@ -4583,7 +4649,24 @@ export default function ChatView({
                             </div>
                           </div>
                         ) : (
-                          messages.map((msg) => (
+                          <>
+                            {windowStart > 0 && (
+                              <div className="flex justify-center">
+                                <Btn
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setWindowState({
+                                      threadId: activeThreadId,
+                                      start: revealEarlier(windowStart),
+                                      pinned: true,
+                                    })
+                                  }
+                                >
+                                  {earlierLabel(windowStart)}
+                                </Btn>
+                              </div>
+                            )}
+                            {messages.slice(windowStart).map((msg) => (
                             <MessageItem
                               key={msg.id}
                               message={msg}
@@ -4603,7 +4686,8 @@ export default function ChatView({
                               searchHit={searchCurrent?.messageId === msg.id}
                               threadId={activeThreadId}
                             />
-                          ))
+                            ))}
+                          </>
                         )}
 
                         {requestError &&

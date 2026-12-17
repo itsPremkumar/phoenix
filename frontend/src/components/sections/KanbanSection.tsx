@@ -17,6 +17,7 @@ import {
 } from "@/lib/kanban-board";
 import {
   listPluginKanbanCards,
+  getPluginKanbanCard,
   createPluginCard,
   updatePluginCard,
   deletePluginCard,
@@ -881,12 +882,38 @@ export function KanbanSection(props: {
     setError(null);
 
     if (existing?.serverId && existing.status !== next.status) {
+      // The field patch above wrote the row, so the version read before it is
+      // known stale. If its answer carried no version, re-read the row instead
+      // of sending the pre-patch one into a guaranteed 409; when no current
+      // version can be confirmed, refuse the move and say so rather than move
+      // on a version we know is stale.
+      let moveVersion = patchedVersion;
+      const refuseMove = (detail: string) => {
+        const restored = { ...next, status: existing.status };
+        applyLocalCard(restored, "Stage not changed.");
+        setEditing(restored);
+        setError(
+          `The card details were saved, but its stage was not changed: ${detail} Reload the board and retry.`,
+        );
+      };
+      if (!moveVersion && !existing.serverCompanyId) {
+        try {
+          moveVersion = (await getPluginKanbanCard(existing.serverId)).version ?? null;
+        } catch (e) {
+          refuseMove(`the current version could not be re-read (${errMsg(e)}).`);
+          return;
+        }
+        if (!moveVersion) {
+          refuseMove("the server did not report the card's current version.");
+          return;
+        }
+      }
       try {
         const version = await moveOnServer(
           existing,
           next.status,
           `${labelOf(existing.status)} → ${labelOf(next.status)}`,
-          patchedVersion,
+          moveVersion,
         );
         if (version) applyServerVersion(existing, version);
       } catch (e) {

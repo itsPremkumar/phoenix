@@ -595,6 +595,21 @@ export async function updatePluginCard(
 }
 
 /**
+ * Read one card row, including its current version.
+ *
+ * The move route is a compare-and-set on the row's `updated_at`. When a field
+ * patch answered without a version, this read is how a caller learns the
+ * row's current one instead of sending the version from before the patch,
+ * which the server would refuse as a conflict.
+ */
+export async function getPluginKanbanCard(cardId: string): Promise<KanbanTask> {
+  const data = await get<Record<string, unknown>>(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`,
+  );
+  return pluginCardToTask((data.card as Record<string, unknown>) ?? data);
+}
+
+/**
  * Card fields the plugin's update route cannot carry.
  *
  * `CardPatch` covers title/description/status/priority/assignee/scope,
@@ -670,26 +685,33 @@ export async function saveCardBlockedReason(
  * The board merge copies the fields it models, and the blocked reason is not
  * one of them yet, so a fresh client would otherwise show a blocked card with
  * no reason even though the server row has one. Matching uses the durable card
- * id - the same identity the board uses for mirrors and moves. A server row
- * with no reason leaves the local value alone: the update route cannot clear
- * it, so an empty server field is not evidence the local text is stale.
+ * id - the same identity the board uses for mirrors and moves.
+ *
+ * An EMPTY server reason is adopted only from a canonical card-store row
+ * (`source: "kanban"`): that row is the whole stored card and the full-card
+ * sync route ({@link saveCardSyncFields}) can write and clear the field, so
+ * empty is an authoritative clear. The transitional aggregate row may not
+ * expose `blocked_reason` at all, so an empty value from it is "unknown" and
+ * leaves the local text alone. A non-empty reason is adopted from either.
  */
 export function applyServerBlockedReasons<
   T extends { serverId?: string | null; blockedReason: string },
 >(cards: T[], server: KanbanTask[]): T[] {
-  const reasonByCard = new Map<string, string>();
+  const reasonByCard = new Map<string, string | null>();
   for (const task of server) {
     const durable = durableCardId(task.cardId?.trim() || task.id);
-    if (durable && task.blockedReason) reasonByCard.set(durable, task.blockedReason);
+    if (!durable) continue;
+    if (task.blockedReason) reasonByCard.set(durable, task.blockedReason);
+    else if (task.source === "kanban") reasonByCard.set(durable, null);
   }
   if (!reasonByCard.size) return cards;
   return cards.map((card) => {
     const serverId = card.serverId?.trim();
     if (!serverId) return card;
-    const reason = reasonByCard.get(durableCardId(serverId));
-    return reason === undefined || reason === card.blockedReason
-      ? card
-      : { ...card, blockedReason: reason };
+    const durable = durableCardId(serverId);
+    if (!reasonByCard.has(durable)) return card;
+    const reason = reasonByCard.get(durable) ?? "";
+    return reason === card.blockedReason ? card : { ...card, blockedReason: reason };
   });
 }
 
