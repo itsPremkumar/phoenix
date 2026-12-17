@@ -155,12 +155,11 @@ export const ThreadRowActionsContext =
  *
  * `PATCH /api/threads/{id}` reads the title from the request's top-level
  * `title` field (`patch_thread` in
- * `crates/hosts/phoenix-api-core/src/core/threads.rs`), not from `metadata`.
- * `renameThread` in `lib/threads-ext.ts` still sends `{ metadata: { title } }`,
- * which that handler ignores while answering `{ updated: true }` - a rename
- * that reports success and changes nothing. This is the same route with the
- * body the handler reads. It lives here because both the rail rows and the
- * sidebar list call it, and `lib/threads-ext.ts` is not owned by this change.
+ * `crates/hosts/phoenix-api-core/src/core/threads.rs`), not from `metadata`:
+ * a `{ metadata: { title } }` body is ignored while the handler answers
+ * `{ updated: true }` - a rename that reports success and changes nothing.
+ * `renameThread` in `lib/threads-ext.ts` sends the same top-level body; this
+ * helper is what the rail rows and the sidebar list call.
  */
 export async function renameConversationTitle(
   threadId: string,

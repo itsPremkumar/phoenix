@@ -54,31 +54,31 @@ export interface InboxMessage {
 }
 
 export async function fetchInbox(threadId: string, agent: string): Promise<InboxMessage[]> {
-  try {
-    // `mark_as_read=false`: the Direct list re-reads on every poll, and the
-    // route's default marks rows read *and* returns only unread — so a plain
-    // read would consume the other agent's mailbox and empty the thread after
-    // one cycle. Viewing never consumes (same rule as `protocols.getAgentInbox`).
-    const d = await get<unknown>(`${base(threadId)}/inbox?agent_name=${encodeURIComponent(agent)}&mark_as_read=false`);
-    return asList(d, ["messages", "inbox", "data"]).map((m, i) => {
-      const at = pick<unknown>(m, ["created_at", "timestamp", "at", "time"], null);
-      return {
-        id: String(pick(m, ["id", "message_id"], `msg-${i}`)),
-        from: String(pick(m, ["sender_name", "from", "sender"], "")),
-        to: String(pick(m, ["receiver_name", "to", "receiver"], "")),
-        content: String(pick(m, ["content", "text"], "")),
-        read: Boolean(pick(m, ["read"], true)),
-        // The mailbox row carries `kind` (`InterAgentMessage.kind`); the
-        // fallback is the dataclass's own default, not a client invention.
-        kind: String(pick(m, ["kind"], "message")),
-        // Absent stays absent: `""` would read as a real (empty) stamp and
-        // `String(null)` would render the word "null" next to the message.
-        createdAt: at === null || at === undefined || at === "" ? null : String(at),
-      };
-    });
-  } catch {
-    return [];
-  }
+  // Failure propagates: a failed mailbox read must not masquerade as an empty
+  // inbox. `listDmThreads` decides per agent whether an inaccessible mailbox is
+  // tolerable; it cannot make that decision if this read answers [] for a
+  // failure it never saw.
+  // `mark_as_read=false`: the Direct list re-reads on every poll, and the
+  // route's default marks rows read *and* returns only unread — so a plain
+  // read would consume the other agent's mailbox and empty the thread after
+  // one cycle. Viewing never consumes (same rule as `protocols.getAgentInbox`).
+  const d = await get<unknown>(`${base(threadId)}/inbox?agent_name=${encodeURIComponent(agent)}&mark_as_read=false`);
+  return asList(d, ["messages", "inbox", "data"]).map((m, i) => {
+    const at = pick<unknown>(m, ["created_at", "timestamp", "at", "time"], null);
+    return {
+      id: String(pick(m, ["id", "message_id"], `msg-${i}`)),
+      from: String(pick(m, ["sender_name", "from", "sender"], "")),
+      to: String(pick(m, ["receiver_name", "to", "receiver"], "")),
+      content: String(pick(m, ["content", "text"], "")),
+      read: Boolean(pick(m, ["read"], true)),
+      // The mailbox row carries `kind` (`InterAgentMessage.kind`); the
+      // fallback is the dataclass's own default, not a client invention.
+      kind: String(pick(m, ["kind"], "message")),
+      // Absent stays absent: `""` would read as a real (empty) stamp and
+      // `String(null)` would render the word "null" next to the message.
+      createdAt: at === null || at === undefined || at === "" ? null : String(at),
+    };
+  });
 }
 
 export async function setRosterStatus(threadId: string, agent: string, status: string): Promise<void> {

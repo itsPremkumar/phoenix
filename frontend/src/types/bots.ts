@@ -81,9 +81,14 @@ export interface BotProfile {
   created_at?: string | null;
   updated_at?: string | null;
   /**
-   * Roster activity, present only when the client asked for it
-   * (`GET /api/bots?activity=true`) and `null` otherwise — an unrequested
-   * projection is absent, not an empty roster row.
+   * Roster activity, populated only when the server's payload carries it and
+   * `null` otherwise — an absent projection is not an empty roster row.
+   *
+   * The client does not request it: `GET /api/bots` has no activity
+   * projection (`ListBotsQuery` reads only status, department and limit), so
+   * `fetchBotsResult` deliberately never sends `activity=true`. The fields are
+   * still mapped whenever a payload reports them (the single-bot profile route
+   * does).
    *
    * `last_message_withheld` means the newest body looked credential-shaped and
    * the server deliberately did not project it; `last_message_preview` is then
