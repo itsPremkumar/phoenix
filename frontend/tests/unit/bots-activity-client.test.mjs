@@ -6,8 +6,9 @@ import ts from "typescript";
 /**
  * The roster activity projection is the one place the UI shows *message
  * content* it did not ask a bot for, so the client contract matters as much as
- * the mapping: the opt-in has to actually reach the server, and an unrequested
- * projection has to stay unknown rather than collapsing into "0 unread".
+ * the mapping: the roster route implements no activity projection today, so the
+ * client must not request one, and an unrequested projection has to stay
+ * unknown rather than collapsing into "0 unread".
  */
 
 const compiled = new Map(
@@ -71,7 +72,7 @@ test("the default roster read does not request the activity projection", async (
   assert.ok(!calls[0].includes("activity"), `expected no activity param, got ${calls[0]}`);
 });
 
-test("asking for activity sends the opt-in and maps every projected field", async () => {
+test("asking for activity maps every projected field the payload carries", async () => {
   const { calls, bots } = rosterClient([
     {
       ...BASE_ROW,
@@ -83,7 +84,11 @@ test("asking for activity sends the opt-in and maps every projected field", asyn
     },
   ]);
   const [bot] = await bots.fetchBots({ activity: true });
-  assert.ok(calls[0].includes("activity=true"), calls[0]);
+  // GET /api/bots has no activity projection (ListBotsQuery reads status,
+  // department and limit only). Requesting one asked the server for data it
+  // never sent; the client now skips the dead parameter and maps whatever
+  // activity fields a payload really carries (the profile route does).
+  assert.ok(!calls[0].includes("activity"), `the unimplemented projection must not be requested: ${calls[0]}`);
   assert.equal(bot.unread_count, 3);
   assert.equal(bot.last_message_preview, "ship it");
   assert.equal(bot.last_message_at, 1750000000);
@@ -132,10 +137,10 @@ test("a withheld message keeps its null preview and its withheld flag", async ()
   assert.equal(bot.last_message_at, 1750000000, "a withheld message still happened, and its time is known");
 });
 
-test("filters and the opt-in travel together", async () => {
+test("filters travel together; the unimplemented opt-in stays off the wire", async () => {
   const { calls, bots } = rosterClient([BASE_ROW]);
   await bots.fetchBots({ status: "active", department: "engineering", activity: true });
   assert.ok(calls[0].includes("status=active"), calls[0]);
   assert.ok(calls[0].includes("department=engineering"), calls[0]);
-  assert.ok(calls[0].includes("activity=true"), calls[0]);
+  assert.ok(!calls[0].includes("activity"), calls[0]);
 });

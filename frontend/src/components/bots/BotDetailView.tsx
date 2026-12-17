@@ -935,7 +935,9 @@ export function BotDetailView({ name }: { name: string }) {
                 <div className="space-y-2">
                   <Row label="Unread" value={box.unread_count != null ? String(box.unread_count) : null} />
                   {msgs.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">Inbox is empty — the server reported no messages.</p>
+                    <p className="text-sm text-muted-foreground">
+                      Inbox is empty — the server reported no direct messages, read or unread.
+                    </p>
                   ) : (
                     <ul className="space-y-1.5">
                       {msgs.slice(0, 20).map((m, i) => (

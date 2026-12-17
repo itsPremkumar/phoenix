@@ -8,6 +8,7 @@ import {
   deleteFact,
   reloadMemory,
   fetchMemoryStatus,
+  summarizeTierBreakdown,
   fetchProspectiveMemory,
   transitionProspectiveMemory,
   fetchCognitiveOverview,
@@ -216,6 +217,7 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
     );
   }
   const retrievalTone = status.retrieval_enabled === true ? "green" : "gray";
+  const tierSummary = summarizeTierBreakdown(status.tiers);
   return (
     <SettingsCard
       title="Runtime memory settings"
@@ -235,7 +237,10 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
       <SettingsRow label="Retrieval limit">
         <span className="text-xs text-foreground">{countText(status.retrieval_limit)}</span>
       </SettingsRow>
-      <SettingsRow label="Active memory records">
+      <SettingsRow
+        label="Active memory records"
+        description="local_items: records the store counted. A different read from the tier breakdown below; the two are never added together."
+      >
         <span className="text-xs text-foreground">{countText(status.local_items)}</span>
       </SettingsRow>
       <SettingsRow label="Retention">
@@ -243,6 +248,38 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
           {status.retention_days === null ? "not reported" : `${status.retention_days} days`}
         </span>
       </SettingsRow>
+      <div className="space-y-2 border-t border-border/50 py-3">
+        <p className="text-xs font-medium">Memory plugin tier breakdown</p>
+        <p className="text-xs text-muted-foreground">
+          Tiers the memory plugin consults, as it reported them. A tier absent here was not
+          consulted (retrieval disabled or the type unsupported), which is not the same as
+          measured zero; legacy rows may be capped. This breakdown is a separate source
+          from the active-record count above and is never summed with it.
+        </p>
+        {status.tiers.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            The plugin listed no tier rows. That is not zero memory — the record count above
+            is a different read.
+          </p>
+        ) : (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Memory plugin tier breakdown">
+            {status.tiers.map((tier) => (
+              <li key={tier.tier}>
+                <Badge tone="gray" title={`tier: ${tier.tier}`}>
+                  {tierLabel(tier.tier)}: {countText(tier.count)}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+        {tierSummary.listed > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {tierSummary.counted} of {tierSummary.listed} listed tier
+            {tierSummary.listed === 1 ? "" : "s"} carried a count
+            {tierSummary.uncounted > 0 ? `; ${tierSummary.uncounted} did not` : ""}.
+          </p>
+        )}
+      </div>
       <p className="py-3 text-xs text-muted-foreground">
         This runtime does not report extraction health or L1 capture status. They are not shown as
         green, disabled, or zero.
@@ -1094,11 +1131,6 @@ export function MemorySection() {
     });
   };
 
-  const totalTierCount = cognitive?.tiers.reduce(
-    (sum, tier) => (tier.count === null ? sum : sum + tier.count),
-    0,
-  );
-
   // The tab's own handler: selecting a memory domain also refreshes the reads
   // that domain owns, exactly as the old tab buttons did.
   const onSelectTab = (id: string) => {
@@ -1158,8 +1190,19 @@ export function MemorySection() {
                 </Badge>
               )}
               {cognitive && (
-                <Badge tone="blue">
-                  {countText(totalTierCount)} tier {totalTierCount === 1 ? "row" : "rows"}
+                <Badge
+                  tone="blue"
+                  title="GET /api/memory/cognitive/overview → per-tier counts. A breakdown, not a total, and not comparable to the record count."
+                >
+                  {cognitive.tiers.length} tier{cognitive.tiers.length === 1 ? "" : "s"} in overview
+                </Badge>
+              )}
+              {status && (
+                <Badge
+                  tone="gray"
+                  title="GET /api/memory/status → local_items: records the store counted. Not the tier breakdown's total."
+                >
+                  records {countText(status.local_items)}
                 </Badge>
               )}
               {!status && !statusError && <Badge tone="gray">memory status: checking…</Badge>}
@@ -1206,7 +1249,7 @@ export function MemorySection() {
 
                 <SettingsCard
                   title="Cognitive tiers"
-                  description="Row counts per memory tier from GET /api/memory/cognitive/overview."
+                  description="Row counts per memory tier from GET /api/memory/cognitive/overview. A per-tier breakdown, not the active-record count on the runtime card, and never summed with it. A tier absent here was not consulted by the plugin (disabled or unsupported), not measured as zero, and legacy rows may be capped."
                 >
                   <div className="py-3">
                     <StateBoundary

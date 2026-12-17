@@ -150,6 +150,15 @@ test("both counts travel together on every group row", () => {
   assert.match(view, /room\.effective_count/);
 });
 
+test("the inbox read asks for the full inbox, not only unread mail", () => {
+  // `GET /api/bots/{name}/inbox` defaults `unread_only` to true. Without the
+  // explicit false the direct-messages section could only ever show unread
+  // mail, and read history was unreachable from the hub.
+  assert.match(client, /\/bots\/\$\{key\}\/inbox\?unread_only=false/);
+  // An empty full inbox is announced as such, not as an unread-only gap.
+  assert.match(view, /read or unread/);
+});
+
 test("an unknown bot is not dressed as a failed profile read", () => {
   // A 404 means "no such bot": the read answered. The header badge must say
   // that instead of borrowing the smoke vocabulary's "profile read failed",

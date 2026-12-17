@@ -144,9 +144,12 @@ export async function fetchBotsResult(params?: {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
     if (params?.department) qs.set("department", params.department);
-    // Activity costs a per-bot inbox read plus a secret scan server-side, so it
-    // is requested explicitly and the default roster read stays cheap.
-    if (params?.activity) qs.set("activity", "true");
+    // `activity` is accepted for callers but deliberately NOT sent: GET
+    // /api/bots has no activity projection (workforce.rs ListBotsQuery reads
+    // only status, department and limit), so the parameter was silently
+    // ignored and the activity fields never arrived. They stay null below -
+    // "not reported" - instead of being inferred from a payload that does not
+    // carry them. Re-enable the opt-in only when the route implements it.
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     const res = await apiFetch(`/bots${suffix}`);
     const data = await res.json();

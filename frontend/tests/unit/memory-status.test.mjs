@@ -143,6 +143,37 @@ test("a failed status read rejects with the runtime's reason", async () => {
   );
 });
 
+test("summarizeTierBreakdown reports coverage without summing the tiers", () => {
+  assert.deepEqual(memory.summarizeTierBreakdown([]), { listed: 0, counted: 0, uncounted: 0 });
+  assert.deepEqual(
+    memory.summarizeTierBreakdown([
+      { tier: "working", count: 3 },
+      { tier: "future-tier", count: null },
+    ]),
+    { listed: 2, counted: 1, uncounted: 1 },
+  );
+});
+
+test("MemorySection keeps local_items and the tier breakdown as separate, labelled sources", () => {
+  const src = readFileSync(
+    new URL("../../src/components/sections/MemorySection.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // A summed tier total is the bug: tiers and local_items are different
+  // universes, so no single number may be presented as their total.
+  assert.doesNotMatch(src, /totalTierCount/);
+  assert.doesNotMatch(src, /tiers\.reduce/);
+
+  // Both reads are rendered, separately and with their origin named.
+  assert.match(src, /status\.local_items/);
+  assert.match(src, /status\.tiers\.map/);
+  assert.match(src, /Memory plugin tier breakdown/);
+  assert.match(src, /never summed with it/);
+  // A tier the plugin did not consult is absent, not zero.
+  assert.match(src, /not the same as\s+measured zero/);
+});
+
 test("MemorySection renders the runtime contract and does not invent health or nested metrics", () => {
   const src = readFileSync(
     new URL("../../src/components/sections/MemorySection.tsx", import.meta.url),

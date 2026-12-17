@@ -660,19 +660,15 @@ function WorkflowsPanel(props: {
     setDetailError(null);
     try {
       const res = await replanWorkflowRun(runId, { resume: true });
-      if (res.status === "no_op") {
-        props.onNotice(
-          `No replan needed for ${runId}: ${res.reason || "no failed nodes"}.`,
-        );
-      } else if (res.status === "committed_resume_failed") {
-        props.onNotice(
-          `Replan committed, but resume failed for ${runId}: ${res.resume_error || "unknown error"}.`,
-        );
-      } else {
-        props.onNotice(
-          `Replanned run ${runId} — graph v${res.new_graph_version} (ops: ${res.patch_operations.join(", ")}).`,
-        );
-      }
+      // The ext route records a durable request; it patches no graph and
+      // resumes nothing inline, so only the request's own fields are reported.
+      props.onNotice(
+        `Replan request ${res.request_id || "id not reported"} recorded for run ${
+          res.run_id || runId
+        } (state "${res.state || "not reported"}"): ${
+          res.detail || "no detail reported"
+        }.${res.reason ? ` Reason: ${res.reason}.` : ""} The runtime applies it to the live run.`,
+      );
       await loadRun(runId);
     } catch (e) {
       setDetailError(errMsg(e));

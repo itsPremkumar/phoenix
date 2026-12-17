@@ -203,18 +203,22 @@ export function WorkflowRunInspector(props: {
             onClick={() =>
               void act("sweep", async () => {
                 const next = await sweepWorkflowWaits(runId);
-                onRunChange(next);
+                // The route only counts the run's node.waiting events: it
+                // fails no wait and returns no run object, so the counts are
+                // reported as counts and the run is re-read instead of being
+                // replaced by the empty run the count envelope would map to.
                 onNotice(
-                  next.status === "failed"
-                    ? "An external wait expired and the run failed closed."
-                    : "No external wait had passed its deadline.",
+                  `Sweep counted ${next.waits} external wait${
+                    next.waits === 1 ? "" : "s"
+                  } on run ${next.run_id || runId} (swept: ${next.swept}). No wait was failed; this route only counts waits.`,
                 );
+                onRunChange(await getWorkflowRun(runId));
                 await load();
               })
             }
-            title="Fail any external wait whose deadline has already passed"
+            title="Count the run's external waits (node.waiting events); this route fails none"
           >
-            <Scissors className="h-3.5 w-3.5 mr-1" /> Sweep expired waits
+            <Scissors className="h-3.5 w-3.5 mr-1" /> Count external waits
           </Btn>
         </div>
 

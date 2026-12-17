@@ -307,7 +307,10 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
     await Promise.allSettled([
       json(`/bots/${key}`).then((raw) => normalizeBot(raw)),
       json(`/bots/${key}/performance`).then(normalizePerformance),
-      json(`/bots/${key}/inbox`).then(normalizeInbox),
+      // The inbox route defaults `unread_only` to true, so a bare read lists
+      // ONLY unread mail and the section can never show read history. Ask for
+      // the full inbox; `unread_count` in the answer still reports unread.
+      json(`/bots/${key}/inbox?unread_only=false`).then(normalizeInbox),
       json(`/bots/${key}/chat`).then(normalizeChat),
       json("/bots/health/overview").then(normalizeHealthOverview),
       json("/bots/organization-chart").then((raw) => normalizeOrgPosition(raw, name)),

@@ -31,9 +31,40 @@ export interface MemoryStatus {
   retrieval_enabled: boolean | null;
   retrieval_limit: number | null;
   retention_days: number | null;
-  /** Total number of active typed memory records in the selected scope. */
+  /**
+   * Active typed records counted by the record store
+   * (`count_memory_records_by_kind`). A different measurement from `tiers`:
+   * the two count different universes and must never be added together.
+   */
   local_items: number | null;
+  /**
+   * The memory plugin's per-type breakdown. Only types the plugin consults are
+   * listed (a disabled or unsupported type is absent, not zero) and legacy
+   * rows may be capped - so these counts are not reconcilable with
+   * `local_items` and are never summed into one total.
+   */
   tiers: MemoryTierCount[];
+}
+
+/** What a tier breakdown can honestly say: how many rows were listed and counted. */
+export interface TierBreakdownSummary {
+  /** Tier rows the plugin listed. */
+  listed: number;
+  /** Rows that carried a numeric count. */
+  counted: number;
+  /** Rows without a count - unknown, never zero. */
+  uncounted: number;
+}
+
+/**
+ * Summarize the tier breakdown WITHOUT summing it.
+ *
+ * The counts are a per-type breakdown of one read, not a second total to
+ * compare with `local_items`, so this reports coverage only.
+ */
+export function summarizeTierBreakdown(tiers: MemoryTierCount[]): TierBreakdownSummary {
+  const counted = tiers.filter((tier) => tier.count !== null).length;
+  return { listed: tiers.length, counted, uncounted: tiers.length - counted };
 }
 
 export type MemoryStatusEnvelope = MemoryStatus;
