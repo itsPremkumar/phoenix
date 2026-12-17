@@ -199,15 +199,38 @@ function toRun(r: Record<string, unknown>): WorkflowRun {
   };
 }
 
-/** POST /workflows/{workflow_id}/runs → WorkflowRun.model_dump() (workflows.py:148) */
+export interface StartWorkflowRunOptions {
+  /** Plan version to execute; the route resolves the latest approved plan when omitted. */
+  plan_version?: number;
+  /** Project the run is recorded under. */
+  project_id?: string;
+  /** Caller-chosen run id; the route mints one when omitted. */
+  run_id?: string;
+}
+
+/**
+ * POST /workflows/{workflow_id}/runs → {run_id, workflow_id, plan_version,
+ * state, detail} (phoenix-api-parity-ext workflows_ext.rs:start_run).
+ *
+ * That route reads `plan_version`, `project_id` and `run_id` from the body and
+ * ignores anything else (`initial_state`/`mode` belong to the execution host's
+ * separate `/workflows/runs` route). It creates the durable run, dispatches it,
+ * and answers with the created envelope rather than a full run_json, so only
+ * the fields `toRun` knows are populated.
+ */
 export async function startWorkflowRun(
   workflowId: string,
-  opts: { initial_state?: Record<string, unknown>; mode?: string } = {},
+  opts: StartWorkflowRunOptions = {},
 ): Promise<WorkflowRun> {
-  const d = await send<Record<string, unknown>>(`/workflows/${encodeURIComponent(workflowId)}/runs`, "POST", {
-    initial_state: opts.initial_state ?? {},
-    mode: opts.mode ?? "normal",
-  });
+  const body: Record<string, unknown> = {};
+  if (opts.plan_version !== undefined) body.plan_version = opts.plan_version;
+  if (opts.project_id !== undefined) body.project_id = opts.project_id;
+  if (opts.run_id !== undefined) body.run_id = opts.run_id;
+  const d = await send<Record<string, unknown>>(
+    `/workflows/${encodeURIComponent(workflowId)}/runs`,
+    "POST",
+    body,
+  );
   return toRun(d);
 }
 
@@ -390,14 +413,26 @@ export async function simulateWorkflow(opts: {
   };
 }
 
-/** POST /workflows/runs/{run_id}/suspend → park a live run without a terminal outcome. */
+/**
+ * POST /workflows/runs/{run_id}/suspend → {id, state} (workflows.rs).
+ *
+ * The Rust route parks the run and answers with the new state only - no
+ * run_json - so the returned run carries the id and state it reported and
+ * nothing else is claimed. `reason` is still sent on the query string for a
+ * Gateway that records it; this route currently reads no query parameters.
+ */
 export async function suspendWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : "";
   const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/suspend${suffix}`, "POST");
   return toRun(d);
 }
 
-/** POST /workflows/runs/{run_id}/resume → release a suspended run. */
+/**
+ * POST /workflows/runs/{run_id}/resume → {id, state} (workflows.rs).
+ *
+ * Same control envelope as suspend: the route reports the new state, not the
+ * run. `reason` is not read by the current route.
+ */
 export async function resumeWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : "";
   const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/resume${suffix}`, "POST");
@@ -433,10 +468,32 @@ export async function signalWorkflowRun(
   };
 }
 
-/** POST /workflows/runs/{run_id}/sweep-waits → fail waits whose deadline has passed. */
-export async function sweepWorkflowWaits(runId: string): Promise<WorkflowRun> {
+/** A sweep answer: the run identity plus the counts the route reported. */
+export interface SweepResult extends WorkflowRun {
+  /** node.waiting events the route counted on the run. */
+  waits: number;
+  /** The route's sweep total (equal to `waits` today). */
+  swept: number;
+}
+
+/**
+ * POST /workflows/runs/{run_id}/sweep-waits → {id, waits, swept}
+ * (workflows.rs:sweep_waits).
+ *
+ * The Rust route counts the run's node.waiting events; it fails no wait and
+ * changes nothing about the run. There is no run_json in the answer, so
+ * `status` stays "unknown" - the route never reports one - and the counts are
+ * kept instead of being dropped.
+ */
+export async function sweepWorkflowWaits(runId: string): Promise<SweepResult> {
   const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/sweep-waits`, "POST");
-  return toRun(d);
+  const waits = Number(pick(d, ["waits"], 0));
+  const swept = Number(pick(d, ["swept"], waits));
+  return {
+    ...toRun(d),
+    waits: Number.isFinite(waits) ? waits : 0,
+    swept: Number.isFinite(swept) ? swept : 0,
+  };
 }
 
 export interface ExecutorListing {
@@ -517,31 +574,101 @@ export async function resolveRunApproval(
   return toRun(d);
 }
 
+/**
+ * What `POST /workflows/runs/{run_id}/replan` actually answers: a durable
+ * request, not a committed replan.
+ *
+ * The ext route records the request in the capability ledger and returns
+ * `{request_id, run_id, state, detail, record}` with 202. It patches no graph
+ * and resumes nothing inline - the runtime applies the request to the live run
+ * later - so no new graph version, patch operation or run object exists to
+ * report.
+ */
 export interface ReplanResult {
+  /** Ledger id of the recorded request. */
+  request_id: string;
+  run_id: string;
+  /** Request state, "requested" today. */
+  state: string;
+  detail: string;
+  /** The ledger record `{id, collection, state, version, body, …}`, when sent. */
+  record: Record<string, unknown> | null;
+  /**
+   * Legacy display fields kept for the Workflows section.
+   *
+   * `status` mirrors the request state; the rest stay empty because the route
+   * sends none of them. `reason` is the reason recorded on the request.
+   */
   status: string;
   new_graph_version: number;
   patch_operations: string[];
   run: WorkflowRun | null;
-  reason?: string | null;
-  resume_error?: string | null;
+  reason: string | null;
+  resume_error: string | null;
 }
 
-/** POST /workflows/runs/{run_id}/replan → autonomous failure repair & graph replanning */
+export interface ReplanOptions {
+  /**
+   * Why the replan is requested. The ext route requires a non-empty reason;
+   * when omitted, one is composed from the fields below.
+   */
+  reason?: string;
+  /** Opaque steps recorded alongside the request. */
+  steps?: unknown;
+  /**
+   * Accepted for existing callers: the ext route records a request and never
+   * resumes inline, so this is not sent.
+   */
+  resume?: boolean;
+  /** Folded into the default reason when no explicit reason is given. */
+  failed_node_id?: string;
+  /** Folded into the default reason when no explicit reason is given. */
+  error_message?: string;
+}
+
+/**
+ * POST /workflows/runs/{run_id}/replan → {request_id, run_id, state, detail,
+ * record} with 202 (phoenix-api-parity-ext workflows_ext.rs:replan_run).
+ *
+ * The route requires a non-empty `reason` in the body and records optional
+ * `steps`; it reads no resume/failed_node_id/error_message fields.
+ */
 export async function replanWorkflowRun(
   runId: string,
-  opts: { failed_node_id?: string; error_message?: string; resume?: boolean } = {},
+  opts: ReplanOptions = {},
 ): Promise<ReplanResult> {
-  const body: Record<string, unknown> = { resume: opts.resume ?? true };
-  if (opts.failed_node_id) body.failed_node_id = opts.failed_node_id;
-  if (opts.error_message) body.error_message = opts.error_message;
+  const reason =
+    opts.reason ??
+    [
+      "operator requested replan",
+      opts.failed_node_id ? ` for failed node ${opts.failed_node_id}` : "",
+      opts.error_message ? `: ${opts.error_message}` : "",
+    ].join("");
+  const body: Record<string, unknown> = { reason };
+  if (opts.steps !== undefined) body.steps = opts.steps;
   const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/replan`, "POST", body);
+  const record =
+    d.record && typeof d.record === "object" && !Array.isArray(d.record)
+      ? (d.record as Record<string, unknown>)
+      : null;
+  const recordBody =
+    record?.body && typeof record.body === "object" && !Array.isArray(record.body)
+      ? (record.body as Record<string, unknown>)
+      : {};
+  const state = String(pick(d, ["state"], ""));
   return {
-    status: String(pick(d, ["status"], "unknown")),
-    new_graph_version: Number(pick(d, ["new_graph_version"], 0)),
-    patch_operations: toStringArray(d.patch_operations),
-    run: d.run && typeof d.run === "object" ? toRun(d.run as Record<string, unknown>) : null,
-    reason: typeof d.reason === "string" ? d.reason : null,
-    resume_error: typeof d.resume_error === "string" ? d.resume_error : null,
+    request_id: String(pick(d, ["request_id"], "")),
+    run_id: String(pick(d, ["run_id"], runId)),
+    state,
+    detail: String(pick(d, ["detail"], "")),
+    record,
+    status: state,
+    // The ext route patches no graph inline and returns no run object.
+    new_graph_version: 0,
+    patch_operations: [],
+    run: null,
+    reason: typeof recordBody.reason === "string" ? recordBody.reason : null,
+    resume_error: null,
   };
 }
 

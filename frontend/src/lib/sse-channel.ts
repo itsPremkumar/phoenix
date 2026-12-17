@@ -178,3 +178,23 @@ export function subscribeSseChannel(options: SseChannelOptions): () => void {
     publish("offline");
   };
 }
+
+/**
+ * Gate a reopen callback so a subscription's first open is not a reconnect.
+ *
+ * `subscribeSseChannel` reports every successful open through `onReopen`,
+ * including the first one. A caller that already read its data when it
+ * subscribed wants the refetch only after an actual reconnect - treating the
+ * first open as one re-entered the code that created the subscription, which
+ * resubscribed and opened again, forever.
+ */
+export function skipFirstOpen(refetch: () => void): () => void {
+  let opened = false;
+  return () => {
+    if (!opened) {
+      opened = true;
+      return;
+    }
+    refetch();
+  };
+}

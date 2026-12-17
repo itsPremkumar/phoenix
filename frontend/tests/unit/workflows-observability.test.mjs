@@ -214,14 +214,31 @@ test("signalWorkflowRun maps {id, signals} and never fabricates a run", async ()
   assert.equal("released_nodes" in result, false);
 });
 
-test("sweepWorkflowWaits posts to the sweep path", async () => {
+test("suspend and resume map the {id, state} control envelope", async () => {
+  setHttpHandler((path) => {
+    if (path.includes("/suspend")) return { id: "run-1", state: "suspended" };
+    return { id: "run-1", state: "running" };
+  });
+  const suspended = await wf.suspendWorkflowRun("run-1", "operator hold");
+  assert.equal(suspended.run_id, "run-1");
+  assert.equal(suspended.status, "suspended");
+  const resumed = await wf.resumeWorkflowRun("run-1", "back to work");
+  assert.equal(resumed.status, "running");
+});
+
+test("sweepWorkflowWaits keeps the route's own counts instead of inventing a run status", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/workflows/runs/run-1/sweep-waits");
     assert.equal(method, "POST");
-    return { ...RUN, status: "failed" };
+    // The Rust route counts node.waiting events; it changes nothing and
+    // reports no run state.
+    return { id: "run-1", waits: 2, swept: 2 };
   });
   const swept = await wf.sweepWorkflowWaits("run-1");
-  assert.equal(swept.status, "failed");
+  assert.equal(swept.run_id, "run-1");
+  assert.equal(swept.waits, 2);
+  assert.equal(swept.swept, 2);
+  assert.equal(swept.status, "unknown", "the route reports no run status");
 });
 
 test("listWorkflowExecutors maps the explicit readiness contract", async () => {

@@ -200,15 +200,38 @@ test("resolveRunApproval posts {approved,feedback} to the exact approvals path",
   assert.equal(run.status, "failed");
 });
 
-test("startWorkflowRun posts the mode it was given", async () => {
+test("startWorkflowRun posts the fields the ext start route reads", async () => {
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/wf-1/runs");
     assert.equal(method, "POST");
-    assert.deepEqual(payload, { initial_state: {}, mode: "normal" });
-    return { run_id: "run_new", workflow_id: "wf-1", status: "pending" };
+    // phoenix-api-parity-ext's start_run reads plan_version/project_id/run_id;
+    // initial_state and mode belong to the execution host's other route.
+    assert.deepEqual(payload, { plan_version: 2, project_id: "proj-1", run_id: "wrun_x" });
+    return {
+      run_id: "wrun_x",
+      workflow_id: "wf-1",
+      plan_version: 2,
+      state: "created",
+      detail: "the run exists in the runtime's own run table; the runtime advances it",
+    };
+  });
+  const run = await wf.startWorkflowRun("wf-1", { plan_version: 2, project_id: "proj-1", run_id: "wrun_x" });
+  assert.equal(run.run_id, "wrun_x");
+  assert.equal(run.workflow_id, "wf-1");
+  assert.equal(run.status, "created");
+  assert.equal(run.graph_version, 2);
+});
+
+test("startWorkflowRun sends an empty JSON body when it asks for nothing", async () => {
+  setHttpHandler((path, method, payload) => {
+    assert.equal(path, "/workflows/wf-1/runs");
+    assert.equal(method, "POST");
+    // The route extracts Json(body): a JSON body is required even when empty.
+    assert.deepEqual(payload, {});
+    return { run_id: "wrun_y", workflow_id: "wf-1", plan_version: 1, state: "created" };
   });
   const run = await wf.startWorkflowRun("wf-1");
-  assert.equal(run.run_id, "run_new");
+  assert.equal(run.run_id, "wrun_y");
 });
 
 test("checkpoints keep test_passed null when tests never ran", async () => {
@@ -347,24 +370,63 @@ test("executeDynamicWorkflow maps the persisted workflow the route returns", asy
   assert.equal("metadata" in res, false);
 });
 
-test("replanWorkflowRun and compensateWorkflowRun map responses cleanly", async () => {
-  setHttpHandler((path, method) => {
-    if (path.includes("/replan")) {
-      assert.equal(method, "POST");
-      return { status: "committed", new_graph_version: 2, patch_operations: ["add_node"], run: { run_id: "r1", workflow_id: "w1", status: "running" } };
-    }
-    if (path.includes("/compensate")) {
-      assert.equal(method, "POST");
-      // The Rust route records a run.compensated event and returns {id, compensated, nodes}.
-      return { id: "r1", compensated: 2, nodes: ["comp_t1", "comp_t2"] };
-    }
-    throw new Error(`unexpected path: ${path}`);
+test("replanWorkflowRun posts the required reason and maps the ext request envelope", async () => {
+  setHttpHandler((path, method, payload) => {
+    assert.equal(path, "/workflows/runs/r1/replan");
+    assert.equal(method, "POST");
+    // The ext route (workflows_ext.rs) requires a non-empty reason and records
+    // optional steps; it reads no resume/failed_node_id/error_message.
+    assert.equal(payload.reason, "node t1 failed");
+    assert.deepEqual(payload.steps, [{ op: "retry", node: "t1" }]);
+    return {
+      request_id: "replan_1",
+      run_id: "r1",
+      state: "requested",
+      detail: "the replan is durable; the runtime applies it to the live run",
+      record: {
+        id: "replan_1",
+        collection: "workflow_replan_request",
+        state: "requested",
+        version: 0,
+        body: { run_id: "r1", workflow_id: "w1", plan_version: 3, reason: "node t1 failed", steps: null, requested_at: "t" },
+        created_at: "t",
+        updated_at: "t",
+      },
+    };
   });
-  const replan = await wf.replanWorkflowRun("r1", { failed_node_id: "t1" });
-  assert.equal(replan.status, "committed");
-  assert.equal(replan.new_graph_version, 2);
-  assert.deepEqual(replan.patch_operations, ["add_node"]);
+  const res = await wf.replanWorkflowRun("r1", { reason: "node t1 failed", steps: [{ op: "retry", node: "t1" }] });
+  assert.equal(res.request_id, "replan_1");
+  assert.equal(res.run_id, "r1");
+  assert.equal(res.state, "requested");
+  assert.equal(res.status, "requested");
+  assert.equal(res.reason, "node t1 failed");
+  // The route patches no graph inline: no new version, no operations, no run.
+  assert.equal(res.new_graph_version, 0);
+  assert.deepEqual(res.patch_operations, []);
+  assert.equal(res.run, null);
+  assert.equal(res.resume_error, null);
+});
 
+test("replanWorkflowRun always sends a non-empty reason", async () => {
+  let seen = null;
+  setHttpHandler((path, method, payload) => {
+    seen = payload;
+    return { request_id: "replan_2", run_id: "r1", state: "requested" };
+  });
+  await wf.replanWorkflowRun("r1", { resume: true, failed_node_id: "t9" });
+  assert.equal(typeof seen.reason, "string");
+  assert.ok(seen.reason.length > 0, "the route 400s on a missing reason");
+  assert.match(seen.reason, /t9/, "the failed node names the default reason");
+  assert.equal("resume" in seen, false, "the ext route reads no resume flag");
+});
+
+test("compensateWorkflowRun maps the route's {id, compensated, nodes}", async () => {
+  setHttpHandler((path, method) => {
+    assert.equal(path, "/workflows/runs/r1/compensate");
+    assert.equal(method, "POST");
+    // The Rust route records a run.compensated event and returns {id, compensated, nodes}.
+    return { id: "r1", compensated: 2, nodes: ["comp_t1", "comp_t2"] };
+  });
   const comp = await wf.compensateWorkflowRun("r1");
   assert.equal(comp.run_id, "r1");
   assert.equal(comp.compensated, 2);

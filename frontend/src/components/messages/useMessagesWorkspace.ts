@@ -115,6 +115,7 @@ import {
 import { layoutFlags, messagesLayout, type MessagesLayout } from "./layout";
 import type { ContextTabId } from "./context-rail";
 import { hasOpenOverlay } from "@/lib/a11y";
+import { skipFirstOpen } from "@/lib/sse-channel";
 import type { Conv, Filter, GroupsTab, Selection } from "./types";
 
 /**
@@ -731,7 +732,15 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   }, [activityRoom, live]);
 
   const openRoom = async (name: string) => {
-    setSel({ kind: "group", name });
+    // Re-opening the room already on screen is a re-read, not a new
+    // selection. Replacing `sel` with a fresh object tore down the room's SSE
+    // effect and resubscribed it, and that subscription's first open reloaded
+    // the room again - a subscription that re-created itself forever.
+    setSel((prev) =>
+      prev && prev.kind === "group" && prev.name === name
+        ? prev
+        : { kind: "group", name },
+    );
     // A live event re-reads the room already on screen. Resetting the read to
     // "loading" unmounted the transcript and its scroll position on every
     // message, so an already-readable room keeps its state until the re-read
@@ -799,6 +808,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       lastLoad = now;
       void openRoom(name);
     };
+    // onReopen fires on the subscription's first open too, and openRoom
+    // already read the room when it was opened; only an actual reconnect
+    // needs the refetch.
+    const reloadAfterReconnect = skipFirstOpen(reloadRoom);
     const close = subscribeRoomEvents(name, (event) => {
       const kind = String(event.type ?? "");
       if (kind === "resync") {
@@ -839,7 +852,7 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     }, (status) => {
       setRoomStreamStatus(status);
       setRoomLive(status === "online");
-    }, reloadRoom);
+    }, reloadAfterReconnect);
     void loadPolls(name);
     return () => {
       close();
