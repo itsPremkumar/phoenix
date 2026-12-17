@@ -491,6 +491,21 @@ test("the transcript renders runs and names an author once per run", () => {
   );
 });
 
+test("the members headline counts the roster it lists, not a defaulted zero", () => {
+  // `GET /groups/{name}/roster` can omit direct_count/effective_count; the
+  // transport reads an absent number as 0, so the Members dialog said
+  // "· 0 members" above rows naming two members. The lists are that same
+  // read's membership, so a count the server did not send comes from them.
+  assert.match(
+    section,
+    /direct_count: roster\.direct_count \|\| roster\.direct\.length/,
+  );
+  assert.match(
+    section,
+    /effective_count: roster\.effective_count \|\| roster\.effective\.length/,
+  );
+});
+
 test("the pinned read-failure and nesting sentences are all still rendered", () => {
   // The honesty pins other suites drive, restated here so a refactor of this
   // file fails in the suite that owns the surface instead of nowhere.

@@ -952,7 +952,16 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     await loadPresence(name);
     try {
       const roster = await roomRoster(name);
-      setRosters((prev) => ({ ...prev, [name]: roster }));
+      // The roster route can omit its counts while still listing the members
+      // (the transport reads an absent number as 0), which put "· 0 members"
+      // in the header over rows naming two. The lists are the same read's
+      // membership, so they are the count whenever the server sent none.
+      const measured: RoomRoster = {
+        ...roster,
+        direct_count: roster.direct_count || roster.direct.length,
+        effective_count: roster.effective_count || roster.effective.length,
+      };
+      setRosters((prev) => ({ ...prev, [name]: measured }));
       setRosterErrors((prev) => {
         const next = { ...prev };
         delete next[name];
