@@ -450,10 +450,10 @@ const THREAD_USAGE = {
 
 test("each panel issues exactly one documented GET, with no invented query", async () => {
   const calls = route({
-    "/runs/page?limit=50": { data: [SUCCESS_RUN], has_more: false, next_before_created_at: null, next_before_run_id: null },
+    "/runs/page?limit=50&offset=0": { data: [SUCCESS_RUN], total: 1, offset: 0, limit: 50 },
     "/runs/r-1": SUCCESS_RUN,
     "/runs/r-1/verification": { status: "unverified", reason: "unsupported criteria", report: null },
-    "/runs/r-1/messages?limit=100": { data: TOOL_MESSAGES, has_more: false },
+    "/runs/r-1/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false },
     "/runs/r-1/events?limit=500": TOOL_MESSAGES,
     "/runs/r-1/workspace-changes": WORKSPACE_AVAILABLE,
     "/runs/r-1/artifacts/archive": { file_count: 1 },
@@ -470,10 +470,10 @@ test("each panel issues exactly one documented GET, with no invented query", asy
   await inspector.fetchThreadTokenUsage("t-1");
 
   assert.deepEqual(calls, [
-    "GET /threads/t-1/runs/page?limit=50",
+    "GET /threads/t-1/runs/page?limit=50&offset=0",
     "GET /threads/t-1/runs/r-1",
     "GET /threads/t-1/runs/r-1/verification",
-    "GET /threads/t-1/runs/r-1/messages?limit=100",
+    "GET /threads/t-1/runs/r-1/messages?limit=100&after_seq=0",
     "GET /threads/t-1/runs/r-1/events?limit=500",
     "GET /threads/t-1/runs/r-1/workspace-changes",
     "GET /threads/t-1/runs/r-1/artifacts/archive",
@@ -482,12 +482,12 @@ test("each panel issues exactly one documented GET, with no invented query", asy
 });
 
 test("thread and run ids are encoded into the path, never interpolated raw", async () => {
-  const calls = route({ "/runs/r%201": SUCCESS_RUN, "/messages?limit=100": { data: [], has_more: false } });
+  const calls = route({ "/runs/r%201": SUCCESS_RUN, "/messages?limit=100&after_seq=0": { data: [], has_more: false } });
   await inspector.fetchRunRecord("t 1/../x", "r 1");
   await inspector.fetchRunTranscript("t 1/../x", "r 1");
   assert.deepEqual(calls, [
     "GET /threads/t%201%2F..%2Fx/runs/r%201",
-    "GET /threads/t%201%2F..%2Fx/runs/r%201/messages?limit=100",
+    "GET /threads/t%201%2F..%2Fx/runs/r%201/messages?limit=100&after_seq=0",
   ]);
 });
 
@@ -528,6 +528,30 @@ test("automatic readback verification maps its measured provenance for the inspe
   assert.equal(result.criteria?.[0]?.verdict, "met");
   assert.match(result.criteria?.[0]?.evidence ?? "", /read_file succeeded/);
   assert.deepEqual(result.history, [{ attemptId: "attempt-1", measuredAt: "2026-10-16T10:00:00Z", status: "verified", reason: null }]);
+});
+
+test("the Rust API's verification envelope maps its boolean verdict", async () => {
+  route({
+    "/runs/r-1/verification": {
+      run_id: "r-1",
+      evidence: 3,
+      verified: false,
+      reason: "no trusted evidence collector is configured",
+    },
+  });
+  const result = await inspector.fetchRunVerification("t-1", "r-1");
+  assert.equal(result.status, "unverified");
+  assert.equal(result.reason, "no trusted evidence collector is configured");
+  assert.equal(result.evaluator, null);
+  assert.equal(result.criteria, null);
+  assert.deepEqual(result.history, []);
+
+  route({ "/runs/r-1/verification": { run_id: "r-1", evidence: 2, verified: true, reason: null } });
+  assert.equal((await inspector.fetchRunVerification("t-1", "r-1")).status, "verified");
+
+  // An absent boolean is unknown, never "unverified".
+  route({ "/runs/r-1/verification": { run_id: "r-1", evidence: 0 } });
+  assert.equal((await inspector.fetchRunVerification("t-1", "r-1")).status, null);
 });
 
 test("an explicit acceptance recheck uses the POST endpoint and returns append-only history", async () => {
@@ -608,7 +632,7 @@ test("an unknown status string is preserved verbatim and never snapped to a know
 /* ══ 3. The transcript, the prompt and the answer ═══════════════════════════ */
 
 test("the transcript maps the prompt, the tool call and the final answer in order", async () => {
-  route({ "/messages?limit=100": { data: TOOL_MESSAGES, has_more: false } });
+  route({ "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   assert.equal(transcript.complete, true);
   assert.deepEqual(transcript.entries.map((e) => e.eventType), [
@@ -629,7 +653,7 @@ test("the transcript maps the prompt, the tool call and the final answer in orde
 
 test("an AI row that only issued tool calls is not the final answer", async () => {
   const onlyCalls = { data: TOOL_MESSAGES.slice(0, 3), has_more: false };
-  route({ "/messages?limit=100": onlyCalls });
+  route({ "/messages?limit=100&after_seq=0": onlyCalls });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   // seq 3 is an `ai` row with empty text and a tool call: the answer is absent,
   // not a blank bubble.
@@ -646,9 +670,30 @@ test("the transcript walk follows after_seq and reports a truncated read", async
     return { data: TOOL_MESSAGES, has_more: false };
   });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
-  assert.equal(calls[0], "/threads/t-1/runs/r-1/messages?limit=100");
+  assert.equal(calls[0], "/threads/t-1/runs/r-1/messages?limit=100&after_seq=0");
   assert.equal(calls[1], "/threads/t-1/runs/r-1/messages?limit=100&after_seq=100");
   assert.equal(transcript.entries.length, 104);
+  assert.equal(transcript.complete, true);
+});
+
+test("the transcript walk reads the whole run, not the newest page's tail", async () => {
+  // Mimics threads.rs `list_run_messages`: with no cursor the route answers the
+  // NEWEST `limit` rows, so a walk that started there would skip every older
+  // row and still end on `has_more: false`. Starting at after_seq=0 must reach
+  // all 250 rows oldest-first.
+  const all = Array.from({ length: 250 }, (_, i) => ({ ...TOOL_MESSAGES[0], seq: i + 1 }));
+  setHttpHandler((path) => {
+    const url = new URL(path, "http://stub");
+    const raw = url.searchParams.get("after_seq");
+    const after = raw === null ? null : Number(raw);
+    const rows = after === null ? all.slice(-100) : all.filter((row) => row.seq > after).slice(0, 100);
+    const last = rows[rows.length - 1]?.seq ?? after ?? 0;
+    return { data: rows, has_more: all.some((row) => row.seq > last) };
+  });
+  const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
+  assert.equal(transcript.entries.length, 250);
+  assert.equal(transcript.entries[0].seq, 1);
+  assert.equal(transcript.entries[249].seq, 250);
   assert.equal(transcript.complete, true);
 });
 
@@ -666,7 +711,7 @@ test("a page with no usable seq stops the walk instead of looping or 422ing", as
 
 test("a hidden row is counted, never rendered", async () => {
   route({
-    "/messages?limit=100": {
+    "/messages?limit=100&after_seq=0": {
       data: [
         { ...TOOL_MESSAGES[0], content: { ...TOOL_MESSAGES[0].content, additional_kwargs: { hide_from_ui: true } } },
         TOOL_MESSAGES[4],
@@ -682,7 +727,7 @@ test("a hidden row is counted, never rendered", async () => {
 
 test("the message count follows has_more, and reports a bounded read as partial", async () => {
   // One page, and the server says there is nothing after it: a real total.
-  route({ "/messages?limit=200": { data: TOOL_MESSAGES, has_more: false } });
+  route({ "/messages?limit=200&after_seq=0": { data: TOOL_MESSAGES, has_more: false } });
   assert.deepEqual(await inspector.fetchRunMessageCount("t-1", "r-1"), { count: 4, partial: false });
 
   // Two pages: the walk must follow the cursor rather than reporting 200.
@@ -696,7 +741,7 @@ test("the message count follows has_more, and reports a bounded read as partial"
   assert.deepEqual(calls, []);
   const both = await inspector.fetchRunMessageCount("t-1", "r-1");
   assert.deepEqual(calls, [
-    "/threads/t-1/runs/r-1/messages?limit=200",
+    "/threads/t-1/runs/r-1/messages?limit=200&after_seq=0",
     "/threads/t-1/runs/r-1/messages?limit=200&after_seq=200",
   ]);
   assert.deepEqual(both, { count: 203, partial: false });
@@ -712,18 +757,18 @@ test("the message count follows has_more, and reports a bounded read as partial"
   assert.equal(stops, 1, "a row without seq cannot drive the cursor");
 
   // A malformed envelope is a failure, not a count of zero.
-  route({ "/messages?limit=200": { data: "nope", has_more: false } });
+  route({ "/messages?limit=200&after_seq=0": { data: "nope", has_more: false } });
   await assert.rejects(() => inspector.fetchRunMessageCount("t-1", "r-1"), /unreadable message page/);
 
   // No rows at all is the server's real answer, and it is complete.
-  route({ "/messages?limit=200": { data: [], has_more: false } });
+  route({ "/messages?limit=200&after_seq=0": { data: [], has_more: false } });
   assert.deepEqual(await inspector.fetchRunMessageCount("t-1", "r-1"), { count: 0, partial: false });
 });
 
 /* ══ 4. Tool calls: name, args, result, resolved status ═════════════════════ */
 
 test("a tool call carries its name, arguments, result and resolved status", async () => {
-  route({ "/messages?limit=100": { data: TOOL_MESSAGES, has_more: false } });
+  route({ "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls, unattributedCount } = inspector.toolCallsFrom(transcript);
   assert.equal(calls.length, 1);
@@ -744,7 +789,7 @@ test("a tool call carries its name, arguments, result and resolved status", asyn
 });
 
 test("a call with no result at all is unknown — never success, never failure", async () => {
-  route({ "/messages?limit=100": { data: TOOL_MESSAGES.slice(0, 2), has_more: false } });
+  route({ "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES.slice(0, 2), has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls.length, 1);
@@ -761,7 +806,7 @@ test("a call with no result at all is unknown — never success, never failure",
 });
 
 test("a result whose journalled status conflicts with its own output says so, and claims no verdict", async () => {
-  route({ "/messages?limit=100": { data: CONFLICTED_MESSAGES, has_more: false } });
+  route({ "/messages?limit=100&after_seq=0": { data: CONFLICTED_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   const [call] = calls;
@@ -781,7 +826,7 @@ test("a result whose journalled status conflicts with its own output says so, an
 
 test("a result that cannot be attributed to a call is listed, not dropped", async () => {
   route({
-    "/messages?limit=100": {
+    "/messages?limit=100&after_seq=0": {
       data: [{ ...TOOL_MESSAGES[2], content: { ...TOOL_MESSAGES[2].content, tool_call_id: "no-such-call" } }],
       has_more: false,
     },
@@ -800,7 +845,7 @@ test("a tool result with no name and no id is reported as unreported, not blank"
     ...TOOL_MESSAGES[2],
     content: { ...TOOL_MESSAGES[2].content, name: null, tool_call_id: null },
   };
-  route({ "/messages?limit=100": { data: [nameless], has_more: false } });
+  route({ "/messages?limit=100&after_seq=0": { data: [nameless], has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls[0].name, null);
@@ -911,6 +956,19 @@ test("a comparison with no summary object reports unknown totals, not zeros", as
   assert.match(markup, /no summary object/);
 });
 
+test("a workspace-changes count with no file list is kept as a count, not an empty list", async () => {
+  route({ "/workspace-changes": { run_id: "r-1", changes: 3 } });
+  const changes = await inspector.fetchWorkspaceChangesForRun("t-1", "r-1");
+  assert.equal(changes.changeCount, 3);
+  assert.equal(changes.files.length, 0, "no file was named, so none is invented");
+  assert.equal(changes.available, null, "the server did not say whether a comparison was available");
+  assert.equal(inspector.workspaceChangeCount(changes), 3);
+
+  const markup = renderToStaticMarkup(createElement(WorkspacePanel, { changes, error: null }));
+  assert.match(markup, /no summary object/);
+  assert.doesNotMatch(markup, /recorded no file changes/, "a bare count must not be rendered as an empty comparison");
+});
+
 test("workspaceChangeCount is a measurement only when the comparison was available", async () => {
   // The real payload this Gateway returns for a run it could not compare:
   // available:false, a zeroed summary, and an empty file list.
@@ -1008,6 +1066,19 @@ test("thread context usage maps its own fields and keeps an absent one null", as
   assert.equal(bare.totalRuns, null);
 });
 
+test("thread token usage maps the Rust API's run sums without inventing context", async () => {
+  route({
+    "/token-usage": { thread_id: "t-1", runs: 4, tokens_in: 100, tokens_out: 25, cost_micros: 7, steps: 9 },
+  });
+  const usage = await inspector.fetchThreadTokenUsage("t-1");
+  assert.equal(usage.threadId, "t-1");
+  assert.equal(usage.totalRuns, 4);
+  assert.equal(usage.totalInputTokens, 100);
+  assert.equal(usage.totalOutputTokens, 25);
+  assert.equal(usage.totalTokens, 125, "the total is the sum of the two reported counts");
+  assert.equal(usage.contextUsage, null, "the route reports no context measurement, so none is invented");
+});
+
 test("an unreported percentage is unknown, not 0%", () => {
   assert.equal(inspector.formatPercentage(null), "—");
   assert.equal(inspector.formatPercentage(0), "0.0%");
@@ -1051,49 +1122,83 @@ test("an empty run list from a healthy server is reported as the server's answer
   assert.match(markup, /not a failed read/);
 });
 
-test("fetchOlderRuns follows the server's own cursor, and refuses a partial one", async () => {
-  let served = 0;
-  const handler = () => {
-    served += 1;
-    // The first page says another page follows and hands back its cursor; the
-    // second says this was the last one.
-    if (served === 1) {
-      return {
-        data: [inspector.toRunRecord({ run_id: "r-old-1", status: "success" })],
-        has_more: true,
-        next_before_created_at: "2026-01-03T00:00:00+00:00",
-        next_before_run_id: "r-old-1",
-      };
-    }
-    return {
-      data: [inspector.toRunRecord({ run_id: "r-old-3", status: "success" })],
-      has_more: false,
-      next_before_created_at: null,
-      next_before_run_id: null,
-    };
-  };
-  // `route` matches on a path suffix, so the full URLs are the keys here.
-  const firstUrl = "/threads/t-1/runs/page?limit=50&before_created_at=2026-01-02T00%3A00%3A00%2B00%3A00&before_run_id=r-old-2";
-  const secondUrl = "/threads/t-1/runs/page?limit=50&before_created_at=2026-01-03T00%3A00%3A00%2B00%3A00&before_run_id=r-old-1";
-  const calls = route({ [firstUrl]: handler, [secondUrl]: handler });
+test("the run page maps the store's row names and reads the server's total", async () => {
+  route({
+    "/runs/page?limit=50&offset=0": {
+      data: [
+        {
+          id: "r-page-1",
+          assistant_id: "lead_agent",
+          state: "completed",
+          created_at: "2026-01-02T00:00:00+00:00",
+          tokens_in: 12,
+          tokens_out: 8,
+          cost_micros: 4,
+          steps: 3,
+        },
+      ],
+      total: 1,
+      offset: 0,
+      limit: 50,
+    },
+  });
+  const page = await inspector.fetchRunPage("t-1");
+  assert.equal(page.total, 1);
+  assert.equal(page.hasMore, false);
+  const [run] = page.runs;
+  assert.equal(run.run_id, "r-page-1");
+  assert.equal(run.status, "completed", "the page row's `state` is the status");
+  assert.equal(run.total_input_tokens, 12);
+  assert.equal(run.total_output_tokens, 8);
+  assert.equal(run.total_tokens, 20, "the total is the sum of the two reported halves");
+});
+
+test("fetchRecentRuns stops at its cap and says the list is not complete", async () => {
+  const rows = (from, n) =>
+    Array.from({ length: n }, (_, i) => inspector.toRunRecord({ run_id: `r-${from + i}`, status: "success" }));
+  const calls = [];
+  setHttpHandler((path) => {
+    calls.push(path);
+    const offset = Number(new URL(path, "http://stub").searchParams.get("offset"));
+    return offset === 0
+      ? { data: rows(1, 50), total: 120, offset: 0, limit: 50 }
+      : { data: rows(51, 50), total: 120, offset: 50, limit: 50 };
+  });
+  const result = await inspector.fetchRecentRuns("t-1", 100);
+  assert.deepEqual(calls, [
+    "/threads/t-1/runs/page?limit=50&offset=0",
+    "/threads/t-1/runs/page?limit=50&offset=50",
+  ]);
+  assert.equal(result.runs.length, 100);
+  assert.equal(result.complete, false, "the server reported 120 runs, so 100 is not the whole history");
+});
+
+test("fetchOlderRuns locates its cursor in the offset list, and refuses a partial one", async () => {
+  const newestFirst = [
+    inspector.toRunRecord({ run_id: "r-old-4", status: "success", created_at: "2026-01-04T00:00:00+00:00" }),
+    inspector.toRunRecord({ run_id: "r-old-3", status: "success", created_at: "2026-01-03T00:00:00+00:00" }),
+    inspector.toRunRecord({ run_id: "r-old-2", status: "success", created_at: "2026-01-02T00:00:00+00:00" }),
+    inspector.toRunRecord({ run_id: "r-old-1", status: "success", created_at: "2026-01-01T00:00:00+00:00" }),
+  ];
+  // The route pages by offset over a newest-first list, so the cursor row is
+  // located first and the page after it is read.
+  const scanUrl = "/threads/t-1/runs/page?limit=500&offset=0";
+  const olderUrl = "/threads/t-1/runs/page?limit=50&offset=3";
+  const calls = route({
+    [scanUrl]: { data: newestFirst, total: 4, offset: 0, limit: 500 },
+    [olderUrl]: { data: [newestFirst[3]], total: 4, offset: 3, limit: 50 },
+  });
 
   const page = await inspector.fetchOlderRuns("t-1", "2026-01-02T00:00:00+00:00", "r-old-2");
-  assert.equal(calls[0], `GET ${firstUrl}`);
-  assert.equal(page.runs.length, 1);
+  assert.deepEqual(calls, [`GET ${scanUrl}`, `GET ${olderUrl}`]);
   assert.equal(page.runs[0].run_id, "r-old-1");
-  assert.equal(page.hasMore, true);
-  assert.equal(page.nextBeforeCreatedAt, "2026-01-03T00:00:00+00:00");
+  assert.equal(page.hasMore, false);
+  assert.equal(page.nextBeforeCreatedAt, "2026-01-01T00:00:00+00:00");
   assert.equal(page.nextBeforeRunId, "r-old-1");
 
-  const end = await inspector.fetchOlderRuns("t-1", page.nextBeforeCreatedAt, page.nextBeforeRunId);
-  assert.equal(calls[1], `GET ${secondUrl}`);
-  assert.equal(end.runs[0].run_id, "r-old-3");
-  assert.equal(end.hasMore, false, "the server said this was the last page");
-  assert.equal(end.nextBeforeCreatedAt, null);
-
-  // A half cursor is refused locally rather than sent: the route 422s on one
-  // cursor field alone, and silently re-reading the newest page would show the
-  // user the wrong runs.
+  // A half cursor is refused locally rather than sent: there is nowhere to
+  // start from, and silently re-reading the newest page would show the wrong
+  // runs.
   const before = calls.length;
   const empty = { runs: [], hasMore: false, nextBeforeCreatedAt: null, nextBeforeRunId: null };
   assert.deepEqual(await inspector.fetchOlderRuns("t-1", null, "r-old-2"), empty);
@@ -1102,10 +1207,25 @@ test("fetchOlderRuns follows the server's own cursor, and refuses a partial one"
   assert.equal(calls.length, before, "a partial cursor must not issue a request");
 });
 
+test("fetchOlderRuns refuses to answer 'no older runs' when its cursor is gone", async () => {
+  route({
+    "/runs/page?limit=500&offset=0": {
+      data: [inspector.toRunRecord({ run_id: "r-new", status: "success" })],
+      total: 1,
+      offset: 0,
+      limit: 500,
+    },
+  });
+  await assert.rejects(
+    () => inspector.fetchOlderRuns("t-1", "2026-01-02T00:00:00+00:00", "r-deleted"),
+    /no longer in the Gateway's run list/
+  );
+});
+
 test("one failed panel degrades only itself and shows the server's reason", async () => {
   route({
     "/runs/r-1": SUCCESS_RUN,
-    "/messages?limit=100": { data: TOOL_MESSAGES, has_more: false },
+    "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false },
     "/events?limit=500": FAILED_RUN_EVENTS,
     "/workspace-changes": WORKSPACE_AVAILABLE,
   });
@@ -1152,9 +1272,9 @@ test("a 409 from the archive endpoint surfaces its reason, not '0 artifacts'", a
 });
 
 test("a malformed envelope is a failure, not an empty list", async () => {
-  route({ "/runs/page?limit=50": { has_more: false } });
+  route({ "/runs/page?limit=50&offset=0": { total: 0 } });
   await assert.rejects(() => inspector.fetchRunPage("t-1"), /unreadable run page/);
-  route({ "/messages?limit=100": { data: "not-a-list", has_more: false } });
+  route({ "/messages?limit=100&after_seq=0": { data: "not-a-list", has_more: false } });
   await assert.rejects(() => inspector.fetchRunTranscript("t-1", "r-1"), /unreadable message page/);
   route({ "/workspace-changes": "nope" });
   await assert.rejects(() => inspector.fetchWorkspaceChangesForRun("t-1", "r-1"), /unreadable workspace-change report/);
@@ -1278,9 +1398,9 @@ test("a successful run without declared acceptance criteria does not offer a rec
 
 test("the assembled view shows the prompt, the answer, the tool call and the events", async () => {
   route({
-    "/runs/page?limit=50": { data: [SUCCESS_RUN], has_more: false, next_before_created_at: null, next_before_run_id: null },
+    "/runs/page?limit=50&offset=0": { data: [SUCCESS_RUN], total: 1, offset: 0, limit: 50 },
     "/runs/r-1": SUCCESS_RUN,
-    "/messages?limit=100": { data: TOOL_MESSAGES, has_more: false },
+    "/messages?limit=100&after_seq=0": { data: TOOL_MESSAGES, has_more: false },
     "/events?limit=500": DELIVERY_EVENTS,
     "/workspace-changes": WORKSPACE_AVAILABLE,
     "/artifacts/archive": { file_count: 1 },

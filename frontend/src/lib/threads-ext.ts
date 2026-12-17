@@ -71,8 +71,9 @@ export async function searchThreads(query: string, limit = 20): Promise<Array<Re
 }
 
 export async function renameThread(threadId: string, title: string): Promise<void> {
-  // PATCH /threads/{id} merges {metadata} — a top-level {title} is ignored.
-  await send(`/threads/${encodeURIComponent(threadId)}`, "PATCH", { metadata: { title } });
+  // PATCH /threads/{id} reads a top-level {title} (threads.rs `patch_thread`);
+  // {metadata: {title}} is ignored and answers 200 without renaming.
+  await send(`/threads/${encodeURIComponent(threadId)}`, "PATCH", { title });
 }
 
 export async function deleteThread(threadId: string): Promise<void> {
@@ -83,24 +84,16 @@ export async function branchThread(
   threadId: string,
   opts?: { messageId?: string; title?: string }
 ): Promise<{ thread_id: string }> {
-  // POST /branches requires the target assistant message_id. Resolve it from
-  // the latest server-side assistant message when the caller has none.
-  let messageId = opts?.messageId;
-  if (!messageId) {
-    const { fetchThreadHistoryResult } = await import("./api");
-    // A failed history load must surface as that failure — never fall through
-    // to the misleading "no assistant message yet" empty-state below.
-    const history = await fetchThreadHistoryResult(threadId);
-    if (!history.ok) {
-      throw new Error(`Couldn't load this chat's history to branch from — ${history.error}`);
-    }
-    messageId = [...history.value].reverse().find((m) => m.role === "assistant")?.id;
-  }
-  if (!messageId) throw new Error("No assistant message to branch from yet — send a message first.");
+  // The copy route is POST /threads/{id}/fork (threads.rs `fork_thread`), whose
+  // body is {name?, at_message_id?}. POST /branches creates a named branch row,
+  // not a conversation, and rejects this body with 422.
   const d = await send<Record<string, unknown>>(
-    `/threads/${encodeURIComponent(threadId)}/branches`,
+    `/threads/${encodeURIComponent(threadId)}/fork`,
     "POST",
-    { message_id: messageId, ...(opts?.title ? { title: opts.title } : {}) }
+    {
+      ...(opts?.title ? { name: opts.title } : {}),
+      ...(opts?.messageId ? { at_message_id: opts.messageId } : {}),
+    }
   );
   return { thread_id: String(pick(d, ["thread_id", "new_thread_id", "id"], "")) };
 }
@@ -192,19 +185,29 @@ export async function clearGoal(threadId: string): Promise<void> {
 }
 
 export async function compactThread(threadId: string): Promise<string> {
-  // POST /compact returns {compacted, reason, removed_message_count,
-  // preserved_message_count} — there is no summary field.
+  // POST /compact returns {thread_id, compacted, summary} (threads.rs
+  // `compact_thread`), where `compacted` is the NUMBER of messages folded, not
+  // a boolean. An older shape sent {compacted: bool, removed_message_count,
+  // preserved_message_count}.
   const d = await send<Record<string, unknown>>(
     `/threads/${encodeURIComponent(threadId)}/compact`,
     "POST",
     {}
   );
-  if (d.compacted) {
-    const removed = Number(d.removed_message_count ?? 0);
-    const kept = Number(d.preserved_message_count ?? 0);
-    return `Context compacted: summarized ${removed} older message${removed === 1 ? "" : "s"}, kept ${kept} recent.`;
+  const compacted =
+    typeof d.compacted === "number" && Number.isFinite(d.compacted)
+      ? d.compacted
+      : d.compacted === true ? 1 : null;
+  if (compacted !== null && compacted > 0) {
+    const removed = compacted;
+    const kept =
+      typeof d.preserved_message_count === "number" && Number.isFinite(d.preserved_message_count)
+        ? d.preserved_message_count
+        : null;
+    return `Context compacted: summarized ${removed} older message${removed === 1 ? "" : "s"}${kept === null ? "" : `, kept ${kept} recent`}.`;
   }
-  return String(pick(d, ["reason", "message"], "Nothing to compact — context is already fresh."));
+  if (compacted === 0) return "Nothing to compact — this conversation has no messages yet.";
+  return String(pick(d, ["reason", "message", "summary"], "Nothing to compact — context is already fresh."));
 }
 
 export interface TokenUsage {
@@ -216,13 +219,14 @@ export interface TokenUsage {
 
 export async function fetchTokenUsage(threadId: string): Promise<TokenUsage | null> {
   try {
-    // Backend: {total_tokens, total_input_tokens, total_output_tokens,
-    // context_usage: {percentage}} — there are no input_tokens/prompt_tokens keys.
+    // Backend: {thread_id, runs, tokens_in, tokens_out, cost_micros, steps}
+    // (threads.rs `token_usage`) — there are no input_tokens/prompt_tokens keys
+    // and no context measurement. The older record names are still accepted.
     const d = await get<Record<string, unknown>>(
       `/threads/${encodeURIComponent(threadId)}/token-usage`
     );
-    const input = pick(d, ["total_input_tokens", "input_tokens", "prompt_tokens"], undefined);
-    const output = pick(d, ["total_output_tokens", "output_tokens", "completion_tokens"], undefined);
+    const input = pick(d, ["total_input_tokens", "tokens_in", "input_tokens", "prompt_tokens"], undefined);
+    const output = pick(d, ["total_output_tokens", "tokens_out", "output_tokens", "completion_tokens"], undefined);
     if (typeof input !== "number" || typeof output !== "number" || !Number.isSafeInteger(input)
         || !Number.isSafeInteger(output) || input < 0 || output < 0) return null;
     const total = pick(d, ["total_tokens"], input + output);

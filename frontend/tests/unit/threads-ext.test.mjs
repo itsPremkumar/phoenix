@@ -153,6 +153,57 @@ test("thread token usage preserves measured values and does not fabricate a cont
   });
 });
 
+test("thread token usage maps the Rust API's tokens_in/tokens_out", async () => {
+  setHttpHandler((path) => {
+    assert.equal(path, "/threads/thread-rust/token-usage");
+    return { thread_id: "thread-rust", runs: 2, tokens_in: 20, tokens_out: 8, cost_micros: 4, steps: 3 };
+  });
+  assert.deepEqual(await threads.fetchTokenUsage("thread-rust"), {
+    inputTokens: 20, outputTokens: 8, totalTokens: 28, contextPercent: null,
+  });
+});
+
+test("branchThread copies through the fork route, not /branches", async () => {
+  const calls = [];
+  setHttpHandler((path, method, payload) => {
+    calls.push([path, method, payload]);
+    return { thread_id: "new-thread", forked_from: "thread-1", name: null };
+  });
+  assert.deepEqual(await threads.branchThread("thread-1"), { thread_id: "new-thread" });
+  assert.deepEqual(calls, [["/threads/thread-1/fork", "POST", {}]]);
+
+  await threads.branchThread("thread-1", { messageId: "m-9", title: "Alt path" });
+  assert.deepEqual(calls[1], [
+    "/threads/thread-1/fork",
+    "POST",
+    { name: "Alt path", at_message_id: "m-9" },
+  ]);
+});
+
+test("renameThread sends the top-level title the PATCH route reads", async () => {
+  let seen = null;
+  setHttpHandler((path, method, payload) => {
+    seen = [path, method, payload];
+    return { id: "thread-1", updated: true };
+  });
+  await threads.renameThread("thread-1", "New name");
+  assert.deepEqual(seen, ["/threads/thread-1", "PATCH", { title: "New name" }]);
+});
+
+test("compactThread reads the server's compacted count, not a boolean", async () => {
+  setHttpHandler(() => ({
+    thread_id: "thread-1",
+    compacted: 12,
+    summary: "compacted 12 message(s) into a 192 byte summary",
+  }));
+  const message = await threads.compactThread("thread-1");
+  assert.match(message, /summarized 12 older messages/);
+  assert.doesNotMatch(message, /0 older/);
+
+  setHttpHandler(() => ({ thread_id: "thread-1", compacted: 0, summary: "compacted 0 message(s) into a 0 byte summary" }));
+  assert.match(await threads.compactThread("thread-1"), /Nothing to compact/);
+});
+
 test("missing or malformed token measurements remain unknown rather than measured zero", async () => {
   for (const body of [{}, { total_input_tokens: 20 }, { total_input_tokens: null, total_output_tokens: 8 },
     { total_input_tokens: -1, total_output_tokens: 8 }, { total_input_tokens: "20", total_output_tokens: 8 },

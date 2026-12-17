@@ -139,8 +139,14 @@ export function toRunVerification(raw: unknown): RunVerification {
         };
       })
     : null;
+  // `GET .../verification` answers `{run_id, evidence, verified, reason}`
+  // (threads.rs `run_verification`): the verdict is a boolean, not a status
+  // word, and there is no `report` object. It is mapped to the same
+  // verified/unverified vocabulary the panel already renders, and an absent
+  // boolean stays unknown rather than becoming "verified".
+  const verified = flag(body.verified);
   return {
-    status: str(body.status),
+    status: str(body.status) ?? (verified === null ? null : verified ? "verified" : "unverified"),
     reason: text(body.reason),
     evaluator: str(report?.evaluator),
     criteria,
@@ -254,10 +260,17 @@ export function toRunRecord(raw: unknown): RunRecord {
         };
       })
     : null;
+  // The page route reports a run under the store's own names (`id`, `state`,
+  // `tokens_in`/`tokens_out`, threads.rs `run_page_json`) while the detail route
+  // uses the record names. One mapper reads both rather than dropping half of
+  // the page row.
+  const totalIn = count(r.total_input_tokens) ?? count(r.tokens_in);
+  const totalOut = count(r.total_output_tokens) ?? count(r.tokens_out);
+  const reportedTotal = count(r.total_tokens);
   return {
     run_id: str(r.run_id) ?? str(r.id),
     thread_id: str(r.thread_id),
-    status: str(r.status),
+    status: str(r.status) ?? str(r.state),
     error: text(r.error),
     stop_reason: text(r.stop_reason),
     model: str(r.model) ?? str(r.model_name),
@@ -266,9 +279,12 @@ export function toRunRecord(raw: unknown): RunRecord {
     created_at: str(r.created_at),
     updated_at: str(r.updated_at),
     trace_id: str(meta?.alpha_trace_id),
-    total_input_tokens: count(r.total_input_tokens),
-    total_output_tokens: count(r.total_output_tokens),
-    total_tokens: count(r.total_tokens),
+    total_input_tokens: totalIn,
+    total_output_tokens: totalOut,
+    // The page row carries no total of its own. The record route defines it as
+    // tokens_in + tokens_out, so the same sum is used only when both halves
+    // were reported.
+    total_tokens: reportedTotal ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
     llm_call_count: count(r.llm_call_count),
     lead_agent_tokens: count(r.lead_agent_tokens),
     subagent_tokens: count(r.subagent_tokens),
@@ -286,47 +302,62 @@ export async function fetchRunRecord(threadId: string, runId: string): Promise<R
   return toRunRecord(d);
 }
 
-/* ── the run list (keyset) ────────────────────────────────────────────────── */
+/* ── the run list (offset pages) ──────────────────────────────────────────── */
 
 export interface RunPageQuery {
   limit?: number;
-  beforeCreatedAt?: string | null;
-  beforeRunId?: string | null;
+  offset?: number;
 }
 
 export interface RunPage {
   runs: RunRecord[];
+  /** The server's total row count for the thread, or `null` when it reported none. */
+  total: number | null;
+  /** The offset this page starts at, as the server echoed it. */
+  offset: number;
+  limit: number;
+  /**
+   * True when rows remain after this page.
+   *
+   * The route reports `total`, so this compares what was read against what the
+   * server says exists. Without a total it falls back to "this page was full",
+   * which can only over-report: it never claims the list is complete when it
+   * is not.
+   */
   hasMore: boolean;
-  nextBeforeCreatedAt: string | null;
-  nextBeforeRunId: string | null;
 }
 
 export const RUN_PAGE_LIMIT = 50;
-export const RUN_PAGE_MAX_LIMIT = 200;
+/** The page route's own maximum (`limit.clamp(1, 500)` in threads.rs). */
+export const RUN_PAGE_MAX_LIMIT = 500;
 
 /**
- * One keyset page of a thread's runs, newest first.
+ * One page of a thread's runs, newest first.
  *
- * `before_created_at` and `before_run_id` are the server's own cursor and must
- * travel together — one alone is a 422, so an incomplete cursor is not sent.
+ * `GET /threads/{tid}/runs/page` pages by `offset` over the whole list and
+ * answers `{data, total, offset, limit}` (threads.rs `page_runs`); it takes no
+ * keyset cursor. Each row is `{id, assistant_id, state, created_at, tokens_in,
+ * tokens_out, cost_micros, steps}`, mapped by the same `toRunRecord` the detail
+ * route uses.
  */
 export async function fetchRunPage(threadId: string, query: RunPageQuery = {}): Promise<RunPage> {
   const limit = Math.min(Math.max(Math.trunc(count(query.limit) ?? RUN_PAGE_LIMIT), 1), RUN_PAGE_MAX_LIMIT);
-  const params = new URLSearchParams({ limit: String(limit) });
-  const beforeCreatedAt = str(query.beforeCreatedAt);
-  const beforeRunId = str(query.beforeRunId);
-  if (beforeCreatedAt && beforeRunId) {
-    params.set("before_created_at", beforeCreatedAt);
-    params.set("before_run_id", beforeRunId);
-  }
-  const body = rec(await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/page?${params.toString()}`));
+  const requestedOffset = Math.max(Math.trunc(count(query.offset) ?? 0), 0);
+  const body = rec(
+    await get<unknown>(
+      `/threads/${encodeURIComponent(threadId)}/runs/page?limit=${limit}&offset=${requestedOffset}`
+    )
+  );
   const data = body && Array.isArray(body.data) ? body.data : null;
   if (!data) throw new Error("The server returned an unreadable run page.");
+  const total = count(body!.total);
+  const offset = count(body!.offset) ?? requestedOffset;
   return {
     runs: data.map(toRunRecord),
-    hasMore: body!.has_more === true,
-    nextBeforeCreatedAt: str(body!.next_before_created_at),
-    nextBeforeRunId: str(body!.next_before_run_id),
+    total,
+    offset,
+    limit: count(body!.limit) ?? limit,
+    hasMore: total !== null ? offset + data.length < total : data.length >= limit,
   };
 }
 
@@ -340,17 +371,25 @@ export interface OlderRunsPage {
   runs: RunRecord[];
   /** False when the server reported another page after this one. */
   hasMore: boolean;
-  /** The server's own next cursor; `null` when there is no further page. */
+  /** The oldest row on this page: where the next older read starts. */
   nextBeforeCreatedAt: string | null;
   nextBeforeRunId: string | null;
 }
 
+/** Page size used while scanning for a cursor row: the route's own maximum. */
+const RUN_PAGE_SCAN_LIMIT = RUN_PAGE_MAX_LIMIT;
+/** How many rows one `fetchOlderRuns` call will scan to locate its cursor. */
+const OLDER_RUN_SCAN_MAX_ROWS = 5000;
+
 /**
- * One keyset page of runs OLDER than a cursor.
+ * One page of runs OLDER than a cursor.
  *
- * This is how a run the newest page does not contain is reached at all: the
- * cursor is the server's own `next_before_*` pair, and an incomplete pair is
- * refused rather than sent, because the route 422s on one cursor field alone.
+ * The route has no keyset cursor, so the cursor is translated into the offset
+ * it names: the list is newest-first and the cursor is the oldest row the
+ * caller already holds. The row is located by id (run ids are unique) and the
+ * page after it is read. A cursor that is no longer in the list raises instead
+ * of returning an empty page — "the run I was paging from is gone" is not the
+ * claim "there are no earlier runs".
  */
 export async function fetchOlderRuns(
   threadId: string,
@@ -365,12 +404,30 @@ export async function fetchOlderRuns(
     // asked for older runs and there is nowhere to start from.
     return { runs: [], hasMore: false, nextBeforeCreatedAt: null, nextBeforeRunId: null };
   }
-  const page = await fetchRunPage(threadId, { limit, beforeCreatedAt: created, beforeRunId: runId });
+  let scanned = 0;
+  let nextOffset: number | null = null;
+  while (scanned < OLDER_RUN_SCAN_MAX_ROWS) {
+    const scan = await fetchRunPage(threadId, { limit: RUN_PAGE_SCAN_LIMIT, offset: scanned });
+    const index = scan.runs.findIndex((run) => run.run_id === runId);
+    if (index >= 0) {
+      nextOffset = scanned + index + 1;
+      break;
+    }
+    if (!scan.hasMore || scan.runs.length === 0) break;
+    scanned += scan.runs.length;
+  }
+  if (nextOffset === null) {
+    throw new Error(
+      `Run ${runId} is no longer in the Gateway's run list, so there is no cursor to read older runs from.`
+    );
+  }
+  const page = await fetchRunPage(threadId, { limit, offset: nextOffset });
+  const oldest = page.runs[page.runs.length - 1] ?? null;
   return {
     runs: page.runs,
     hasMore: page.hasMore,
-    nextBeforeCreatedAt: page.nextBeforeCreatedAt,
-    nextBeforeRunId: page.nextBeforeRunId,
+    nextBeforeCreatedAt: oldest?.created_at ?? null,
+    nextBeforeRunId: oldest?.run_id ?? null,
   };
 }
 
@@ -378,7 +435,7 @@ export async function fetchOlderRuns(
 export const RUN_LIST_MAX_PAGES = 4;
 
 /**
- * The newest runs for a thread, following the server's keyset cursor.
+ * The newest runs for a thread, following the server's offset pages.
  *
  * Bounded on purpose: a thread with thousands of runs must not pull all of them
  * into a picker, and a stopped walk says so rather than pretending the list is
@@ -387,17 +444,15 @@ export const RUN_LIST_MAX_PAGES = 4;
 export async function fetchRecentRuns(threadId: string, maxRuns = 100): Promise<RunListResult> {
   const cap = Math.max(1, Math.trunc(maxRuns));
   const runs: RunRecord[] = [];
-  let beforeCreatedAt: string | null = null;
-  let beforeRunId: string | null = null;
+  let offset = 0;
 
   for (let page = 0; page < RUN_LIST_MAX_PAGES; page++) {
-    const result = await fetchRunPage(threadId, { limit: RUN_PAGE_LIMIT, beforeCreatedAt, beforeRunId });
+    const result = await fetchRunPage(threadId, { limit: RUN_PAGE_LIMIT, offset });
     runs.push(...result.runs);
     if (!result.hasMore) return { runs: runs.slice(0, cap), complete: true };
     if (runs.length >= cap) return { runs: runs.slice(0, cap), complete: false };
-    if (!result.nextBeforeCreatedAt || !result.nextBeforeRunId) return { runs, complete: false };
-    beforeCreatedAt = result.nextBeforeCreatedAt;
-    beforeRunId = result.nextBeforeRunId;
+    if (result.runs.length === 0) return { runs, complete: false };
+    offset = result.offset + result.runs.length;
   }
   return { runs, complete: false };
 }
@@ -482,6 +537,13 @@ function toTranscriptEntry(raw: unknown): TranscriptEntry {
 /**
  * The run's messages, oldest first, paged with the server's `after_seq`.
  *
+ * The walk starts at `after_seq=0` on purpose. With no cursor the route
+ * answers the NEWEST page (it takes the tail of the range, threads.rs
+ * `list_run_messages`), so following `after_seq` from there would skip every
+ * older row and still end on `has_more: false` — presenting the newest slice
+ * as the whole transcript. `after_seq=0` is "every row after the start", so
+ * the walk runs oldest-first.
+ *
  * The endpoint returns `{data, has_more}` with no total, so the walk follows
  * `has_more` and stops on a page with no usable `seq` — reporting
  * `complete: false` rather than presenting a prefix as the whole transcript.
@@ -491,7 +553,7 @@ export async function fetchRunTranscript(threadId: string, runId: string): Promi
   const base = `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/messages`;
   const entries: TranscriptEntry[] = [];
   let hiddenCount = 0;
-  let afterSeq: number | null = null;
+  let afterSeq: number | null = 0;
 
   for (let page = 0; page < MESSAGE_MAX_PAGES; page++) {
     const params = new URLSearchParams({ limit: String(MESSAGE_PAGE_LIMIT) });
@@ -510,8 +572,8 @@ export async function fetchRunTranscript(threadId: string, runId: string): Promi
     }
     if (body!.has_more !== true) return { entries, complete: true, hiddenCount };
     const lastSeq = count(rec(data[data.length - 1])?.seq);
-    // `after_seq` is validated as >= 1 by the server, so a row without a
-    // usable seq ends the walk instead of issuing a request it would reject.
+    // A row with no usable seq cannot drive the cursor forward, so the walk
+    // ends rather than re-reading the same page forever.
     if (lastSeq === null || lastSeq < 1) return { entries, complete: false, hiddenCount };
     if (afterSeq !== null && lastSeq <= afterSeq) return { entries, complete: false, hiddenCount };
     if (entries.length >= MESSAGE_MAX_ROWS) return { entries, complete: false, hiddenCount };
@@ -617,6 +679,10 @@ const MESSAGE_COUNT_MAX_PAGES = 20;
  * How many messages one run recorded, following `has_more` until the server
  * says there are no more or the bounded walk stops.
  *
+ * Like the transcript, the walk starts at `after_seq=0`: with no cursor the
+ * route answers the newest page, and counting only that page as complete is
+ * exactly the wrong answer for a long run.
+ *
  * `partial: true` is a real answer about the read, not about the run: the
  * caller must then present the count as a floor ("N+"), never as the total.
  */
@@ -625,7 +691,7 @@ export async function fetchRunMessageCount(threadId: string, runId: string): Pro
   // Named `seen`, not `count`: a local `count` would shadow the `count()` reader
   // this module uses everywhere else, and the shadowed call is a tsc error.
   let seen = 0;
-  let afterSeq: number | null = null;
+  let afterSeq: number | null = 0;
 
   for (let page = 0; page < MESSAGE_COUNT_MAX_PAGES; page++) {
     const params = new URLSearchParams({ limit: String(MESSAGE_COUNT_PAGE) });
@@ -1004,6 +1070,16 @@ export interface WorkspaceChanges {
   version: number | null;
   summary: WorkspaceChangeSummary | null;
   files: WorkspaceFile[];
+  /**
+   * The number of change records the Gateway counted for this run
+   * (`{run_id, changes: <number>}` from threads.rs `run_workspace_changes`),
+   * or `null` when it reported none.
+   *
+   * This is a count of recorded change events, not a file list: when only a
+   * count is sent, `files` is empty because no file was named, and this is the
+   * number that must be shown instead.
+   */
+  changeCount: number | null;
 }
 
 function toWorkspaceFile(raw: unknown): WorkspaceFile {
@@ -1039,35 +1115,40 @@ function toSummary(raw: unknown): WorkspaceChangeSummary | null {
 }
 
 /**
- * `GET .../workspace-changes` — the run's own before/after comparison.
+ * `GET .../workspace-changes` — what the Gateway recorded about this run's changes.
  *
- * A payload with no `summary` object is reported as `summary: null` (unknown),
- * never as a set of zeros.
+ * The current route answers `{run_id, changes: <number>}`: a count, with no
+ * file list and no summary. An older shape sent `{available, version, summary,
+ * files}`; both are read, and a payload with no `summary` object is reported
+ * as `summary: null` (unknown), never as a set of zeros.
  */
 export async function fetchWorkspaceChangesForRun(threadId: string, runId: string): Promise<WorkspaceChanges> {
   const body = rec(
     await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/workspace-changes`)
   );
   if (!body) throw new Error("The server returned an unreadable workspace-change report.");
-  const files = Array.isArray(body.files) ? body.files.map(toWorkspaceFile) : [];
+  const rawFiles = Array.isArray(body.files) ? body.files : Array.isArray(body.changes) ? body.changes : null;
   return {
     available: flag(body.available),
     version: count(body.version),
     summary: toSummary(body.summary),
-    files,
+    files: rawFiles ? rawFiles.map(toWorkspaceFile) : [],
+    changeCount: count(body.changes),
   };
 }
 
 /**
- * How many files a run changed — or `null` when the Gateway could not say.
+ * How many changes a run made — or `null` when the Gateway could not say.
  *
- * `available: false` means the server could not compare this run's workspace
- * snapshots at all. The counts it sends alongside that answer are not a
- * measurement, so this returns the honest unknown rather than `0`: a summary
- * tile that reads "0 file changes" claims the run touched nothing, which is a
- * different claim from "the comparison is unavailable".
+ * The Gateway's own `changes` count is a measurement even when it sent no file
+ * list, so it is preferred. `available: false` means the server could not
+ * compare this run's workspace snapshots at all, and any counts sent alongside
+ * that answer are not a measurement: the honest unknown is returned rather
+ * than `0`, because "0 file changes" claims the run touched nothing.
  */
 export function workspaceChangeCount(changes: WorkspaceChanges): number | null {
+  if (changes.available === false) return null;
+  if (changes.changeCount !== null) return changes.changeCount;
   if (changes.available !== true) return null;
   return changes.files.length;
 }
@@ -1233,12 +1314,20 @@ export async function fetchThreadTokenUsage(threadId: string): Promise<ThreadTok
   const body = rec(await get<unknown>(`/threads/${encodeURIComponent(threadId)}/token-usage`));
   if (!body) throw new Error("The server returned an unreadable token-usage report.");
   const context = rec(body.context_usage);
+  // The route sums the thread's runs and answers `{thread_id, runs, tokens_in,
+  // tokens_out, cost_micros, steps}` (threads.rs `token_usage`): there is no
+  // total and no context measurement in it. The older record names are still
+  // read when present.
+  const tokensIn = count(body.total_input_tokens) ?? count(body.tokens_in);
+  const tokensOut = count(body.total_output_tokens) ?? count(body.tokens_out);
   return {
     threadId: str(body.thread_id),
-    totalTokens: count(body.total_tokens),
-    totalInputTokens: count(body.total_input_tokens),
-    totalOutputTokens: count(body.total_output_tokens),
-    totalRuns: count(body.total_runs),
+    // A total is only reported as the sum of the two counts the server did
+    // send, and only when both are known.
+    totalTokens: count(body.total_tokens) ?? (tokensIn !== null && tokensOut !== null ? tokensIn + tokensOut : null),
+    totalInputTokens: tokensIn,
+    totalOutputTokens: tokensOut,
+    totalRuns: count(body.total_runs) ?? count(body.runs),
     contextUsage: context
       ? {
           tokenCount: count(context.token_count),

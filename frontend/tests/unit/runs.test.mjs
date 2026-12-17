@@ -71,6 +71,7 @@ test("listThreadRuns maps the Rust API state and token field names", async () =>
     state: "completed",
     tokens_in: 12,
     tokens_out: 8,
+    ended_at: "2026-10-24T00:01:00Z",
     created_at: "2026-10-24T00:00:00Z",
   }]);
   const [run] = await runs.listThreadRuns("t-1");
@@ -78,6 +79,10 @@ test("listThreadRuns maps the Rust API state and token field names", async () =>
   assert.equal(run.status, "completed");
   assert.equal(run.total_input_tokens, 12);
   assert.equal(run.total_output_tokens, 8);
+  // The Rust row has no total of its own: it is the sum of the two reported
+  // halves, and its end time is the only "updated" time the server sent.
+  assert.equal(run.total_tokens, 20);
+  assert.equal(run.updated_at, "2026-10-24T00:01:00Z");
 });
 
 test("run inspection uses the Rust API run routes", async () => {
@@ -430,6 +435,38 @@ test("an unpriced or unreadable usage payload never becomes zero", async () => {
   assert.deepEqual(usage.by_model, []);
   assert.deepEqual(usage.calls, []);
   assert.equal(usage.calls_complete, false);
+});
+
+test("fetchRunUsage maps the Rust API's per-run totals and cost", async () => {
+  setHttpHandler((path) => {
+    assert.equal(path, "/threads/t-1/runs/r-1/usage");
+    // The real envelope: no model, no per-model split, no per-call rows.
+    return { run_id: "r-1", tokens_in: 600, tokens_out: 100, cost_micros: 4200, steps: 3 };
+  });
+
+  const usage = await runs.fetchRunUsage("t-1", "r-1");
+  assert.equal(usage.run_id, "r-1");
+  assert.equal(usage.thread_id, null, "the run-scoped route reports no thread id");
+  assert.equal(usage.model, null);
+  assert.equal(usage.total_input_tokens, 600);
+  assert.equal(usage.total_output_tokens, 100);
+  assert.equal(usage.total_tokens, 700);
+  // `steps` is graph steps, not model calls: it must not become llm_call_count.
+  assert.equal(usage.llm_call_count, null);
+  assert.equal(usage.by_model_source, "run_totals");
+  assert.deepEqual(usage.by_model, []);
+  assert.deepEqual(usage.calls, []);
+  // cost_micros is millionths of the currency unit; no currency is reported.
+  assert.equal(usage.total_cost, 0.0042);
+  assert.equal(usage.currency, null);
+  assert.equal(usage.pricing_configured, true);
+});
+
+test("fetchWorkspaceChanges keeps the Gateway's change count", async () => {
+  setHttpHandler(() => ({ run_id: "r-1", changes: 3 }));
+  const report = await runs.fetchWorkspaceChanges("t-1", "r-1");
+  assert.equal(report.changeCount, 3);
+  assert.deepEqual(report.files, [], "a bare count names no file, so none is invented");
 });
 
 test("formatTokenCount keeps unknown distinct from zero", () => {

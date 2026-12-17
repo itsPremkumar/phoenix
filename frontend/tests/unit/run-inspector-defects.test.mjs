@@ -457,7 +457,7 @@ const THREAD_STATE = {
 /* ══ 1. The model that actually served the run ═══════════════════════════════ */
 
 test("the serving model is read from response_metadata, not from run.model", async () => {
-  route({ "/runs/r-1/messages?limit=100": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
 
   // `run.model` is the CONFIGURED name. It is not the provider's name.
@@ -470,7 +470,7 @@ test("the serving model is read from response_metadata, not from run.model", asy
 });
 
 test("the status panel names the alias and the serving model as two separate facts", async () => {
-  route({ "/runs/r-1/messages?limit=100": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const record = inspector.toRunRecord(ALIAS_RUN);
   const markup = renderToStaticMarkup(
@@ -534,7 +534,7 @@ test("a run that fell back across two providers reports both, not the first one"
 /* ══ 2. A failed tool call must not wear the success colour ══════════════════ */
 
 test("a nonzero shell exit is caught even when the body opens with ordinary stdout", async () => {
-  route({ "/runs/r-1/messages?limit=100": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   const [call] = calls;
@@ -550,7 +550,7 @@ test("a nonzero shell exit is caught even when the body opens with ordinary stdo
 });
 
 test("a failed bash renders as contested, never as a green completed check", async () => {
-  route({ "/runs/r-1/messages?limit=100": { data: FAILED_BASH_MESSAGES, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: FAILED_BASH_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   const markup = renderToStaticMarkup(
@@ -565,7 +565,7 @@ test("a failed bash renders as contested, never as a green completed check", asy
 });
 
 test("a zero shell exit stays a clean success", async () => {
-  route({ "/runs/r-1/messages?limit=100": { data: OK_BASH_MESSAGES, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: OK_BASH_MESSAGES, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls[0].shellExitCode, null, "Exit Code: 0 is a success, not a failure signal");
@@ -586,7 +586,7 @@ test("the remote provider's silent-command failure marker is read too", () => {
   ];
   const transcript = { entries: [], complete: true, hiddenCount: 0 };
   // Build through the real reader so the mapping is exercised, not re-derived.
-  route({ "/runs/r-1/messages?limit=100": { data: remote, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: remote, has_more: false } });
   return inspector.fetchRunTranscript("t-1", "r-1").then((read) => {
     const { calls } = inspector.toolCallsFrom(read);
     assert.equal(calls[0].shellExitCode, 2);
@@ -626,7 +626,7 @@ test("a read_file error with no shell marker is still caught, and still claims n
       created_at: "2026-09-28T15:10:17.164037+00:00",
     },
   ];
-  route({ "/runs/r-1/messages?limit=100": { data: conflicted, has_more: false } });
+  route({ "/runs/r-1/messages?limit=100&after_seq=0": { data: conflicted, has_more: false } });
   const transcript = await inspector.fetchRunTranscript("t-1", "r-1");
   const { calls } = inspector.toolCallsFrom(transcript);
   assert.equal(calls[0].shellExitCode, null, "there is no shell marker here, and none is invented");

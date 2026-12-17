@@ -56,6 +56,11 @@ function toRun(r: Record<string, unknown>): RunInfo {
           Object.entries(rawSplit as Record<string, unknown>).map(([model, usage]) => [model, toModelUsage(usage)])
         )
       : null;
+  // The Rust API's run rows carry `tokens_in`/`tokens_out` instead of a total
+  // (phoenix-api lib.rs `list_thread_runs`); the total is their sum only when
+  // both were reported, matching the record route's own definition.
+  const totalIn = count(pick(r, ["total_input_tokens", "tokens_in"], null));
+  const totalOut = count(pick(r, ["total_output_tokens", "tokens_out"], null));
   return {
     run_id: String(pick(r, ["run_id", "id"], "")),
     thread_id: String(pick(r, ["thread_id"], "")),
@@ -63,12 +68,14 @@ function toRun(r: Record<string, unknown>): RunInfo {
     assistant_id: String(pick(r, ["assistant_id", "assistant"], "")),
     model: String(pick(r, ["model", "model_name"], "—")),
     created_at: String(pick(r, ["created_at"], "")),
-    updated_at: String(pick(r, ["updated_at"], "")),
+    // A run row has no `updated_at`; its end time is the closest thing the
+    // server did report, and it is never invented when absent.
+    updated_at: String(pick(r, ["updated_at", "ended_at"], "")),
     error: (r.error as string | null) ?? null,
     stop_reason: (r.stop_reason as string | null) ?? null,
-    total_input_tokens: count(pick(r, ["total_input_tokens", "tokens_in"], null)),
-    total_output_tokens: count(pick(r, ["total_output_tokens", "tokens_out"], null)),
-    total_tokens: count(r.total_tokens),
+    total_input_tokens: totalIn,
+    total_output_tokens: totalOut,
+    total_tokens: count(r.total_tokens) ?? (totalIn !== null && totalOut !== null ? totalIn + totalOut : null),
     llm_call_count: count(r.llm_call_count),
     lead_agent_tokens: count(r.lead_agent_tokens),
     subagent_tokens: count(r.subagent_tokens),
@@ -342,7 +349,8 @@ export type RunUsageModelSource = "per_model" | "run_totals" | "unavailable";
 
 export interface RunUsage {
   run_id: string;
-  thread_id: string;
+  /** The usage route is run-scoped and reports no thread id; `null` when absent. */
+  thread_id: string | null;
   model: string | null;
   status: string;
   total_input_tokens: number | null;
@@ -394,32 +402,51 @@ function toUsageCallRow(raw: unknown): RunUsageCallRow {
   };
 }
 
-/** Per-run, per-model and per-model-call usage with estimated cost. */
+/**
+ * Per-run usage.
+ *
+ * The Rust API answers `{run_id, tokens_in, tokens_out, cost_micros, steps}`
+ * (threads.rs `run_usage`): no model, no per-model split and no per-call rows.
+ * Those fields are therefore `null`/empty with an explicit source, never
+ * filled from a different measurement: `steps` counts graph steps, not model
+ * calls, so it is not `llm_call_count`.
+ *
+ * `cost_micros` is the recorded cost in millionths of the currency unit and is
+ * converted to the unit `formatCost` renders; the server reports no currency,
+ * so none is invented. A cost the server did record means a price was
+ * available for it, which is what `pricing_configured` tells the panel.
+ */
 export async function fetchRunUsage(threadId: string, runId: string): Promise<RunUsage> {
   const d = await get<Record<string, unknown>>(
     `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/usage`
   );
   const rec = (d && typeof d === "object" ? d : {}) as Record<string, unknown>;
   const source = rec.by_model_source;
+  const input = count(rec.total_input_tokens) ?? count(rec.tokens_in);
+  const output = count(rec.total_output_tokens) ?? count(rec.tokens_out);
+  const total = count(rec.total_tokens) ?? (input !== null && output !== null ? input + output : null);
+  const costMicros = count(rec.cost_micros);
+  const totalCost = count(rec.total_cost) ?? (costMicros !== null ? costMicros / 1_000_000 : null);
   return {
     run_id: text(rec.run_id),
-    thread_id: text(rec.thread_id),
+    thread_id: typeof rec.thread_id === "string" && rec.thread_id ? rec.thread_id : null,
     model: typeof rec.model === "string" && rec.model ? rec.model : null,
     status: text(rec.status, "unknown"),
-    total_input_tokens: count(rec.total_input_tokens),
-    total_output_tokens: count(rec.total_output_tokens),
-    total_tokens: count(rec.total_tokens),
+    total_input_tokens: input,
+    total_output_tokens: output,
+    total_tokens: total,
     llm_call_count: count(rec.llm_call_count),
     lead_agent_tokens: count(rec.lead_agent_tokens),
     subagent_tokens: count(rec.subagent_tokens),
     middleware_tokens: count(rec.middleware_tokens),
     by_model: (Array.isArray(rec.by_model) ? rec.by_model : []).map(toUsageModelRow),
-    by_model_source: source === "per_model" || source === "run_totals" ? source : "unavailable",
+    by_model_source:
+      source === "per_model" || source === "run_totals" ? source : total !== null ? "run_totals" : "unavailable",
     calls: (Array.isArray(rec.calls) ? rec.calls : []).map(toUsageCallRow),
     calls_complete: rec.calls_complete === true,
-    total_cost: count(rec.total_cost),
+    total_cost: totalCost,
     currency: typeof rec.currency === "string" && rec.currency ? rec.currency : null,
-    pricing_configured: rec.pricing_configured === true,
+    pricing_configured: rec.pricing_configured === true || (costMicros !== null && costMicros > 0),
   };
 }
 
@@ -448,15 +475,33 @@ export interface WorkspaceChange {
   diff?: string | null;
 }
 
-export async function fetchWorkspaceChanges(threadId: string, runId: string): Promise<WorkspaceChange[]> {
+export interface WorkspaceChangeReport {
+  /**
+   * The Gateway's own change count (`{run_id, changes: <number>}`), or `null`
+   * when it sent no number. It is a count of recorded change events, not the
+   * length of `files`, so an empty list beside a non-null count is not "no
+   * changes".
+   */
+  changeCount: number | null;
+  files: WorkspaceChange[];
+}
+
+export async function fetchWorkspaceChanges(threadId: string, runId: string): Promise<WorkspaceChangeReport> {
   const d = await get<unknown>(
     `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/workspace-changes`
   );
-  return asList(d, ["changes", "files", "data"]).map((c) => ({
-    path: String(pick(c, ["path", "file"], "")),
-    kind: String(pick(c, ["kind", "change", "status"], "modified")),
-    diff: (c.diff as string | null) ?? null,
-  }));
+  const body = d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, unknown>) : null;
+  // An older shape put the file rows under `changes` as a list; the current one
+  // puts a number there. A list is read as files, a number as the count.
+  const rawFiles = Array.isArray(body?.changes) ? body.changes : asList(d, ["files", "data"]);
+  return {
+    changeCount: count(body?.changes),
+    files: rawFiles.map((c) => ({
+      path: String(pick(c, ["path", "file"], "")),
+      kind: String(pick(c, ["kind", "change", "status"], "modified")),
+      diff: (c.diff as string | null) ?? null,
+    })),
+  };
 }
 
 /**
