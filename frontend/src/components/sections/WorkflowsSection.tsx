@@ -356,6 +356,10 @@ function WorkflowsPanel(props: {
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null);
   const [runs, setRuns] = useState<Record<string, WorkflowRun>>({});
   const [runErrors, setRunErrors] = useState<Record<string, string>>({});
+  // The persisted run-list read's own failure. Kept apart from `error` (the
+  // workflow-definition read) and from `runErrors` (per-run detail reads): a
+  // failed list is not "no runs", and it must not blank the runs already known.
+  const [runsListError, setRunsListError] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [events, setEvents] = useState<RunEvents | null>(null);
@@ -388,6 +392,7 @@ function WorkflowsPanel(props: {
     }
     try {
       const rl = await listWorkflowRuns();
+      setRunsListError(null);
       setRuns((prev) => {
         const next = { ...prev };
         for (const r of rl) {
@@ -416,8 +421,11 @@ function WorkflowsPanel(props: {
         return next;
       });
       if (activeRunId) await loadRun(activeRunId);
-    } catch {
-      // Optional run list hydration
+    } catch (e) {
+      // This was swallowed as "optional hydration", which rendered a failed
+      // read as an empty run list. Keep the runs already known and show why
+      // the persisted list is missing.
+      setRunsListError(errMsg(e));
     }
     try {
       setDurability(await getDurabilityStatus());
@@ -1139,18 +1147,32 @@ function WorkflowsPanel(props: {
             )}
           </Block>
 
-          {/* Runs — there is no list-runs endpoint, so only runs started this
-              session or loaded via durability/hydrate can be shown. */}
+          {/* Runs — the persisted list (GET /workflows/runs) merged with runs
+              started this session and loaded via durability/hydrate. */}
           <Block
-            title="Runs (this session + hydrated)"
-            description="There is no list-runs endpoint, so only runs started this session or loaded via durability/hydrate can be shown."
-            aside={<Badge tone="gray">{runIds.length} run(s)</Badge>}
+            title="Runs (persisted + this session)"
+            description="Persisted runs from GET /workflows/runs, merged with runs started this session and runs loaded via durability/hydrate. A row carries the list's own fields; open it to read the full run record."
+            aside={
+              runsListError ? (
+                <Badge tone="red">persisted list unreadable</Badge>
+              ) : (
+                <Badge tone="gray">{runIds.length} run(s)</Badge>
+              )
+            }
           >
-            {runIds.length === 0 ? (
-              <EmptyState
-                title="No runs yet"
-                hint="Start a run from a workflow definition, run a turn, or hydrate persisted runs above."
+            {runsListError && (
+              <ErrorBox
+                message={`The persisted run list could not be read, so it is unknown rather than empty. Runs already known are still listed below. (${runsListError})`}
+                onRetry={load}
               />
+            )}
+            {runIds.length === 0 ? (
+              runsListError ? null : (
+                <EmptyState
+                  title="No runs yet"
+                  hint="Start a run from a workflow definition, run a turn, or hydrate persisted runs above."
+                />
+              )
             ) : (
               <>
                 <SubTabs

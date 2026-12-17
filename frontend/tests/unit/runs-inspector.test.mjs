@@ -1503,3 +1503,169 @@ test("the run inspector groups its panels into labelled tabs", () => {
   assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 5);
   assert.equal((markup.match(/role="tabpanel" aria-label="[^"]*"[^>]*hidden=""/g) ?? []).length, 4);
 });
+
+/* ══ 13. The embedded inspector follows the host's run selection ═══════════ */
+
+// `react-dom/server` never runs effects, so the selection effect cannot be
+// observed through the markup tests above. This small hooks harness (the same
+// technique `swarm-run-board.test.mjs` uses) evaluates the REAL component with
+// working useState/useEffect/useRef/useCallback/useMemo and re-renders it with
+// new props across passes, preserving hook state. The component's element tree
+// is never mounted: only the container's own hooks and effects run, and the
+// reads they issue travel the real client into the controllable HTTP stub.
+
+const hooksRef = emit(
+  "react-hooks",
+  `
+import { createElement } from ${JSON.stringify(jsxRuntime.react)};
+
+let slots = [];
+let cursor = 0;
+let queued = [];
+let dirty = false;
+
+const same = (a, b) =>
+  Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
+
+export function useState(initial) {
+  const index = cursor++;
+  if (!(index in slots)) slots[index] = { value: typeof initial === "function" ? initial() : initial };
+  const slot = slots[index];
+  const set = (next) => {
+    const value = typeof next === "function" ? next(slot.value) : next;
+    if (Object.is(value, slot.value)) return;
+    slot.value = value;
+    dirty = true;
+  };
+  return [slot.value, set];
+}
+
+export function useRef(initial) {
+  const index = cursor++;
+  if (!(index in slots)) slots[index] = { current: initial };
+  return slots[index];
+}
+
+export function useCallback(fn, deps) {
+  const index = cursor++;
+  const previous = slots[index];
+  if (!previous || !same(previous.deps, deps)) slots[index] = { fn, deps };
+  return slots[index].fn;
+}
+
+export function useMemo(factory, deps) {
+  const index = cursor++;
+  const previous = slots[index];
+  if (!previous || !same(previous.deps, deps)) slots[index] = { value: factory(), deps };
+  return slots[index].value;
+}
+
+export function useEffect(effect, deps) {
+  const index = cursor++;
+  queued.push({ index, effect, deps });
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+async function pass(render, props) {
+  cursor = 0;
+  queued = [];
+  const tree = render(props);
+  const effects = queued;
+  for (const { index, effect, deps } of effects) {
+    const previous = slots[index];
+    if (previous && same(previous.deps, deps)) continue;
+    if (previous && typeof previous.cleanup === "function") previous.cleanup();
+    const cleanup = effect();
+    slots[index] = { deps, cleanup };
+  }
+  await tick();
+  await tick();
+  return tree;
+}
+
+async function settle(render, props) {
+  let tree = await pass(render, props);
+  for (let round = 0; round < 30 && dirty; round++) {
+    dirty = false;
+    tree = await pass(render, props);
+  }
+  return tree;
+}
+
+export async function mount(render, props) {
+  slots = [];
+  dirty = false;
+  return settle(render, props);
+}
+
+export async function rerender(render, props) {
+  dirty = false;
+  return settle(render, props);
+}
+
+export default { createElement };
+`
+);
+
+const hookedComponentRef = emit(
+  "RunInspectorSectionHooks",
+  compile("../../src/components/sections/RunInspectorSection.tsx", {
+    jsx: true,
+    specifiers: {
+      ...jsxRuntime,
+      react: hooksRef,
+      "lucide-react": lucide,
+      "@/lib/http": httpRef,
+      "@/lib/time": timeRef,
+      "@/lib/runs": runsRef,
+      "@/lib/runs-inspector": inspectorRef,
+      "@/lib/runs-inspector-picker": pickerRef,
+      "@/lib/context-window": contextWindowRef,
+      "@/components/ui": uiRef,
+      "@/components/patterns": patternsRef,
+      "@/components/ToolPill": toolPillRef,
+      "./RunInspectorTimeline": timelineRef,
+    },
+  })
+);
+
+test("the embedded inspector re-selects when its host picks another run", async () => {
+  const hooks = await loadFile("react-hooks");
+  const { RunInspectorSection: HookedSection } = await loadFile("RunInspectorSectionHooks");
+  const requests = [];
+  setHttpHandler((path, method) => {
+    requests.push(`${method} ${path}`);
+    if (path.startsWith("/threads/t-1/runs/page")) {
+      // Two runs, newest first, as the page route sends them.
+      return {
+        data: [
+          { id: "r-1", state: "completed", created_at: "2026-01-02T00:00:00Z" },
+          { id: "r-2", state: "completed", created_at: "2026-01-01T00:00:00Z" },
+        ],
+        total: 2,
+        offset: 0,
+        limit: 50,
+      };
+    }
+    // Every run-scoped detail read: an empty body is enough, the path is what
+    // this test is about (each read settles independently and may error).
+    return {};
+  });
+
+  await hooks.mount(HookedSection, { threadId: "t-1", runId: "r-1", showPicker: false });
+  assert.ok(
+    requests.some((request) => request.includes("/runs/r-1")),
+    "the host's first run is read"
+  );
+  requests.length = 0;
+
+  // The host (the Runs page) selects another run and passes it down. The
+  // selection effect used to ignore this prop, so no read for r-2 was issued
+  // and every panel kept showing r-1 under the new highlight.
+  await hooks.rerender(HookedSection, { threadId: "t-1", runId: "r-2", showPicker: false });
+  assert.ok(
+    requests.some((request) => request.includes("/runs/r-2")),
+    "the host's new selection must be read, not the first run again"
+  );
+});

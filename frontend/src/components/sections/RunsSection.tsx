@@ -72,6 +72,12 @@ export function RunListCard(props: {
       aria-pressed={props.selected}
       aria-label={`Inspect run ${r.run_id}, status ${r.status}, created ${absoluteStamp(r.created_at) ?? "time not reported"}`}
       onKeyDown={(e) => {
+        // The card is a button-like container with real buttons inside it.
+        // A key pressed on a child control (the Stop button) belongs to that
+        // control: intercepting it here opened the inspector and swallowed
+        // the stop, so Enter on "Stop this run" never fired. Only a key whose
+        // target is the card itself is the card's.
+        if (e.target !== e.currentTarget) return;
         if (e.key !== "Enter" && e.key !== " ") return;
         // Space would otherwise scroll the page; this control is a button.
         e.preventDefault();

@@ -1776,8 +1776,14 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     return () => {
       cancelled = true;
     };
+    // `props.runId` is a dependency, not just a value read in the body: the
+    // host (the Runs page) changes it when the operator picks another run, and
+    // without it this effect never re-ran, so the embedded inspector kept
+    // showing the first run's prompt, tool calls and tokens under the new
+    // selection. `reloadKey` stays a dependency although the body never reads
+    // it: it is the explicit reload trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.threadId, reloadKey]);
+  }, [props.threadId, props.runId, reloadKey]);
 
   const runId = state.selectedRunId;
   useEffect(() => {

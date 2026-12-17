@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   agreeingMembers,
   closeRoomConfirmation,
@@ -36,6 +36,7 @@ import {
   type Verification,
   type WarRoomPolicy,
   type WarRoomRun,
+  type WarRoomStance,
 } from "@/lib/war-room";
 import { EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList, Field, Notice } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
@@ -56,6 +57,40 @@ const SUBTAB_LABELS: Record<SubTab, string> = {
   runs: "Runs",
   analytics: "Analytics",
   trigger: "Trigger Policy",
+};
+
+/**
+ * What each quorum policy token means, in words.
+ *
+ * Taken from the repository's own rule (`quorum_met` in
+ * phoenix-storage-contracts `war_rooms.rs`): a policy counts SUPPORTING
+ * contributions against every contribution in the round.
+ */
+const POLICY_HINTS: Record<WarRoomPolicy, string> = {
+  any: "at least one contribution supports",
+  majority: "more than half of the contributions support",
+  supermajority: "at least two thirds support",
+  all: "every contribution supports",
+};
+
+/** The explanation for a policy token, or `null` for a token this build does not know. */
+export function policyHint(policy: string): string | null {
+  return (WAR_ROOM_POLICIES as readonly string[]).includes(policy)
+    ? POLICY_HINTS[policy as WarRoomPolicy]
+    : null;
+}
+
+/**
+ * What each stance does to the tally.
+ *
+ * Only `supports` counts toward quorum; every stance counts in the total the
+ * policy is measured against, so an `opposes` or `unsure` row makes quorum
+ * harder even though it never helps reach it.
+ */
+const STANCE_HINTS: Record<WarRoomStance, string> = {
+  supports: "counts toward quorum",
+  opposes: "counts in the total, not toward quorum",
+  unsure: "counts in the total, not toward quorum",
 };
 
 /**
@@ -82,7 +117,12 @@ export function WarRoomRunsSection() {
   const [selected, setSelected] = useState<RunListItem | null>(null);
   const [detail, setDetail] = useState<WarRoomRun | null>(null);
   const [transcript, setTranscript] = useState<Transcript | null>(null);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // Clicking run A and then B issues two reads; A's slower answer must not
+  // land on B's selection and paint A's evidence under B's highlighted row.
+  // Each open claims a generation and only the newest may write state.
+  const detailGeneration = useRef(0);
 
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
@@ -147,24 +187,35 @@ export function WarRoomRunsSection() {
   }, [subTab, loadPolicy]);
 
   const openRun = useCallback(async (item: RunListItem) => {
+    const token = ++detailGeneration.current;
     setSelected(item);
     setDetail(null);
     setTranscript(null);
+    setTranscriptError(null);
     setDetailError(null);
     setLifecycleError(null);
     setLifecycleReceipt(null);
     try {
-      setDetail(await fetchWarRoom(item.run_id, item.room));
+      const next = await fetchWarRoom(item.run_id, item.room);
+      if (detailGeneration.current !== token) return;
+      setDetail(next);
     } catch (e) {
+      if (detailGeneration.current !== token) return;
       setDetailError(errMsg(e));
       return;
     }
     try {
-      setTranscript(await fetchWarRoomTranscript(item.run_id, item.room));
-    } catch {
+      const next = await fetchWarRoomTranscript(item.run_id, item.room);
+      if (detailGeneration.current !== token) return;
+      setTranscript(next);
+    } catch (e) {
+      if (detailGeneration.current !== token) return;
       // The transcript is evidence, not the run. A failed transcript read must
-      // not blank out a run that loaded fine, so it degrades on its own.
+      // not blank out a run that loaded fine, and it must not render as "no
+      // transcript was recorded" either: it degrades on its own, with its own
+      // reason shown beside the run.
       setTranscript(null);
+      setTranscriptError(errMsg(e));
     }
   }, []);
 
@@ -398,6 +449,7 @@ export function WarRoomRunsSection() {
                     <RunDetail
                       run={detail}
                       transcript={transcript}
+                      transcriptError={transcriptError}
                       busy={lifecycleBusy}
                       lifecycleError={lifecycleError}
                       lifecycleReceipt={lifecycleReceipt}
@@ -501,7 +553,7 @@ function CreateRoomForm(props: {
             className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
           >
             {WAR_ROOM_POLICIES.map((policy) => (
-              <option key={policy} value={policy}>
+              <option key={policy} value={policy} title={POLICY_HINTS[policy]}>
                 {policy}
               </option>
             ))}
@@ -510,6 +562,10 @@ function CreateRoomForm(props: {
             {props.creating ? "Opening…" : "Open room"}
           </Btn>
         </div>
+        <p className="text-xs text-muted-foreground">
+          Quorum policy <span className="font-mono">{props.policy}</span>: {POLICY_HINTS[props.policy]}. Supporting
+          contributions are counted against every contribution in the round.
+        </p>
         {props.error && <ErrorBox message={props.error} />}
       </form>
     </SettingsCard>
@@ -560,7 +616,7 @@ function ContributionForm(props: {
           className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
         >
           {WAR_ROOM_STANCES.map((stance) => (
-            <option key={stance} value={stance}>
+            <option key={stance} value={stance} title={STANCE_HINTS[stance]}>
               {stance}
             </option>
           ))}
@@ -575,6 +631,9 @@ function ContributionForm(props: {
           )}
         </Btn>
       </div>
+      <p className="text-xs text-muted-foreground">
+        Stance <span className="font-mono">{draft.stance}</span>: {STANCE_HINTS[draft.stance]}.
+      </p>
       <textarea
         aria-label="Contribution body"
         rows={2}
@@ -597,6 +656,7 @@ function ContributionForm(props: {
 function RunDetail({
   run,
   transcript,
+  transcriptError,
   busy,
   lifecycleError,
   lifecycleReceipt,
@@ -605,6 +665,7 @@ function RunDetail({
 }: {
   run: WarRoomRun;
   transcript: Transcript | null;
+  transcriptError: string | null;
   busy: string | null;
   lifecycleError: string | null;
   lifecycleReceipt: string | null;
@@ -746,7 +807,11 @@ function RunDetail({
 
       <div className="rounded-md border border-border p-3">
         <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transcript</h4>
-        {!transcript ? (
+        {transcriptError ? (
+          <ErrorBox
+            message={`The transcript could not be read, so its messages are unknown rather than absent. (${transcriptError})`}
+          />
+        ) : !transcript ? (
           <p className="text-xs text-muted-foreground">No transcript available for this run.</p>
         ) : (
           <>
@@ -810,10 +875,12 @@ function StageCard({ stage }: { stage: StageResult }) {
 
 function QuorumCard({ quorum }: { quorum: QuorumDecision }) {
   const c = quorum.consensus;
+  const hint = policyHint(quorum.policy);
   return (
     <div className="rounded border border-border p-2 text-xs">
       <div className="mb-1 font-medium">
-        policy {quorum.policy}, {quorum.agree} of {quorum.required_votes} required
+        policy {quorum.policy}
+        {hint ? ` (${hint})` : ""}, {quorum.agree} of {quorum.required_votes} required
         {quorum.engine_agrees_with_policy ? "" : " - ENGINE DISAGREES WITH POLICY"}
       </div>
       {c && (

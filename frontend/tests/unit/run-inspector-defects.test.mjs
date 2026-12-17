@@ -1198,6 +1198,42 @@ test("the stop control disables while its request is in flight", () => {
   assert.doesNotMatch(renderCard(OK), /Stop this run/);
 });
 
+test("a key press on the stop control reaches the stop, not the card", () => {
+  // The card is a key handler on a container that holds real buttons. Enter on
+  // the focused Stop button used to bubble into the card's handler, which
+  // preventDefault()ed and opened the inspector instead of stopping the run.
+  let selected = 0;
+  let cancelled = 0;
+  const card = RunListCard({
+    run: mappedRows[LIVE],
+    selected: false,
+    cancelling: false,
+    onSelect: () => selected++,
+    onCancel: () => cancelled++,
+  });
+  const key = (target, currentTarget, name) => {
+    let prevented = 0;
+    card.props.onKeyDown({ key: name, target, currentTarget, preventDefault: () => prevented++ });
+    return prevented;
+  };
+  // A child control is the target: the card must stand aside entirely.
+  const child = { tag: "button" };
+  const cardNode = { tag: "div" };
+  assert.equal(key(child, cardNode, "Enter"), 0, "the card must not swallow Enter from a child");
+  assert.equal(selected, 0, "a key on the child must not open the inspector");
+  assert.equal(key(child, cardNode, " "), 0, "the card must not swallow Space from a child");
+  assert.equal(selected, 0);
+  // The card itself still answers both keys, as a button would.
+  assert.equal(key(cardNode, cardNode, "Enter"), 1);
+  assert.equal(selected, 1);
+  assert.equal(key(cardNode, cardNode, " "), 1);
+  assert.equal(selected, 2);
+  // And an ordinary key on the card does nothing at all.
+  assert.equal(key(cardNode, cardNode, "a"), 0);
+  assert.equal(selected, 2);
+  assert.equal(cancelled, 0);
+});
+
 /* ══ 7. The delivery receipt is not a verification of the run ═══════════════ */
 
 test("the delivery receipt is not labelled a verification of the run", () => {
