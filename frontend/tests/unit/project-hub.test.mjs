@@ -49,6 +49,30 @@ function loadHub(handlers = {}) {
       return handlers.get ? handlers.get(path) : {};
     },
   };
+  const comm = {
+    async createRoom(name, members, options) {
+      record("./comm", "createRoom", [name, members, options]);
+      return handlers.createRoom ? handlers.createRoom(name, members, options) : undefined;
+    },
+    async getRoom(name) {
+      record("./comm", "getRoom", [name]);
+      return handlers.getRoom ? handlers.getRoom(name) : null;
+    },
+    async roomMessageCount(name) {
+      record("./comm", "roomMessageCount", [name]);
+      return handlers.roomMessageCount ? handlers.roomMessageCount(name) : 0;
+    },
+  };
+  const groupsProfile = {
+    async fetchGroupProjectLink(name) {
+      record("./groups-profile", "fetchGroupProjectLink", [name]);
+      return handlers.fetchGroupProjectLink ? handlers.fetchGroupProjectLink(name) : null;
+    },
+    async linkGroupProject(name, link) {
+      record("./groups-profile", "linkGroupProject", [name, link]);
+      return handlers.linkGroupProject ? handlers.linkGroupProject(name, link) : link;
+    },
+  };
   const bots = {
     async fetchBot(name) {
       record("./bots", "fetchBot", [name]);
@@ -94,6 +118,8 @@ function loadHub(handlers = {}) {
   const exports = {};
   const stubs = {
     "./http": http,
+    "./comm": comm,
+    "./groups-profile": groupsProfile,
     "./bots": bots,
     "./company": company,
     "./kanban": kanban,
@@ -143,8 +169,22 @@ test("project rooms read the server's own by-project route, with the id encoded"
   assert.deepEqual(view, {
     count: 2,
     rooms: [
-      { name: "project-project/1", status: "active", memberCount: 2 },
-      { name: "project-project/1-specs", status: "active", memberCount: 1 },
+      {
+        name: "project-project/1",
+        status: "active",
+        memberCount: 2,
+        members: ["alice", "bob"],
+        mode: "unknown",
+        moderator: null,
+      },
+      {
+        name: "project-project/1-specs",
+        status: "active",
+        memberCount: 1,
+        members: ["alice"],
+        mode: "unknown",
+        moderator: null,
+      },
     ],
   });
   assert.equal(calls.filter((c) => c.name === "get").length, 1, "exactly one read");
@@ -162,6 +202,193 @@ test("a count the Gateway skipped stays null — never a zero read off the array
 test("an unreadable room envelope rejects rather than reading as zero rooms", async () => {
   const { hub } = loadHub({ get: () => ({ project_id: "p1", rooms: "not-a-list" }) });
   await assert.rejects(() => hub.projectRooms("p1"), /unreadable room list/);
+});
+
+// ------------------------------------------------------------- ensure room
+
+/** One room row with every field the hub maps, overridable per test. */
+function roomRow(overrides = {}) {
+  return {
+    name: "project-p1",
+    status: "active",
+    members: ["alice", "bob"],
+    mode: "mention",
+    moderator: null,
+    ...overrides,
+  };
+}
+
+test("the planner reuses an existing room, preferring the active one, and never creates beside it", () => {
+  const { hub } = loadHub();
+  const plan = hub.planProjectRoom({
+    projectId: "p1",
+    crewCount: 5,
+    rooms: [
+      roomRow({ name: "parked-room", status: "paused", members: [] }),
+      roomRow({ name: "live-room" }),
+    ],
+  });
+  assert.equal(plan.action, "reuse");
+  assert.equal(plan.room.name, "live-room", "the active room is the one opened");
+});
+
+test("one existing room is reused even when the crew is too small to create one", () => {
+  const { hub } = loadHub();
+  // The room is already a fact; the planner must not refuse to OPEN it just
+  // because a later roster read is short.
+  const plan = hub.planProjectRoom({ projectId: "p1", crewCount: 1, rooms: [roomRow()] });
+  assert.equal(plan.action, "reuse");
+});
+
+test("the planner creates only at two agents", () => {
+  const { hub } = loadHub();
+  assert.deepEqual(
+    hub.planProjectRoom({ projectId: "p1", crewCount: 2, rooms: [] }),
+    { action: "create", name: "project-p1" },
+    "the name is the deterministic creation key",
+  );
+  const solo = hub.planProjectRoom({ projectId: "p1", crewCount: 1, rooms: [] });
+  assert.equal(solo.action, "refuse");
+  assert.match(solo.reason, /2 agents.*It has 1/);
+});
+
+test("the planner refuses a failed room read instead of reading it as no rooms", () => {
+  const { hub } = loadHub();
+  const plan = hub.planProjectRoom({ projectId: "p1", crewCount: 3, rooms: null });
+  assert.equal(plan.action, "refuse");
+  assert.match(plan.reason, /rooms could not be read/);
+});
+
+test("the planner refuses an unread crew instead of assuming zero agents", () => {
+  const { hub } = loadHub();
+  const plan = hub.planProjectRoom({ projectId: "p1", crewCount: null, rooms: [] });
+  assert.equal(plan.action, "refuse");
+  assert.match(plan.reason, /crew could not be read/);
+});
+
+test("a project that already has a room opens it with no create call", async () => {
+  const { hub, calls } = loadHub({ get: () => ({ rooms: [roomRow()], count: 1 }) });
+  const result = await hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] });
+  assert.equal(result.room.name, "project-p1");
+  assert.equal(result.created, false);
+  assert.equal(calls.filter((c) => c.name === "createRoom").length, 0, "reuse never mints");
+});
+
+test("a two-agent project with no room creates one under the deterministic name, bound to the project", async () => {
+  let created = false;
+  const { hub, calls } = loadHub({
+    get: () =>
+      created
+        ? { rooms: [roomRow()], count: 1 }
+        : { rooms: [], count: 0 },
+    createRoom: () => {
+      created = true;
+    },
+  });
+  const result = await hub.ensureProjectRoom({
+    projectId: "p1",
+    projectName: "Launch",
+    crew: ["alice", "bob", "alice"],
+  });
+  assert.equal(result.room.name, "project-p1");
+  assert.equal(result.created, true);
+  const create = calls.find((c) => c.name === "createRoom");
+  assert.deepEqual(create.args, [
+    "project-p1",
+    ["alice", "bob"],
+    { project_id: "p1", description: "Shared project room for Launch." },
+  ]);
+});
+
+test("a solo project refuses to create a room", async () => {
+  const { hub, calls } = loadHub({ get: () => ({ rooms: [], count: 0 }) });
+  await assert.rejects(
+    hub.ensureProjectRoom({ projectId: "p1", crew: ["alice"] }),
+    /2 agents/,
+  );
+  assert.equal(calls.filter((c) => c.name === "createRoom").length, 0);
+});
+
+test("losing the create race links the winner's room instead of minting a duplicate", async () => {
+  let reads = 0;
+  let linked = false;
+  const { hub, calls } = loadHub({
+    get: () => {
+      reads += 1;
+      if (reads === 1) return { rooms: [], count: 0 };
+      return linked ? { rooms: [roomRow()], count: 1 } : { rooms: [], count: 0 };
+    },
+    createRoom: () => {
+      const conflict = new Error("group already exists");
+      conflict.status = 409;
+      throw conflict;
+    },
+    getRoom: () => ({ name: "project-p1" }),
+    fetchGroupProjectLink: () => null,
+    linkGroupProject: () => {
+      linked = true;
+    },
+  });
+  const result = await hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] });
+  assert.equal(result.room.name, "project-p1");
+  assert.equal(result.created, false, "losing the race is not a creation");
+  assert.equal(calls.filter((c) => c.name === "createRoom").length, 1, "one create attempt, never a rename-and-retry");
+  assert.equal(calls.filter((c) => c.name === "linkGroupProject").length, 1);
+});
+
+test("a duplicate-name failure with no status still joins the existing room", async () => {
+  // The store's unique-index violation arrives as a 500 today; the recovery
+  // must not depend on the status being 409.
+  let reads = 0;
+  let linked = false;
+  const { hub } = loadHub({
+    get: () => {
+      reads += 1;
+      if (reads === 1) return { rooms: [], count: 0 };
+      return linked ? { rooms: [roomRow()], count: 1 } : { rooms: [], count: 0 };
+    },
+    createRoom: () => {
+      throw new Error("storage error: Database index already contains the record");
+    },
+    getRoom: () => ({ name: "project-p1" }),
+    fetchGroupProjectLink: () => null,
+    linkGroupProject: () => {
+      linked = true;
+    },
+  });
+  const result = await hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] });
+  assert.equal(result.room.name, "project-p1");
+});
+
+test("a name collision with another project's room is refused, never taken over", async () => {
+  const { hub, calls } = loadHub({
+    get: () => ({ rooms: [], count: 0 }),
+    createRoom: () => {
+      const conflict = new Error("group already exists");
+      conflict.status = 409;
+      throw conflict;
+    },
+    getRoom: () => ({ name: "project-p1" }),
+    fetchGroupProjectLink: () => ({ project_id: "other-project" }),
+  });
+  await assert.rejects(
+    hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] }),
+    /another project \(other-project\)/,
+  );
+  assert.equal(calls.filter((c) => c.name === "linkGroupProject").length, 0, "a foreign room is not relinked");
+});
+
+test("a create that the project list never confirms is an error, not a silent success", async () => {
+  const { hub } = loadHub({
+    get: () => ({ rooms: [], count: 0 }),
+    createRoom: () => undefined,
+    fetchGroupProjectLink: () => null,
+    linkGroupProject: () => undefined,
+  });
+  await assert.rejects(
+    hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] }),
+    /does not list it for this project/,
+  );
 });
 
 // ---------------------------------------------------------------- company

@@ -141,6 +141,19 @@ export async function getRoom(name: string): Promise<Room> {
   };
 }
 
+/**
+ * How many messages a room holds, as far as the server will report.
+ *
+ * The messages route caps a page at 1000, so a page shorter than the cap is
+ * the exact count and a full page is only a lower bound — reported as `null`
+ * (unknown) rather than as "1000".
+ */
+export async function roomMessageCount(name: string): Promise<number | null> {
+  const d = await get<unknown>(`/groups/${encodeURIComponent(name)}/messages?limit=1000`);
+  const rows = asList(d, ["messages", "data"]);
+  return rows.length >= 1000 ? null : rows.length;
+}
+
 export async function createRoom(
   name: string,
   members: string[],

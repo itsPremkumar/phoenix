@@ -1,4 +1,6 @@
 import { get, send, pick } from "./http";
+import { roomMessageCount } from "./comm";
+import { projectRooms } from "./project-hub";
 import { SEED_BLANK_TEMPLATE, SEED_PROJECT_TEMPLATES } from "./generated/project-templates";
 
 export interface Project {
@@ -368,9 +370,10 @@ export interface CrewMember {
 }
 
 /**
- * The project's group room. `null` is a real state, not a failure: a crew of
- * fewer than two agents has no room yet (`crew.py` provisions it at the 2nd
- * member and *parks* rather than deletes it on the way back down to one).
+ * The project's group room. `null` is a real state, not a failure: no room is
+ * bound to the project yet (a crew of fewer than two agents never gets one).
+ * The room service is the authority on which room a project owns; `getCrew`
+ * joins its by-project read when the crew envelope does not carry the room.
  *
  * `message_count`/`parked` are nullable because the read-only inspector reads
  * the same row without defaulting: a missing count is unknown, not zero, and a
@@ -579,15 +582,59 @@ function toCrewView(value: unknown, fallbackProjectId?: string): CrewView {
 }
 
 /**
+ * Fill the crew's room from the project's room list when the crew envelope
+ * does not carry one.
+ *
+ * The crew route answers `room: null` unconditionally today: the execution API
+ * cannot reach the group store, so it cannot say which room a project owns.
+ * That null is documented as "no room", which would keep the crew panel saying
+ * a two-agent project has none even after its room exists. The by-project room
+ * read IS the server's answer, so it is joined here instead of re-implemented.
+ *
+ * A failed join leaves the crew's own answer untouched: the crew is still
+ * readable, and the Messages tab reports the room read's failure separately.
+ * A room the server did report is never re-read or overridden.
+ */
+async function withProjectRoom(view: CrewView): Promise<CrewView> {
+  if (view.room) return view;
+  try {
+    const rooms = await projectRooms(view.project_id);
+    const [first] = rooms.rooms;
+    if (!first) return view;
+    const row = rooms.rooms.find((room) => room.status === "active") ?? first;
+    // A count the server will not report stays null (unknown), never a zero.
+    const messageCount = await roomMessageCount(row.name).catch(() => null);
+    return {
+      ...view,
+      room: {
+        name: row.name,
+        mode: row.mode,
+        moderator: row.moderator,
+        members: row.members,
+        message_count: messageCount,
+        // The group lifecycle word is the server's own: anything but active
+        // is kept with its history, i.e. parked.
+        parked: row.status !== "active",
+      },
+    };
+  } catch {
+    // The join is additive. The crew read already answered; hiding it behind a
+    // failed room read would turn a partial answer into no answer at all.
+    return view;
+  }
+}
+
+/**
  * Read the whole crew in one request.
  *
- * The route is `ensure_crew`, not a passive read: it reconciles membership
- * against the group room as a side effect, so polling it is the supported way
- * to keep the UI honest. It emits nothing when the crew is already settled.
+ * The crew route is a read in this build and does not provision the group
+ * room, so a project with two agents can answer `room: null` while its room
+ * exists. `withProjectRoom` joins the room service's own by-project answer
+ * (never a composed name) so the panel reflects the room that is really there.
  */
 export async function getCrew(projectId: string): Promise<CrewView> {
   const data = await get<unknown>(`/projects/${encodeURIComponent(projectId)}/crew`);
-  return toCrewView(data, projectId);
+  return withProjectRoom(toCrewView(data, projectId));
 }
 
 /**
@@ -612,7 +659,7 @@ export async function updateCollaboration(
     "PATCH",
     clean,
   );
-  return toCrewView(data);
+  return withProjectRoom(toCrewView(data));
 }
 
 /** One message inside the crew's shared transcript digest. */

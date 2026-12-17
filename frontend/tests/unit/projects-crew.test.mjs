@@ -43,8 +43,24 @@ function loadProjects(overrides = {}) {
       return fallback;
     },
   };
+  const hub = {
+    async projectRooms(projectId) {
+      calls.push({ path: `hub:projectRooms:${projectId}`, method: "HUB" });
+      if (overrides.projectRooms) return overrides.projectRooms(projectId);
+      return { rooms: [], count: 0 };
+    },
+  };
+  const comm = {
+    async roomMessageCount(name) {
+      calls.push({ path: `comm:roomMessageCount:${name}`, method: "COMM" });
+      if (overrides.roomMessageCount) return overrides.roomMessageCount(name);
+      return 0;
+    },
+  };
   new Function("exports", "require", compiled)(exports, (dependency) => {
     if (dependency === "./generated/project-templates") return generatedExports;
+    if (dependency === "./project-hub") return hub;
+    if (dependency === "./comm") return comm;
     assert.equal(dependency, "./http");
     return http;
   });
@@ -129,6 +145,69 @@ test("a solo crew with no room maps to null rather than a fabricated room", asyn
   const view = await projects.getCrew("project/1");
   assert.equal(view.room, null);
   assert.deepEqual(view.members, []);
+});
+
+test("a crew room the server did not report is joined from the project's room list", async () => {
+  const { projects, calls } = loadProjects({
+    get: async () => crew({ room: null }),
+    projectRooms: async () => ({
+      count: 1,
+      rooms: [
+        {
+          name: "project/1 room",
+          status: "active",
+          memberCount: 2,
+          members: ["alice", "bob"],
+          mode: "mention",
+          moderator: null,
+        },
+      ],
+    }),
+    roomMessageCount: async () => 7,
+  });
+  const view = await projects.getCrew("project/1");
+  assert.equal(view.room.name, "project/1 room");
+  assert.deepEqual(view.room.members, ["alice", "bob"]);
+  assert.equal(view.room.mode, "mention");
+  assert.equal(view.room.message_count, 7);
+  assert.equal(view.room.parked, false, "an active room is not parked");
+  assert.deepEqual(
+    calls.filter((c) => c.method === "HUB" || c.method === "COMM").map((c) => c.path),
+    ["hub:projectRooms:project/1", "comm:roomMessageCount:project/1 room"],
+  );
+});
+
+test("a parked project room reads as parked, keeping its history", async () => {
+  const { projects } = loadProjects({
+    get: async () => crew({ room: null }),
+    projectRooms: async () => ({
+      count: 1,
+      rooms: [
+        { name: "old room", status: "paused", memberCount: 1, members: ["alice"], mode: "mention", moderator: null },
+      ],
+    }),
+  });
+  const view = await projects.getCrew("project/1");
+  assert.equal(view.room.parked, true);
+});
+
+test("a failed room join does not take the readable crew down", async () => {
+  const { projects } = loadProjects({
+    get: async () => crew({ room: null }),
+    projectRooms: async () => {
+      throw new Error("groups unavailable");
+    },
+  });
+  const view = await projects.getCrew("project/1");
+  assert.equal(view.room, null, "the room stays unknown rather than becoming a fake one");
+  assert.equal(view.members.length, 1, "the crew itself still renders");
+});
+
+test("a room the server did report is not re-read", async () => {
+  const { projects, calls } = loadProjects({ get: async () => crew() });
+  const view = await projects.getCrew("project/1");
+  assert.equal(view.room.name, "Launch crew");
+  assert.equal(calls.filter((c) => c.method === "HUB").length, 0);
 });
 
 test("a crew read failure rejects instead of rendering an empty crew", async () => {

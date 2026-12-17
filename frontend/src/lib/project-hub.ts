@@ -20,7 +20,9 @@
  *   actually carries it.
  */
 import { fetchBot } from "./bots";
+import { createRoom, getRoom } from "./comm";
 import { getCompany, listCompanies, ProjectLink } from "./company";
+import { fetchGroupProjectLink, linkGroupProject } from "./groups-profile";
 import { errMsg, get } from "./http";
 import { listKanbanTasks, listPluginKanbanCards } from "./kanban";
 import { Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
@@ -33,6 +35,12 @@ export interface ProjectRoomRef {
   /** The server's own lifecycle string; `unknown` when it reported none. */
   status: string;
   memberCount: number;
+  /** Member handles the server listed, in its order. */
+  members: string[];
+  /** The room's own mode word; `unknown` when the server sent none. */
+  mode: string;
+  /** The server's moderator, or `null` when it named none. */
+  moderator: string | null;
 }
 
 export interface ProjectRoomsView {
@@ -51,10 +59,10 @@ export interface ProjectRoomsView {
  * Read every message room bound to one project.
  *
  * `GET /groups/by-project/{project_id}` is the server's own answer to "which
- * rooms does this project own" — including a `project-{id}` crew channel that
- * the crew service creates at the second agent, and any subgroup created with
- * this project id. Nothing here synthesises the room name: a project whose
- * room was renamed or parked still resolves.
+ * rooms does this project own" — the crew channel once one exists (created on
+ * demand by `ensureProjectRoom`), and any subgroup created with this project
+ * id. Nothing here synthesises the room name: a project whose room was
+ * renamed or parked still resolves.
  */
 export async function projectRooms(projectId: string): Promise<ProjectRoomsView> {
   const body = await get<Record<string, unknown>>(
@@ -65,16 +73,165 @@ export async function projectRooms(projectId: string): Promise<ProjectRoomsView>
   return {
     rooms: rows.map((row) => {
       const rec = (row ?? {}) as Record<string, unknown>;
-      const members = Array.isArray(rec.members) ? rec.members : [];
+      const members = Array.isArray(rec.members) ? rec.members.map((member) => String(member)) : [];
       return {
         name: String(rec.name ?? ""),
         status: String(rec.status ?? "unknown"),
         memberCount: members.length,
+        members,
+        mode: typeof rec.mode === "string" && rec.mode.trim() ? rec.mode : "unknown",
+        moderator: typeof rec.moderator === "string" && rec.moderator.trim() ? rec.moderator : null,
       };
     }),
     // A count the Gateway skipped is `null`, not a zero read off the array.
     count: typeof body.count === "number" && Number.isFinite(body.count) ? body.count : null,
   };
+}
+
+/**
+ * The name a project room is created under when a project has none.
+ *
+ * Deterministic on purpose: two clients ensuring the same project at once
+ * collide on this name instead of minting two rooms under different ones. It
+ * is only a creation key — every later read finds the room through its
+ * project link, so a rename does not break the lookup.
+ */
+export function projectRoomName(projectId: string): string {
+  return `project-${projectId}`;
+}
+
+/** What the Room action should do for one project, from what was already read. */
+export type ProjectRoomPlan =
+  | { action: "reuse"; room: ProjectRoomRef }
+  | { action: "create"; name: string }
+  | { action: "refuse"; reason: string };
+
+/**
+ * Decide create vs reuse vs refuse for a project's room. Pure: it never calls.
+ *
+ * - `reuse`  a room is already bound to the project; open THAT one (the first
+ *            active room, else the first), never mint a second.
+ * - `create` no room is bound, the crew is readable and has at least two
+ *            agents: create under one deterministic name.
+ * - `refuse` nothing can be created honestly: the room list is unreadable,
+ *            the crew is unknown, or the crew is too small.
+ *
+ * `rooms: null` means "the read failed", not "no rooms"; `crewCount: null`
+ * means "the roster was not read", not "zero agents". Both refuse, so a
+ * broken read can never be painted as a deliberate solo project.
+ */
+export function planProjectRoom(input: {
+  projectId: string;
+  rooms: ProjectRoomRef[] | null;
+  crewCount: number | null;
+}): ProjectRoomPlan {
+  if (input.rooms === null) {
+    return {
+      action: "refuse",
+      reason: "This project's rooms could not be read, so no room is opened.",
+    };
+  }
+  const [first] = input.rooms;
+  if (first) {
+    const active = input.rooms.find((row) => row.status === "active");
+    return { action: "reuse", room: active ?? first };
+  }
+  if (input.crewCount === null) {
+    return {
+      action: "refuse",
+      reason: "This project's crew could not be read, so a room cannot be created yet.",
+    };
+  }
+  if (input.crewCount < 2) {
+    return {
+      action: "refuse",
+      reason: `A shared room opens once this project has 2 agents. It has ${input.crewCount}.`,
+    };
+  }
+  return { action: "create", name: projectRoomName(input.projectId) };
+}
+
+/** The room a project now has, and whether this call is what gave it one. */
+export interface ProjectRoomEnsure {
+  room: ProjectRoomRef;
+  /** True when this call's create succeeded; joining a pre-existing room is false. */
+  created: boolean;
+}
+
+/**
+ * Make sure one project has a room, without ever minting a second.
+ *
+ * Reads the project's room list first (or takes one already read) and only
+ * creates when the planner says so. The deterministic name makes the create
+ * idempotent across clients: the loser of a race re-reads and joins the
+ * winner's room. A room that exists under that name but is linked to a
+ * DIFFERENT project is refused, never taken over.
+ */
+export async function ensureProjectRoom(input: {
+  projectId: string;
+  /** Crew handles, from the project's presence roster. */
+  crew: string[];
+  /** A room list already read by the caller, to avoid a second read. */
+  rooms?: ProjectRoomsView;
+  /** The project's display name, for the created room's description. */
+  projectName?: string;
+}): Promise<ProjectRoomEnsure> {
+  const initial = input.rooms ?? (await projectRooms(input.projectId));
+  const plan = planProjectRoom({
+    projectId: input.projectId,
+    rooms: initial.rooms,
+    crewCount: input.crew.length,
+  });
+  if (plan.action === "refuse") throw new Error(plan.reason);
+  if (plan.action === "reuse") return { room: plan.room, created: false };
+
+  const crew = [...new Set(input.crew)];
+  let created = false;
+  let createError: unknown = null;
+  try {
+    await createRoom(plan.name, crew, {
+      project_id: input.projectId,
+      description: input.projectName
+        ? `Shared project room for ${input.projectName}.`
+        : "Shared project room.",
+    });
+    created = true;
+  } catch (error) {
+    // A name collision is the expected outcome of a second ensure, not a
+    // failure. The store answers it with more than one status (the index
+    // violation is a 500 today, not a 409), so the status is not trusted:
+    // the deferred error is re-raised below only if no room turns up.
+    createError = error;
+  }
+
+  const after = await projectRooms(input.projectId);
+  const [first] = after.rooms;
+  if (first) {
+    const active = after.rooms.find((row) => row.status === "active");
+    return { room: active ?? first, created };
+  }
+
+  // No room is bound to the project. The deterministic name may still exist:
+  // a concurrent ensure that has not linked it yet, or a create the store
+  // rejected as a duplicate. Probe it before giving up, and join it only when
+  // it is unlinked or already ours.
+  const named = await getRoom(plan.name).catch(() => null);
+  if (named) {
+    const existing = await fetchGroupProjectLink(plan.name);
+    if (existing && existing.project_id !== input.projectId) {
+      throw new Error(
+        `A room named ${plan.name} already belongs to another project (${existing.project_id}); it was not taken over.`,
+      );
+    }
+    await linkGroupProject(plan.name, { project_id: input.projectId });
+    const linked = await projectRooms(input.projectId);
+    const [room] = linked.rooms;
+    if (!room) throw new Error("The room exists but the server does not list it for this project.");
+    return { room, created };
+  }
+
+  if (createError) throw createError;
+  throw new Error("The room was created but the server does not list it for this project.");
 }
 
 // ---------------------------------------------------------------- company

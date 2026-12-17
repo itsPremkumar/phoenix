@@ -80,6 +80,7 @@ import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorS
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import Link from "@/components/Link";
 import {
+  ensureProjectRoom,
   projectCompanyIndex,
   projectRooms,
   ProjectCompanyRef,
@@ -103,10 +104,10 @@ export interface ProjectBot {
  *
  * A project is not "a single project" or a "group project" by its name or its
  * instructions — the crew layer decides it. The membership roster
- * (`GET /projects/{id}/presence`) is that authority, and the crew service
- * provisions a shared group room at the *second* member, so:
+ * (`GET /projects/{id}/presence`) is that authority, and a shared group room
+ * is ensured once the crew reaches two agents, so:
  *
- *  - `crew`    — two or more agents attached: a shared room exists.
+ *  - `crew`    — two or more agents attached: a shared room is available.
  *  - `solo`    — exactly one agent: real membership, no shared room yet.
  *  - `empty`   — nobody attached.
  *  - `unknown` — the roster read failed or has not answered, which is NOT the
@@ -118,7 +119,7 @@ export interface ProjectBot {
 type ProjectShape = "crew" | "solo" | "empty" | "unknown";
 
 const SHAPE_META: Record<ProjectShape, { label: string; tone: "purple" | "cyan" | "gray" | "amber"; title: string }> = {
-  crew: { label: "team crew", tone: "purple", title: "Two or more agents attached — this project has a shared group room." },
+  crew: { label: "team crew", tone: "purple", title: "Two or more agents attached — a shared group room is available." },
   solo: { label: "single agent", tone: "cyan", title: "Exactly one agent attached — a shared room opens when a second joins." },
   empty: { label: "no agents", tone: "gray", title: "No agents are attached to this project." },
   unknown: { label: "crew unknown", tone: "amber", title: "The project roster could not be read, so this is unknown — not empty." },
@@ -626,13 +627,15 @@ export function ProjectsSection(props: {
   const { flash } = useNoticeTimer(setNotice, 4000);
 
   /**
-   * Open this project's team room, or say why there is none.
+   * Open this project's team room, creating it first when the crew has earned
+   * one but none exists yet.
    *
-   * The room's name is the server's to give: the crew service creates it at the
-   * second member and it can be renamed or parked afterwards, so this reads
-   * `GET /groups/by-project/{id}` rather than composing `project-{id}` in the
-   * client. "No room" and "the rooms could not be read" are different answers
-   * and get different sentences.
+   * The room's name is the server's to give: an existing room may have been
+   * renamed or parked, so this reads `GET /groups/by-project/{id}` rather than
+   * composing `project-{id}` in the client. Creation is the one case where a
+   * name must be chosen, and `ensureProjectRoom` picks one deterministic key
+   * so two clients cannot mint two rooms. "No room" and "the rooms could not
+   * be read" are different answers and get different sentences.
    */
   const openProjectRoom = async (project: Project) => {
     if (!props.onOpenRoom) return;
@@ -642,15 +645,31 @@ export function ProjectsSection(props: {
     // state, or the error with a Retry) beside the control that was pressed.
     setDetailTab("messages");
     try {
-      const view = await projectRooms(project.id);
-      const room = view.rooms[0];
-      if (!room) {
-        flash(`${project.name} has no room yet — a shared room opens once two agents are on the project.`);
-        return;
-      }
-      props.onOpenRoom(room.name);
+      // The roster is the authority on whether a shared room is earned, and
+      // its handles are the room's members. Read it now rather than trusting a
+      // stale panel copy.
+      const members = await listProjectAgents(project.id);
+      setMembersByProject((previous) => ({ ...previous, [project.id]: members }));
+      // A stale roster failure would keep the project shaped "unknown" even
+      // though this read just answered.
+      setTeamErrors((previous) => ({ ...previous, [project.id]: null }));
+      const ensured = await ensureProjectRoom({
+        projectId: project.id,
+        projectName: project.name,
+        crew: members.map((member) => member.bot_name),
+      });
+      await refreshRooms(project.id);
+      flash(
+        ensured.created
+          ? `Created ${ensured.room.name}, the shared room for ${project.name}.`
+          : `Opened ${ensured.room.name}.`,
+      );
+      props.onOpenRoom(ensured.room.name);
     } catch (err) {
-      flash(`The rooms for ${project.name} could not be read: ${errMsg(err)}`);
+      // Re-read both halves so the panel shows the state the refusal was
+      // based on (a stale roster is exactly how a "2 agents" claim goes wrong).
+      await Promise.allSettled([refreshRooms(project.id), refreshTeam(project.id)]);
+      flash(`The room for ${project.name} could not be opened: ${errMsg(err)}`);
     }
   };
 
@@ -1520,7 +1539,7 @@ export function ProjectsSection(props: {
                             key: "room",
                             label: "Room",
                             value: roomLoading ? "reading…" : roomError ? "unreadable" : "no room yet",
-                            note: roomError ?? "A shared room opens once two agents are on the project.",
+                            note: roomError ?? "A shared room opens once two agents are on the project; Room creates it.",
                           },
                       ...companyTargets.map((company) => ({
                         key: `company-${company.company_id}`,
@@ -1605,7 +1624,7 @@ export function ProjectsSection(props: {
                                 variant="ghost"
                                 onClick={() => void openProjectRoom(p)}
                                 disabled={!props.onOpenRoom}
-                                title="Open this project's team room in the Messages view"
+                                title="Open this project's team room in the Messages view, creating it when the crew has earned one"
                               >
                                 <MessagesSquare className="size-3.5" /> Room
                               </Btn>
@@ -2199,7 +2218,11 @@ export function ProjectsSection(props: {
                                 empty={!roomsView || roomsView.rooms.length === 0}
                                 emptyState={
                                   <p className="text-xs text-agent-ink-secondary">
-                                    No room yet — a shared room opens once this project has two agents.
+                                    {membersKnown && members.length >= 2
+                                      ? "No room is bound to this project yet. Find room creates one for the crew."
+                                      : membersKnown
+                                        ? `No room yet — a shared room opens once this project has 2 agents. It has ${members.length}.`
+                                        : "No room is bound to this project. The crew roster has not been read, so whether one is due is unknown."}
                                   </p>
                                 }
                               >

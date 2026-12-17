@@ -46,8 +46,24 @@ function loadProjects(overrides = {}) {
       return fallback;
     },
   };
+  const hub = {
+    async projectRooms(projectId) {
+      calls.push({ path: `hub:projectRooms:${projectId}`, method: "HUB" });
+      if (overrides.projectRooms) return overrides.projectRooms(projectId);
+      return { rooms: [], count: 0 };
+    },
+  };
+  const comm = {
+    async roomMessageCount(name) {
+      calls.push({ path: `comm:roomMessageCount:${name}`, method: "COMM" });
+      if (overrides.roomMessageCount) return overrides.roomMessageCount(name);
+      return 0;
+    },
+  };
   new Function("exports", "require", compiled)(exports, (dependency) => {
     if (dependency === "./generated/project-templates") return templateExports;
+    if (dependency === "./project-hub") return hub;
+    if (dependency === "./comm") return comm;
     assert.equal(dependency, "./http");
     return http;
   });
