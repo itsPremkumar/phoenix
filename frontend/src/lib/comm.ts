@@ -254,6 +254,7 @@ export async function listDmThreads(threadId: string, me = OPERATOR): Promise<Dm
   const roster = await fetchRoster(threadId);
   const names = [...new Set([me, ...roster.map((r) => r.name)])].filter(Boolean).slice(0, 11);
   const all: Array<ChatMsg & { to: string }> = [];
+  let failed = 0;
   await Promise.all(
     names.map(async (n) => {
       try {
@@ -267,9 +268,16 @@ export async function listDmThreads(threadId: string, me = OPERATOR): Promise<Dm
         }
       } catch {
         /* per-agent tolerance: a single inbox may be inaccessible by design */
+        failed += 1;
       }
     })
   );
+  // One inaccessible mailbox is tolerable, but when EVERY read failed there
+  // is no measurement behind an empty list: reject so the Direct list renders
+  // its unavailable state instead of "No direct threads".
+  if (names.length > 0 && failed === names.length) {
+    throw new Error("Every direct-message mailbox read failed; the direct thread list is unavailable.");
+  }
   const seen = new Set<string>();
   const byPeer = new Map<string, ChatMsg[]>();
   for (const m of all) {
