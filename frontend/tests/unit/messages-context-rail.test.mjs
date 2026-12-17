@@ -355,6 +355,21 @@ test("the files tab is honest about having no room file client, and links out", 
   assert.match(FILES, /<EmptyState/);
 });
 
+test("the members list states an unreported presence once, not per row", () => {
+  // A row repeats only what the server said. The list owns the absence, with
+  // a count and the reason, instead of eleven rows each reading "state not
+  // reported".
+  assert.doesNotMatch(stripComments(MEMBERS), /"state not reported"/);
+  assert.match(
+    MEMBERS,
+    /entry\.state \? entry\.detail \|\| resolvePresence\(entry\.state\)\.label : ""/,
+  );
+  assert.match(MEMBERS, /unreportedState > 0/);
+  assert.match(MEMBERS, /\{unreportedState\} of\{" "\}/);
+  // A row with nothing to say renders no trailing text at all.
+  assert.match(moduleSource("MemberRow.tsx"), /props\.detail \?/);
+});
+
 test("the poll list, its votes and its creation form live in the rail", () => {
   assert.match(POLLS, /createRoomPoll\(/);
   assert.match(POLLS, /voteRoomPoll\(/);

@@ -167,6 +167,24 @@ test("the header renders the contract it was given", () => {
   assert.match(HEADER, /contract\.chips\.map/);
 });
 
+test("the open room is named once: the breadcrumb carries ancestors only", () => {
+  // The room's own name is the title line. The location line above it is for
+  // the rooms that contain it, so the open name is filtered out of the chain
+  // (the ancestors read can include it) and the deepest ancestor is the
+  // breadcrumb's current step.
+  assert.match(
+    HEADER,
+    /crumbs\.filter\(\(crumb\) => crumb\.name !== openRoomName\)/,
+  );
+  assert.match(HEADER, /chain=\{ancestorCrumbs\.slice\(0, -1\)\}/);
+  assert.match(HEADER, /current=\{ancestorCrumbs\.at\(-1\)\?\.name \?\? ""\}/);
+  assert.doesNotMatch(
+    HEADER,
+    /current=\{sel\.name\}/,
+    "the header title already names the open room",
+  );
+});
+
 /* -- 2. flow honesty in the composer -------------------------------------- */
 
 test("an A2A observer is told they are observing; a participant is not", () => {

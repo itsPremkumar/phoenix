@@ -73,6 +73,8 @@ export function PollsPanel({ model }: { model: MessagesModel }) {
         </div>
       )}
 
+      {/* Creation is not a state of the list: the action stays reachable
+          while the read is loading, failed or empty. */}
       <Btn variant="ghost" onClick={() => setComposerOpen(true)}>
         <Plus className="size-3.5" aria-hidden="true" /> New poll
       </Btn>

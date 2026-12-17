@@ -81,6 +81,15 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
   // The shell mounts this header only for an open conversation.
   if (!sel) return null;
 
+  // The room's own name is the title below, so the location line names only
+  // the rooms above it. The ancestors read can include the open room (and a
+  // chain from the previous room lingers until the next read settles), so the
+  // open name is filtered out rather than printed twice.
+  const openRoomName = sel.kind === "group" ? sel.name : null;
+  const ancestorCrumbs = openRoomName
+    ? crumbs.filter((crumb) => crumb.name !== openRoomName)
+    : [];
+
   // The header's own identity, from the same resolver the inbox row and the
   // rail member read: a room's mark and an agent's mark never disagree.
   const titleIdentity = resolveIdentity({
@@ -153,10 +162,10 @@ export function RoomHeader({ model }: { model: MessagesModel }) {
           size="lg"
         />
         <div className="flex-1 min-w-0">
-          {sel.kind === "group" && crumbs.length > 0 && (
+          {sel.kind === "group" && ancestorCrumbs.length > 0 && (
             <GroupBreadcrumbs
-              chain={crumbs}
-              current={sel.name}
+              chain={ancestorCrumbs.slice(0, -1)}
+              current={ancestorCrumbs.at(-1)?.name ?? ""}
               onOpen={(name) => openRoom(name)}
             />
           )}

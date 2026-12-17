@@ -26,6 +26,7 @@ import { BubbleAction } from "./shared";
 import { PollCard } from "./PollCard";
 import { interleavePollRuns } from "./poll-card";
 import { targetIsOpen } from "./search";
+import { isSystemNotice } from "./system-notice";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /** One transcript row: a grouped run of messages, or a poll card. */
@@ -275,7 +276,9 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                             the gutter repeats the sender the bubble already
                             names — a mark, never a second identity claim. */}
                           <div className="flex items-start gap-2">
-                            {run.items[0] && run.items[0].sender !== OPERATOR ? (
+                            {run.items[0] &&
+                            run.items[0].sender !== OPERATOR &&
+                            !isSystemNotice(run.items[0]) ? (
                               <Avatar
                                 name={run.items[0].sender}
                                  avatar={avatarByName[run.items[0].sender] ?? null}
@@ -304,6 +307,37 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                     const cleanContent = dmMatch
                                       ? dmMatch[2]
                                       : m.content;
+                                    /* A system/ack row is the host talking,
+                                       not a participant: it stays in the
+                                       transcript (search can land on it) as
+                                       one compact notice, with no bubble and
+                                       no per-message actions - there is no
+                                       author to reply to, edit or delete. */
+                                    if (isSystemNotice(m)) {
+                                      return (
+                                        <div
+                                          data-message-id={m.id}
+                                          data-system-notice
+                                          role="note"
+                                          className="flex items-baseline gap-2 rounded-md border-l-2 border-border/70 bg-muted/30 px-2 py-1 text-xs text-muted-foreground"
+                                        >
+                                          <span className="shrink-0 font-semibold uppercase tracking-wide">
+                                            System
+                                          </span>
+                                          <span
+                                            className="min-w-0 flex-1 truncate"
+                                            title={cleanContent}
+                                          >
+                                            {cleanContent}
+                                          </span>
+                                          {m.at && (
+                                            <span className="shrink-0 tabular-nums">
+                                              {fmtTime(m.at)}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    }
                                     const isEditing = editing?.id === m.id;
                                     const busy = !!busyMsg[m.id];
                                     const replyQuote = quoted(m);

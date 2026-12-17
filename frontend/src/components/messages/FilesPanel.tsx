@@ -39,7 +39,7 @@ export function FilesPanel({ model }: { model: MessagesModel }) {
     return (
       <EmptyState
         title="Room files are not reported yet"
-        hint="No room files are read for a group room in this build: uploads and generated artifacts are thread-scoped, and this room has no thread id of its own. Open the Files view for the real listings."
+        hint="No room files are read for a group room: uploads and generated artifacts are thread-scoped, and this room has no thread id of its own."
         action={filesView}
       />
     );

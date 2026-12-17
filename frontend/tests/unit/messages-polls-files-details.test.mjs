@@ -395,6 +395,31 @@ test("the Files tab lists real thread uploads or states that room files are not 
   }
 });
 
+test("the Files tab keeps its reason to one sentence and leaves the link to act", () => {
+  assert.match(FILES, /No room files/);
+  assert.ok(
+    !FILES.includes("Open the Files view for the real listings"),
+    "the action link is the way out; the hint does not repeat it",
+  );
+});
+
+test("New poll stays reachable in every poll-list state", () => {
+  const actionAt = POLLS.indexOf("New poll");
+  assert.ok(actionAt > -1, "the action is rendered");
+  for (const state of ['=== "error"', '=== "loading"', '=== "empty"']) {
+    const stateAt = POLLS.indexOf(state);
+    assert.ok(stateAt > -1, `the ${state} branch exists`);
+    assert.ok(
+      stateAt < actionAt,
+      `the action renders after the ${state} branch instead of inside it`,
+    );
+  }
+  assert.ok(
+    actionAt < POLLS.indexOf("<PollComposer"),
+    "the sheet is mounted from the action it opens",
+  );
+});
+
 /* -- 6. Details retention ------------------------------------------------ */
 
 const RETAINED_DETAILS = [
@@ -452,6 +477,15 @@ test("Details turns the bound project and company into real links", () => {
   // which owns the "not reported" wording.
   assert.match(DETAILS, /<DetailRow/);
   assert.match(DETAILS, /\?\? null\)/);
+});
+
+test("Details says a missing metadata field once, with its reason", () => {
+  // Fields the group tree answered keep their labelled row; the rest are
+  // named in one sentence instead of four rows each reading "not reported".
+  assert.match(DETAILS, /const metadataFields/);
+  assert.match(DETAILS, /\.filter\(\(field\) => !field\.value\)/);
+  assert.match(DETAILS, /metadataFields\.map/);
+  assert.match(DETAILS, /Not reported by the group tree:/);
 });
 
 /* -- 7. house rules ------------------------------------------------------ */

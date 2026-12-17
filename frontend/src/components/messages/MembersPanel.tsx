@@ -79,11 +79,20 @@ export function MembersPanel(props: {
   /** The presence dot - the shared vocabulary, so no two lists disagree. */
   const dot = presenceDotClass;
 
-  /** Human label for a member row; always says something the server supports. */
-  const stateLabel = (entry: MemberPresence) => {
-    if (!entry.state) return "state not reported";
-    return entry.detail || resolvePresence(entry.state).label;
-  };
+  /**
+   * The fact beside a member's name, or "" when the read reported no state.
+   *
+   * An unreported state is not repeated on every row - one "state not
+   * reported" per member buries the members it describes. The list states it
+   * once below, with a count and the reason, and each row keeps its neutral
+   * dot.
+   */
+  const stateLabel = (entry: MemberPresence) =>
+    entry.state ? entry.detail || resolvePresence(entry.state).label : "";
+  /** Members the roster listed without a presence state. */
+  const unreportedState = activePresence.filter(
+    (entry) => !entry.state,
+  ).length;
 
   return (
     <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
@@ -127,7 +136,9 @@ export function MembersPanel(props: {
                 title={
                   entry.source === "unresolved"
                     ? `${entry.name}: no registry or attendance record`
-                    : `${entry.name} — ${stateLabel(entry)} (reported by ${entry.source.replace(/\+/g, " + ")})`
+                    : stateLabel(entry)
+                      ? `${entry.name} — ${stateLabel(entry)} (reported by ${entry.source.replace(/\+/g, " + ")})`
+                      : `${entry.name} — no presence state reported`
                 }
                 muted={false}
               />
@@ -159,6 +170,14 @@ export function MembersPanel(props: {
               )}
             </div>
           ))}
+          {unreportedState > 0 && (
+            <p className="px-1.5 text-xs text-muted-foreground">
+              No presence state was reported for {unreportedState} of{" "}
+              {activePresence.length} member
+              {activePresence.length === 1 ? "" : "s"}; those rows keep a
+              neutral dot.
+            </p>
+          )}
         </div>
       )}
 

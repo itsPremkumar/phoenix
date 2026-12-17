@@ -13,7 +13,12 @@ export function MemberRow(props: {
   role?: string | null;
   state: PresenceState | null;
   dotClass: string;
-  detail: string;
+  /**
+   * A short fact beside the name (presence label, "via parent", a rule…).
+   * Empty means the read reported nothing to say, and the row renders no
+   * trailing text rather than repeating "not reported" on every member.
+   */
+  detail?: string;
   title: string;
   muted?: boolean;
   /** Profile pictures, keyed by agent name; absent one renders initials. */
@@ -56,9 +61,11 @@ export function MemberRow(props: {
           </span>
         )}
       </span>
-      <span className="text-xs text-muted-foreground shrink-0 text-right">
-        {props.detail}
-      </span>
+      {props.detail ? (
+        <span className="text-xs text-muted-foreground shrink-0 text-right">
+          {props.detail}
+        </span>
+      ) : null}
     </div>
   );
 }

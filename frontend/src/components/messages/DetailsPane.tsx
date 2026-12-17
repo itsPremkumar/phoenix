@@ -8,7 +8,7 @@
 // "not reported" as if nothing existed. A bound project or company is a real
 // link (or the section's own open handler), never a name-shaped string.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { deleteRoom } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { companyViewUrl, projectViewUrl } from "@/lib/workspace-view";
@@ -118,6 +118,19 @@ export function DetailsPane(props: {
     (project?.company_id ?? null)
   );
 
+  // One metadata row per field the group tree actually answered, and one
+  // sentence naming the rest: four rows each reading "not reported" is the
+  // same absence repeated, not four facts.
+  const metadataFields: Array<{ label: string; value: ReactNode }> = [
+    { label: "Created", value: createdLabel },
+    { label: "Lifecycle", value: roomNode?.scope.state ?? null },
+    { label: "Project", value: projectValue },
+    { label: "Company", value: companyValue },
+  ];
+  const missingMetadata = metadataFields
+    .filter((field) => !field.value)
+    .map((field) => field.label.toLowerCase());
+
   const onDeleteRoom = async () => {
     if (!isGroup) return;
     try {
@@ -176,10 +189,20 @@ export function DetailsPane(props: {
             />
           ) : (
             <>
-              <DetailRow label="Created" value={createdLabel} />
-              <DetailRow label="Lifecycle" value={roomNode?.scope.state ?? null} />
-              <DetailRow label="Project" value={projectValue} />
-              <DetailRow label="Company" value={companyValue} />
+              {metadataFields.map((field) =>
+                field.value ? (
+                  <DetailRow
+                    key={field.label}
+                    label={field.label}
+                    value={field.value}
+                  />
+                ) : null,
+              )}
+              {missingMetadata.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Not reported by the group tree: {missingMetadata.join(", ")}.
+                </p>
+              )}
             </>
           )}
         </section>
@@ -207,7 +230,7 @@ export function DetailsPane(props: {
         ) : eventsState === "empty" ? (
           <EmptyState
             title="No team events yet"
-            hint="The org event feed reported nothing for this workspace. That is an empty feed, not a failed read."
+            hint="The org event feed reported nothing for this workspace — an empty feed, not a failed read."
           />
         ) : (
           <ul className="space-y-1">
