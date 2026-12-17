@@ -3,6 +3,45 @@
 import React, { useRef } from "react";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 
+/* ------------------------------------------------------------------------- *
+ * The two placeholder words, and the rule that separates them.
+ *
+ * They were used interchangeably across sections, which sends the operator to
+ * the wrong next step, because they answer different questions:
+ *
+ * - `not reported` answers "what did the server say?". It belongs to a
+ *   MEASUREMENT that did not arrive: the read failed, the field was absent
+ *   from the payload, or the value was never probed. Nothing is known, so it
+ *   must never be rendered as `0`, `off`, `none`, or an empty box - and a
+ *   retry may change it.
+ * - `not set` answers "what has been configured?". It belongs to
+ *   CONFIGURATION that is genuinely absent: no key, no wake word, no budget
+ *   chosen. The value is known to be missing because nobody set it; a retry
+ *   cannot change it, only configuring it can.
+ *
+ * `reportedText()` and `configuredText()` are the two helpers, so each value
+ * makes that choice once, where the answer is known, instead of every view
+ * spelling it differently.
+ * ------------------------------------------------------------------------- */
+
+/** The marker for a measurement the server did not send. */
+export const NOT_REPORTED = "not reported";
+
+/** The marker for configuration that was never set. */
+export const NOT_SET = "not set";
+
+/** A server-supplied value, or the marker for a read that did not answer. */
+export function reportedText(value: string | null | undefined): string {
+  const text = value?.trim();
+  return text ? text : NOT_REPORTED;
+}
+
+/** A configured value, or the marker for configuration that was never set. */
+export function configuredText(value: string | null | undefined): string {
+  const text = value?.trim();
+  return text ? text : NOT_SET;
+}
+
 /** Consistent page section wrapper: title + plain-language subtitle + actions. */
 export function Section(props: {
   title: string;
@@ -36,6 +75,54 @@ export function Section(props: {
   );
 }
 
+/**
+ * The back/breadcrumb row for a page that was reached from another page.
+ *
+ * The pattern is the one the bot profile header already uses
+ * (`components/bots/hub/AgentHubHeader.tsx`), which is why it is the one to
+ * copy rather than invent:
+ *
+ *   <nav aria-label="Breadcrumb">
+ *     <parent control: visible name, leading arrow>
+ *     <span aria-current="page">current page</span>
+ *   </nav>
+ *
+ * What it gets right that a bare icon-only back arrow does not:
+ * - the parent is named in visible text, so the destination is readable
+ *   without a tooltip and the accessible name is the visible name;
+ * - the current page is a plain span with `aria-current="page"` - it is a
+ *   location, not a second control that would navigate to itself;
+ * - the row truncates instead of wrapping.
+ *
+ * Apply it only where a page has a parent (a detail view, or a tab that leaves
+ * the page). A top-level view has no parent and renders none.
+ */
+export function PageCrumb(props: {
+  /** Visible name of the page this one was opened from. */
+  parent: string;
+  /** Visible name of this page; announced as the current location. */
+  current: string;
+  onOpenParent: () => void;
+}) {
+  return (
+    <nav
+      aria-label="Breadcrumb"
+      className="flex min-w-0 items-center gap-2 text-xs"
+    >
+      <button
+        type="button"
+        onClick={props.onOpenParent}
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 font-medium text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+      >
+        <span aria-hidden="true">←</span> {props.parent}
+      </button>
+      <span className="truncate text-muted-foreground" aria-current="page">
+        {props.current}
+      </span>
+    </nav>
+  );
+}
+
 export function StatCard(props: {
   label: string;
   value: string;
@@ -56,6 +143,16 @@ export function StatCard(props: {
   );
 }
 
+/**
+ * The one empty state: a title, one line saying why it is empty, and the
+ * action that can fill it when there is one.
+ *
+ * `title` names what is empty; `hint` is the one-line reason (a measured zero
+ * and a failed read are different reasons and must say so); `action` is
+ * rendered only when the view can actually do something about it. A section
+ * that renders its own paragraph, a bare "Nothing here", or an empty grid
+ * instead of this pattern is the inconsistency this component exists to end.
+ */
 export function EmptyState(props: {
   title: string;
   hint?: string | undefined;
@@ -525,7 +622,7 @@ export function MeasuredNumber(props: {
   if (props.value === null) {
     return (
       <Badge tone="amber" title="The Gateway did not report this count.">
-        {props.nullLabel ?? "not reported"}
+        {props.nullLabel ?? NOT_REPORTED}
       </Badge>
     );
   }
@@ -638,7 +735,7 @@ export function DetailRow(props: {
       <span className="text-xs text-muted-foreground shrink-0">{props.label}</span>
       <span className={`text-xs font-medium text-right min-w-0 ${props.mono ? "font-mono" : ""}`}>
         {props.value === null || props.value === undefined ? (
-          <span className="text-muted-foreground">not reported</span>
+          <span className="text-muted-foreground">{NOT_REPORTED}</span>
         ) : (
           props.value
         )}

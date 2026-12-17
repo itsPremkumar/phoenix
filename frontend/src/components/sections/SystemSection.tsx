@@ -6,7 +6,7 @@ import { probeAll, Probe } from "@/lib/system";
 import { listCommands, searchCommands, commandCategories, executeCommand, SlashCommand } from "@/lib/commands";
 import { fetchMcpConfig, setMcpServerEnabled, addMcpServer, deleteMcpServer, resetMcpCache, McpServer } from "@/lib/mcp";
 import { evaluatePlan, dispatchPlan, navigateBrowser } from "@/lib/plan";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { EmptyState, ErrorBox, NOT_REPORTED, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { SystemMonitorSection } from "@/components/sections/SystemMonitorSection";
 import { AuditLogPanel } from "@/components/sections/AuditLogPanel";
@@ -245,6 +245,17 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
 
   const online = probes.filter((p) => p.ok === true).length;
 
+  /* A ratio appears only when its read answered. 0/0 is not information: it
+     would read as "nothing is ready" when nothing was ever probed. */
+  const capabilitySummary =
+    probes.length === 0
+      ? probing
+        ? "checking…"
+        : probeError
+          ? `status ${NOT_REPORTED}`
+          : "none to probe"
+      : `${online}/${probes.length} ready`;
+
   // Why the Open button cannot act, in the operator's words. The accessible
   // name must start with the visible word "Open" so it never contradicts the
   // label; a disabled button with no reason is the defect this prevents.
@@ -293,7 +304,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
 
         {/* ── Status ───────────────────────────────────────────────────── */}
         <SystemTabPanel id="status" active={tab === "status"}>
-          <SettingsCard title={`Live capabilities (${online}/${probes.length} ready)`}>
+          <SettingsCard title={`Live capabilities (${capabilitySummary})`}>
             <div className="space-y-3 py-3">
               {probing && <p className="text-xs text-agent-ink-secondary animate-pulse">checking…</p>}
               {probeError && probes.length > 0 && <ErrorBox message={probeError} onRetry={() => void refreshProbes()} />}
@@ -308,7 +319,9 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {probes.map((p) => (
                     <div key={p.key} className="flex items-start gap-2.5 rounded-xl bg-agent-surface-raised px-3 py-2.5" title={`${p.ms}ms`}>
-                      <span className={`mt-1 size-2.5 rounded-full shrink-0 ${p.ok === null ? "bg-agent-status-offline" : p.ok ? "bg-agent-status-online" : "bg-agent-status-error"}`} />
+                      {/* A probe that never answered is drawn neutral, not as
+                          an offline verdict - the server never said offline. */}
+                      <span className={`mt-1 size-2.5 rounded-full shrink-0 ${p.ok === null ? "bg-muted-foreground" : p.ok ? "bg-agent-status-online" : "bg-agent-status-error"}`} />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-agent-ink-primary">{p.label}</p>
                         <p className="text-xs text-agent-ink-secondary">{p.blurb}</p>
@@ -339,7 +352,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         {/* ── Commands ─────────────────────────────────────────────────── */}
         <SystemTabPanel id="commands" active={tab === "commands"}>
           <SettingsCard
-            title={`Shortcut commands (${commands.length})`}
+            title={`Shortcut commands (${commandsLoading || commandsError ? NOT_REPORTED : commands.length})`}
             description="Type /help in chat, or run one here. Shortcuts do multi-step chores in one tap."
           >
             <div className="py-3">
@@ -371,7 +384,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
                   {commands.slice(0, 40).map((c) => (
                     <button key={c.name} type="button" onClick={() => onRunCmd(c.name)} className="text-left rounded-xl bg-agent-surface-raised hover:bg-agent-surface-overlay px-3 py-2 transition-colors" aria-label={`${c.name}: ${c.usage || c.description}`}>
                       <span className="text-xs font-mono font-semibold text-agent-accent-1">/{c.name}</span>
-                      <span className="text-xs text-agent-ink-secondary"> — {c.description || "No description"}</span>
+                      <span className="text-xs text-agent-ink-secondary"> — {c.description || `description ${NOT_REPORTED}`}</span>
                     </button>
                   ))}
                 </div>
@@ -389,7 +402,7 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
         {/* ── Connections ─────────────────────────────────────────────── */}
         <SystemTabPanel id="connections" active={tab === "connections"}>
           <SettingsCard
-            title={`App connections (${servers.length})`}
+            title={`App connections (${serversLoading || serversError ? NOT_REPORTED : servers.length})`}
             description="Connect external apps (search, docs, dev tools…) so the agent can use them. Needs admin rights."
             footer={
               <div className="flex items-center gap-2 flex-wrap">

@@ -50,11 +50,19 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
         <span className="text-xs text-muted-foreground">/ {cov.total} wired</span>
         {complete && <Badge tone="green">fully wired</Badge>}
       </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar"
-        aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
-        aria-label={`${cov.wired} of ${cov.total} ${name} declared by the manifest are wired`}>
-        <div className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`} style={{ width: `${pct}%` }} />
-      </div>
+      {cov.total === 0 ? (
+        // A zero denominator is not information: 0/0 would read as "nothing is
+        // wired" when the manifest declared nothing to wire.
+        <div className="mt-2 text-xs text-muted-foreground">
+          No entries of this class are declared by the manifest.
+        </div>
+      ) : (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar"
+          aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
+          aria-label={`${cov.wired} of ${cov.total} ${name} declared by the manifest are wired`}>
+          <div className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`} style={{ width: `${pct}%` }} />
+        </div>
+      )}
       {runtimeNote && <div className="mt-1.5 text-xs text-muted-foreground">{runtimeNote}</div>}
       {(cov.intentionally_unwired > 0 || cov.excluded > 0) && (
         <div className="mt-1.5 text-xs text-muted-foreground">
@@ -144,7 +152,7 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
         </Badge>
         <Badge tone={enabled === autonomy.loops.length && enabled > 0 ? "green" : "gray"}>
           {autonomy.loops.length === 0
-            ? "no loops reported"
+            ? "no loops"
             : `${enabled}/${autonomy.loops.length} loops enabled`}
         </Badge>
         {parked.length > 0 && <Badge tone="amber">{parked.length} parked</Badge>}
@@ -213,7 +221,7 @@ function pluginStateTone(state: string): "green" | "red" | "gray" | undefined {
 
 export function PluginInventoryRows({ inventory }: { inventory: PluginInventory }) {
   if (inventory.plugins.length === 0) {
-    return <EmptyState title="No plugins reported" hint="The backend returned a measured empty plugin inventory." />;
+    return <EmptyState title="No plugins" hint="The host answered with an empty inventory - a measured zero, not a failed read." />;
   }
   return (
     <ul className="mt-2 space-y-1.5" data-plugin-inventory>
@@ -249,11 +257,14 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
         )}
         {!healthReported && <Badge tone="gray">health unavailable</Badge>}
       </div>
+      {/* The payload requires these lists, so an empty array is a measured
+          "none", not a missing reading - "none reported" would claim the
+          server said nothing when it said there are none. */}
       <div className="mt-1 text-xs text-muted-foreground break-words">
-        Depends on: {plugin.dependencies.length ? plugin.dependencies.join(", ") : "none reported"}
+        Depends on: {plugin.dependencies.length ? plugin.dependencies.join(", ") : "none"}
       </div>
       <div className="text-xs text-muted-foreground break-words">
-        Capabilities: {plugin.capabilities.length ? plugin.capabilities.join(", ") : "none reported"}
+        Capabilities: {plugin.capabilities.length ? plugin.capabilities.join(", ") : "none"}
       </div>
       <div className="text-xs text-muted-foreground break-words">
         Permissions requested: {plugin.requested_permissions.length ? plugin.requested_permissions.join(", ") : "none"}
@@ -577,7 +588,16 @@ export function IntegrationSection() {
                 </SettingsRow>
 
                 <div className="py-3 space-y-1.5">
-                  {shown.length === 0 && <EmptyState title="No capabilities in this group" />}
+                  {shown.length === 0 && (
+                    <EmptyState
+                      title="No capabilities in this group"
+                      hint={
+                        caps.length === 0
+                          ? "The Gateway answered with an empty capability catalog."
+                          : "The catalog was read; none of its capabilities is of this kind. Choose another filter."
+                      }
+                    />
+                  )}
                   {shown.map((c) => (
                     <div key={c.id} className="rounded-xl border border-border bg-card p-2.5 flex items-start gap-2.5">
                       <span

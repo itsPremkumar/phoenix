@@ -4,7 +4,6 @@ import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/ph
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   CheckCircle2,
   Cpu,
   ExternalLink,
@@ -76,11 +75,15 @@ import {
   CapabilityBadge,
   EmptyState,
   ErrorBox,
+  NOT_REPORTED,
   Notice,
+  PageCrumb,
   SelectableCard,
   SelectableGroup,
   SkeletonList,
   inputCls,
+  configuredText,
+  reportedText,
 } from "@/components/ui";
 import {
   PageHeader,
@@ -169,12 +172,21 @@ function probeBadge(status: string): string {
  * thrown value narrowed from `any` instead of trusted: a non-empty string
  * message wins, anything else keeps the action's own sentence.
  */
-function actionError(err: unknown, fallback: string): string {
+function actionFailureText(err: unknown, fallback: string): string {
   if (typeof err === "object" && err !== null && "message" in err) {
     const message = err.message;
     if (typeof message === "string" && message.length > 0) return message;
   }
   return fallback;
+}
+
+/**
+ * A reported boolean as yes/no, or the not-reported marker when the server
+ * omitted it. `false` is a measurement ("no"); `null`/absent is not.
+ */
+function yesNo(value: boolean | null | undefined): string {
+  if (value === null || value === undefined) return NOT_REPORTED;
+  return value ? "yes" : "no";
 }
 
 interface SettingsSectionProps {
@@ -240,12 +252,13 @@ export function SettingsSection({
 
   // `toReason` preserves this read's original inline-ternary wording exactly
   // (the hook's `errMsg` default would change the non-Error text).
-  const { read: voiceReportRead } = useAsyncRead<CapabilitiesReport>({
+  const { read: voiceReportRead, reload: reloadVoiceReport } = useAsyncRead<CapabilitiesReport>({
     load: getCapabilities,
     toReason: (err) => (err instanceof Error ? err.message : String(err)),
   });
   const voiceReport = voiceReportRead.state === "ok" ? voiceReportRead.value : null;
   const voiceReportError = voiceReportRead.state === "error" ? voiceReportRead.reason : null;
+  const wake = voiceReport?.voice.wake_word;
 
   // System & connectivity state
   const [probes, setProbes] = useState<Probe[]>([]);
@@ -288,10 +301,11 @@ export function SettingsSection({
    */
   const saveOperatorName = async () => {
     const requested = operatorDraft;
+    setActionError(null);
     const ok = await writeOperatorName(requested);
     if (!ok) {
       setOperatorDraft(currentOperatorIdentity().name ?? "");
-      flash("Couldn't save your name — the backend did not confirm the write.");
+      setActionError("Your name was not saved — the backend did not confirm the write.");
       return;
     }
     setOperatorDraft(currentOperatorIdentity().name ?? "");
@@ -299,13 +313,19 @@ export function SettingsSection({
   };
 
   const clearOperatorName = async () => {
+    setActionError(null);
     const ok = await writeOperatorName(null);
     setOperatorDraft(currentOperatorIdentity().name ?? "");
-    flash(ok ? "Name cleared." : "Couldn't clear your name — the backend did not confirm the write.");
+    if (ok) flash("Name cleared.");
+    else setActionError("Your name was not cleared — the backend did not confirm the write.");
   };
   const [compactDensity, setCompactDensity] = useState<boolean>(false);
 
   const [notice, setNotice] = useState<string | null>(null);
+  // A failed one-off action (a save, a clear) is not a failed read: it gets its
+  // own ErrorBox without a retry that would re-read the whole page. It is never
+  // flashed through `notice`, which is success-toned.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Owned timer: a newer notice cancels the older one, and unmount cancels
   // both so no setState lands on a removed tree.
@@ -315,6 +335,9 @@ export function SettingsSection({
   }, []);
 
   const flash = (msg: string) => {
+    // A new message supersedes an older action failure; the ErrorBox never
+    // outlives the next thing the operator did.
+    setActionError(null);
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     setNotice(msg);
     noticeTimerRef.current = window.setTimeout(() => {
@@ -369,6 +392,7 @@ export function SettingsSection({
   const handleThemeChange = async (mode: string) => {
     const nextMode = isThemeMode(mode) ? mode : "system";
     const previous = themeMode;
+    setActionError(null);
     setThemeMode(nextMode);
     applyThemeMode(nextMode);
     if (typeof window !== "undefined") {
@@ -382,12 +406,13 @@ export function SettingsSection({
       });
       flash(`Theme switched to ${nextMode === "system" ? "System (match OS)" : `${nextMode} mode`}.`);
     } catch {
-      flash(`Theme could not be saved. Kept ${previous}.`);
+      setActionError(`Theme could not be saved. Kept ${previous}.`);
     }
   };
 
   const handleDensityChange = async (compact: boolean) => {
     const previous = compactDensity;
+    setActionError(null);
     setCompactDensity(compact);
     const mode = compact ? "compact" : "comfortable";
     applyDensity(mode);
@@ -401,13 +426,14 @@ export function SettingsSection({
       }
       flash(`Interface density set to ${compact ? "Compact" : "Comfortable"}.`);
     } catch {
-      flash(`Density could not be saved. Kept ${previous ? "Compact" : "Comfortable"}.`);
+      setActionError(`Density could not be saved. Kept ${previous ? "Compact" : "Comfortable"}.`);
     }
   };
 
   /** Optimistically select a model, then confirm it; roll back on rejection. */
   const selectModel = async (id: string, label: string) => {
     const previous = selectedModel;
+    setActionError(null);
     setSelectedModel(id);
     onModelChange?.(id);
     try {
@@ -417,7 +443,7 @@ export function SettingsSection({
       });
       flash(`Switched active model to ${label}.`);
     } catch {
-      flash(`Model change could not be saved. Kept ${previous}.`);
+      setActionError(`Model change could not be saved. Kept ${previous}.`);
     }
   };
 
@@ -427,7 +453,7 @@ export function SettingsSection({
     setProbesUnavailable(false);
     try {
       const [mList, pCat, pResult, v, f, ih, id, updateState] = await Promise.all([
-        fetchAvailableModels().catch(() => BUILTIN_FREE_MODELS),
+        fetchAvailableModels(),
         // A failed catalog read must surface, never become a stale hardcoded
         // list. The provider catalog is served from the backend's config.yaml;
         // a hand-copied fallback in the browser is a second source of truth that
@@ -564,6 +590,29 @@ export function SettingsSection({
     return prov.category === providerFilter;
   });
 
+  // The model catalog's search + category filter, in one place: the grid and
+  // its "nothing matches" empty state must agree on what "matches" means.
+  const matchesModel = (m: AIModel): boolean => {
+    const q = modelSearch.toLowerCase();
+    const matchesSearch =
+      !q ||
+      m.id.toLowerCase().includes(q) ||
+      m.name.toLowerCase().includes(q) ||
+      (m.provider && m.provider.toLowerCase().includes(q));
+    if (!matchesSearch) return false;
+    if (modelFilter === "keyless") {
+      return m.is_free === true && (m.free_status === "no_key_free" || m.quota_type === "keyless_free" || m.quota_type === "keyless" || m.id.startsWith("free:") || m.id === "alpha-free");
+    }
+    if (modelFilter === "quota") {
+      return m.is_free === true && !(m.free_status === "no_key_free" || m.quota_type === "keyless_free" || m.quota_type === "keyless" || m.id.startsWith("free:") || m.id === "alpha-free");
+    }
+    if (modelFilter === "paid") {
+      return !m.is_free;
+    }
+    return true;
+  };
+  const filteredModels = models.filter(matchesModel);
+
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
@@ -599,6 +648,7 @@ export function SettingsSection({
         />
 
         {notice && <Notice message={notice} />}
+        {actionError && <ErrorBox message={actionError} />}
         {error && <ErrorBox message={error} onRetry={loadData} />}
 
         {/* TAB CONTENT: GENERAL */}
@@ -650,7 +700,12 @@ export function SettingsSection({
             <SettingsCard title="Workspace Profile" description="Instance identity and application metadata">
               <SettingsRow label="Version & update">
                 <div className="flex items-center gap-2 flex-wrap justify-end">
-                  <Badge tone="blue">v{opsVersion}</Badge>
+                  {/* `fetchOpsVersion` answers "unknown" when it could not read
+                      the route; "vunknown" reads as a version claim, so the
+                      placeholder is mapped to the shared not-reported word. */}
+                  <Badge tone="blue">
+                    {opsVersion === "unknown" ? `version ${NOT_REPORTED}` : `v${opsVersion}`}
+                  </Badge>
                   <Badge tone={updateBadgeTone}>{updateState}</Badge>
                   <Btn variant="ghost" onClick={handleUpdateCheck} disabled={updateBusy} ariaLabel="Check update: check the configured GitHub release/branch">
                     <RefreshCw className={`size-3.5 ${updateBusy ? "animate-spin" : ""}`} />
@@ -828,7 +883,7 @@ export function SettingsSection({
                       is off, and the local override is gone rather than left
                       behind as a key nothing consumes. */}
                   <Badge tone={suggestionsState === true ? "green" : suggestionsState === false ? "gray" : "amber"}>
-                    {suggestionsState === true ? "Enabled by server" : suggestionsState === false ? "Off by server" : "Unknown"}
+                    {suggestionsState === true ? "Enabled by server" : suggestionsState === false ? "Off by server" : NOT_REPORTED}
                   </Badge>
                   <p className="text-right text-xs text-muted-foreground">
                     Server-controlled by <code className="font-mono">suggestions.enabled</code> in{" "}
@@ -850,15 +905,17 @@ export function SettingsSection({
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3">
                 <div className="flex items-center gap-2">
+                  {/* The bot profile breadcrumb pattern (documented at
+                      `PageCrumb` in components/ui.tsx): the parent is a named
+                      control and the current page is a location, not a second
+                      button. The icon-only arrow it replaces named nothing
+                      without a tooltip. */}
                   {onOpenView && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenView("chat")}
-                      className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted mr-1"
-                      aria-label="Back to Chat"
-                    >
-                      <ArrowLeft className="size-4" />
-                    </button>
+                    <PageCrumb
+                      parent="Chat"
+                      current="Settings"
+                      onOpenParent={() => onOpenView("chat")}
+                    />
                   )}
                   <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Active model</span>
                 </div>
@@ -882,7 +939,7 @@ export function SettingsSection({
                         await loadData();
                         if (onModelsUpdated) await onModelsUpdated();
                       } catch (e) {
-                        setError(actionError(e, "Free probe failed"));
+                        setActionError(actionFailureText(e, "Free probe failed"));
                       } finally {
                         setProbingFree(false);
                       }
@@ -982,36 +1039,14 @@ export function SettingsSection({
                   skeleton={<SkeletonList rows={3} />}
                   empty={!modelsLoading && models.length === 0}
                   emptyState={
-                    <div className="text-xs text-agent-status-attention">
-                      <p className="font-semibold">No models currently listed.</p>
-                      <p className="mt-1 text-muted-foreground">
-                        The system will fall back to the default router. Click "⚡ Probe Today's Free Models" above to load keyless models.
-                      </p>
-                    </div>
+                    <EmptyState
+                      title="No models listed"
+                      hint="The Gateway returned an empty model catalog, so the default router is used until one is added."
+                    />
                   }
                 >
                   <SelectableGroup label="Model catalog — choose the active model" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {models
-                      .filter((m) => {
-                        const q = modelSearch.toLowerCase();
-                        const matchesSearch =
-                          !q ||
-                          m.id.toLowerCase().includes(q) ||
-                          m.name.toLowerCase().includes(q) ||
-                          (m.provider && m.provider.toLowerCase().includes(q));
-                        if (!matchesSearch) return false;
-
-                        if (modelFilter === "keyless") {
-                          return m.is_free && (m.free_status === "no_key_free" || m.quota_type === "keyless_free" || m.quota_type === "keyless" || m.id.startsWith("free:") || m.id === "alpha-free");
-                        }
-                        if (modelFilter === "quota") {
-                          return m.is_free && !(m.free_status === "no_key_free" || m.quota_type === "keyless_free" || m.quota_type === "keyless" || m.id.startsWith("free:") || m.id === "alpha-free");
-                        }
-                        if (modelFilter === "paid") {
-                          return !m.is_free;
-                        }
-                        return true;
-                      })
+                    {filteredModels
                       .map((m) => {
                         const isSelected = selectedModel === m.id;
                         const isKeyless = Boolean(m.is_free && (m.free_status === "no_key_free" || m.quota_type === "keyless_free" || m.id.startsWith("free:") || m.id === "alpha-free"));
@@ -1094,6 +1129,25 @@ export function SettingsSection({
                         );
                       })}
                   </SelectableGroup>
+                  {models.length > 0 && filteredModels.length === 0 && (
+                    <div className="pt-3">
+                      <EmptyState
+                        title="No models match this filter"
+                        hint={`Nothing in the ${models.length}-model catalog matches “${modelSearch.trim() || modelFilter}”.`}
+                        action={
+                          <Btn
+                            variant="ghost"
+                            onClick={() => {
+                              setModelSearch("");
+                              setModelFilter("all");
+                            }}
+                          >
+                            Clear filters
+                          </Btn>
+                        }
+                      />
+                    </div>
+                  )}
                 </StateBoundary>
               </div>
             </SettingsCard>
@@ -1269,7 +1323,7 @@ export function SettingsSection({
                                       await loadData();
                                       if (onModelsUpdated) await onModelsUpdated();
                                     } catch (err) {
-                                      setError(actionError(err, "Failed to configure provider"));
+                                      setActionError(actionFailureText(err, "Failed to configure provider"));
                                     } finally {
                                       setSavingProvider(null);
                                     }
@@ -1293,7 +1347,7 @@ export function SettingsSection({
                                         await loadData();
                                         if (onModelsUpdated) await onModelsUpdated();
                                       } catch (err) {
-                                        setError(actionError(err, "Failed to remove key"));
+                                        setActionError(actionFailureText(err, "Failed to remove key"));
                                       } finally {
                                         setSavingProvider(null);
                                       }
@@ -1325,9 +1379,17 @@ export function SettingsSection({
                     })}
                   </div>
                   {providersCatalog.length > 0 && filteredProviders.length === 0 && (
-                    <p className="pt-3 text-xs text-muted-foreground">
-                      No providers match this filter. Choose another category to see the catalog.
-                    </p>
+                    <div className="pt-3">
+                      <EmptyState
+                        title="No providers match this filter"
+                        hint="The catalog was read, and none of its providers is in this category."
+                        action={
+                          <Btn variant="ghost" onClick={() => setProviderFilter("all")}>
+                            Show all providers
+                          </Btn>
+                        }
+                      />
+                    </div>
                   )}
                 </StateBoundary>
               </div>
@@ -1456,7 +1518,7 @@ export function SettingsSection({
                       await loadData();
                       if (onModelsUpdated) await onModelsUpdated();
                     } catch (err) {
-                      setError(actionError(err, "Failed to add custom model"));
+                      setActionError(actionFailureText(err, "Failed to add custom model"));
                     } finally {
                       setSavingCustom(false);
                     }
@@ -1493,9 +1555,10 @@ export function SettingsSection({
                   onRetry={loadData}
                   empty={!probing && !probesUnavailable && probes.length === 0}
                   emptyState={
-                    <p className="text-xs text-muted-foreground">
-                      The Gateway answered but reported no subsystem probes. This is a measured empty response, not a failed check.
-                    </p>
+                    <EmptyState
+                      title="No subsystem probes"
+                      hint="The Gateway answered but reported none, so every subsystem count is a measured zero, not a failed check."
+                    />
                   }
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1568,20 +1631,27 @@ export function SettingsSection({
                   onRetry={loadData}
                 >
                   {integrationHealth ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {Object.entries(integrationHealth.coverage).map(([k, v]) => (
-                        <div key={k} className="p-3 rounded-xl bg-muted/30 border border-border/40">
-                          <span className="text-xs uppercase font-semibold text-muted-foreground block">{k}</span>
-                          <div className="mt-1 flex items-baseline gap-1">
-                            <span className="text-base font-bold text-foreground">{v.wired}</span>
-                            <span className="text-xs text-muted-foreground">/ {v.total}</span>
+                    Object.keys(integrationHealth.coverage).length === 0 ? (
+                      <EmptyState
+                        title="No coverage reported"
+                        hint="The Gateway returned no coverage classes; with no readable manifest there is nothing to diff."
+                      />
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {Object.entries(integrationHealth.coverage).map(([k, v]) => (
+                          <div key={k} className="p-3 rounded-xl bg-muted/30 border border-border/40">
+                            <span className="text-xs uppercase font-semibold text-muted-foreground block">{k}</span>
+                            <div className="mt-1 flex items-baseline gap-1">
+                              <span className="text-base font-bold text-foreground">{v.wired}</span>
+                              <span className="text-xs text-muted-foreground">/ {v.total}</span>
+                            </div>
+                            <span className="text-xs text-agent-status-online block mt-0.5">
+                              {v.total > 0 ? `${Math.round((v.wired / v.total) * 100)}% wired` : "No entries"}
+                            </span>
                           </div>
-                          <span className="text-xs text-agent-status-online block mt-0.5">
-                            {v.total > 0 ? `${Math.round((v.wired / v.total) * 100)}% wired` : "No entries"}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )
                   ) : null}
                 </StateBoundary>
               </div>
@@ -1604,7 +1674,7 @@ export function SettingsSection({
                   onClick={() => {
                     void clearLocalStore()
                       .then(() => flash("Cleared local temporary thread cache."))
-                      .catch(() => flash("Unable to clear local cache."));
+                      .catch(() => setActionError("The local cache could not be cleared; nothing was deleted."));
                   }}
                 >
                   Clear Local Session Cache
@@ -1618,7 +1688,10 @@ export function SettingsSection({
             >
               <div className="py-3">
                 {voiceReportError ? (
-                  <ErrorBox message={`Capabilities unavailable: ${voiceReportError}`} />
+                  <ErrorBox
+                    message={`Capabilities unavailable: ${voiceReportError}`}
+                    onRetry={reloadVoiceReport}
+                  />
                 ) : !voiceReport ? (
                   <SkeletonList rows={3} />
                 ) : (
@@ -1642,11 +1715,15 @@ export function SettingsSection({
                     </label>
                     {voiceReport.voice.enabled ? (
                       <p className="text-xs text-muted-foreground">
-                        Wake word: <span className="font-mono text-foreground">{voiceReport.voice.wake_word?.engine ?? "unset"}</span>
+                        {/* Wake word is configuration: an engine that was never
+                            chosen says "not set". Threshold and armed-by-default
+                            are readings the server may omit, so they say
+                            "not reported" instead of a bare dash or a false "no". */}
+                        Wake word: <span className="font-mono text-foreground">{configuredText(wake?.engine)}</span>
                         {" · threshold "}
-                        <span className="font-mono text-foreground">{voiceReport.voice.wake_word?.threshold ?? "—"}</span>
+                        <span className="font-mono text-foreground">{reportedText(wake?.threshold?.toString())}</span>
                         {" · armed by default "}
-                        {voiceReport.voice.wake_word?.armed_default ? "yes" : "no"} (arming is always user-initiated in the UI)
+                        {yesNo(wake?.armed_default)} (arming is always user-initiated in the UI)
                       </p>
                     ) : (
                       <p className="text-xs text-muted-foreground italic">voice disabled (voice.enabled=false)</p>
