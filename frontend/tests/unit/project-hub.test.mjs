@@ -891,3 +891,79 @@ test("the bot's own page reaches back to the projects it is on", () => {
     "a project the crew scan could not read is named, never dropped",
   );
 });
+
+// ------------------------------------- inline sections: panel <-> URL mapping
+//
+// The project page keeps one hierarchy: its own primary tabs, then the
+// expanded "all sections" stack. These pin the shared registry and the pure
+// state transitions the component drives, so a panel cannot exist in the UI
+// but be unreachable from a URL (or the reverse).
+
+test("the panel registry is the one list the UI and the URL share", () => {
+  const { hub } = loadHub();
+  assert.deepEqual(
+    hub.PROJECT_PANELS.map((panel) => panel.id),
+    [
+      "overview",
+      "crew",
+      "board",
+      "conversations",
+      "memory",
+      "governance",
+      "activity",
+      "operations",
+      "autonomy",
+    ],
+  );
+  for (const panel of hub.PROJECT_PANELS) {
+    assert.ok(panel.label.trim(), `${panel.id} needs an operator-facing label`);
+    assert.equal(hub.parseProjectPanel(panel.id), panel.id, "every UI panel parses from its URL token");
+  }
+});
+
+test("an unknown or absent panel token is null, never a made-up section", () => {
+  const { hub } = loadHub();
+  assert.equal(hub.parseProjectPanel(null), null);
+  assert.equal(hub.parseProjectPanel(""), null);
+  assert.equal(hub.parseProjectPanel("nope"), null);
+  assert.equal(hub.parseProjectPanel("../memory"), null, "the token is matched, not trusted");
+});
+
+test("setting and clearing a panel preserves the rest of the URL", () => {
+  const { hub } = loadHub();
+  const href = "/?view=projects&project=prj_1&thread=t1";
+  assert.equal(hub.projectPanelUrl(href, "memory"), `${href}&panel=memory`);
+  assert.equal(hub.projectPanelUrl(`${href}&panel=memory`, "autonomy"), `${href}&panel=autonomy`);
+  assert.equal(hub.projectPanelUrl(`${href}&panel=memory`, null), href);
+});
+
+test("the disclosure opens from a URL panel and toggles without losing the panel", () => {
+  const { hub } = loadHub();
+  assert.deepEqual(hub.projectPanelsFromUrl("?project=p1&panel=memory"), {
+    projectId: "p1",
+    panel: "memory",
+  });
+  // No panel: the stack is closed even when a project is named.
+  assert.deepEqual(hub.projectPanelsFromUrl("?project=p1"), hub.PROJECT_PANELS_COLLAPSED);
+  // An unknown token is not a request to open something invented.
+  assert.deepEqual(hub.projectPanelsFromUrl("?project=p1&panel=bogus"), hub.PROJECT_PANELS_COLLAPSED);
+  // A panel without a project has nothing to attach to.
+  assert.deepEqual(hub.projectPanelsFromUrl("?panel=memory"), hub.PROJECT_PANELS_COLLAPSED);
+
+  const opened = hub.projectPanelsFromUrl("?project=p1&panel=memory");
+  const closed = hub.toggleProjectPanels(opened, "p1");
+  assert.equal(closed.projectId, null, "toggling the open project collapses it");
+  assert.equal(closed.panel, "memory", "the last panel is kept for re-opening");
+  assert.deepEqual(hub.toggleProjectPanels(closed, "p1"), { projectId: "p1", panel: "memory" });
+  // Toggling another project never keeps the first one expanded.
+  assert.deepEqual(hub.toggleProjectPanels(opened, "p2"), { projectId: "p2", panel: "memory" });
+
+  assert.deepEqual(hub.selectProjectPanel(closed, "p1", "board"), { projectId: "p1", panel: "board" });
+});
+
+test("the scope note explains the bot rail without claiming a number", () => {
+  const { hub } = loadHub();
+  assert.match(hub.PROJECT_CONVERSATION_SCOPE_NOTE, /bot workspace rail/i);
+  assert.match(hub.PROJECT_CONVERSATION_SCOPE_NOTE, /whole project/i);
+  assert.doesNotMatch(hub.PROJECT_CONVERSATION_SCOPE_NOTE, /\d/, "no count it did not read");
+});

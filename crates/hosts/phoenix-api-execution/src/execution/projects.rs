@@ -15,7 +15,7 @@ use phoenix_storage_surrealdb::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRepository, ProjectRow,
-    ProjectTrajectoryRow,
+    ProjectTrajectoryRow, ThreadRow,
 };
 
 use phoenix_api_kernel::{memory_owner_for_principal, AppState, Principal};
@@ -724,21 +724,74 @@ async fn project_threads(
     let total = matching.len();
     let limit = query.limit.unwrap_or(500).clamp(1, 1000);
     let offset = query.offset.unwrap_or(0);
-    let data = matching
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|thread| {
-            json!({
-                "id": thread.id,
-                "title": thread.title,
-                "workspace": thread.workspace,
-                "created_at": thread.created_at,
-                "updated_at": thread.updated_at,
-            })
-        })
-        .collect::<Vec<_>>();
+    // The two per-thread facts the Conversations tab shows. Both are cheap
+    // point reads - an indexed bot binding and a stored count aggregate - never
+    // a full message read. A failed read is not folded into null/zero below:
+    // "unknown" and "no bot / no messages" are different answers.
+    let context_windows = state.context_windows();
+    let mut data = Vec::new();
+    for thread in matching.into_iter().skip(offset).take(limit) {
+        let thread_id = match thread.id.parse::<phoenix_core::ThreadId>() {
+            Ok(id) => id,
+            Err(error) => {
+                tracing::warn!(%error, thread = %thread.id, "project conversation id is unreadable");
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "a project conversation has an unreadable thread id",
+                );
+            }
+        };
+        let bot_name = match repository.thread_bot(thread_id).await {
+            Ok(bot) => bot,
+            Err(error) => {
+                tracing::warn!(%error, thread = %thread.id, "project conversation bot binding could not be read");
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        };
+        let message_count = match context_windows.count_thread_messages(&thread.id).await {
+            Ok(count) => count,
+            Err(error) => {
+                tracing::warn!(%error, thread = %thread.id, "project conversation message count could not be read");
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        };
+        data.push(project_thread_row(thread, bot_name, message_count));
+    }
     Json(json!({"data": data, "total": total})).into_response()
+}
+
+/// One conversation row of a project: the stored thread fields plus the
+/// per-thread facts the Conversations tab shows.
+///
+/// Typed rather than an ad-hoc `json!` map so a field cannot silently disappear
+/// from the projection while the frontend keeps reading it.
+#[derive(Debug, Serialize)]
+struct ProjectThreadRow {
+    id: String,
+    title: Option<String>,
+    workspace: Option<String>,
+    created_at: String,
+    updated_at: String,
+    /// The bot binding stored on the thread, or null when none is bound.
+    bot_name: Option<String>,
+    /// Stored messages on the thread. `0` is a real count, not "unknown".
+    message_count: i64,
+}
+
+fn project_thread_row(
+    thread: ThreadRow,
+    bot_name: Option<String>,
+    message_count: i64,
+) -> ProjectThreadRow {
+    ProjectThreadRow {
+        id: thread.id,
+        title: thread.title,
+        workspace: thread.workspace,
+        created_at: thread.created_at,
+        updated_at: thread.updated_at,
+        bot_name,
+        message_count,
+    }
 }
 
 async fn list_agents(
@@ -3296,6 +3349,53 @@ mod project_conversation_tests {
         assert!(!thread_in_project("C:/work/demo", Some("C:/work/other")));
         assert!(!thread_in_project("C:/work/demo", Some("")));
         assert!(!thread_in_project("C:/work/demo", None));
+    }
+
+    fn thread(id: &str, title: Option<&str>, updated_at: &str) -> ThreadRow {
+        ThreadRow {
+            id: id.into(),
+            title: title.map(str::to_owned),
+            workspace: Some("C:/work/demo".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: updated_at.into(),
+        }
+    }
+
+    #[test]
+    fn a_conversation_row_keeps_the_stored_fields_and_adds_bot_and_count() {
+        let row = project_thread_row(
+            thread("thr_1", Some("Plan"), "2026-01-02T00:00:00Z"),
+            Some("coder".into()),
+            4,
+        );
+        let value = serde_json::to_value(&row).unwrap();
+        // The fields existing consumers read keep their meaning...
+        assert_eq!(value["id"], "thr_1");
+        assert_eq!(value["title"], "Plan");
+        assert_eq!(value["workspace"], "C:/work/demo");
+        assert_eq!(value["created_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(value["updated_at"], "2026-01-02T00:00:00Z");
+        // ...and the two new facts are on the same row.
+        assert_eq!(value["bot_name"], "coder");
+        assert_eq!(value["message_count"], 4);
+        let object = value.as_object().unwrap();
+        assert_eq!(
+            object.len(),
+            7,
+            "the projection is exactly the seven documented fields"
+        );
+    }
+
+    #[test]
+    fn an_unbound_empty_conversation_reports_null_bot_and_zero_messages() {
+        let row = project_thread_row(thread("thr_2", None, ""), None, 0);
+        let value = serde_json::to_value(&row).unwrap();
+        // Null is "no bot bound", and 0 is a measured count - neither is an
+        // unknown smuggled in as a default.
+        assert!(value["bot_name"].is_null());
+        assert_eq!(value["message_count"], 0);
+        assert!(value["title"].is_null());
+        assert_eq!(value["updated_at"], "");
     }
 
     #[test]

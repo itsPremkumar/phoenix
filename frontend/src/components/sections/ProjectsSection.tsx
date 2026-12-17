@@ -15,6 +15,8 @@ import {
   restoreProject,
   deleteProject,
   projectThreads,
+  conversationAgentLabel,
+  conversationMessageCountLabel,
   listProjectAgents,
   confirmProjectAgents,
   attachProjectAgents,
@@ -89,7 +91,14 @@ import {
   ensureProjectRoom,
   projectCompanyIndex,
   projectRooms,
+  PROJECT_CONVERSATION_SCOPE_NOTE,
+  PROJECT_PANELS_COLLAPSED,
+  projectPanelsFromUrl,
+  projectPanelUrl,
+  selectProjectPanel,
+  toggleProjectPanels,
   ProjectCompanyRef,
+  type ProjectPanelsState,
   type ProjectRoomsView,
 } from "@/lib/project-hub";
 import { projectStatusText, projectStatusTone } from "@/lib/chat-shell";
@@ -103,6 +112,24 @@ import { initials, partialCount, presentationRows, projectStatusDotClass } from 
 export interface ProjectBot {
   name: string;
   display_name: string;
+}
+
+/**
+ * One conversation row of a project's list.
+ *
+ * Built from both reads: the project's own record is the project-wide
+ * authority, and the workspace thread list fills in rows (and bot metadata) it
+ * has not loaded yet. `messageCount` is null when no read reported a count -
+ * never zero, which is a measured empty conversation.
+ */
+interface ProjectConversationListRow {
+  threadId: string;
+  title: string;
+  botName: string | null;
+  messageCount: number | null;
+  updatedAt: string;
+  /** Whether the project's own record carries this conversation. */
+  recorded: boolean;
 }
 
 /**
@@ -350,20 +377,63 @@ export function ProjectsSection(props: {
    */
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   /**
-   * The project whose full end-to-end read is open, or null for the list.
-   */
-  const [inspectedProjectId, setInspectedProjectId] = useState<string | null>(null);
-  /**
-   * The inspector tab the drill-down opens on.
+   * The project whose inline section stack is expanded, and its panel.
    *
-   * Every path into the drill-down goes through `openInspector`, which always
-   * sets both pieces of state together, so a tab left behind by one chip cannot
-   * leak into the next open.
+   * "View more" used to replace the whole Projects view with the inspector
+   * page; the stack now lives inside the open project's own detail, so
+   * expanding it never loses the project being read. The pure helpers in
+   * `lib/project-hub` own the state transitions and the URL token mapping.
    */
-  const [inspectedTab, setInspectedTab] = useState<InspectorTab>("overview");
-  const openInspector = (projectId: string, tab: InspectorTab = "overview") => {
-    setInspectedTab(tab);
-    setInspectedProjectId(projectId);
+  const [projectPanels, setProjectPanels] = useState<ProjectPanelsState>(PROJECT_PANELS_COLLAPSED);
+  const inspectedProjectId = projectPanels.projectId;
+  const inspectedTab = projectPanels.panel;
+
+  /**
+   * Write the expanded panel into the URL without navigating.
+   *
+   * `replaceState`, not a push: expanding a disclosure on one page is not a
+   * new page and must not fill Back with panel changes. The project id stays
+   * in the URL, so a reload still lands on the same project.
+   */
+  const reflectProjectPanel = useCallback((panel: InspectorTab | null) => {
+    if (typeof window === "undefined") return;
+    const current = `${window.location.pathname}${window.location.search}`;
+    const next = projectPanelUrl(current, panel);
+    if (next !== current) window.history.replaceState(null, "", next);
+  }, []);
+
+  /**
+   * Expand one project's section stack, on `tab` when the caller named one.
+   *
+   * A deep link may name the panel in the URL instead of through a caller, so
+   * an unnamed tab falls back to `?project=&panel=` when it belongs to this
+   * project - that is what makes the deep link land on the section.
+   */
+  const openInspector = (projectId: string, tab?: InspectorTab) => {
+    const fromUrl =
+      typeof window === "undefined" ? PROJECT_PANELS_COLLAPSED : projectPanelsFromUrl(window.location.search);
+    const panel = tab ?? (fromUrl.projectId === projectId ? fromUrl.panel : "overview");
+    setProjectPanels((current) => selectProjectPanel(current, projectId, panel));
+    setOpen(projectId);
+    reflectProjectPanel(panel);
+  };
+
+  /** Collapse the stack and drop the panel from the URL (the project stays). */
+  const collapseInspector = () => {
+    setProjectPanels((current) => ({ ...current, projectId: null }));
+    reflectProjectPanel(null);
+  };
+
+  /** "View more": expand this project's stack, or collapse it when open. */
+  const toggleInspector = (projectId: string) => {
+    const next = toggleProjectPanels(projectPanels, projectId);
+    setProjectPanels(next);
+    if (next.projectId) {
+      setOpen(projectId);
+      reflectProjectPanel(next.panel);
+    } else {
+      reflectProjectPanel(null);
+    }
   };
   /** "all" | "crew" | "solo" | "empty" — a view filter, never a claim about the data. */
   const [shapeFilter, setShapeFilter] = useState<"all" | "crew" | "solo" | "empty">("all");
@@ -440,20 +510,41 @@ export function ProjectsSection(props: {
   };
 
   /**
-   * Conversations the server has on this project that the grouped list above
-   * does not carry.
+   * One project's conversations as rows.
    *
-   * The two lists are different reads: `projectThreads()` is the project's own
-   * record, `props.threads` is the workspace list. They can disagree while a
-   * page is in flight, for an archived conversation, or after a partial page —
-   * and when they do, rendering only `props.threads` hides a conversation the
-   * project really holds. The difference is shown rather than discarded.
+   * The project's own record is the project-wide authority (it is what the
+   * server returns for the project, across every bot), and the workspace
+   * thread list fills in rows it has not loaded yet so a disagreement never
+   * hides a conversation. The bot workspace rail is bot-scoped, so it can
+   * legitimately show fewer - that is what the note above the list explains.
    */
-  const serverOnlyThreads = (projectId: string) => {
-    const onServer = threads[projectId] || [];
-    if (onServer.length === 0) return [];
-    const inGrouped = new Set(groupsFor(projectId).flatMap((group) => group.items.map((t) => t.thread_id)));
-    return onServer.filter((t) => !inGrouped.has(t.thread_id));
+  const conversationRowsFor = (projectId: string): ProjectConversationListRow[] => {
+    const recorded = threads[projectId] || [];
+    const workspace = props.threads.filter((t) => t.projectId === projectId);
+    const workspaceById = new Map(workspace.map((t) => [t.thread_id, t]));
+    const rows: ProjectConversationListRow[] = recorded.map((t) => ({
+      threadId: t.thread_id,
+      title: t.display_name || t.thread_id,
+      // The project record's binding wins; workspace metadata fills it in for
+      // conversations created before the projection carried a bot.
+      botName: t.bot_name ?? workspaceById.get(t.thread_id)?.botName ?? null,
+      messageCount: t.message_count ?? null,
+      updatedAt: t.updated_at,
+      recorded: true,
+    }));
+    const recordedIds = new Set(recorded.map((t) => t.thread_id));
+    for (const t of workspace) {
+      if (recordedIds.has(t.thread_id)) continue;
+      rows.push({
+        threadId: t.thread_id,
+        title: t.title || "Untitled",
+        botName: t.botName ?? null,
+        messageCount: null,
+        updatedAt: t.updated_at,
+        recorded: false,
+      });
+    }
+    return rows.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
   };
 
   /**
@@ -689,6 +780,9 @@ export function ProjectsSection(props: {
     const isOpen = open === project.id;
     setOpen(isOpen ? null : project.id);
     if (isOpen) return;
+    // The expanded section stack belongs to one project; selecting another
+    // collapses it so the URL never points at a panel that is off screen.
+    if (inspectedProjectId && inspectedProjectId !== project.id) collapseInspector();
     // Each project's "add agents" search starts empty: a filter typed in the
     // last project would otherwise silently narrow this one's roster to rows
     // that match, which reads as "this project has almost nobody to add".
@@ -920,7 +1014,10 @@ export function ProjectsSection(props: {
   };
 
   /** Announce an existing conversation in the project room (explicit action). */
-  const shareExistingThread = async (project: Project, thread: Thread) => {
+  const shareExistingThread = async (
+    project: Project,
+    thread: Pick<Thread, "thread_id" | "title">,
+  ) => {
     const title = thread.title || thread.thread_id;
     const outcome = await shareConversationWithCrew(project, title, thread.thread_id);
     flash(`“${title}”: ${outcome}.`);
@@ -994,28 +1091,6 @@ export function ProjectsSection(props: {
     boardTasks: null,
     unread: listUnread,
   };
-
-  /**
-   * The full end-to-end read of one project replaces the list while it is open.
-   *
-   * This section's own create/manage surface owns the list; the inspector is a
-   * separate read-only surface mounted in its place, so "View more" is a real
-   * drill-down rather than another collapsed accordion row.
-   */
-  if (inspectedProjectId) {
-    return (
-      <ProjectInspectorSection
-        projectId={inspectedProjectId}
-        initialTab={inspectedTab}
-        onOpenThread={props.onOpenThread}
-        onClose={() => setInspectedProjectId(null)}
-        onOpenLiveProject={props.onOpenLiveProject}
-        onOpenRoom={props.onOpenRoom}
-        onOpenProjectBoard={props.onOpenProjectBoard}
-        onOpenCompany={props.onOpenCompany}
-      />
-    );
-  }
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -1481,8 +1556,7 @@ export function ProjectsSection(props: {
               ) : (
                 <ul className="space-y-2">
                   {visibleProjects.map((p) => {
-                    const groups = groupsFor(p.id);
-                    const total = groups.reduce((n, g) => n + g.items.length, 0);
+                    const total = conversationRowsFor(p.id).length;
                     const members = membersByProject[p.id] ?? [];
                     const membersKnown =
                       membersByProject[p.id] !== undefined && !teamLoading[p.id] && !teamErrors[p.id];
@@ -1595,8 +1669,8 @@ export function ProjectsSection(props: {
                 {projects
                   .filter((p) => p.id === open)
                   .map((p) => {
-                    const groups = groupsFor(p.id);
-                    const total = groups.reduce((n, g) => n + g.items.length, 0);
+                    const conversationRows = conversationRowsFor(p.id);
+                    const total = conversationRows.length;
                     const members = membersByProject[p.id] ?? [];
                     // An unread roster is not an empty one: undefined, loading
                     // and errored all mean "not reported", never zero.
@@ -1638,7 +1712,6 @@ export function ProjectsSection(props: {
                     const recentThreads = [...(threadRows ?? [])]
                       .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))
                       .slice(0, 3);
-                    const serverOnly = serverOnlyThreads(p.id);
                     const presentationCount = Object.keys(p.presentation).length;
                     const fileEntries = filesByProject[p.id] ?? [];
                     const fileError = filesErrors[p.id];
@@ -1832,8 +1905,13 @@ export function ProjectsSection(props: {
                         ) : null}
 
                         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Deep reads for ${p.name}`}>
-                          <Btn variant="ghost" onClick={() => openInspector(p.id)} title={`Read every detail of ${p.name}`}>
-                            <Sparkles className="size-3.5" /> View more
+                          <Btn
+                            variant="ghost"
+                            aria-expanded={inspectedProjectId === p.id}
+                            onClick={() => toggleInspector(p.id)}
+                            title={`Read every detail of ${p.name} inline`}
+                          >
+                            <Sparkles className="size-3.5" /> {inspectedProjectId === p.id ? "View less" : "View more"}
                           </Btn>
                           <Btn variant="ghost" onClick={() => openInspector(p.id, "memory")} title={`Open ${p.name}'s shared memory in the hub`}>
                             <Brain className="size-3.5" /> Memory
@@ -2288,107 +2366,98 @@ export function ProjectsSection(props: {
                                 </Link>
                               }
                             >
+                              <p className="text-xs text-agent-ink-tertiary">{PROJECT_CONVERSATION_SCOPE_NOTE}</p>
                               <StateBoundary
                                 loading={threadLoading}
                                 error={threadError ? `This project's conversations could not be read: ${threadError}` : null}
                                 onRetry={() => void refreshThreads(p.id)}
                                 skeleton={<LoadingRows what="this project's conversations" rows={2} />}
                               >
-                                <>
-                                  {groups.length === 0 ? (
-                                    <p className="text-xs text-agent-ink-secondary">
-                                      {(threads[p.id] || []).length === 0
-                                        ? "Empty — Start conversation above, or move a chat here from the sidebar menu."
-                                        : "None of the workspace's loaded conversations are in this project, but the project's own record lists some below."}
-                                    </p>
-                                  ) : (
-                                    <div className="space-y-2.5">
-                                      {groups.map((g) => (
-                                        <div key={g.key} className="rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2">
-                                          <p className="px-1 pb-1.5 text-xs font-bold text-agent-ink-primary">
-                                            {g.label}{" "}
-                                            <span className="font-normal text-agent-ink-tertiary">({g.items.length})</span>
-                                          </p>
-                                          <ul className="space-y-1">
-                                            {g.items.map((t) => (
-                                              <li key={t.thread_id} className="flex items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => props.onOpenThread(t.thread_id)}
-                                                  className="flex-1 truncate text-left text-xs font-medium text-agent-ink-primary hover:underline"
-                                                  title={absoluteStamp(t.updated_at) ?? "no last-activity time reported"}
-                                                >
-                                                  {t.title}
-                                                </button>
-                                                <span className="shrink-0 text-xs text-agent-ink-tertiary">
-                                                  {relTime(t.updated_at) ?? "no date"}
-                                                </span>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => void shareExistingThread(p, t)}
-                                                  className="inline-flex items-center gap-0.5 text-xs text-agent-ink-tertiary hover:text-agent-ink-primary"
-                                                  title="Announce this conversation in the project room (no @mention, so no bot turn is queued)"
-                                                >
-                                                  <Share2 className="size-3" /> Share
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    void act(() => moveThread(t.thread_id, null), "Moved out of project.").then((confirmed) => {
-                                                      if (!confirmed) return;
-                                                      setThreads((previous) => ({
-                                                        ...previous,
-                                                        [p.id]: (previous[p.id] || []).filter((thread) => thread.thread_id !== t.thread_id),
-                                                      }));
-                                                      // The parent view groups by project and owns the
-                                                      // header picker, so it must re-read real state.
-                                                      props.onThreadsChanged?.();
-                                                    });
-                                                  }}
-                                                  className="text-xs text-agent-ink-tertiary hover:text-agent-status-error"
-                                                  title="Remove from project"
-                                                >
-                                                  Remove
-                                                </button>
-                                              </li>
-                                            ))}
-                                          </ul>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {serverOnly.length > 0 && (
-                                    <div className="mt-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 p-2">
-                                      <p className="text-xs font-semibold text-agent-status-attention">
-                                        On the server but not in this list ({serverOnly.length})
-                                      </p>
-                                      <p className="mb-1.5 text-xs text-agent-status-attention/80">
-                                        The project holds these conversations, but the workspace list has not loaded them. They are shown
-                                        from the project’s own record.
-                                      </p>
-                                      <ul className="space-y-1">
-                                        {serverOnly.map((t) => (
-                                          <li key={t.thread_id} className="flex items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-1.5">
-                                            <button
-                                              type="button"
-                                              onClick={() => props.onOpenThread(t.thread_id)}
-                                              className="flex-1 truncate text-left text-xs font-medium text-agent-ink-primary hover:underline"
-                                            >
-                                              {t.display_name}
-                                            </button>
-                                            <span className="shrink-0 font-mono text-xs text-agent-ink-tertiary" title={t.thread_id}>
-                                              {t.thread_id.slice(0, 8)}
-                                            </span>
-                                            <span className="shrink-0 text-xs text-agent-ink-tertiary">
-                                              {relTime(t.updated_at) ?? "no date"}
-                                            </span>
-                                          </li>
-                                        ))}
-                                      </ul>
-                                    </div>
-                                  )}
-                                </>
+                                {conversationRows.length === 0 ? (
+                                  <p className="text-xs text-agent-ink-secondary">
+                                    Empty — Start conversation above, or move a chat here from the sidebar menu.
+                                  </p>
+                                ) : (
+                                  <ul className="space-y-1">
+                                    {conversationRows.map((row) => (
+                                      <li
+                                        key={row.threadId}
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-card px-2.5 py-1.5"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => props.onOpenThread(row.threadId)}
+                                          className="min-w-0 flex-1 truncate text-left text-xs font-medium text-agent-ink-primary hover:underline"
+                                          title={row.threadId}
+                                        >
+                                          {row.title}
+                                        </button>
+                                        <Badge
+                                          tone={row.botName ? "purple" : "gray"}
+                                          title={row.botName ? `Bound bot: ${row.botName}` : "No specialist bot is bound; the default agent handles it"}
+                                        >
+                                          {conversationAgentLabel(row.botName)}
+                                        </Badge>
+                                        {!row.recorded && (
+                                          <Badge
+                                            tone="amber"
+                                            title="The workspace chat list has it, but the project's own record has not loaded it"
+                                          >
+                                            workspace only
+                                          </Badge>
+                                        )}
+                                        <span
+                                          className="shrink-0 text-xs tabular-nums text-agent-ink-tertiary"
+                                          title="Messages stored on this conversation"
+                                        >
+                                          {conversationMessageCountLabel(row.messageCount)}
+                                        </span>
+                                        <span
+                                          className="shrink-0 text-xs text-agent-ink-tertiary"
+                                          title={absoluteStamp(row.updatedAt) ?? "no last-activity time reported"}
+                                        >
+                                          {relTime(row.updatedAt) ?? "no date"}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => props.onOpenThread(row.threadId)}
+                                          className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-agent-ink-primary hover:underline"
+                                        >
+                                          Open <ChevronRight aria-hidden="true" className="size-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void shareExistingThread(p, { thread_id: row.threadId, title: row.title })
+                                          }
+                                          className="inline-flex items-center gap-0.5 text-xs text-agent-ink-tertiary hover:text-agent-ink-primary"
+                                          title="Announce this conversation in the project room (no @mention, so no bot turn is queued)"
+                                        >
+                                          <Share2 className="size-3" /> Share
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            void act(() => moveThread(row.threadId, null), "Moved out of project.").then((confirmed) => {
+                                              if (!confirmed) return;
+                                              setThreads((previous) => ({
+                                                ...previous,
+                                                [p.id]: (previous[p.id] || []).filter((thread) => thread.thread_id !== row.threadId),
+                                              }));
+                                              // The parent view groups by project and owns the
+                                              // header picker, so it must re-read real state.
+                                              props.onThreadsChanged?.();
+                                            });
+                                          }}
+                                          className="text-xs text-agent-ink-tertiary hover:text-agent-status-error"
+                                          title="Remove from project"
+                                        >
+                                          Remove
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
                               </StateBoundary>
                             </ProjectCard>
                             </DetailPanel>
@@ -2565,6 +2634,23 @@ export function ProjectsSection(props: {
                               <ProjectCrewPanel projectId={p.id} projectName={p.name} />
                             </ProjectCard>
                             </DetailPanel>
+
+                            {inspectedProjectId === p.id && (
+                              <ProjectInspectorSection
+                                projectId={p.id}
+                                initialTab={inspectedTab}
+                                onTabChange={(next) => {
+                                  setProjectPanels((current) => selectProjectPanel(current, p.id, next));
+                                  reflectProjectPanel(next);
+                                }}
+                                onOpenThread={props.onOpenThread}
+                                onClose={collapseInspector}
+                                onOpenLiveProject={props.onOpenLiveProject}
+                                onOpenRoom={props.onOpenRoom}
+                                onOpenProjectBoard={props.onOpenProjectBoard}
+                                onOpenCompany={props.onOpenCompany}
+                              />
+                            )}
                           </>
                         )}
                       </div>

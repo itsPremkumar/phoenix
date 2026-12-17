@@ -33,14 +33,16 @@ import { errMsg } from "@/lib/http";
 import { useAsyncRead } from "@/lib/use-async-read";
 import { absoluteStamp, parseTime } from "@/lib/time";
 import { Badge, Btn, SkeletonList } from "@/components/ui";
-import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
+import { StateBoundary } from "@/components/patterns";
 import {
   boardColumns,
   loadProjectBoard,
+  PROJECT_PANELS,
   projectCompanyIndex,
   projectRooms,
   projectSkillUnion,
   ProjectCompanyRef,
+  ProjectPanel,
   ProjectRoomsView,
   ProjectSkill,
 } from "@/lib/project-hub";
@@ -49,10 +51,10 @@ import Link from "@/components/Link";
 import {
   Activity,
   AlertTriangle,
-  ArrowLeft,
   Brain,
   Building2,
   ClipboardCheck,
+  ChevronUp,
   ExternalLink,
   FileText,
   Gavel,
@@ -101,33 +103,15 @@ import {
  */
 
 /** A tab in the inspector. Each is one cluster of related reads. */
-export type InspectorTab =
-  | "overview"
-  | "crew"
-  | "board"
-  | "conversations"
-  | "memory"
-  | "governance"
-  | "activity"
-  | "operations"
-  | "autonomy";
+export type InspectorTab = ProjectPanel;
 
-const TABS: Array<{ id: InspectorTab; label: string }> = [
-  { id: "overview", label: "Overview" },
-  { id: "crew", label: "Crew & room" },
-  { id: "board", label: "Board" },
-  { id: "conversations", label: "Conversations" },
-  { id: "memory", label: "Memory & context" },
-  { id: "governance", label: "Governance" },
-  { id: "activity", label: "Activity" },
-  { id: "operations", label: "Work & cost" },
-  { id: "autonomy", label: "Autonomy" },
-];
-
-/** The label a tab renders under, shared by the strip and its panel. */
-function tabLabel(id: InspectorTab): string {
-  return TABS.find((tab) => tab.id === id)?.label ?? id;
-}
+/**
+ * The inspector's panels, from the one shared registry.
+ *
+ * `PROJECT_PANELS` is also what the `?panel=` deep link parses, so the panel
+ * row and the URL cannot drift into two different lists.
+ */
+const TABS: ReadonlyArray<{ id: InspectorTab; label: string }> = PROJECT_PANELS;
 
 /**
  * A measured number, or the honest unknown.
@@ -1981,6 +1965,8 @@ export function ProjectInspectorSection(props: {
    * open.
    */
   initialTab?: InspectorTab | undefined;
+  /** The selected panel changed; the owner keeps `?panel=` in step. */
+  onTabChange?: (tab: InspectorTab) => void;
 }) {
   const [inspection, setInspection] = useState<ProjectInspection | null>(null);
   const [loading, setLoading] = useState(true);
@@ -2032,8 +2018,30 @@ export function ProjectInspectorSection(props: {
 
   const selectTab = (id: string) => {
     const next = TABS.find((candidate) => candidate.id === id);
-    if (next) setTab(next.id);
+    if (!next) return;
+    setTab(next.id);
+    props.onTabChange?.(next.id);
   };
+
+  /** Chip click in the inline stack: select, then bring that section into view. */
+  const jumpTo = (id: InspectorTab) => {
+    selectTab(id);
+    if (typeof document !== "undefined") {
+      document.getElementById(`project-panel-${id}`)?.scrollIntoView({ block: "start" });
+    }
+  };
+
+  // A panel opened from a URL must land on screen once its data arrives, not
+  // just be selected. One scroll per project+panel pair, so a background
+  // refresh does not yank the operator back up the page.
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (!inspection) return;
+    const key = `${props.projectId}:${tab}`;
+    if (scrolledTo.current === key) return;
+    scrolledTo.current = key;
+    document.getElementById(`project-panel-${tab}`)?.scrollIntoView({ block: "start" });
+  }, [props.projectId, tab, inspection]);
 
   // Named explicitly rather than by walking Object.keys: `partial` is a boolean,
   // and a filter that reaches for `.status` on it is one refactor away from
@@ -2044,156 +2052,182 @@ export function ProjectInspectorSection(props: {
         .map(([label]) => label)
     : [];
 
-  const record = inspection?.record.status === "ok" ? inspection.record.data : null;
-  const title = record ? record.name : props.projectId;
+  const panelBody = (id: InspectorTab, read: ProjectInspection): React.ReactNode => {
+    switch (id) {
+      case "overview":
+        return (
+          <>
+            <RecordPanel section={read.record} />
+            <StatePanel section={read.state} />
+            {/* The two facts a project card never showed and the hub exists
+                to answer: whose project this is, and what its crew can do. */}
+            <CompanyPanel projectId={props.projectId} onOpenCompany={props.onOpenCompany} />
+            <SkillsPanel crew={read.crew} />
+            <KillSwitchPanel kill={read.warRoom.status === "ok" ? read.warRoom.data.kill_switch : { active: null, reason: "", paused_bots: {} }} />
+            {read.warRoom.status === "error" ? <Failed label="War Room aggregate" section={read.warRoom} /> : null}
+          </>
+        );
+      case "crew":
+        return <CrewPanel section={read.crew} projectId={props.projectId} onOpenRoom={props.onOpenRoom} />;
+      case "board":
+        return <BoardPanel projectId={props.projectId} onOpenBoard={props.onOpenProjectBoard} />;
+      case "conversations":
+        return <ConversationsPanel section={read.conversations} onOpenThread={props.onOpenThread} />;
+      case "memory":
+        return (
+          <>
+            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span>as role</span>
+              <input
+                value={botRole}
+                onChange={(event) => setBotRole(event.target.value)}
+                maxLength={64}
+                className="bg-card border border-border/70 rounded-lg px-2 py-1 text-[11px] w-28"
+                aria-label="Bot role for the context projection"
+              />
+              <span className="text-[11px]">the server filters context sections by role</span>
+            </label>
+            <MemoryPanel section={read.memory} />
+            <ContextPanel section={read.context} />
+          </>
+        );
+      case "governance":
+        return (
+          <>
+            <ConstitutionPanel section={read.constitution} />
+            <DecisionsPanel section={read.decisions} />
+            <ContractsPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+            <LivingSpecPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+          </>
+        );
+      case "activity":
+        return <EventsPanel section={read.events} />;
+      case "operations":
+        return (
+          <>
+            <StandupPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+            <CostPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+            <LocksPanel section={read.locks} />
+            <HandoffsPanel section={read.handoffs} />
+            <ApprovalsPanel section={read.approvals} />
+            <CheckpointsPanel section={read.checkpoints} />
+            {read.warRoom.status === "error" ? <Failed label="War Room aggregate" section={read.warRoom} /> : null}
+          </>
+        );
+      case "autonomy":
+        return (
+          <>
+            <RSIPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+            <AVOPanel lineage={read.warRoom.status === "ok" ? read.warRoom.data.avo_lineage : null} />
+            <EpistemicsPanel claims={read.warRoom.status === "ok" ? read.warRoom.data.epistemic_claims : []} />
+            <TrajectoriesPanel trajectories={read.warRoom.status === "ok" ? read.warRoom.data.trajectories : []} />
+            <LeaderboardPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+            <CanaryPanel war={read.warRoom.status === "ok" ? read.warRoom.data : null} />
+            <SelfConfigPanel section={read.selfConfig} />
+            <MetaCompilerPanel section={read.metaCompiler} />
+            <PerpetualPanel section={read.perpetual} />
+            {read.warRoom.status === "error" ? <Failed label="War Room aggregate" section={read.warRoom} /> : null}
+          </>
+        );
+      default:
+        // Unreachable while TABS and this switch share the ProjectPanel union;
+        // a new panel must add its body here instead of rendering blank.
+        return null;
+    }
+  };
 
-  return (
-    <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
-      <div className="max-w-6xl mx-auto space-y-4">
-        <PageHeader
-          eyebrow="Project detail"
-          title="Project"
-          badge={<Badge tone="gray">{title}</Badge>}
-          description={`Everything the Gateway knows about this one project, read live. Actions live in the project card and the Workforce view.${record ? ` Project id: ${record.id}.` : ""}`}
-          actions={
-            <>
-              <Btn variant="ghost" onClick={props.onClose}>
-                <ArrowLeft className="size-3.5" /> All projects
-              </Btn>
-              {props.onOpenLiveProject && (
-                <Btn
-                  variant="ghost"
-                  onClick={() => props.onOpenLiveProject?.(props.projectId)}
-                  title="Open the live per-project control surface with this project selected"
-                >
-                  <Activity className="size-3.5" /> Live controls
-                </Btn>
-              )}
-              <Btn variant="ghost" onClick={() => void load()} disabled={refreshing}>
-                <RefreshCw className="size-3.5" /> {refreshing ? "Refreshing…" : "Refresh"}
-              </Btn>
-            </>
-          }
-          tabs={
-            <PageTabs
-              aria-label="Project domains"
-              items={TABS.map((t) => ({ id: t.id, label: t.label }))}
-              value={tab}
-              onChange={selectTab}
-            />
-          }
-        />
+  const partialNote = inspection?.partial ? (
+    <div className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5 text-[11px] text-agent-status-attention">
+      Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
+      {failedSections.join(", ")}). Everything else below is the server&rsquo;s own data — a missing section means
+      the read failed, not that the project has none.
+    </div>
+  ) : null;
 
-        {inspection?.partial && (
-          <div className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5 text-[11px] text-agent-status-attention">
-            Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
-            {failedSections.join(", ")}). Everything else below is the server&rsquo;s own data — a missing section means
-            the read failed, not that the project has none.
-          </div>
-        )}
-
-        <StateBoundary
-          loading={loading && !inspection}
-          error={error}
-          onRetry={() => void load()}
-          skeleton={<SkeletonList rows={4} />}
-        >
-          {!inspection ? null : (
-            <>
-              {tab === "overview" && (
-                <div role="tabpanel" aria-label={tabLabel("overview")} className="space-y-3">
-                  <RecordPanel section={inspection.record} />
-                  <StatePanel section={inspection.state} />
-                  {/* The two facts a project card never showed and the hub exists
-                      to answer: whose project this is, and what its crew can do. */}
-                  <CompanyPanel projectId={props.projectId} onOpenCompany={props.onOpenCompany} />
-                  <SkillsPanel crew={inspection.crew} />
-                  <KillSwitchPanel kill={inspection.warRoom.status === "ok" ? inspection.warRoom.data.kill_switch : { active: null, reason: "", paused_bots: {} }} />
-                  {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
-                </div>
-              )}
-
-              {tab === "crew" && (
-                <div role="tabpanel" aria-label={tabLabel("crew")} className="space-y-3">
-                  <CrewPanel section={inspection.crew} projectId={props.projectId} onOpenRoom={props.onOpenRoom} />
-                </div>
-              )}
-
-              {tab === "board" && (
-                <div role="tabpanel" aria-label={tabLabel("board")} className="space-y-3">
-                  <BoardPanel projectId={props.projectId} onOpenBoard={props.onOpenProjectBoard} />
-                </div>
-              )}
-
-              {tab === "conversations" && (
-                <div role="tabpanel" aria-label={tabLabel("conversations")} className="space-y-3">
-                  <ConversationsPanel section={inspection.conversations} onOpenThread={props.onOpenThread} />
-                </div>
-              )}
-
-              {tab === "memory" && (
-                <div role="tabpanel" aria-label={tabLabel("memory")} className="space-y-3">
-                  <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span>as role</span>
-                    <input
-                      value={botRole}
-                      onChange={(event) => setBotRole(event.target.value)}
-                      maxLength={64}
-                      className="bg-card border border-border/70 rounded-lg px-2 py-1 text-[11px] w-28"
-                      aria-label="Bot role for the context projection"
-                    />
-                    <span className="text-[11px]">the server filters context sections by role</span>
-                  </label>
-                  <MemoryPanel section={inspection.memory} />
-                  <ContextPanel section={inspection.context} />
-                </div>
-              )}
-
-              {tab === "governance" && (
-                <div role="tabpanel" aria-label={tabLabel("governance")} className="space-y-3">
-                  <ConstitutionPanel section={inspection.constitution} />
-                  <DecisionsPanel section={inspection.decisions} />
-                  <ContractsPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                  <LivingSpecPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                </div>
-              )}
-
-              {tab === "activity" && (
-                <div role="tabpanel" aria-label={tabLabel("activity")} className="space-y-3">
-                  <EventsPanel section={inspection.events} />
-                </div>
-              )}
-
-              {tab === "operations" && (
-                <div role="tabpanel" aria-label={tabLabel("operations")} className="space-y-3">
-                  <StandupPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                  <CostPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                  <LocksPanel section={inspection.locks} />
-                  <HandoffsPanel section={inspection.handoffs} />
-                  <ApprovalsPanel section={inspection.approvals} />
-                  <CheckpointsPanel section={inspection.checkpoints} />
-                  {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
-                </div>
-              )}
-
-              {tab === "autonomy" && (
-                <div role="tabpanel" aria-label={tabLabel("autonomy")} className="space-y-3">
-                  <RSIPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                  <AVOPanel lineage={inspection.warRoom.status === "ok" ? inspection.warRoom.data.avo_lineage : null} />
-                  <EpistemicsPanel claims={inspection.warRoom.status === "ok" ? inspection.warRoom.data.epistemic_claims : []} />
-                  <TrajectoriesPanel trajectories={inspection.warRoom.status === "ok" ? inspection.warRoom.data.trajectories : []} />
-                  <LeaderboardPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                  <CanaryPanel war={inspection.warRoom.status === "ok" ? inspection.warRoom.data : null} />
-                  <SelfConfigPanel section={inspection.selfConfig} />
-                  <MetaCompilerPanel section={inspection.metaCompiler} />
-                  <PerpetualPanel section={inspection.perpetual} />
-                  {inspection.warRoom.status === "error" ? <Failed label="War Room aggregate" section={inspection.warRoom} /> : null}
-                </div>
-              )}
-            </>
-          )}
-        </StateBoundary>
+  let content: React.ReactNode = null;
+  if (inspection) {
+    const read = inspection;
+    content = (
+      <div className="space-y-4">
+        {TABS.map((entry) => (
+          <section
+            key={entry.id}
+            id={`project-panel-${entry.id}`}
+            aria-label={entry.label}
+            className="space-y-2 border-t border-agent-line-subtle pt-3 scroll-mt-4 first:border-t-0 first:pt-0"
+          >
+            <h3 className="text-xs font-bold text-agent-ink-primary">{entry.label}</h3>
+            {panelBody(entry.id, read)}
+          </section>
+        ))}
       </div>
+    );
+  }
+
+  const boundary = (
+    <StateBoundary
+      loading={loading && !inspection}
+      error={error}
+      onRetry={() => void load()}
+      skeleton={<SkeletonList rows={4} />}
+    >
+      {content}
+    </StateBoundary>
+  );
+
+  /**
+   * The hub is always inline now: a nested stack under the project page's own
+   * primary tabs.
+   *
+   * Deliberately not a second row of full-size tabs: the caption, the smaller
+   * chips and the single bordered container say this is a sub-level of the
+   * page, not a competing navigation.
+   */
+  return (
+    <div
+      data-slot="project-sections"
+      className="space-y-3 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-3"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <p className="text-xs font-bold text-agent-ink-primary">All project sections</p>
+        <span className="text-xs text-agent-ink-tertiary">the read-only hub, inline</span>
+        <span className="ml-auto flex flex-wrap items-center gap-1.5">
+          {props.onOpenLiveProject && (
+            <Btn
+              variant="ghost"
+              onClick={() => props.onOpenLiveProject?.(props.projectId)}
+              title="Open the live per-project control surface with this project selected"
+            >
+              <Activity className="size-3.5" /> Live controls
+            </Btn>
+          )}
+          <Btn variant="ghost" onClick={() => void load()} disabled={refreshing}>
+            <RefreshCw className="size-3.5" /> {refreshing ? "Refreshing…" : "Refresh"}
+          </Btn>
+          <Btn variant="ghost" onClick={props.onClose}>
+            <ChevronUp className="size-3.5" /> Hide sections
+          </Btn>
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Jump to a project section">
+        {TABS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            onClick={() => jumpTo(entry.id)}
+            aria-current={tab === entry.id ? "location" : undefined}
+            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              tab === entry.id
+                ? "border-agent-accent-1 bg-agent-surface-raised text-agent-ink-primary"
+                : "border-agent-line-subtle text-agent-ink-secondary hover:text-agent-ink-primary"
+            }`}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+      {partialNote}
+      {boundary}
     </div>
   );
 }

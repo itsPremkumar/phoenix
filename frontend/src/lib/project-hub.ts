@@ -404,3 +404,101 @@ export async function loadProjectBoard(projectId: string): Promise<{
     };
   }
 }
+
+// ------------------------------------------------------- inline project panels
+
+/**
+ * The deep-read panels of one project page, in reading order.
+ *
+ * One list feeds the panel headings, the jump row and the `?panel=` deep link,
+ * so a section cannot exist in the UI but be unreachable from a URL (or the
+ * reverse). `label` is the operator-facing name; `id` is the URL token.
+ */
+export const PROJECT_PANELS = [
+  { id: "overview", label: "Overview" },
+  { id: "crew", label: "Crew & room" },
+  { id: "board", label: "Board" },
+  { id: "conversations", label: "Conversations" },
+  { id: "memory", label: "Memory & context" },
+  { id: "governance", label: "Governance" },
+  { id: "activity", label: "Activity" },
+  { id: "operations", label: "Work & cost" },
+  { id: "autonomy", label: "Autonomy" },
+] as const;
+
+export type ProjectPanel = (typeof PROJECT_PANELS)[number]["id"];
+
+/** The query parameter that names an expanded project panel. */
+export const PROJECT_PANEL_PARAM = "panel";
+
+/** A panel token from a URL, or null when it names no known panel. */
+export function parseProjectPanel(value: string | null | undefined): ProjectPanel | null {
+  if (!value) return null;
+  return PROJECT_PANELS.find((panel) => panel.id === value)?.id ?? null;
+}
+
+/**
+ * `href` with the project panel set, or removed when `panel` is null.
+ *
+ * Everything else in the URL is preserved: the panel rides beside `?view=`
+ * and `?project=` and must never drop them.
+ */
+export function projectPanelUrl(href: string, panel: ProjectPanel | null): string {
+  const url = new URL(href, "http://phoenix.invalid");
+  if (panel) url.searchParams.set(PROJECT_PANEL_PARAM, panel);
+  else url.searchParams.delete(PROJECT_PANEL_PARAM);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/**
+ * Whether the project page's inline section stack is expanded, and on which
+ * panel.
+ *
+ * `projectId` is the project the stack belongs to, so only one project can be
+ * expanded at a time; `panel` is kept while collapsed so re-opening returns to
+ * the section the operator was reading.
+ */
+export interface ProjectPanelsState {
+  projectId: string | null;
+  panel: ProjectPanel;
+}
+
+export const PROJECT_PANELS_COLLAPSED: ProjectPanelsState = {
+  projectId: null,
+  panel: "overview",
+};
+
+/** The state a URL implies: a project AND a panel token open the stack. */
+export function projectPanelsFromUrl(search: string): ProjectPanelsState {
+  const params = new URLSearchParams(search);
+  const projectId = params.get("project");
+  const panel = parseProjectPanel(params.get(PROJECT_PANEL_PARAM));
+  if (!projectId || !panel) return { ...PROJECT_PANELS_COLLAPSED };
+  return { projectId, panel };
+}
+
+/** Toggle one project's stack; collapsing keeps the last panel for re-opening. */
+export function toggleProjectPanels(
+  state: ProjectPanelsState,
+  projectId: string,
+): ProjectPanelsState {
+  if (state.projectId === projectId) return { ...state, projectId: null };
+  return { projectId, panel: state.panel };
+}
+
+/** Select one panel, expanding its project's stack. */
+export function selectProjectPanel(
+  state: ProjectPanelsState,
+  projectId: string,
+  panel: ProjectPanel,
+): ProjectPanelsState {
+  return { projectId, panel };
+}
+
+/**
+ * Why the bot workspace rail can list fewer conversations than a project does.
+ *
+ * The rail is bot-scoped; the project page reads the project's own record.
+ */
+export const PROJECT_CONVERSATION_SCOPE_NOTE =
+  "The bot workspace rail lists only the selected bot's conversations; this list covers the whole project.";

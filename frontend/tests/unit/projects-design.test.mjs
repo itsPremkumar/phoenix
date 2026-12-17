@@ -65,7 +65,7 @@ test("every read, mutation and destination from the old surface is still referen
     "openProjectRequest",
     "onOpenProjectRequestHandled",
     // the one-shot inspector entries
-    "openInspector(p.id)",
+    "toggleInspector(p.id)",
     'openInspector(p.id, "memory")',
     'openInspector(p.id, "conversations")',
     // the real deep-link builders

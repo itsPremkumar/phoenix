@@ -426,3 +426,41 @@ test("the add-agent roster shows only where adding an agent is the task", () => 
     "the attach action stays available while the list is closed",
   );
 });
+
+// ------------------------------------- conversation rows: bot + message count
+//
+// The Conversations tab used to show a title and a timestamp only. The server
+// now reports the bound bot and a stored message count on the same row; these
+// pin that the client keeps the difference between "none" and "not reported".
+
+test("project conversations map the bound bot and message count honestly", async () => {
+  const { projects } = loadProjects({
+    get: async () => ({
+      data: [
+        { id: "t1", title: "One", bot_name: "coder", message_count: 4, updated_at: "2026-01-02T00:00:00Z" },
+        { id: "t2", title: "Two", bot_name: "  ", message_count: 0 },
+        { id: "t3", title: "Three" },
+      ],
+      total: 3,
+    }),
+  });
+  const rows = await projects.projectThreads("p1");
+  assert.equal(rows[0].bot_name, "coder");
+  assert.equal(rows[0].message_count, 4);
+  assert.equal(rows[1].bot_name, null, "a blank binding is no binding");
+  assert.equal(rows[1].message_count, 0, "zero is a measured count, not unknown");
+  assert.equal(rows[2].bot_name, null, "absent is not a bot");
+  assert.equal(rows[2].message_count, null, "absent is not zero");
+});
+
+test("the conversation row labels never invent an agent or a count", () => {
+  const { projects } = loadProjects();
+  assert.equal(projects.conversationAgentLabel("coder"), "coder");
+  assert.equal(projects.conversationAgentLabel("  "), "operator");
+  assert.equal(projects.conversationAgentLabel(null), "operator");
+  assert.equal(projects.conversationMessageCountLabel(0), "0 messages");
+  assert.equal(projects.conversationMessageCountLabel(1), "1 message");
+  assert.equal(projects.conversationMessageCountLabel(3), "3 messages");
+  assert.equal(projects.conversationMessageCountLabel(null), "count not reported");
+  assert.equal(projects.conversationMessageCountLabel(undefined), "count not reported");
+});

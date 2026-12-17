@@ -191,6 +191,19 @@ export interface ProjectThread {
    */
   created_at: string;
   updated_at: string;
+  /**
+   * The bot bound to this conversation, or null when none is bound.
+   *
+   * Optional because not every reader of this row type maps it (the project
+   * hub's own client keeps the shared type); `undefined` is "not mapped
+   * here", never "no bot".
+   */
+  bot_name?: string | null;
+  /**
+   * Stored messages on the thread, or null/absent when the server did not
+   * report a count. `0` is a real count and must not be read as unknown.
+   */
+  message_count?: number | null;
   /** Redacted server metadata; `null` when the server sent none. */
   metadata: Record<string, unknown> | null;
 }
@@ -234,6 +247,16 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
         display_name: String(pick(record, ["display_name", "title"], "Untitled")),
         created_at: String(pick(record, ["created_at"], "")),
         updated_at: String(pick(record, ["updated_at"], "")),
+        // Absent is not "no bot" and not zero: only a server-sent value is
+        // mapped, so a row from an older server stays honestly unknown.
+        bot_name:
+          typeof record.bot_name === "string" && record.bot_name.trim()
+            ? record.bot_name.trim()
+            : null,
+        message_count:
+          typeof record.message_count === "number" && Number.isFinite(record.message_count)
+            ? record.message_count
+            : null,
         metadata:
           record.metadata && typeof record.metadata === "object" && !Array.isArray(record.metadata)
             ? (record.metadata as Record<string, unknown>)
@@ -257,6 +280,30 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
     offset += mapped.length;
   }
   return all;
+}
+
+/**
+ * The agent chip for one conversation row.
+ *
+ * A bound bot is named as stored; an unbound conversation is handled by the
+ * operator/default agent, so it says so instead of rendering an empty chip.
+ */
+export function conversationAgentLabel(botName: string | null | undefined): string {
+  const handle = botName?.trim();
+  return handle ? handle : "operator";
+}
+
+/**
+ * The message-count label for one conversation row.
+ *
+ * `null`/absent means the server reported no count - rendered as the honest
+ * unknown, never as `0`, which is a measured empty conversation.
+ */
+export function conversationMessageCountLabel(
+  count: number | null | undefined,
+): string {
+  if (count === null || count === undefined) return "count not reported";
+  return `${count} message${count === 1 ? "" : "s"}`;
 }
 
 /**

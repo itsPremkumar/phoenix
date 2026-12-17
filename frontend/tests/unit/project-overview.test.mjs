@@ -45,17 +45,34 @@ test("a collapsed project card states what the server already told it", () => {
 });
 
 test("the project view never renders a server-tracked conversation as absent", () => {
-  // `projectThreads()` is the project's own record; the grouped list is the
-  // workspace list. They disagree while a page is in flight, for an archived
-  // thread, or after a partial page — and the difference used to be dropped, so
-  // the card's chat count silently under-reported.
-  assert.match(projectsSection, /serverOnlyThreads/);
+  // `projectThreads()` is the project's own record and the list is built from
+  // it project-wide; the workspace thread list only fills in rows it has not
+  // loaded. A conversation the server holds must never be dropped, whichever
+  // read carries it.
+  assert.match(projectsSection, /conversationRowsFor/);
   assert.match(
     projectsSection,
-    /On the server but not in this list/,
-    "a conversation the server holds must be shown, not discarded",
+    /recorded\.map/,
+    "the project's own record is the spine of the list",
   );
-  // And the old wording that claimed they were merely 'tracked' is gone.
+  assert.match(
+    projectsSection,
+    /workspace only/,
+    "a workspace chat the project record has not loaded is still shown, marked",
+  );
+  assert.match(
+    projectsSection,
+    /PROJECT_CONVERSATION_SCOPE_NOTE/,
+    "the bot rail's narrower scope is explained where the list is read",
+  );
+  // Each row states which agent it belongs to, how many messages it holds and
+  // offers an explicit open action - the three facts the tab used to omit.
+  assert.match(projectsSection, /conversationAgentLabel\(row\.botName\)/);
+  assert.match(projectsSection, /conversationMessageCountLabel\(row\.messageCount\)/);
+  assert.match(projectsSection, /Open <ChevronRight/);
+  // The old split ("server only" block under a workspace-scoped list) is gone:
+  // it made the project-wide read look like an exception instead of the list.
+  assert.doesNotMatch(projectsSection, /On the server but not in this list/);
   assert.doesNotMatch(projectsSection, /Tracked on the server/);
 });
 

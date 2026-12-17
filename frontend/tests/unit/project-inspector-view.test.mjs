@@ -184,15 +184,23 @@ test("every project is listed, not only the ones a bot filter selects", () => {
 
 // ---------------------------------------------------------------- the drill-down
 
-test("View more opens one project's full read, not another accordion row", () => {
+test("View more expands one project's full read inline, not on a separate page", () => {
   assert.match(projectsSection, /View more/);
-  assert.match(projectsSection, /onClick=\{\(\) => openInspector\(p\.id\)\}/);
-  // Every entry into the drill-down goes through `openInspector`, which sets
-  // the destination tab *with* the project id: a tab left behind by the hub
+  // The disclosure is a toggle over the project's own detail pane: the
+  // operator never leaves the project they were reading.
+  assert.match(projectsSection, /aria-expanded=\{inspectedProjectId === p\.id\}/);
+  assert.match(projectsSection, /onClick=\{\(\) => toggleInspector\(p\.id\)\}/);
+  assert.doesNotMatch(
+    projectsSection,
+    /if \(inspectedProjectId\) \{/,
+    "the inspector must not replace the list with a separate page",
+  );
+  // Every entry into the stack still goes through `openInspector`, which pairs
+  // the destination tab with the project id: a tab left behind by the hub
   // row's Memory chip must not be the tab a later "View more" opens on.
   assert.match(
     projectsSection,
-    /const openInspector = \(projectId: string, tab: InspectorTab = "overview"\)/,
+    /const openInspector = \(projectId: string, tab\?: InspectorTab\)/,
     "the helper always pairs an id with a tab",
   );
   assert.doesNotMatch(
@@ -200,21 +208,13 @@ test("View more opens one project's full read, not another accordion row", () =>
     /setInspectedProjectId\(p\.id\)/,
     "no caller opens the inspector without going through the helper",
   );
-  // The inline `toggle` expands management controls; the inspector is a separate
-  // surface. Reusing `toggle` would have kept the deep state unreachable.
-  assert.doesNotMatch(
-    projectsSection,
-    /View more[^"]*"[\s\S]{0,120}void toggle\(p\)/,
-  );
-  // The inspector replaces the list while open, and there is a way back.
+  // The stack is mounted inside the open project's detail, with its own close.
   assert.match(
     projectsSection,
-    /if \(inspectedProjectId\) \{[\s\S]{0,200}ProjectInspectorSection/,
+    /inspectedProjectId === p\.id[\s\S]{0,400}<ProjectInspectorSection/,
+    "the sections render inline under the project",
   );
-  assert.match(
-    projectsSection,
-    /onClose=\{\(\) => setInspectedProjectId\(null\)\}/,
-  );
+  assert.match(projectsSection, /onClose=\{collapseInspector\}/);
   // …and it opens on the tab the caller asked for, not always Overview.
   assert.match(projectsSection, /initialTab=\{inspectedTab\}/);
 });
@@ -224,6 +224,22 @@ test("the inspector is mounted, not dead code", () => {
     projectsSection,
     /import\s*\{[^}]*ProjectInspectorSection[^}]*\}\s*from\s*"@\/components\/sections\/ProjectInspectorSection"/,
   );
+});
+
+test("the panel disclosure is wired to the URL without navigating", () => {
+  // A deep link is read once, on open, and the disclosure writes back with
+  // `replaceState`: expanding a section is not a page visit and must not fill
+  // Back with panel changes.
+  assert.match(projectsSection, /projectPanelsFromUrl\(window\.location\.search\)/);
+  assert.match(projectsSection, /projectPanelUrl\(current, panel\)/);
+  assert.match(projectsSection, /window\.history\.replaceState\(null, "", next\)/);
+  assert.doesNotMatch(
+    projectsSection,
+    /window\.history\.pushState\(null, "", next\)/,
+    "panel changes must replace, never push",
+  );
+  // The panel headings carry the ids the URL scroll targets.
+  assert.match(inspector, /project-panel-\$\{/);
 });
 
 test("the deep surface is handed the project that was opened", () => {
@@ -243,11 +259,16 @@ test("the deep surface is handed the project that was opened", () => {
 });
 
 test("the inspector covers the whole project end to end", () => {
-  // Every cluster a project has, each on its own tab. A tab that silently omits
-  // a subsystem is exactly the "every detail" gap this surface exists to close.
+  // Every cluster a project has, each on its own panel. The panel registry is
+  // shared with the `?panel=` URL mapping (lib/project-hub), so a panel cannot
+  // exist in the UI but be unreachable from a link. A panel that silently
+  // omits a subsystem is exactly the "every detail" gap this surface closes.
+  const hubLib = read("../../src/lib/project-hub.ts");
+  assert.match(inspector, /PROJECT_PANELS/, "the inspector reads the shared registry");
   for (const tab of [
     "overview",
     "crew",
+    "board",
     "conversations",
     "memory",
     "governance",
@@ -256,9 +277,9 @@ test("the inspector covers the whole project end to end", () => {
     "autonomy",
   ]) {
     assert.match(
-      inspector,
+      hubLib,
       new RegExp(`id: "${tab}"`),
-      `the ${tab} tab is missing`,
+      `the ${tab} panel is missing from the shared registry`,
     );
   }
   // And the sections inside them, all fed by the one client.
