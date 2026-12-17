@@ -996,20 +996,21 @@ async fn post_message(
         .any(|token| content.to_uppercase().contains(token));
     if !silence_requested && (message.from_bot == "operator" || message.from_bot == "user") {
         for bot_target in &next_speakers {
-            // One admission per `(group, source message, bot)` across the
-            // native and Messages delivery paths.
-            let admission_key = bot_reply_admission_key(&group.id, &message.id, bot_target);
+            // The acknowledgement has its own ledger namespace: it is not a
+            // bot reply, so it must never consume the reply admission of the
+            // real bot for the same `(group, source message, bot)`.
+            let ack_key = system_ack_admission_key(&group.id, &message.id, bot_target);
             // The ledger read in `admit_system_ack` is not atomic; the
             // in-process claim makes check-and-write exclusive.
-            if !claim_bot_reply(&admission_key) {
+            if !claim_admission(&ack_key) {
                 continue;
             }
             if let Err(error) =
-                admit_system_ack(&state, &group, &message, bot_target, &admission_key).await
+                admit_system_ack(&state, &group, &message, bot_target, &ack_key).await
             {
                 tracing::warn!(%error, group = %group.id, "could not admit the system acknowledgement");
             }
-            release_bot_reply(&admission_key);
+            release_admission(&ack_key);
         }
     }
 
@@ -1060,43 +1061,54 @@ async fn room_is_broadcast_allowed(state: &AppState, group_id: &str, who: &str) 
 }
 
 /// Ledger prefix shared with `phoenix_messages::REPLY_ADMISSION_KEY_PREFIX`:
-/// one bot reply is admitted per `(group, source message, bot)` across both
-/// delivery paths. Keep in sync with
-/// `phoenix-messages/src/domain/reply.rs`.
+/// one bot reply is admitted per `(group, source message, bot)`. Keep in sync
+/// with `phoenix-messages/src/domain/reply.rs`.
 const REPLY_ADMISSION_KEY_PREFIX: &str = "plugin.bot_reply.admission.v1:";
+
+/// Ledger prefix for host-authored acknowledgements.
+///
+/// Deliberately separate from the reply admission: an acknowledgement is not a
+/// reply, and claiming the reply key would make the real bot reply look like a
+/// duplicate even though it never ran.
+const SYSTEM_ACK_ADMISSION_KEY_PREFIX: &str = "plugin.system_ack.admission.v1:";
 
 fn bot_reply_admission_key(group_id: &str, message_id: &str, bot_target: &str) -> String {
     format!("{REPLY_ADMISSION_KEY_PREFIX}{group_id}:{message_id}:{bot_target}")
 }
 
-/// Deterministic reply id, identical to `BotReplyAdmission::reply_id` in
-/// `phoenix-messages`: a replay upserts the same row, even across paths.
-fn bot_reply_message_id(admission_key: &str) -> String {
+fn system_ack_admission_key(group_id: &str, message_id: &str, bot_target: &str) -> String {
+    format!("{SYSTEM_ACK_ADMISSION_KEY_PREFIX}{group_id}:{message_id}:{bot_target}")
+}
+
+/// Deterministic message id for an admission ledger key: a replay writes the
+/// same row. For reply keys this is identical to
+/// `BotReplyAdmission::reply_id` in `phoenix-messages`.
+fn admission_message_id(admission_key: &str) -> String {
     let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, admission_key.as_bytes());
     format!("reply_{}", id.simple())
 }
 
-/// In-process claims for reply admissions.
+/// In-process claims for admission ledger keys.
 ///
 /// The durable ledger is read and then written, so two concurrent admissions
 /// could both pass the read. This exclusive claim closes that race inside the
 /// server process - the only process that runs the room hub. The durable
-/// ledger plus the deterministic reply id keep replays idempotent across
+/// ledger plus the deterministic message id keep replays idempotent across
 /// restarts.
-fn bot_reply_claims() -> &'static Mutex<HashSet<String>> {
+fn admission_claims() -> &'static Mutex<HashSet<String>> {
     static CLAIMS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     CLAIMS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn claim_bot_reply(key: &str) -> bool {
-    match bot_reply_claims().lock() {
+fn claim_admission(key: &str) -> bool {
+    match admission_claims().lock() {
         Ok(mut claims) => claims.insert(key.to_owned()),
         Err(poisoned) => poisoned.into_inner().insert(key.to_owned()),
     }
 }
 
-fn release_bot_reply(key: &str) {
-    match bot_reply_claims().lock() {
+fn release_admission(key: &str) {
+    match admission_claims().lock() {
         Ok(mut claims) => {
             claims.remove(key);
         }
@@ -1108,18 +1120,18 @@ fn release_bot_reply(key: &str) {
 
 /// Insert the system acknowledgement for one bot target at most once.
 ///
-/// The caller holds the in-process claim for `admission_key`.
+/// The caller holds the in-process claim for `ack_key`.
 async fn admit_system_ack(
     state: &AppState,
     group: &GroupRow,
     source: &GroupMessageRow,
     bot_target: &str,
-    admission_key: &str,
+    ack_key: &str,
 ) -> phoenix_core::Result<()> {
-    if state.store.kv_get(admission_key).await?.is_some() {
+    if state.store.kv_get(ack_key).await?.is_some() {
         return Ok(());
     }
-    let reply_id = bot_reply_message_id(admission_key);
+    let reply_id = admission_message_id(ack_key);
     let reply = GroupMessageRow {
         id: reply_id.clone(),
         group_id: group.id.clone(),
@@ -1141,26 +1153,23 @@ async fn admit_system_ack(
         acked_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    // Persist the key before the reply. A crash between the two steps leaves
-    // the admission claimed but unanswered: a retry is refused instead of
-    // duplicating the reply, and the deterministic id means a manual replay
-    // writes the same row.
-    state
-        .store
-        .kv_set(admission_key, &reply_id)
-        .await?;
+    // Persist the key before the acknowledgement. A crash between the two
+    // steps leaves the acknowledgement claimed but unwritten: a retry is
+    // refused instead of duplicating it, and the deterministic id means a
+    // manual replay writes the same row.
+    state.store.kv_set(ack_key, &reply_id).await?;
     if let Err(error) = state.groups().insert_group_message(&reply).await {
         // Only the claim holder can have written this key; release it only
-        // while it still holds this reply's id.
-        match state.store.kv_get(admission_key).await {
+        // while it still holds this acknowledgement's id.
+        match state.store.kv_get(ack_key).await {
             Ok(Some(claimed)) if claimed == reply_id => {
-                if let Err(release_error) = state.store.kv_del(admission_key).await {
-                    tracing::warn!(%release_error, "could not release the bot reply admission");
+                if let Err(release_error) = state.store.kv_del(ack_key).await {
+                    tracing::warn!(%release_error, "could not release the system acknowledgement admission");
                 }
             }
             Ok(_) => {}
             Err(ledger_error) => {
-                tracing::warn!(%ledger_error, "could not verify the bot reply admission before release");
+                tracing::warn!(%ledger_error, "could not verify the system acknowledgement admission before release");
             }
         }
         return Err(error);
@@ -3367,7 +3376,11 @@ async fn pin_message_link(
 
 #[cfg(test)]
 mod reply_admission_tests {
-    use super::{bot_reply_admission_key, bot_reply_message_id};
+    use super::{
+        admission_message_id, bot_reply_admission_key, system_ack_admission_key,
+        REPLY_ADMISSION_KEY_PREFIX,
+    };
+    use std::collections::HashSet;
 
     /// Pinned cross-crate: `phoenix_messages::BotReplyAdmission` asserts the
     /// same ledger key and reply id for the same `(group, message, bot)`
@@ -3377,8 +3390,42 @@ mod reply_admission_tests {
         let key = bot_reply_admission_key("grp_a", "gmsg_1", "architect");
         assert_eq!(key, "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect");
         assert_eq!(
-            bot_reply_message_id(&key),
+            admission_message_id(&key),
             "reply_b2b2d7313e0853d3a64f632a25f44dc5"
+        );
+    }
+
+    /// D-19: an acknowledgement is not a reply. After the ACK writes its own
+    /// ledger entry, the deterministic reply admission for the same
+    /// `(group, message, bot)` must still be free - otherwise the real bot
+    /// reply is rejected as a duplicate even though it never ran.
+    #[test]
+    fn a_system_ack_does_not_consume_the_bot_reply_admission() {
+        let reply_key = bot_reply_admission_key("grp_a", "gmsg_1", "architect");
+        let ack_key = system_ack_admission_key("grp_a", "gmsg_1", "architect");
+        assert_ne!(ack_key, reply_key);
+        assert!(
+            !ack_key.starts_with(REPLY_ADMISSION_KEY_PREFIX),
+            "the acknowledgement must live outside the reply admission namespace: {ack_key}"
+        );
+
+        // Simulate the ACK ledger write: only the acknowledgement key is set.
+        let mut ledger = HashSet::new();
+        assert!(ledger.insert(ack_key.clone()));
+        assert!(
+            !ledger.contains(&reply_key),
+            "the real reply admission must still be free after an acknowledgement"
+        );
+        assert!(
+            !ledger.insert(ack_key.clone()),
+            "the acknowledgement itself is still admitted at most once"
+        );
+
+        // The rows are distinct too, so the acknowledgement can neither
+        // overwrite the real reply nor be overwritten by it in storage.
+        assert_ne!(
+            admission_message_id(&ack_key),
+            admission_message_id(&reply_key)
         );
     }
 }

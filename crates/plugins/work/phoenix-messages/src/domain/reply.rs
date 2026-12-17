@@ -6,14 +6,15 @@
 //! crash recovery) cannot insert a second reply.
 //!
 //! The native room acknowledgement in
-//! `phoenix-api-collaboration/src/collaboration/groups.rs` derives the same
-//! ledger key and reply id for the same triple, so one bot reply is admitted
-//! across both delivery paths even though the two crates cannot share code
-//! (a host route crate and a plugin crate must not depend on each other).
+//! `phoenix-api-collaboration/src/collaboration/groups.rs` keeps its own
+//! ledger namespace: an acknowledgement is not a reply and must not consume
+//! the reply admission of the real bot for the same triple. The two crates
+//! cannot share code (a host route crate and a plugin crate must not depend
+//! on each other), so the reply key format is pinned by tests on both sides.
 
 use serde::{Deserialize, Serialize};
 
-/// Prefix of the reply-admission ledger. Both delivery paths use it.
+/// Prefix of the reply-admission ledger. Only real bot replies use it.
 pub const REPLY_ADMISSION_KEY_PREFIX: &str = "plugin.bot_reply.admission.v1:";
 
 /// One bot reply admission.
@@ -48,10 +49,9 @@ impl BotReplyAdmission {
         )
     }
 
-    /// Deterministic reply message id: a replay upserts the same row, and the
-    /// native room path computes the identical id for the identical triple.
+    /// Deterministic reply message id: a replay upserts the same row.
     ///
-    /// Keep this algorithm in sync with `bot_reply_message_id` in
+    /// Keep this algorithm in sync with `admission_message_id` in
     /// `phoenix-api-collaboration/src/collaboration/groups.rs`.
     pub fn reply_id(&self) -> String {
         let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, self.ledger_key().as_bytes());
