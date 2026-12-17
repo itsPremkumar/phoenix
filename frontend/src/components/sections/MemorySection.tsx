@@ -450,7 +450,7 @@ export function MemorySection() {
 
   const [lifecycleWatermark, setLifecycleWatermark] = useState<LifecycleWatermark | null>(null);
   const [watermarkLoading, setWatermarkLoading] = useState(false);
-  const [watermarkOwner, setWatermarkOwner] = useState("");
+  const [watermarkWorkspace, setWatermarkWorkspace] = useState("");
 
   const [sensoryFrameId, setSensoryFrameId] = useState("");
   const [sensoryContent, setSensoryContent] = useState("");
@@ -539,7 +539,7 @@ export function MemorySection() {
       settle(() => fetchDueIntentions(), "due", setDueIntentions, []),
       settle(() => fetchParametricRegistry(), "parametric", setParametricEntries, []),
       settle(
-        () => fetchLifecycleWatermark(watermarkOwner.trim() || undefined),
+        () => fetchLifecycleWatermark(watermarkWorkspace.trim() || undefined),
         "watermark",
         (res) => setLifecycleWatermark(res?.watermark ?? null),
         null,
@@ -550,7 +550,7 @@ export function MemorySection() {
   const loadWatermark = async () => {
     setWatermarkLoading(true);
     try {
-      const res = await fetchLifecycleWatermark(watermarkOwner.trim() || undefined);
+      const res = await fetchLifecycleWatermark(watermarkWorkspace.trim() || undefined);
       setLifecycleWatermark(res?.watermark ?? null);
     } catch (e) {
       setSubstrateError(errMsg(e));
@@ -768,7 +768,7 @@ export function MemorySection() {
   const onTriggerLifecyclePass = async () => {
     setActionBusy(true);
     try {
-      const res = await triggerSubstrateLifecyclePass(watermarkOwner.trim() || undefined);
+      const res = await triggerSubstrateLifecyclePass(watermarkWorkspace.trim() || undefined);
       flash(`Lifecycle pass completed (watermark saved: ${res.report?.watermark_saved ? "yes" : "no"}).`);
       await loadWatermark();
       await loadSubstrate();
@@ -833,7 +833,7 @@ export function MemorySection() {
     void loadSubstrateAuxiliary();
     const timer = window.setInterval(() => void loadSubstrate(), 5000);
     return () => window.clearInterval(timer);
-  }, [tab, substratePillar, substrateCategory, bbSection, watermarkOwner]);
+  }, [tab, substratePillar, substrateCategory, bbSection, watermarkWorkspace]);
 
   const loadProspective = async () => {
     try {
@@ -2251,11 +2251,11 @@ export function MemorySection() {
                           </Badge>
                           <div className="flex items-center gap-2">
                             <input
-                              value={watermarkOwner}
-                              onChange={(e) => setWatermarkOwner(e.target.value)}
-                              placeholder="Owner override"
+                              value={watermarkWorkspace}
+                              onChange={(e) => setWatermarkWorkspace(e.target.value)}
+                              placeholder="Workspace"
                               className="bg-card border border-border/70 rounded-xl px-2.5 py-1 text-xs w-32"
-                              aria-label="Watermark owner"
+                              aria-label="Watermark workspace"
                             />
                             <Btn onClick={() => void loadWatermark()} disabled={watermarkLoading}>
                               <RefreshCw className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`} /> Refresh

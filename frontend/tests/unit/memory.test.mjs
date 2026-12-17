@@ -418,13 +418,17 @@ test("fetchLifecycleWatermark queries the substrate route and returns the waterm
   assert.deepEqual(res, sample);
   assert.deepEqual(calls, [{ path: "/memory/substrate/lifecycle/watermark", method: "GET", timeoutMs: undefined }]);
 
-  const resScoped = await memory.fetchLifecycleWatermark("custom_owner");
-  assert.deepEqual(resScoped, sample);
+  // The route scopes by the caller's derived owner and an explicit WORKSPACE;
+  // it reads no `owner` query parameter, so a typed owner must be sent as the
+  // workspace it is, not labelled onto the default workspace's watermark.
+  const resScoped = await memory.fetchLifecycleWatermark("custom_workspace");
+  assert.deepEqual(resScoped, sample, "the server's own owner/workspace labels survive verbatim");
   assert.deepEqual(calls[1], {
-    path: "/memory/substrate/lifecycle/watermark?owner=custom_owner",
+    path: "/memory/substrate/lifecycle/watermark?workspace=custom_workspace",
     method: "GET",
     timeoutMs: undefined,
   });
+  assert.ok(!calls[1].path.includes("owner="), "the server ignores an owner parameter");
 });
 
 test("fetchLifecycleWatermark returns null on failure", async () => {

@@ -221,6 +221,7 @@ test("the envelope is normalised, not passed through: capabilities sort and unwi
   });
   assert.deepEqual(health.unwired, ["war_room_tool"], "the unwired list must reach the UI verbatim");
   assert.deepEqual(health.capabilities.map((c) => c.id), ["alpha", "zulu"], "capabilities are sorted by id");
+  assert.equal(health.capabilities_reported, true);
   // absent optional `error` stays absent, never coerced to a string
   assert.equal(health.capabilities[0].error, undefined);
 });
@@ -233,6 +234,83 @@ test("degraded reads keep manifest_found=false rather than defaulting to a clean
   assert.equal(health.manifest_found, false, "a missing manifest_found must not default to true");
   assert.deepEqual(health.unwired, [], "an absent unwired list is [] — it is the badge layer's job to refuse the green");
   assert.deepEqual(health.coverage, {}, "coverage stays empty; it must not be invented");
+});
+
+test("the Rust host's plugin rows are mapped, and an unreported manifest is null, not false", async () => {
+  const body = {
+    data: [
+      {
+        plugin: "phoenix.memory.retrieval",
+        state: "Active",
+        category: "memory.retrieval",
+        dependencies: ["phoenix.memory.core"],
+        capabilities: ["memory.retrieval"],
+        requested_permissions: ["services.register"],
+        granted_permissions: ["services.register"],
+        failure_reason: null,
+      },
+      {
+        plugin: "phoenix.broken",
+        state: "Failed",
+        category: null,
+        dependencies: [],
+        capabilities: [],
+        requested_permissions: [],
+        granted_permissions: [],
+        failure_reason: "required service was not registered",
+      },
+    ],
+  };
+  const { integration } = loadIntegration(async () => body);
+  const health = await integration.fetchIntegrationHealth();
+  assert.deepEqual(health.plugins, [
+    {
+      plugin: "phoenix.memory.retrieval",
+      state: "Active",
+      category: "memory.retrieval",
+      dependencies: ["phoenix.memory.core"],
+      capabilities: ["memory.retrieval"],
+      requested_permissions: ["services.register"],
+      granted_permissions: ["services.register"],
+      failure_reason: null,
+    },
+    {
+      plugin: "phoenix.broken",
+      state: "Failed",
+      category: null,
+      dependencies: [],
+      capabilities: [],
+      requested_permissions: [],
+      granted_permissions: [],
+      failure_reason: "required service was not registered",
+    },
+  ]);
+  // The manifest block has no server source on this host: null is "not
+  // reported", while false would be the claim "the manifest is missing".
+  assert.equal(health.manifest_found, null);
+  assert.equal(health.manifest_version, null);
+  assert.equal(health.generated_at, null);
+  assert.deepEqual(health.coverage, {});
+  assert.equal(health.autonomy.reported, false);
+  assert.equal(health.event_bus.reported, false);
+  assert.equal(health.peer_network.reported, false);
+  assert.deepEqual(health.capabilities, []);
+  assert.equal(health.capabilities_reported, false, "no catalog was sent, so the panel must not claim an empty one");
+  assert.deepEqual(health.unwired, []);
+});
+
+test("an empty plugin row list is a measured answer; an absent one is not", async () => {
+  const answered = await loadIntegration(async () => ({ data: [] })).integration.fetchIntegrationHealth();
+  assert.deepEqual(answered.plugins, []);
+  const absent = await loadIntegration(async () => ({})).integration.fetchIntegrationHealth();
+  assert.equal(absent.plugins, null);
+});
+
+test("the unwired badge refuses a count when the manifest was not reported", () => {
+  const markup = render({ manifestFound: null, count: 0 });
+  assert.match(markup, />unwired unknown</);
+  assert.doesNotMatch(markup, GREEN);
+  assert.doesNotMatch(markup, />0</);
 });
 
 test("plugin inventory reads the Rust host route and preserves lifecycle and health", async () => {

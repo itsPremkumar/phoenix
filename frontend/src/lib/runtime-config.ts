@@ -3,7 +3,8 @@
  *
  * Routes (the Gateway mounts them under `/api`):
  *
- *   GET    /admin/config                    -> { sections: { <id>: { value, version, source, updated_at } } }
+ *   GET    /admin/config                    -> { sections: [{ section, value, version, source, updated_at }], count }
+ *                                             (older documents: a map keyed by section id)
  *   PUT    /admin/config/{section}          -> { value, expected_version? } -> the same entry shape
  *   GET    /admin/providers/{id}/keys       -> { keys: [{ ref, status, added_at }] }
  *   POST   /admin/providers/{id}/keys       -> { key } -> { ref, status }
@@ -229,6 +230,20 @@ const SECTION_META_KEYS = new Set([
 
 export function normalizeRuntimeConfig(body: unknown): RuntimeConfig {
   const root = asRecord(body);
+  // GET /admin/config answers `sections` as an ARRAY of rows
+  // (`{section, value, version, source, updated_at}` plus a `count`), while the
+  // PUT echo and older documents use a MAP keyed by section id. Both are read.
+  if (root !== null && Array.isArray(root.sections)) {
+    const entries: RuntimeConfigEntry[] = [];
+    for (const raw of root.sections) {
+      const record = asRecord(raw);
+      if (record === null) continue;
+      const id = firstString(record, ["section", "id", "name"]).trim();
+      if (!id) continue;
+      entries.push(normalizeRuntimeConfigEntry(id, record));
+    }
+    return { sections: entries };
+  }
   const nested = root === null ? null : asRecord(root.data);
   const enveloped = root === null ? null : asRecord(root.sections);
   const nestedSections = nested === null ? null : asRecord(nested.sections);

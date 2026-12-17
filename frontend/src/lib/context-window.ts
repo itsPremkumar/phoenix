@@ -8,6 +8,15 @@
  * `modelWindowView` reports that as "not declared" rather than snapping it to a
  * size, because "we do not know the size of the room" and "the room is empty"
  * lead to opposite decisions.
+ *
+ * Two envelopes are read:
+ *
+ *   - the Rust host's `GET /ops/context-windows`:
+ *     `{data: [{id, provider, context_window, max_output_tokens}]}`. It carries
+ *     no reserve, no usable window and no escalation policy, so those fields
+ *     stay `null` rather than being derived from the declared number;
+ *   - the older policy document (`{reported, reason, models: [...],
+ *     escalation_enabled, notes}`), where every derived field is explicit.
  */
 
 import { get } from "./http";
@@ -17,13 +26,18 @@ export type ContextPressureBand = "unknown" | "nominal" | "elevated" | "critical
 
 export interface ContextWindowRow {
   name: string;
+  /** Provider id the model belongs to, when the payload names one. */
+  provider: string | null;
   /** Input window in tokens the operator declared, or `null` when undeclared. */
   declaredInputWindow: number | null;
+  /** Output cap the payload declared for the model, or `null` when it named none. */
+  maxOutputTokens: number | null;
   /** `declared - output_reserve - next_turn_reserve`, or `null`. */
   usableInputWindow: number | null;
-  reservedTokens: number;
-  /** True when the reserves were clamped to the configured floor. */
-  clamped: boolean;
+  /** Tokens reserved for output and the next turn; `null` when not reported. */
+  reservedTokens: number | null;
+  /** True when the reserves were clamped to the configured floor; `null` when not evaluated. */
+  clamped: boolean | null;
   reason: string;
   escalationCandidate: string | null;
 }
@@ -52,11 +66,16 @@ function str(value: unknown, fallback: string): string {
 
 function row(raw: Record<string, unknown>): ContextWindowRow {
   return {
-    name: str(raw.name, ""),
-    declaredInputWindow: num(raw.declared_input_window),
+    // The ops route names the model `id`; the policy document names it `name`.
+    name: str(raw.name, "") || str(raw.id, ""),
+    provider: str(raw.provider, "") || null,
+    // The ops route declares the window as `context_window`.
+    declaredInputWindow: num(raw.declared_input_window ?? raw.context_window),
+    maxOutputTokens: num(raw.max_output_tokens),
     usableInputWindow: num(raw.usable_input_window),
-    reservedTokens: num(raw.reserved_tokens) ?? 0,
-    clamped: raw.clamped === true,
+    // No reserve is a real absence: `0` would claim the whole window is usable.
+    reservedTokens: num(raw.reserved_tokens),
+    clamped: bool(raw.clamped),
     reason: str(raw.reason, "not_reported"),
     escalationCandidate: typeof raw.escalation_candidate === "string" ? raw.escalation_candidate : null,
   };
@@ -64,6 +83,20 @@ function row(raw: Record<string, unknown>): ContextWindowRow {
 
 export function toContextWindows(payload: unknown): ContextWindows {
   const p = (payload ?? {}) as Record<string, unknown>;
+  // The Rust host answers GET /ops/context-windows with
+  // `{data: [{id, provider, context_window, max_output_tokens}]}`. Those rows
+  // carry no reserve, no usable window and no escalation policy, so every
+  // field the server did not send stays null instead of being derived.
+  const opsRows = Array.isArray(p.data) ? p.data : null;
+  if (opsRows !== null) {
+    return {
+      reported: true,
+      reason: "not_reported",
+      models: opsRows.map((m) => row((m ?? {}) as Record<string, unknown>)),
+      escalationEnabled: bool(p.escalation_enabled),
+      notes: Array.isArray(p.notes) ? p.notes.filter((n): n is string => typeof n === "string") : [],
+    };
+  }
   const rawModels = p.models;
   return {
     reported: p.reported === true,
@@ -139,12 +172,13 @@ export interface ModelWindowView {
  */
 export function modelWindowView(r: ContextWindowRow): ModelWindowView {
   const declared = r.declaredInputWindow;
+  const reservedText = r.reservedTokens === null ? "not reported" : r.reservedTokens.toLocaleString();
   if (declared === null) {
     return {
       name: r.name,
       declaredText: "not declared",
       usableText: "not derivable",
-      reservedText: "not reported",
+      reservedText,
       escalationText: "not comparable",
       tone: "grey",
       clamped: false,
@@ -155,10 +189,12 @@ export function modelWindowView(r: ContextWindowRow): ModelWindowView {
     name: r.name,
     declaredText: declared.toLocaleString(),
     usableText: r.usableInputWindow === null ? "not reported" : r.usableInputWindow.toLocaleString(),
-    reservedText: r.reservedTokens.toLocaleString(),
+    reservedText,
     escalationText: r.escalationCandidate ?? "none larger declared",
-    tone: r.clamped ? "amber" : "green",
-    clamped: r.clamped,
+    // Only an explicit `clamped: false` is a healthy derivation; a reserve the
+    // server never evaluated is unknown, not green.
+    tone: r.clamped === true ? "amber" : r.clamped === false ? "green" : "grey",
+    clamped: r.clamped === true,
     reason: r.reason,
   };
 }

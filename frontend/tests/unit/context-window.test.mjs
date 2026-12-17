@@ -77,13 +77,63 @@ test("a declared window maps every field it reports", () => {
   });
   assert.deepEqual(windows.models[0], {
     name: "union-alpha",
+    provider: null,
     declaredInputWindow: 128000,
+    maxOutputTokens: null,
     usableInputWindow: 121856,
     reservedTokens: 6144,
     clamped: false,
     reason: "context_window_declared",
     escalationCandidate: "big",
   });
+});
+
+test("the Rust host's ops rows map: id is the name, context_window the declaration, max output kept", () => {
+  const windows = toContextWindows({
+    data: [
+      { id: "union-alpha", provider: "union", context_window: 128000, max_output_tokens: 8192 },
+      { id: "cheap", provider: "local", context_window: null, max_output_tokens: null },
+    ],
+  });
+  assert.equal(windows.reported, true, "the route answered, so the policy is reported");
+  assert.equal(windows.escalationEnabled, null, "the ops route carries no escalation policy");
+  assert.deepEqual(windows.notes, []);
+  assert.deepEqual(windows.models[0], {
+    name: "union-alpha",
+    provider: "union",
+    declaredInputWindow: 128000,
+    maxOutputTokens: 8192,
+    usableInputWindow: null,
+    reservedTokens: null,
+    clamped: null,
+    reason: "not_reported",
+    escalationCandidate: null,
+  });
+  assert.equal(windows.models[1].declaredInputWindow, null, "a missing window stays unknown, never 0");
+  assert.equal(windows.models[1].maxOutputTokens, null);
+});
+
+test("an empty ops row list is a measured answer, not an absent one", () => {
+  const answered = toContextWindows({ data: [] });
+  assert.equal(answered.reported, true);
+  assert.deepEqual(answered.models, []);
+  assert.equal(toContextWindows({}).models, null, "no list at all is distinct from an empty list");
+});
+
+test("a declared window with no reserve reported is grey, never green", () => {
+  const view = modelWindowView({
+    name: "union-alpha",
+    provider: null,
+    declaredInputWindow: 128000,
+    maxOutputTokens: null,
+    usableInputWindow: null,
+    reservedTokens: null,
+    clamped: null,
+    reason: "not_reported",
+    escalationCandidate: null,
+  });
+  assert.equal(view.reservedText, "not reported");
+  assert.equal(view.tone, "grey", "an unevaluated reserve is not a healthy derivation");
 });
 
 test("reported=false is a distinct state from an empty model list", () => {

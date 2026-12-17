@@ -194,14 +194,15 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
   );
 }
 
-export function UnwiredBadge(props: { manifestFound: boolean; count: number }) {
+export function UnwiredBadge(props: { manifestFound: boolean | null; count: number }) {
   const { manifestFound, count } = props;
   // With no readable manifest the Gateway reports `coverage: {}` and
   // `unwired: []` (backend/Dockerfile:80; backend/tests/
   // test_feature_manifest_deployment.py:9), so an empty list here means
   // "nothing was diffed", not "everything is wired". Green on that is a
-  // fabricated all-clear for a measurement that was never taken.
-  if (!manifestFound) return <Badge tone="gray">unwired unknown</Badge>;
+  // fabricated all-clear for a measurement that was never taken. `null` is
+  // stronger still: the endpoint did not report a manifest read at all.
+  if (manifestFound !== true) return <Badge tone="gray">unwired unknown</Badge>;
   return count === 0 ? (
     <Badge tone="green">no unwired entries</Badge>
   ) : (
@@ -398,6 +399,7 @@ export function IntegrationSection() {
   const { flash } = useNoticeTimer(setNotice, 4000);
 
   const caps = health?.capabilities ?? [];
+  const capabilitiesReported = health?.capabilities_reported ?? false;
   const kinds = Array.from(new Set(caps.map((c) => c.kind))).sort();
   const shown = kindFilter === "all" ? caps : caps.filter((c) => c.kind === kindFilter);
   const enabledCount = caps.filter((c) => c.enabled).length;
@@ -408,7 +410,7 @@ export function IntegrationSection() {
   const tabCounts: Record<IntegrationTab, number | null> = {
     coverage: health === null ? null : Object.keys(health.coverage).length,
     runtime: health === null || !health.autonomy.reported ? null : health.autonomy.loops.length,
-    capabilities: health === null ? null : caps.length,
+    capabilities: health === null || !health.capabilities_reported ? null : caps.length,
     plugins: null,
   };
   const tabItems = INTEGRATION_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
@@ -497,15 +499,26 @@ export function IntegrationSection() {
                   description="The Gateway's summary of the manifest read it performed."
                 >
                   <SettingsRow label="Manifest">
-                    {health.manifest_found ? (
+                    {health.manifest_found === true ? (
                       <Badge tone="green">manifest present</Badge>
-                    ) : (
+                    ) : health.manifest_found === false ? (
                       <Badge tone="amber">manifest missing</Badge>
+                    ) : (
+                      <Badge tone="gray">manifest not reported</Badge>
                     )}
                   </SettingsRow>
                   <SettingsRow label="Unwired entries">
                     <UnwiredBadge manifestFound={health.manifest_found} count={health.unwired.length} />
                   </SettingsRow>
+                  {health.plugins !== null && (
+                    <SettingsRow label="Plugin lifecycle">
+                      <span className="text-xs text-muted-foreground">
+                        {health.plugins.length === 0
+                          ? "no plugins reported"
+                          : `${health.plugins.length} plugin${health.plugins.length === 1 ? "" : "s"} reported by this endpoint; state and failures are listed under Plugins`}
+                      </span>
+                    </SettingsRow>
+                  )}
                   {health.unwired.length > 0 && (
                     <div className="py-3">
                       <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2 text-xs">
@@ -593,7 +606,9 @@ export function IntegrationSection() {
                       title="No capabilities in this group"
                       hint={
                         caps.length === 0
-                          ? "The Gateway answered with an empty capability catalog."
+                          ? capabilitiesReported
+                            ? "The Gateway answered with an empty capability catalog."
+                            : "The Gateway did not report a capability catalog."
                           : "The catalog was read; none of its capabilities is of this kind. Choose another filter."
                       }
                     />

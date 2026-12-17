@@ -88,6 +88,34 @@ test("unknown sections the Gateway reports are kept after the canonical list", (
   assert.deepEqual(rows[6].entry.value, { enabled: true });
 });
 
+test("the Rust host's sections array is normalised to the section map", () => {
+  // GET /admin/config answers `sections` as an ARRAY of section rows plus a
+  // `count`, not a map keyed by id. Reading it as a map made every canonical
+  // section render "not reported" while the server had sent them all.
+  const config = mod.normalizeRuntimeConfig({
+    sections: [
+      { section: "model_catalog", version: 3, source: "admin", updated_at: "2026-12-17T00:00:00Z", value: { models: ["a"] } },
+      { section: "workspace_settings", version: 1, source: "admin", updated_at: null, value: { ui: { theme_id: "dark" } } },
+    ],
+    count: 2,
+  });
+  const model = mod.runtimeSection(config, "model_catalog");
+  assert.equal(model.version, 3);
+  assert.equal(model.source, "admin");
+  assert.equal(model.updatedAt, "2026-12-17T00:00:00Z");
+  assert.deepEqual(model.value, { models: ["a"] });
+  assert.deepEqual(mod.runtimeSection(config, "workspace_settings").value, { ui: { theme_id: "dark" } });
+  // The array items are sections - not a section called "sections" plus a
+  // metadata row called "count".
+  assert.deepEqual(
+    config.sections.map((entry) => entry.section),
+    ["model_catalog", "workspace_settings"],
+  );
+  const rows = mod.runtimeSectionRows(config);
+  assert.equal(rows.find((row) => row.id === "model_catalog").entry.version, 3);
+  assert.equal(rows.find((row) => row.id === "limits").entry, null);
+});
+
 /* ── Secret hygiene: read and write ─────────────────────────────────────── */
 
 test("section parsing strips credential-shaped fields and raw-key values", () => {

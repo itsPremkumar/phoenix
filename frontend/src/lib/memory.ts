@@ -931,12 +931,20 @@ export interface SensoryPromoteResponse {
   [key: string]: unknown;
 }
 
-/** Fetch the latest durable lifecycle watermark (`GET /api/memory/substrate/lifecycle/watermark?owner=...`). */
+/**
+ * Fetch the latest durable lifecycle watermark
+ * (`GET /api/memory/substrate/lifecycle/watermark?workspace=...`).
+ *
+ * The route scopes the read by the caller's derived owner and an explicit
+ * workspace; it reads no `owner` query parameter. The argument is therefore a
+ * workspace: sending it as `owner` was silently ignored, and the default
+ * workspace's watermark came back labelled with a name that was never queried.
+ */
 export async function fetchLifecycleWatermark(
-  owner?: string,
+  workspace?: string,
 ): Promise<LifecycleWatermarkResponse | null> {
   const params = new URLSearchParams();
-  if (owner) params.set("owner", owner);
+  if (workspace) params.set("workspace", workspace);
   const suffix = params.toString() ? `?${params.toString()}` : "";
   try {
     const body = await get<LifecycleWatermarkResponse | null>(

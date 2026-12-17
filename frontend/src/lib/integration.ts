@@ -87,16 +87,44 @@ export interface PeerNetworkSummary {
   enabled: boolean | null;
 }
 
+/**
+ * One plugin lifecycle row from the Rust host's
+ * `GET /ops/integration-health -> {data: [...]}`.
+ *
+ * `state` is the server's own word, preserved verbatim. Permission and
+ * dependency lists are measured lists: an empty array means the server said
+ * "none", never that it failed to say anything.
+ */
+export interface IntegrationPluginStatus {
+  plugin: string;
+  state: string;
+  category: string | null;
+  dependencies: string[];
+  capabilities: string[];
+  requested_permissions: string[];
+  granted_permissions: string[];
+  failure_reason: string | null;
+}
+
 export interface IntegrationHealth {
-  manifest_found: boolean;
-  manifest_version: string;
+  /**
+   * `null` = the endpoint did not report a manifest read (the Rust host
+   * reports plugin lifecycle rows only). `false` would be the claim "the
+   * manifest is missing", which nothing measured.
+   */
+  manifest_found: boolean | null;
+  manifest_version: string | null;
   coverage: Record<string, ClassCoverage>;
   autonomy: AutonomyStatus;
   event_bus: EventBusStatus;
   peer_network: PeerNetworkSummary;
   capabilities: CapabilityStatus[];
+  /** True when the payload carried a capability catalog at all (even an empty one). */
+  capabilities_reported: boolean;
   unwired: string[];
-  generated_at: string;
+  generated_at: string | null;
+  /** Plugin lifecycle rows from `{data: [...]}`; `null` = no list was sent. */
+  plugins: IntegrationPluginStatus[] | null;
 }
 
 export interface PluginHealthStatus {
@@ -194,9 +222,33 @@ function toPeerNetwork(raw: unknown): PeerNetworkSummary {
   return { reported: true, enabled: optBool(rec(raw).enabled) };
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function toPluginStatus(raw: unknown): IntegrationPluginStatus {
+  const row = rec(raw);
+  return {
+    plugin: optStr(row.plugin),
+    state: envelopeOptStr(row.state) ?? "not reported",
+    category: envelopeOptStr(row.category),
+    dependencies: stringList(row.dependencies),
+    capabilities: stringList(row.capabilities),
+    requested_permissions: stringList(row.requested_permissions),
+    granted_permissions: stringList(row.granted_permissions),
+    failure_reason: envelopeOptStr(row.failure_reason),
+  };
+}
+
 /** Full wiring picture: manifest coverage, autonomy loops, event bus, capabilities. */
 export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
   const d = await get<Rec>("/ops/integration-health");
+
+  // The Rust host answers `{data: [plugin lifecycle rows]}`; the older Gateway
+  // envelope carried manifest/autonomy/capability blocks instead. A `data`
+  // list means this is the plugin-row contract, where every manifest-shaped
+  // field is simply not reported.
+  const rows = Array.isArray(d.data) ? d.data : null;
 
   const coverage: Record<string, ClassCoverage> = {};
   const rawCoverage = rec(d.coverage);
@@ -210,8 +262,11 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
     };
   }
 
-  const rawCaps = rec(d.capabilities);
-  const capabilities: CapabilityStatus[] = Object.entries(rawCaps)
+  const capsRecord =
+    d.capabilities !== null && typeof d.capabilities === "object" && !Array.isArray(d.capabilities)
+      ? (d.capabilities as Rec)
+      : null;
+  const capabilities: CapabilityStatus[] = Object.entries(capsRecord ?? {})
     .map(([id, value]) => {
       const c = rec(value);
       return {
@@ -227,16 +282,27 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
     })
     .sort((a, b) => a.id.localeCompare(b.id));
 
+  const manifestFound: boolean | null =
+    typeof d.manifest_found === "boolean"
+      ? d.manifest_found
+      : // Plugin-row payloads never carry a manifest read: null, not false.
+        // The legacy envelope treated a missing flag as a failed read.
+        rows === null
+        ? false
+        : null;
+
   return {
-    manifest_found: Boolean(d.manifest_found),
-    manifest_version: String(d.manifest_version ?? ""),
+    manifest_found: manifestFound,
+    manifest_version: envelopeOptStr(d.manifest_version),
     coverage,
     autonomy: toAutonomy(d.autonomy),
     event_bus: toEventBus(d.event_bus),
     peer_network: toPeerNetwork(d.peer_network),
     capabilities,
+    capabilities_reported: capsRecord !== null,
     unwired: Array.isArray(d.unwired) ? (d.unwired as unknown[]).map(String) : [],
-    generated_at: String(d.generated_at ?? ""),
+    generated_at: envelopeOptStr(d.generated_at),
+    plugins: rows === null ? null : rows.map(toPluginStatus),
   };
 }
 

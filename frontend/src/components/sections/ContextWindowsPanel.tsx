@@ -105,8 +105,10 @@ export function ContextWindowsPanel() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold break-all">{r.name || "(unnamed)"}</span>
                   {r.declaredInputWindow === null && <Badge tone="gray">window not declared</Badge>}
-                  {r.declaredInputWindow !== null && !r.clamped && <Badge tone="green">{view.usableText} usable</Badge>}
-                  {r.clamped && <Badge tone="amber">reserve clamped</Badge>}
+                  {r.declaredInputWindow !== null && r.usableInputWindow !== null && r.clamped === false && (
+                    <Badge tone="green">{view.usableText} usable</Badge>
+                  )}
+                  {r.clamped === true && <Badge tone="amber">reserve clamped</Badge>}
                 </div>
                 <div className="text-[11px] text-muted-foreground font-mono">
                   declared {view.declaredText} · usable {view.usableText} · reserved {view.reservedText} · escalates to{" "}
