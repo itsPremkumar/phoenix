@@ -35,7 +35,11 @@ import {
   instantiateRecurringCard,
   cardIdentity,
   dedupeCardsByIdentity,
+  applyServerBlockedReasons,
+  saveCardBlockedReason,
+  saveCardSyncFields,
   describeBoardStream,
+  type CardSyncFields,
   type KanbanMetricsSnapshot,
   type RecurringCardDef,
 } from "@/lib/kanban";
@@ -50,10 +54,6 @@ import {
   projectFitsCompany,
 } from "@/lib/kanban-scope";
 import { botRosterLabel, collidingBotLabels } from "@/types/bots";
-import {
-  handleKanbanCardKeyDown,
-  handleKanbanCardKeyUp,
-} from "@/lib/kanban-card-keyboard";
 import {
   EmptyState,
   ErrorBox,
@@ -199,8 +199,6 @@ export function KanbanSection(props: {
   const [boardCounts, setBoardCounts] = useState<Record<string, number>>({});
   /** Minutes typed into the editor's log-time box. */
   const [logMinutes, setLogMinutes] = useState("30");
-  /** The dependency draft in the editor (comma-separated card ids). */
-  const [depsDraft, setDepsDraft] = useState("");
   /** Comment draft appended to the card timeline on save. */
   const [commentDraft, setCommentDraft] = useState("");
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
@@ -215,7 +213,6 @@ export function KanbanSection(props: {
   const [dragId, setDragId] = useState<string | null>(null);
   /** Card whose move is in flight. See `move()` for what this prevents. */
   const [busyCard, setBusyCard] = useState<string | null>(null);
-  const spacePress = useRef<string | null>(null);
   /** Heading ids for the two titled regions below the header (unique per mount). */
   const filtersHeadingId = useId();
   const cardsHeadingId = useId();
@@ -231,8 +228,14 @@ export function KanbanSection(props: {
     setServerBoardNotConfigured(null);
     try {
       // One row per durable card even before the server half is merged: the
-      // stored board can carry two mirrors of the same card.
-      const local = dedupeCardsByIdentity(await hydrateKanbanCards());
+      // stored board can carry two mirrors of the same card. A failed
+      // preference read is reported here - the board keeps whatever it had,
+      // but "nothing could be read" must not render as "you have no cards".
+      const local = dedupeCardsByIdentity(
+        await hydrateKanbanCards((reason) =>
+          setError(`Your saved board could not be read: ${reason}`),
+        ),
+      );
       listProjects()
         .then((p) => {
           // Keep only what the board needs, but carry the company link so
@@ -261,8 +264,16 @@ export function KanbanSection(props: {
         // One source of truth per card: a stored mirror and its plugin row can
         // name the same durable card with different ids, and duplicate keys
         // would also make React remount rows on every live sync. Distinct
-        // cards from either half are all kept.
-        setCards(dedupeCardsByIdentity(mergeServerCards(local, server)));
+        // cards from either half are all kept. The server's stored blocked
+        // reason is carried back onto the row: it is a real card field the
+        // merge does not model, and a fresh client must not show a blocked
+        // card with no reason.
+        setCards(
+          applyServerBlockedReasons(
+            dedupeCardsByIdentity(mergeServerCards(local, server)),
+            server,
+          ),
+        );
         // WIP limits and flow history ride the same scope; their absence is
         // an empty board annotation, not an error banner.
         getBoardWip(activeScope)
@@ -524,9 +535,25 @@ export function KanbanSection(props: {
    * board state dropped every server card that had no local mirror until the
    * next poll re-added it - the whole list churned on every move. The local
    * write still goes to the store; the board keeps its other rows.
+   *
+   * The preference write is asynchronous, so a failure is reported back here:
+   * the store has already rolled the write back, and the optimistic row is
+   * replaced by what the store actually holds (or dropped when it was a card
+   * that never persisted). The old code swallowed the rejection and the card
+   * stayed on screen as if it had been saved.
    */
   const applyLocalCard = (card: Card, note?: string) => {
-    saveCard(card, note);
+    saveCard(card, note, (reason) => {
+      setError(`Card change was not saved and has been undone: ${reason}`);
+      const stored = loadCards();
+      setCards((current) =>
+        current.flatMap((row) => {
+          if (cardIdentity(row) !== cardIdentity(card)) return [row];
+          const restored = stored.find((s) => cardIdentity(s) === cardIdentity(card));
+          return restored ? [restored] : [];
+        }),
+      );
+    });
     setCards((current) => {
       const identity = cardIdentity(card);
       const at = current.findIndex((c) => cardIdentity(c) === identity);
@@ -558,6 +585,7 @@ export function KanbanSection(props: {
     card: Card,
     to: CardStatus,
     note: string,
+    expectedVersion?: string | null,
   ): Promise<string | null> => {
     if (!card.serverId) return null;
     if (card.serverCompanyId) {
@@ -569,8 +597,35 @@ export function KanbanSection(props: {
       to,
       note,
       card.serverBoardId ?? boardScope,
-      card.serverVersion ?? null,
+      // A field patch just wrote the row, so the version read before it can be
+      // stale; the caller passes the row's current one when it has it.
+      expectedVersion ?? card.serverVersion ?? null,
     );
+  };
+
+  /**
+   * Store a blocked reason on the server row after its stage write.
+   *
+   * The plugin's update and move routes have no blocked-reason field, so it
+   * goes through the card sync route. A failure is returned (and shown),
+   * never thrown into a caller's move handling: the stage did persist, and
+   * reverting it would be a lie about what the server holds.
+   */
+  const persistBlockedReason = async (
+    serverId: string,
+    boardId: string,
+    reason: string,
+  ): Promise<string | null> => {
+    const text = reason.trim();
+    if (!text) return null;
+    try {
+      await saveCardBlockedReason(serverId, boardId, text);
+      return null;
+    } catch (e) {
+      const message = `Stage saved, but the blocked reason could not be stored on the server: ${errMsg(e)}`;
+      setError(message);
+      return message;
+    }
   };
 
   /**
@@ -588,8 +643,17 @@ export function KanbanSection(props: {
    * The revert is also conditional now: it only fires if the card is still at
    * the stage this call moved it to, so a later successful move is never undone
    * by an earlier failure.
+   *
+   * `onFailure` is how a batched caller learns a move did not complete: the
+   * promise resolves either way (a bulk loop must keep going), and every
+   * failure this function paints in the banner is also handed to the callback,
+   * so the batch's own summary cannot clear the error it raised.
    */
-  const move = async (card: Card, to: CardStatus) => {
+  const move = async (
+    card: Card,
+    to: CardStatus,
+    onFailure?: (reason: string) => void,
+  ): Promise<void> => {
     if (card.status === to) return;
     if (busyCard) return;
     if (to === "blocked" && !card.blockedReason.trim()) {
@@ -599,6 +663,8 @@ export function KanbanSection(props: {
       // dead end (and the next save put the stage straight back).
       setEditing({ ...card, status: to });
       setError("A blocked card needs a reason — added it in the editor.");
+      // The bulk summary must not clear the banner the line above just set.
+      onFailure?.("A blocked card needs a reason — added it in the editor.");
       return;
     }
     const prev = card.status;
@@ -614,6 +680,16 @@ export function KanbanSection(props: {
           `${labelOf(prev)} → ${labelOf(to)}`,
         );
         if (version) applyServerVersion(card, version);
+        // A drag/arrow to Blocked must not leave the reason in the mirror
+        // alone: the move route cannot carry it, so it is written after.
+        if (to === "blocked" && !next.serverCompanyId) {
+          const reasonFailure = await persistBlockedReason(
+            next.serverId,
+            next.serverBoardId ?? boardScope,
+            next.blockedReason,
+          );
+          if (reasonFailure) onFailure?.(reasonFailure);
+        }
       } catch (e) {
         // Only undo our own move: a newer move must not be clobbered.
         const current = loadCards().find((c) => c.id === card.id);
@@ -623,7 +699,9 @@ export function KanbanSection(props: {
             `Server rejected move, reverted to ${labelOf(prev)}`,
           );
         }
-        setError(`Server board rejected "${to}": ${errMsg(e)}`);
+        const reason = `Server board rejected "${to}": ${errMsg(e)}`;
+        setError(reason);
+        onFailure?.(reason);
       }
     }
     setBusyCard(null);
@@ -744,6 +822,15 @@ export function KanbanSection(props: {
     // the editor held a snapshot, and an id miss would create a second card.
     const existing = cards.find((item) => cardIdentity(item) === cardIdentity(card));
     let next = { ...card, title };
+    /**
+     * The row's version after the field patch below, when one ran.
+     *
+     * The patch is a write of its own, so the version the board read earlier
+     * can already be stale by the time the stage move runs; the move then
+     * loses the compare-and-set and the operator's edit is refused. The patch
+     * answer is the row's current version and is what the move must send.
+     */
+    let patchedVersion: string | null = null;
     if (!existing) {
       try {
         const created = await createPluginCard(boardScope, {
@@ -763,17 +850,27 @@ export function KanbanSection(props: {
       }
     } else if (existing.serverId) {
       try {
-        await updatePluginCard(existing.serverId, {
+        const patched = await updatePluginCard(existing.serverId, {
           title,
           description: next.description,
           assignee: next.agent,
           priority: next.priority,
           estimate_hours: next.estimateHours,
+          // The field edits the update route accepts. A deadline or evidence
+          // the operator emptied is cleared by the sync write below: this
+          // route has no null-clear for its string fields.
+          ...(next.deadline ? { deadline: next.deadline } : {}),
+          ...(next.evidence ? { evidence: next.evidence } : {}),
+          progress: next.progress,
           project_id: next.projectId,
           project_name: next.projectName || null,
           company_id: cardCompany(next),
           ...(commentDraft.trim() ? { comment: commentDraft.trim() } : {}),
         });
+        patchedVersion = patched.version ?? null;
+        // Our own write moved the row on: keep the board's version current so
+        // a retry after a later failure does not resend the stale one.
+        if (patchedVersion) applyServerVersion(existing, patchedVersion);
       } catch (e) {
         setError(`Could not update card on server: ${errMsg(e)}`);
         return;
@@ -789,6 +886,7 @@ export function KanbanSection(props: {
           existing,
           next.status,
           `${labelOf(existing.status)} → ${labelOf(next.status)}`,
+          patchedVersion,
         );
         if (version) applyServerVersion(existing, version);
       } catch (e) {
@@ -796,6 +894,45 @@ export function KanbanSection(props: {
         applyLocalCard(restored, "Server rejected stage change; prior stage restored.");
         setEditing(restored);
         setError(errMsg(e));
+        return;
+      }
+    }
+
+    // Writes the update and move routes cannot carry. Dependencies have their
+    // own route; tests, files, acceptance, the blocked reason, and an emptied
+    // deadline/evidence are stored by the full-card sync. All of them run after
+    // the stage move so the synced card carries the final stage.
+    const serverId = existing?.serverId ?? next.serverId;
+    if (serverId && !existing?.serverCompanyId) {
+      const serverBoardId = existing?.serverBoardId ?? boardScope;
+      const failures: string[] = [];
+      const dependenciesChanged = existing
+        ? existing.dependencies.length !== next.dependencies.length ||
+          existing.dependencies.some((dep, index) => dep !== next.dependencies[index])
+        : next.dependencies.length > 0;
+      if (dependenciesChanged) {
+        try {
+          await setCardDependencies(serverId, next.dependencies, serverBoardId);
+        } catch (e) {
+          failures.push(`dependencies: ${errMsg(e)}`);
+        }
+      }
+      const syncFields: CardSyncFields = {
+        tests: next.tests || null,
+        files: next.files,
+        acceptance: next.acceptance || null,
+      };
+      if (!next.deadline) syncFields.deadline = null;
+      if (!next.evidence) syncFields.evidence = null;
+      if (next.status === "blocked") syncFields.blocked_reason = next.blockedReason.trim();
+      try {
+        await saveCardSyncFields(serverId, serverBoardId, syncFields);
+      } catch (e) {
+        failures.push(`card fields: ${errMsg(e)}`);
+      }
+      if (failures.length) {
+        setError(`Card saved, but not every detail reached the server: ${failures.join("; ")}`);
+        setEditing(null);
         return;
       }
     }
@@ -811,7 +948,14 @@ export function KanbanSection(props: {
         return;
       }
     }
-    deleteCard(card.id);
+    // A failed preference write is reported and the row is put back: the store
+    // rolled the delete back, so the board must not keep showing it gone.
+    deleteCard(card.id, (reason) => {
+      setError(`Card was removed from the server but the local board could not be saved: ${reason}`);
+      setCards((current) =>
+        current.some((c) => cardIdentity(c) === cardIdentity(card)) ? current : [card, ...current],
+      );
+    });
     // Drop the one card, not the board: `deleteCard` returns only the locally
     // persisted rows, which would also unmount every server card.
     setCards((current) =>
@@ -882,27 +1026,6 @@ export function KanbanSection(props: {
       void load(boardScope, { refresh: true });
     } catch (e) {
       setError(`Could not log time: ${errMsg(e)}`);
-    }
-  };
-
-  /** Replace the card's dependency list from the editor draft. */
-  // Opening a card resets its dependency draft to what the server last knew.
-  useEffect(() => {
-    setDepsDraft(editing ? editing.dependencies.join(", ") : "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing?.id]);
-
-  const saveDeps = async (card: Card) => {
-    const deps = depsDraft
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    try {
-      await setCardDependencies(card.serverId ?? card.id, deps, boardScope);
-      setEditing((prev) => (prev && prev.id === card.id ? { ...prev, dependencies: deps } : prev));
-      void load(boardScope, { refresh: true });
-    } catch (e) {
-      setError(`Could not set dependencies: ${errMsg(e)}`);
     }
   };
 
@@ -1267,16 +1390,22 @@ export function KanbanSection(props: {
                       const failed: string[] = [];
                       for (const card of targets) {
                         try {
-                          // The same guarded path a single move takes; failures
-                          // surface per card and never stop the rest.
-                          await move(card, to);
+                          // The same guarded path a single move takes. move()
+                          // resolves even when it fails (it reverts the card
+                          // and paints the banner), so its failure callback is
+                          // what fills the summary; the catch below is only
+                          // for an unexpected throw and keeps one card from
+                          // aborting the rest.
+                          await move(card, to, (reason) =>
+                            failed.push(`${card.title || card.id}: ${reason}`),
+                          );
                         } catch (e) {
                           failed.push(`${card.title || card.id}: ${errMsg(e)}`);
                         }
                       }
                       setError(
                         failed.length
-                          ? `Moved ${targets.length - failed.length} card(s); ${failed.length} failed — ${failed.slice(0, 3).join("; ")}`
+                          ? `Moved ${targets.length - failed.length} card(s); ${failed.length} reported a problem — ${failed.slice(0, 3).join("; ")}`
                           : null,
                       );
                       setSelectedIds([]);
@@ -1436,19 +1565,7 @@ export function KanbanSection(props: {
                     onDragStart={() => { interactionRef.current = true; setDragId(identity); }}
                     onDragEnd={() => { setDragId(null); interactionRef.current = false; }}
                     onClick={() => setEditing({ ...c })}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) =>
-                      handleKanbanCardKeyDown(e, identity, spacePress, () =>
-                        setEditing({ ...c }),
-                      )
-                    }
-                    onKeyUp={(e) =>
-                      handleKanbanCardKeyUp(e, identity, spacePress, () =>
-                        setEditing({ ...c }),
-                      )
-                    }
-                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
+                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
                   >
                     {(
                       <button
@@ -1470,9 +1587,16 @@ export function KanbanSection(props: {
                         {selectedIds.includes(identity) ? "☑" : "☐"}
                       </button>
                     )}
-                    <p className="text-xs font-semibold leading-snug">
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditing({ ...c });
+                      }}
+                      className="block w-full text-left text-xs font-semibold leading-snug hover:underline cursor-pointer"
+                    >
                       {c.title || "(untitled)"}
-                    </p>
+                    </button>
                     <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                       <Badge tone={PRIORITY_TONE[c.priority]}>
                         {c.priority}
@@ -1507,8 +1631,8 @@ export function KanbanSection(props: {
                       )}
                       {c.deadline && (
                         <span
-                          className={`inline-flex items-center gap-0.5 text-xs ${new Date(c.deadline).getTime() < Date.now() ? "text-destructive font-medium" : "text-muted-foreground"}`}
-                          title={new Date(c.deadline).getTime() < Date.now() ? "Past its deadline" : "Deadline"}
+                          className={`inline-flex items-center gap-0.5 text-xs ${overdue(c) ? "text-destructive font-medium" : "text-muted-foreground"}`}
+                          title={overdue(c) ? "Past its deadline" : "Deadline"}
                         >
                           <CalendarClock className="size-2.5" />
                           {new Date(c.deadline).toLocaleDateString()}
@@ -1572,9 +1696,9 @@ export function KanbanSection(props: {
                         ⛔ {c.blockedReason}
                       </p>
                     )}
-                    {/* Progress is operator-entered, or absent. A card mirrored
-                        from the server has no progress channel at all, so it
-                        said nothing rather than drawing a measured "0%" bar. */}
+                    {/* Progress is stored on the card. It is absent (not 0)
+                        when nobody recorded it, so an unrecorded card says so
+                        rather than drawing a measured "0%" bar. */}
                     <div className="flex items-center gap-2 mt-2">
                       {c.progress === null ? (
                         <span className="text-xs text-muted-foreground">
@@ -1600,14 +1724,6 @@ export function KanbanSection(props: {
                       )}
                     </div>
                     <div className="flex items-center gap-1 mt-1.5">
-                      {c.deadline && (
-                        <span
-                          className={`inline-flex items-center gap-1 text-xs font-medium ${overdue(c) ? "text-destructive" : "text-muted-foreground"}`}
-                        >
-                          <CalendarClock className="size-3" />
-                          {new Date(c.deadline).toLocaleDateString()}
-                        </span>
-                      )}
                       <span className="flex-1" />
                       <button
                         type="button"
@@ -1934,18 +2050,6 @@ export function KanbanSection(props: {
                     <Clock className="size-3.5" /> Log minutes
                   </Btn>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <input
-                    value={depsDraft}
-                    onChange={(e) => setDepsDraft(e.target.value)}
-                    aria-label="Depends on card ids"
-                    placeholder="Depends on card ids, comma-separated"
-                    className={`${inputCls} flex-1 min-w-48`}
-                  />
-                  <Btn variant="ghost" onClick={() => void saveDeps(editing)}>
-                    <GitBranch className="size-3.5" /> Save dependencies
-                  </Btn>
-                </div>
               </div>
             )}
 
@@ -1983,7 +2087,7 @@ export function KanbanSection(props: {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Field
                 label="Progress (%)"
-                hint="Yours alone — the server board does not track progress for a card."
+                hint="Percent complete, stored on the card (the server keeps it too)."
               >
                 <div className="flex items-center gap-2">
                   <input
@@ -2105,29 +2209,22 @@ export function KanbanSection(props: {
                 />
               </Field>
             </div>
-            {editing?.history.length > 0 && (
-              <div>
-                <p className="text-xs font-semibold mb-1.5 inline-flex items-center gap-1">
-                  <Flag className="size-3" /> History
-                </p>
-                <div className="space-y-1 max-h-32 overflow-y-auto">
-                  {[...editing.history]
-                    .reverse()
-                    .slice(0, 20)
-                    .map((h, i) => (
-                      <p key={i} className="text-xs text-muted-foreground">
-                        <span className="font-mono">
-                          {h.at
-                            ? new Date(h.at).toLocaleString()
-                            : "time not recorded"}
-                        </span>
-                        {" — "}
-                        {h.text}
-                      </p>
-                    ))}
-                </div>
-              </div>
-            )}
+            <Field
+              label="Acceptance criteria"
+              hint="Definition of done, stored on the card."
+            >
+              <textarea
+                value={editing?.acceptance ?? ""}
+                onChange={(e) =>
+                  setEditing((prev) =>
+                    prev ? { ...prev, acceptance: e.target.value } : prev,
+                  )
+                }
+                rows={2}
+                placeholder="What must be true for this to count as done?"
+                className={inputCls}
+              />
+            </Field>
             <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
               <User className="size-3" aria-hidden="true" />
               Created{" "}
@@ -2404,7 +2501,7 @@ function CardEditor(props: {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <Field
               label="Progress (%)"
-              hint="Yours alone — the server board does not track progress for a card."
+              hint="Percent complete, stored on the card (the server keeps it too)."
             >
               <div className="flex items-center gap-2">
                 <input

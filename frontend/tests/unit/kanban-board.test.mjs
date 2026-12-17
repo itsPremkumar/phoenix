@@ -163,3 +163,102 @@ test("a mirror pairs with its server row by durable identity, not by raw spellin
   assert.equal(merged[0].serverBoardId, "default");
   assert.equal(merged[0].serverVersion, "v2", "the move sends the row's version back");
 });
+
+/* ── KAN-3: a cleared value is a value ────────────────────────────────────── */
+
+test("a server-cleared dependency list and a stopped timer win the merge", () => {
+  const local = [
+    localCard("m", {
+      serverId: "srv-1",
+      dependencies: ["a", "b"],
+      openSessionFor: "human",
+    }),
+  ];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", { source: "kanban", dependencies: [], openSessionFor: null }),
+  ]);
+
+  assert.deepEqual(
+    merged[0].dependencies,
+    [],
+    "an empty list from the owner is 'cleared', not 'keep the old one'",
+  );
+  assert.equal(
+    merged[0].openSessionFor,
+    null,
+    "a null timer from the owner is 'stopped', not 'keep the old one'",
+  );
+});
+
+test("an aggregate row that does not model the timer keeps the local one", () => {
+  // The transitional aggregate carries no timer or dependency data at all;
+  // its null/[] mean "not reported", so they must not clear a real value.
+  const local = [
+    localCard("m", {
+      serverId: "srv-1",
+      dependencies: ["a"],
+      openSessionFor: "human",
+    }),
+  ];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", { source: "legacy", dependencies: [], openSessionFor: null }),
+  ]);
+
+  assert.deepEqual(merged[0].dependencies, ["a"]);
+  assert.equal(merged[0].openSessionFor, "human");
+});
+
+/* ── KAN-5: the mirror carries every field the card model has ────────────── */
+
+test("a server card is mirrored with its progress, deadline, evidence, tests, files and acceptance", () => {
+  const [card] = board.mergeServerCards([], [
+    serverTask("srv-9", {
+      source: "kanban",
+      progress: 40,
+      deadline: "2026-06-01",
+      evidence: "commit abc123",
+      tests: "42 passed",
+      files: ["a.ts", "b.ts"],
+      acceptance: "reviewed and tested",
+    }),
+  ]);
+
+  assert.equal(card.progress, 40);
+  assert.equal(card.deadline, "2026-06-01");
+  assert.equal(card.evidence, "commit abc123");
+  assert.equal(card.tests, "42 passed");
+  assert.deepEqual(card.files, ["a.ts", "b.ts"]);
+  assert.equal(card.acceptance, "reviewed and tested");
+});
+
+test("an existing mirror adopts the server's content fields on the next sync", () => {
+  const local = [
+    localCard("m", {
+      serverId: "srv-1",
+      progress: null,
+      deadline: "",
+      evidence: "",
+      tests: "",
+      files: [],
+      acceptance: "",
+    }),
+  ];
+  const merged = board.mergeServerCards(local, [
+    serverTask("srv-1", {
+      source: "kanban",
+      progress: 75,
+      deadline: "2026-07-01",
+      evidence: "log",
+      tests: "green",
+      files: ["x.rs"],
+      acceptance: "ship it",
+    }),
+  ]);
+
+  assert.equal(merged[0].progress, 75);
+  assert.equal(merged[0].deadline, "2026-07-01");
+  assert.equal(merged[0].evidence, "log");
+  assert.equal(merged[0].tests, "green");
+  assert.deepEqual(merged[0].files, ["x.rs"]);
+  assert.equal(merged[0].acceptance, "ship it");
+});

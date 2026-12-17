@@ -66,7 +66,19 @@ test("Space prevents scrolling and activates once on keyup for the pressed card"
   assert.equal(spacePress.current, null);
 });
 
-test("KanbanSection wires both keyboard phases to the card editor", () => {
-  assert.match(component, /onKeyDown=\{\(e\) =>\s*handleKanbanCardKeyDown/);
-  assert.match(component, /onKeyUp=\{\(e\) =>\s*handleKanbanCardKeyUp/);
+// UX-25: the card was a `role="button"` article containing real buttons (the
+// select toggle, the company/project filters, the arrows) - nested interactive
+// controls inside a button role are invalid ARIA and confusing for assistive
+// tech. The card body is now inert and the card's title is the real button that
+// opens the editor, so the helper above is no longer glued to a fake button.
+test("KanbanSection opens the card from a real button, not a role=button container", () => {
+  assert.doesNotMatch(component, /role="button"/);
+  assert.doesNotMatch(component, /tabIndex=\{0\}/);
+  assert.doesNotMatch(component, /handleKanbanCardKeyDown/);
+  assert.doesNotMatch(component, /handleKanbanCardKeyUp/);
+  assert.match(
+    component,
+    /<button\s+type="button"\s+onClick=\{\(event\) => \{\s*event\.stopPropagation\(\);\s*setEditing\(\{ \.\.\.c \}\);/,
+    "the title is the keyboard-operable control that opens the card",
+  );
 });

@@ -132,6 +132,22 @@ export interface KanbanTask {
   deadline?: string | null;
   /** The task record's acceptance criteria (Definition of Done), or null. */
   acceptance?: string | null;
+  /** Operator-recorded progress, 0-100, or null when none was recorded. */
+  progress?: number | null;
+  /** Paths/artifacts attached to the card. */
+  files?: string[];
+  /** The tests that back the card's completion claim, or null. */
+  tests?: string | null;
+  /** Evidence of completion stored on the card, or null. */
+  evidence?: string | null;
+  /**
+   * The reason the card is blocked, as stored on the server row, or null.
+   *
+   * The plugin card model has this field and `GET /cards` returns it, but the
+   * card update (PATCH) and move routes do not accept it - a value sent there
+   * is silently ignored. It is written through {@link saveCardBlockedReason}.
+   */
+  blockedReason: string | null;
 }
 
 function asEpoch(value: unknown): number | null {
@@ -212,6 +228,16 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
       : [],
     deadline: text(raw.deadline),
     acceptance: text(raw.acceptance),
+    blockedReason: text(raw.blocked_reason),
+    progress:
+      typeof raw.progress === "number" && Number.isFinite(raw.progress)
+        ? raw.progress
+        : null,
+    files: Array.isArray(raw.files)
+      ? (raw.files as unknown[]).map((file) => String(file)).filter((file) => file !== "")
+      : [],
+    tests: text(raw.tests),
+    evidence: text(raw.evidence),
   };
 }
 
@@ -365,6 +391,7 @@ function mergeCardRows(a: KanbanTask, b: KanbanTask): KanbanTask {
     history: primary.history.length ? primary.history : secondary.history,
     deadline: primary.deadline ?? secondary.deadline ?? null,
     acceptance: primary.acceptance ?? secondary.acceptance ?? null,
+    blockedReason: primary.blockedReason ?? secondary.blockedReason,
     boardId: primary.boardId ?? secondary.boardId ?? null,
     version: primary.version ?? secondary.version ?? null,
     cardId: primary.cardId ?? secondary.cardId ?? null,
@@ -428,6 +455,7 @@ export async function listLegacyKanbanTasks(): Promise<KanbanTask[]> {
       openSessionFor: null,
       dependencies: [],
       history: [],
+      blockedReason: null,
     })));
     try {
       return oneRowPerCard([
@@ -484,6 +512,10 @@ function legacyTaskRows(data: unknown): KanbanTask[] {
     openSessionFor: null,
     dependencies: [],
     history: [],
+    blockedReason:
+      typeof t.blocked_reason === "string" && t.blocked_reason.trim()
+        ? t.blocked_reason.trim()
+        : null,
   }));
 }
 
@@ -519,6 +551,20 @@ export async function createPluginCard(
   return pluginCardToTask((data.card as Record<string, unknown>) ?? data, boardId);
 }
 
+/**
+ * Patch a card's editable fields, returning the updated server row.
+ *
+ * The returned row is the server's answer, so its `version` is the row's
+ * CURRENT `updated_at` - a caller that moves the card right after this write
+ * must send that version, not the one it read before, or the versioned move is
+ * refused as a conflict. `boardId` on the result is null: the update route
+ * addresses the card by id and does not know its board.
+ *
+ * There is deliberately no `blocked_reason` in the patch: the plugin's update
+ * route has no such field and silently ignores one sent anyway (verified
+ * against the running plugin - the card came back with `blocked_reason:
+ * null`). A blocked reason is written by {@link saveCardBlockedReason}.
+ */
 export async function updatePluginCard(
   cardId: string,
   patch: {
@@ -528,11 +574,123 @@ export async function updatePluginCard(
     priority?: string | null;
     estimate_hours?: number | null;
     evidence?: string;
+    /**
+     * The due date as the operator entered it. This route has no null-clear for
+     * its string fields: "" is stored as an empty value, which reads back as
+     * "no deadline". The card sync writes a true null when it is emptied.
+     */
+    deadline?: string;
+    /** 0-100; null clears a stored value. */
+    progress?: number | null;
     /** Appended to the card's server-side history trail. */
     comment?: string;
   } & CardScopePatch,
+): Promise<KanbanTask> {
+  const data = await send<Record<string, unknown>>(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`,
+    "PATCH",
+    patch,
+  );
+  return pluginCardToTask((data.card as Record<string, unknown>) ?? data);
+}
+
+/**
+ * Card fields the plugin's update route cannot carry.
+ *
+ * `CardPatch` covers title/description/status/priority/assignee/scope,
+ * progress/deadline/evidence and the estimate - nothing else. Tests, files,
+ * acceptance and the blocked reason are real fields on the stored card, so
+ * they are written by {@link saveCardSyncFields}.
+ */
+export interface CardSyncFields {
+  blocked_reason?: string | null;
+  tests?: string | null;
+  files?: string[];
+  acceptance?: string | null;
+  deadline?: string | null;
+  evidence?: string | null;
+}
+
+/**
+ * Write card fields the update route does not accept through the card sync.
+ *
+ * The plugin's full-card `sync` route saves a `KanbanCard` verbatim, so the
+ * row is read, only the changed fields are applied, and the card synced back.
+ * `boardId` must be the board the row was read from: the store keeps cards
+ * under it. Nothing is written when every requested field already holds the
+ * requested value, and `undefined` means "leave this field alone".
+ *
+ * The read-then-write has the same last-write-wins window as the plugin's own
+ * update route (it is not a compare-and-set); the stage move that precedes a
+ * block is still the versioned one.
+ */
+export async function saveCardSyncFields(
+  cardId: string,
+  boardId: string,
+  fields: CardSyncFields,
 ): Promise<void> {
-  await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "PATCH", patch);
+  const card = await get<Record<string, unknown>>(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`,
+  );
+  const next: Record<string, unknown> = { ...card };
+  let changed = false;
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const current = card[key] ?? null;
+    if (JSON.stringify(current) === JSON.stringify(value)) continue;
+    next[key] = value;
+    changed = true;
+  }
+  if (!changed) return;
+  await send(`${KANBAN_PLUGIN_BASE}/sync`, "POST", {
+    board_id: boardId || "default",
+    cards: [next],
+  });
+}
+
+/**
+ * Store (or clear) a card's blocked reason on the server row.
+ *
+ * The card update and move routes cannot carry this field, so it goes through
+ * {@link saveCardSyncFields}.
+ */
+export async function saveCardBlockedReason(
+  cardId: string,
+  boardId: string,
+  reason: string | null,
+): Promise<void> {
+  await saveCardSyncFields(cardId, boardId, {
+    blocked_reason: reason?.trim() ? reason.trim() : null,
+  });
+}
+
+/**
+ * Carry the server's stored blocked reason onto the matching board card.
+ *
+ * The board merge copies the fields it models, and the blocked reason is not
+ * one of them yet, so a fresh client would otherwise show a blocked card with
+ * no reason even though the server row has one. Matching uses the durable card
+ * id - the same identity the board uses for mirrors and moves. A server row
+ * with no reason leaves the local value alone: the update route cannot clear
+ * it, so an empty server field is not evidence the local text is stale.
+ */
+export function applyServerBlockedReasons<
+  T extends { serverId?: string | null; blockedReason: string },
+>(cards: T[], server: KanbanTask[]): T[] {
+  const reasonByCard = new Map<string, string>();
+  for (const task of server) {
+    const durable = durableCardId(task.cardId?.trim() || task.id);
+    if (durable && task.blockedReason) reasonByCard.set(durable, task.blockedReason);
+  }
+  if (!reasonByCard.size) return cards;
+  return cards.map((card) => {
+    const serverId = card.serverId?.trim();
+    if (!serverId) return card;
+    const reason = reasonByCard.get(durableCardId(serverId));
+    return reason === undefined || reason === card.blockedReason
+      ? card
+      : { ...card, blockedReason: reason };
+  });
 }
 
 export async function deletePluginCard(cardId: string): Promise<void> {
@@ -574,7 +732,7 @@ export async function createRecurringCard(
     everySeconds: number;
   },
 ): Promise<RecurringCardDef> {
-  const data = await send<Record<string, unknown>>(
+  const data = await send<{ definition?: RecurringCardDef }>(
     `${KANBAN_PLUGIN_BASE}/recurring?board_id=${encodeURIComponent(boardId)}`,
     "POST",
     {
@@ -588,7 +746,13 @@ export async function createRecurringCard(
       trigger: { schedule_type: "interval", every_seconds: Math.max(60, input.everySeconds) },
     },
   );
-  return data as unknown as RecurringCardDef;
+  // The plugin answers with the stored definition inside an envelope
+  // (`{definition: {...}}`); returning the envelope as if it were the card left
+  // every caller reading undefined fields off it.
+  if (!data.definition) {
+    throw new Error("The board answered the recurring-card create without the definition.");
+  }
+  return data.definition;
 }
 
 export async function deleteRecurringCard(defId: string, boardId = "default"): Promise<void> {

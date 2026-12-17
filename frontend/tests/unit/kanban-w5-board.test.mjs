@@ -291,8 +291,10 @@ test("rows with no id at all are kept rather than silently discarded", () => {
 });
 
 test("the board merges the two card sources through the identity dedupe", () => {
+  // The merge is still the inner step; the server's stored blocked reason is
+  // applied on top of it (D-39), so the whole pipeline is pinned, not loosened.
   assert.match(
     component,
-    /setCards\(dedupeCardsByIdentity\(mergeServerCards\(local, server\)\)\)/,
+    /setCards\(\s*applyServerBlockedReasons\(\s*dedupeCardsByIdentity\(mergeServerCards\(local, server\)\),\s*server,?\s*\),\s*\)/,
   );
 });

@@ -58,17 +58,17 @@ export interface Card {
   /**
    * Operator-entered progress, 0-100 — or `null` for "not recorded".
    *
-   * This was `number` and defaulted to 0, which meant a card mirrored from the
-   * server rendered a measured "0%" bar for a card the server tracks no
-   * progress for at all. The server's `KanbanTask` has no progress field, so
-   * there is nothing to mirror and the honest value is absent. A number here
-   * always means somebody typed it.
+   * This was `number` and defaulted to 0, which meant a card with no recorded
+   * progress rendered a measured "0%" bar. `null` means nobody recorded one; a
+   * number always means somebody did (the server card model stores it too).
    */
   progress: number | null;
   deadline: string;
   blockedReason: string;
   evidence: string;
   tests: string;
+  /** The card's acceptance criteria (Definition of Done), or "". */
+  acceptance: string;
   history: HistoryEntry[];
   /** The effort the card is expected to take, in hours, or null. */
   estimateHours: number | null;
@@ -116,6 +116,7 @@ export function emptyCard(): Card {
     blockedReason: "",
     evidence: "",
     tests: "",
+    acceptance: "",
     history: [{ at: now, text: "Card created." }],
     estimateHours: null,
     timeSpentSeconds: 0,
@@ -170,23 +171,54 @@ export function loadCards(): Card[] {
   return inMemoryCards.slice(0, MAX_CARDS);
 }
 
-/** Hydrate the Kanban card store from SurrealDB `operator_pref` (`ui.kanban_cards`). */
-export async function hydrateKanbanCards(): Promise<Card[]> {
+/**
+ * Hydrate the Kanban card store from SurrealDB `operator_pref` (`ui.kanban_cards`).
+ *
+ * A failed read keeps the existing board - it is not an empty board - and its
+ * reason is handed to `onError` so the board can say the read failed instead of
+ * rendering the empty in-memory default as "you have no cards". Stored stages
+ * are normalized to the columns the board renders: a card persisted as
+ * `ready` (the old spelling of `todo`) was counted in the totals but matched
+ * no column, so it was invisible.
+ */
+export async function hydrateKanbanCards(
+  onError?: (reason: string) => void,
+): Promise<Card[]> {
   try {
     const { readServerPreference } = await import("./preferences");
     const result = await readServerPreference<{ cards?: Card[] }>(KANBAN_PREF_NS);
-    // A failed read keeps the existing board; it is not an empty board.
-    if (!result.ok) return loadCards();
-    if (result.value && Array.isArray(result.value.cards)) {
-      inMemoryCards = result.value.cards.slice(0, MAX_CARDS);
+    if (!result.ok) {
+      onError?.(result.reason);
+      return loadCards();
     }
-  } catch {
+    if (result.value && Array.isArray(result.value.cards)) {
+      inMemoryCards = result.value.cards
+        .slice(0, MAX_CARDS)
+        .map((card) => ({
+          ...card,
+          status: normalizeStatus(card.status),
+          // A field added after this store first shipped is absent on older
+          // saved rows; the card contract says "" means none.
+          acceptance: card.acceptance ?? "",
+        }));
+    }
+  } catch (error) {
     // Keep existing in-memory state when server is unreachable.
+    onError?.(error instanceof Error ? error.message : String(error));
   }
   return loadCards();
 }
 
-function write(cards: Card[]): void {
+/**
+ * Persist the board, reporting a failed write instead of swallowing it.
+ *
+ * The write is asynchronous and the board has already painted the new card, so
+ * a failure must reach the caller: `writeServerPreference` restores the
+ * previous board through the rollback, and `onError` lets the board undo its
+ * optimistic row and say why. The old `.catch(() => {})` left the card on
+ * screen as if it had been saved.
+ */
+function write(cards: Card[], onError?: (reason: string) => void): void {
   const previous = inMemoryCards;
   inMemoryCards = cards.slice(0, MAX_CARDS);
   void import("./preferences")
@@ -194,10 +226,12 @@ function write(cards: Card[]): void {
       writeServerPreference(KANBAN_PREF_NS, { cards: inMemoryCards }, () => {
         inMemoryCards = previous;
       }))
-    .catch(() => {});
+    .catch((error: unknown) => {
+      onError?.(error instanceof Error ? error.message : String(error));
+    });
 }
 
-export function saveCard(card: Card, note?: string): Card[] {
+export function saveCard(card: Card, note?: string, onError?: (reason: string) => void): Card[] {
   const cards = [...loadCards()];
   const now = new Date().toISOString();
   const next: Card = {
@@ -208,17 +242,17 @@ export function saveCard(card: Card, note?: string): Card[] {
   const i = cards.findIndex((c) => c.id === card.id);
   if (i >= 0) cards[i] = next;
   else cards.unshift(next);
-  write(cards);
+  write(cards, onError);
   return cards;
 }
 
-export function deleteCard(id: string): Card[] {
+export function deleteCard(id: string, onError?: (reason: string) => void): Card[] {
   const cards = loadCards().filter((c) => c.id !== id);
-  write(cards);
+  write(cards, onError);
   return cards;
 }
 
-export function clearBoard(): void {
+export function clearBoard(onError?: (reason: string) => void): void {
   const previous = inMemoryCards;
   inMemoryCards = [];
   void import("./preferences")
@@ -226,7 +260,9 @@ export function clearBoard(): void {
       writeServerPreference(KANBAN_PREF_NS, { cards: [] }, () => {
         inMemoryCards = previous;
       }))
-    .catch(() => {});
+    .catch((error: unknown) => {
+      onError?.(error instanceof Error ? error.message : String(error));
+    });
 }
 
 /**
@@ -236,10 +272,9 @@ export function clearBoard(): void {
  * the card asserting things the server never said:
  *
  *  * `progress: 0` — `emptyCard()`'s default, painted as a measured "0%" bar on
- *    a card the server tracks no progress for. The board has no progress
- *    channel for a server card, so the field is left at the local default and
- *    the card is flagged `serverManaged`; the view states the progress is
- *    local-only rather than reporting a fabricated zero.
+ *    a card with no recorded progress. The card model does carry progress, so
+ *    the server's value is mirrored when it has one and stays absent (null)
+ *    when it does not; a number here always means somebody recorded it.
  *  * `createdAt: <now>` — the card editor printed "Created <the moment the page
  *    loaded>" for a card the server created months ago. `ServerTask.createdAt`
  *    is the server's own `created_at` (epoch seconds), so it is used when
@@ -261,9 +296,14 @@ function serverToCard(t: ServerTask): Card {
     status: normalizeStatus(t.status),
     priority: serverPriority(t.priority) ?? base.priority,
     agent: t.assignee || null,
-    // The server has no progress channel, so this stays absent rather than
-    // inheriting a measured 0%.
-    progress: null,
+    // The card model carries these; dropping them made a mirrored card lose
+    // facts the server had sent (and the editor claim there were none).
+    progress: t.progress ?? null,
+    deadline: t.deadline ?? "",
+    evidence: t.evidence ?? "",
+    tests: t.tests ?? "",
+    files: Array.isArray(t.files) ? t.files : [],
+    acceptance: t.acceptance ?? "",
     createdAt,
     updatedAt,
     history: Array.isArray(t.history) && t.history.length
@@ -355,13 +395,32 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         projectName:
           t.projectName !== undefined ? (t.projectName ?? "") : existing.projectName,
         // The server owns a card's logged time, timer, estimate, and
-        // dependencies the same way it owns the stage.
+        // dependencies the same way it owns the stage. For a canonical row an
+        // empty list or a null timer is a VALUE the server holds ("cleared" /
+        // "stopped"), not a missing one: the length check and `??` fallback
+        // here resurrected a cleared dependency list and a stopped timer on
+        // every sync. Aggregate rows do not model these fields at all, so
+        // they keep the fallback rather than clearing what they never read.
         timeSpentSeconds: t.timeSpentSeconds ?? existing.timeSpentSeconds,
-        openSessionFor: t.openSessionFor ?? existing.openSessionFor,
+        openSessionFor:
+          t.source === "kanban"
+            ? t.openSessionFor
+            : (t.openSessionFor ?? existing.openSessionFor),
         estimateHours: t.estimateHours ?? existing.estimateHours,
-        dependencies: Array.isArray(t.dependencies) && t.dependencies.length
-          ? t.dependencies
-          : existing.dependencies,
+        dependencies:
+          t.source === "kanban"
+            ? t.dependencies
+            : Array.isArray(t.dependencies) && t.dependencies.length
+              ? t.dependencies
+              : existing.dependencies,
+        // Content fields the row carries. The server's value wins when it
+        // sent one; a field it does not model keeps the operator's edit.
+        progress: t.progress ?? existing.progress ?? null,
+        deadline: t.deadline ?? existing.deadline,
+        evidence: t.evidence ?? existing.evidence,
+        tests: t.tests ?? existing.tests,
+        files: Array.isArray(t.files) && t.files.length ? t.files : existing.files,
+        acceptance: t.acceptance ?? existing.acceptance,
         // The server's own clock, when it sent one. Never `new Date()`.
         updatedAt:
           t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : existing.updatedAt,
