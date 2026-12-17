@@ -432,19 +432,48 @@ function readTotal(body: unknown): number {
   return typeof total === "number" && Number.isFinite(total) && total >= 0 ? Math.floor(total) : 0;
 }
 
+/** Run states in which a run can no longer produce anything new. */
+const TERMINAL_RUN_STATES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
+
+/** The run state a record reports, or "" when it reports none. */
+function runState(record: Record<string, unknown>): string {
+  return typeof record.state === "string" ? record.state : "";
+}
+
+/**
+ * The next event id for a synthesized re-join frame.
+ *
+ * The reducer identifies an event by (run, event id) and drops anything it has
+ * already seen. A re-join that restarts its ids at 1 is therefore
+ * indistinguishable from a replay of the stream it continues: the answer
+ * snapshot is discarded, and the `end` frame may be accepted for a run that is
+ * still going. The live bridge counts its frames from 1, so these ids are
+ * drawn from a range it cannot reach (epoch milliseconds, scaled) and only
+ * ever increase: unique across re-joins, and ordered after every earlier part,
+ * so a replayed snapshot sorts last and replaces the partial text.
+ */
+let lastJoinEventId = 0;
+function nextJoinEventId(): number {
+  lastJoinEventId = Math.max(Date.now() * 1000, lastJoinEventId + 1);
+  return lastJoinEventId;
+}
+
 /**
  * Rejoin a run.
  *
  * The UI re-joins a run when its connection dropped mid-answer, and it
  * expects an event stream. The runtime answers a re-join with the run's
  * recorded state, so the relay turns that state into the frames the UI's
- * reducer reads: the run's identity, the answer the run produced, and the
- * end of the stream.
+ * reducer reads: the run's identity, the answer the run produced, and - only
+ * when the run reports itself finished - the end of the stream.
  *
  * The answer is not on the run record — it is the run's message in the
  * conversation, so that is where it is read from. A run that has not
  * finished yet is waited for, because a re-join that returned an empty
- * answer would read as "the agent said nothing".
+ * answer would read as "the agent said nothing". A run still going when the
+ * wait runs out is replayed without `end`: the client cannot know it ended,
+ * so it must keep its bounded retry ladder rather than declare a partial
+ * answer complete.
  */
 async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Response> {
   const runId = context.params.run;
@@ -453,16 +482,13 @@ async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Re
   if (!run) {
     return jsonResponse({ detail: `run ${runId} was not found` }, 404);
   }
-  const state = run.state && typeof run.state === "object" ? (run.state as Record<string, unknown>) : {};
-  const threadId = typeof state.thread_id === "string" ? state.thread_id : context.params.id;
+  const threadId = typeof run.thread_id === "string" ? run.thread_id : context.params.id;
   if (!threadId) return jsonResponse({ detail: "thread id is required" }, 400);
   const answer = await answerOfRun(threadId, runId, backend);
 
   const frames: string[] = [];
-  let eventId = 0;
   const push = (event: string, data: unknown) => {
-    eventId += 1;
-    frames.push(`id: ${eventId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    frames.push(`id: ${nextJoinEventId()}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   push("metadata", { run_id: runId, thread_id: threadId });
   if (answer) {
@@ -473,7 +499,12 @@ async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Re
       additional_kwargs: {},
     });
   }
-  push("end", { run_id: runId, message_id: null });
+  // Only a finished run is closed. `end` is the client's proof that the answer
+  // is whole; synthesizing it for a run that is still going marks a truncated
+  // answer complete while more is still being written.
+  if (TERMINAL_RUN_STATES.has(runState(run))) {
+    push("end", { run_id: runId, message_id: null });
+  }
   return new Response(frames.join(""), {
     status: 200,
     headers: {
@@ -501,8 +532,7 @@ async function waitForRun(
     const body = await response.json();
     const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
     last = record;
-    const state = typeof record.state === "string" ? record.state : "";
-    if (["completed", "failed", "cancelled"].includes(state)) return record;
+    if (TERMINAL_RUN_STATES.has(runState(record))) return record;
     await new Promise((resolve) => setTimeout(resolve, REJOIN_POLL_INTERVAL_MS));
   }
   return last;

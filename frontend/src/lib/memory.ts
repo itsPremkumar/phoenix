@@ -970,28 +970,38 @@ export async function promoteSensoryFrame(
   );
 }
 
+/** The server's own account of a failed blackboard stream, kept as a sentence. */
+function blackboardErrorMessage(data: unknown): string {
+  const payload = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const message = typeof payload.message === "string" ? payload.message.trim() : "";
+  return message || "the blackboard stream reported an error";
+}
+
 /**
  * Stream real-time snapshots and updates of a substrate blackboard section via Server-Sent Events (SSE).
- * Connects to `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream`.
+ * Connects to `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream?follow=true`.
  * Returns a teardown function that closes the connection.
  */
 export function streamBlackboardSection(
   section: string,
   onEntry: (entry: any) => void,
-  onError?: (err: Event) => void,
+  onError?: (err: Event | Error) => void,
 ): () => void {
   if (typeof EventSource === "undefined") {
     return () => {};
   }
-  const url = `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream`;
+  // `follow=true` is what keeps this a stream: without it the server answers
+  // one snapshot, closes, and EventSource reopens the same one-shot request
+  // forever. With it, the server keeps sending updates until it closes.
+  const url = `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream?follow=true`;
   // NativeAuto: EventSource reopens this headerless stream on its own. The
   // previous loop left it open on error too, so no manual backoff or refetch
-  // hook is introduced here. The three frame names are unchanged.
+  // hook is introduced here.
   const contract: SseContract = {
     name: "substrate-blackboard",
     url,
     policy: "NativeAuto",
-    events: ["blackboard_snapshot", "blackboard_update", "message"],
+    events: ["blackboard_snapshot", "blackboard_update", "error", "message"],
     description: "Headerless live blackboard snapshots and updates.",
   };
 
@@ -1010,7 +1020,16 @@ export function streamBlackboardSection(
     events: contract.events,
     policy: contract.policy,
     contract,
-    onEvent: (_type, data) => handleMessage(data),
+    onEvent: (type, data) => {
+      // A failed blackboard read arrives as a named `error` frame and the
+      // server then closes the stream. Ignoring it dropped the only account of
+      // why the stream stopped, and the browser silently reopened it.
+      if (type === "error") {
+        onError?.(new Error(blackboardErrorMessage(data)));
+        return;
+      }
+      handleMessage(data);
+    },
     ...(onError ? { onConnectionError: onError } : {}),
   });
 }

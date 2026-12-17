@@ -471,15 +471,17 @@ test("promoteSensoryFrame posts to the sensory promote route", async () => {
   }]);
 });
 
-test("streamBlackboardSection connects EventSource to the stream route and cleans up", () => {
+test("streamBlackboardSection follows the stream and cleans up", () => {
   const originalEventSource = globalThis.EventSource;
   const events = [];
+  const sources = [];
   let closed = false;
 
   class MockEventSource {
     constructor(url) {
       this.url = url;
       this.listeners = {};
+      sources.push(this);
     }
     addEventListener(name, fn) {
       this.listeners[name] = fn;
@@ -497,6 +499,15 @@ test("streamBlackboardSection connects EventSource to the stream route and clean
     });
 
     assert.equal(typeof cleanup, "function");
+    assert.equal(
+      sources[0].url,
+      "/api/memory/substrate/blackboard/alerts/stream?follow=true",
+      "without follow the server answers one snapshot, closes, and the browser reopens forever",
+    );
+    assert.ok(
+      Object.keys(sources[0].listeners).includes("error"),
+      "the server's error frame is a frame the client listens for",
+    );
     cleanup();
     assert.equal(closed, true);
   } finally {

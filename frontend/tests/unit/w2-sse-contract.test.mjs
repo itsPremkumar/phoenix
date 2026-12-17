@@ -149,14 +149,22 @@ test("the memory blackboard stream keeps its frame names, payloads and teardown"
   );
   const source = FakeEventSource.instances[0];
   const names = [...source.listeners.keys()].sort();
-  assert.deepEqual(names, ["blackboard_snapshot", "blackboard_update", "message"]);
-  assert.equal(source.url, "/api/memory/substrate/blackboard/team%2Falpha/stream");
+  assert.deepEqual(names, ["blackboard_snapshot", "blackboard_update", "error", "message"]);
+  assert.equal(
+    source.url,
+    "/api/memory/substrate/blackboard/team%2Falpha/stream?follow=true",
+    "the server streams one snapshot and closes unless follow is requested",
+  );
   source.emit("blackboard_snapshot", '{"entries":[{"key":"a"},{"key":"b"}]}');
   source.emit("blackboard_update", '{"key":"c"}');
   assert.deepEqual(entries, [{ key: "a" }, { key: "b" }, { key: "c" }]);
+  source.emit("error", '{"message":"the blackboard could not be read","section":"team/alpha"}');
+  assert.equal(errors.length, 1, "the server's error frame reaches the caller");
+  assert.ok(errors[0] instanceof Error);
+  assert.match(errors[0].message, /could not be read/);
   const event = { type: "error" };
   source.onerror(event);
-  assert.deepEqual(errors, [event]);
+  assert.deepEqual(errors.at(-1), event);
   assert.equal(source.closed, false, "NativeAuto does not close on error");
   dispose();
   assert.equal(source.closed, true);

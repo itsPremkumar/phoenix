@@ -808,9 +808,26 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       if (kind === "typing") {
         const actor = String(event.actor ?? "");
         if (actor && actor !== OPERATOR) {
-          setTypingWho(actor);
-          if (typingTimer.current) window.clearTimeout(typingTimer.current);
-          typingTimer.current = window.setTimeout(() => setTypingWho(null), 3000);
+          // The frame is {type:"typing", actor, data:{is_typing}}. A
+          // retraction is the actor saying they stopped; showing them for
+          // another 3 seconds contradicts it. Only an explicit false
+          // retracts - a legacy frame without the field still means typing.
+          const payload = event.data;
+          const isTyping =
+            payload && typeof payload === "object"
+              ? (payload as Record<string, unknown>).is_typing
+              : undefined;
+          if (isTyping === false) {
+            setTypingWho((prev) => (prev === actor ? null : prev));
+            if (typingTimer.current) {
+              window.clearTimeout(typingTimer.current);
+              typingTimer.current = null;
+            }
+          } else {
+            setTypingWho(actor);
+            if (typingTimer.current) window.clearTimeout(typingTimer.current);
+            typingTimer.current = window.setTimeout(() => setTypingWho(null), 3000);
+          }
         }
         return;
       }

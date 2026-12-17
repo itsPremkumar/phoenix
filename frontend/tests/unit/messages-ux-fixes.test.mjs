@@ -264,3 +264,27 @@ test("the @ button uses the caret-aware insert", () => {
     "appending at the end is the defect",
   );
 });
+
+/* -- RT-11: a typing retraction clears the indicator ---------------------- */
+
+test("a typing retraction clears the actor instead of showing them typing for 3s", () => {
+  const start = HOOK.indexOf('if (kind === "typing")');
+  assert.ok(start > -1, "the typing branch lives in the room-event handler");
+  const end = HOOK.indexOf('if (kind === "poll"', start);
+  const branch = HOOK.slice(start, end > start ? end : undefined);
+  // The frame is {type:"typing", actor, data:{is_typing}}; only an explicit
+  // false retracts - a legacy frame without the field still means "typing".
+  assert.match(branch, /\.is_typing/, "the frame's is_typing value is read");
+  assert.match(branch, /=== false/, "only an explicit false retracts");
+  const retractAt = branch.indexOf("=== false");
+  const timerAt = branch.indexOf("setTimeout");
+  assert.ok(
+    retractAt > -1 && timerAt > retractAt,
+    "the retraction is handled before the 3s auto-clear is armed",
+  );
+  assert.match(
+    branch,
+    /setTypingWho\(\(prev\) => \(prev === actor \? null : prev\)\)/,
+    "the retraction clears only the actor who retracted",
+  );
+});

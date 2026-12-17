@@ -40,6 +40,10 @@ const { RULES, matchRule, phoenixPath, extractPrompt, threadRunRequest } = await
 const transform = await import(moduleUrl("transform"));
 const { translateRunStream } = await import(moduleUrl("sse"));
 const { relay } = await import(moduleUrl("proxy"));
+// The chat reducer lives beside the relay, not inside it: the re-join tests below
+// fold the relay's synthesized frames through the exact reducer the client runs.
+const { moduleUrl: libModuleUrl } = await import("../../support/test-modules.mjs");
+const { createSseState, reduceSse, streamMessages } = await import(libModuleUrl("sse-reducer"));
 
 /* ── The rule table ─────────────────────────────────────────────────────── */
 
@@ -868,6 +872,146 @@ test("a re-joined run that does not exist is reported as missing", async () => {
       "/threads/thread-1/runs/run-9/join",
     );
     assert.equal(response.status, 404);
+  } finally {
+    stub.restore();
+  }
+});
+
+/** Parse one relay SSE body into the frames the chat reducer reads. */
+function sseFrames(text) {
+  const frames = [];
+  for (const block of text.split(/\n\n/)) {
+    const frame = { event: "message", id: undefined, data: undefined };
+    const data = [];
+    for (const line of block.split(/\n/)) {
+      if (line.startsWith("id:")) frame.id = line.slice(3).trim();
+      else if (line.startsWith("event:")) frame.event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) continue;
+    frame.data = JSON.parse(data.join("\n"));
+    frames.push(frame);
+  }
+  return frames;
+}
+
+/** The event ids a relay SSE body carries, in order. */
+function eventIds(text) {
+  return [...text.matchAll(/^id: (\d+)$/gm)].map((match) => BigInt(match[1]));
+}
+
+/** A runtime stub for one chat run: its record state and its stored answer. */
+function runStub(options) {
+  return stubFetch(async (url) => {
+    if (url.includes("/api/runs/run-1")) {
+      const state = options.state();
+      if (state === null) return new Response("", { status: 500 });
+      return new Response(
+        JSON.stringify({ id: "run-1", thread_id: "thread-1", state }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url.includes("/api/threads/thread-1/messages")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "m2",
+              role: "assistant",
+              parts: [{ type: "text", text: options.answer }],
+              run_id: "run-1",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response("", { status: 404 });
+  });
+}
+
+test("a re-join's answer snapshot wins over the deltas it continues", async () => {
+  // The live bridge writes numeric ids from 1, so a re-join that restarted its
+  // own counter at 1 used to be indistinguishable from a replay: the reducer
+  // dropped the whole answer snapshot as already-seen (and could accept the
+  // synthesized `end` while the run was still going).
+  const stub = runStub({ state: () => "completed", answer: "the answer" });
+  try {
+    let state = createSseState("run-1");
+    state = reduceSse(state, {
+      event: "messages",
+      id: "1",
+      data: [{ type: "AIMessageChunk", id: "phx-stream-run-1", content: "Part" }, {}],
+    });
+    state = reduceSse(state, {
+      event: "messages",
+      id: "2",
+      data: [{ type: "AIMessageChunk", id: "phx-stream-run-1", content: "ial" }, {}],
+    });
+    const response = await relay(
+      relayRequest("/threads/thread-1/runs/run-1/join"),
+      "/threads/thread-1/runs/run-1/join",
+    );
+    for (const frame of sseFrames(await response.text())) state = reduceSse(state, frame);
+    assert.equal(
+      streamMessages(state)[0].content,
+      "the answer",
+      "the re-joined snapshot replaces the partial text instead of being dropped",
+    );
+    assert.equal(state.ended, true, "a completed run is declared ended");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("successive re-joins never reuse an event id", async () => {
+  const stub = runStub({ state: () => "completed", answer: "the answer" });
+  try {
+    const first = eventIds(
+      await (await relay(
+        relayRequest("/threads/thread-1/runs/run-1/join"),
+        "/threads/thread-1/runs/run-1/join",
+      )).text(),
+    );
+    const second = eventIds(
+      await (await relay(
+        relayRequest("/threads/thread-1/runs/run-1/join"),
+        "/threads/thread-1/runs/run-1/join",
+      )).text(),
+    );
+    assert.ok(first.length > 0 && second.length > 0, "both re-joins carried frames");
+    const highest = first.at(-1);
+    for (const id of second) {
+      assert.ok(
+        id > highest,
+        `re-join id ${id} must sort after the earlier re-join's ${highest}`,
+      );
+    }
+  } finally {
+    stub.restore();
+  }
+});
+
+test("a run that has not been confirmed finished is never declared ended", async () => {
+  // The run read answers `running` once, then stops answering: the re-join knows
+  // only that it does not know the run ended, so it must not synthesize `end`.
+  let polls = 0;
+  const stub = runStub({
+    state: () => (polls++ === 0 ? "running" : null),
+    answer: "still going",
+  });
+  try {
+    const response = await relay(
+      relayRequest("/threads/thread-1/runs/run-1/join"),
+      "/threads/thread-1/runs/run-1/join",
+    );
+    const text = await response.text();
+    assert.match(text, /event: messages\/partial/, "the recorded answer is still replayed");
+    assert.doesNotMatch(
+      text,
+      /event: end/,
+      "an unfinished run must keep the client retrying, not declare the answer complete",
+    );
   } finally {
     stub.restore();
   }
