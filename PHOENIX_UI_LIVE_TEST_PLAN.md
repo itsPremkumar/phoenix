@@ -173,6 +173,52 @@ console/network cleanliness. A case passes only when all four agree.
 - A provider outage is BLOCKED after three lanes are tried - never FAIL.
 - Any defect found is filed in the register and fixed by a subagent on exclusive paths, then the same case and a changed variant are re-run.
 
+## Tier 8 - full real-time matrix: project + bots + messages + kanban
+
+Executed in this order, every case in the real UI, verified on UI + API + DB read-back + console:
+
+### A. Bots
+- **B-01** Create bot from the UI -> listed in the bot roster and `/api/bots`.
+- **B-02** Edit bot settings (role, department, model) -> persists after reload.
+- **B-03** Bot appears in the chat @ palette and in the room "Bot to add" list.
+- **B-04** Bot detail page (`/bots/<handle>`) renders every section; unknown handle shows an honest empty state.
+- **B-05** Delete a bot -> gone from roster, room members, project crew.
+- **B-06** Bot mode in chat: selected bot answers as that persona.
+
+### B. Project with bots
+- **PR-01** Create project with instructions (single text field) -> persists and is reported back.
+- **PR-02** Add 2 bots to the project crew -> crew panel lists both; `/api/projects/{id}/members` agrees.
+- **PR-03** Project room provisioned at the 2nd crew member -> appears in Messages.
+- **PR-04** Bot workspace rail shows ONLY that bot's projects (D-20).
+- **PR-05** Project settings: change instructions/status -> persisted, no folder/company cleared.
+- **PR-06** Project detail tabs (Overview, Crew & room, Board, Conversations, Memory, Governance, Activity, Work & cost, Autonomy) each render real data.
+- **PR-07** Delete project -> conversations/room handled, no orphans.
+
+### C. Messages (real-time)
+- **MS-01** Project room opens cleanly (D-6/D-14 fixed).
+- **MS-02** Send a message -> persisted (`/api/groups/{name}/messages`).
+- **MS-03** Second tab receives the message live, no reload.
+- **MS-04** Mention a bot -> ACK; the real reply dispatch is D-17 (blocked until implemented).
+- **MS-05** Add/remove a room member -> roster updates.
+- **MS-06** Room details: Members/Activity/Polls/Files tabs render.
+- **MS-07** Room stream survives a backend restart (reconnect, no duplicate messages).
+
+### D. Kanban
+- **K-01** Per-project board tab exists with count.
+- **K-02** Create task from the board UI -> card appears, persists.
+- **K-03** Create task via agent tool -> same card in UI.
+- **K-04** Move a card across columns -> status persists after reload.
+- **K-05** Edit card fields (title, description, evidence) -> saved.
+- **K-06** Delete a card -> gone after reload.
+- **K-07** Two tabs: a card change in tab A appears in tab B live (board live sync).
+- **K-08** Board filter by project shows only that project's cards.
+
+### E. Cross-surface real-time
+- **X-01** Bot added to project -> bot rail, crew panel and room membership agree live.
+- **X-02** Room message -> notifications/board/activity surfaces update as designed.
+- **X-03** Everything above survives: reload, and a backend restart (read-back identical).
+- **X-04** Console stays free of errors through the whole matrix.
+
 ## Defect protocol (closed loop, subagent-owned fixes)
 
 Every failure gets a row: `D-<n>`, case ID, exact prompt, observed vs expected,
@@ -248,7 +294,8 @@ matching automated test (frontend unit or Rust crate test). Record all four.
 | D-16 | P-03 | env | `vireonix` returned HTTP 502 twice in a row during project file creation; case recorded BLOCKED, not failed | environment, retry/reset |
 | D-17 | M-03/M-04 | S2 | Group room with 2 bot members: mentioning both yields only a canned "Acknowledged by @bot ... standing by" system line; no bot run is created (`/api/runs` shows none) and no actual answer appears | investigate subagent dispatched |
 | D-18 | M-01 | S3 | `/bots/` with an empty handle renders a completely blank page instead of the bot list or a "select a bot" state | open |
-| D-19 | M-03 | S2 | The system ACK writes the shared reply-admission key (`plugin.bot_reply.admission.v1:{group}:{message}:{bot}`), so a later real reply for the same mention is refused as a duplicate even though no reply ever existed | open - fix in `groups.rs` after D-14's owner releases the file |
+| D-19 | M-03 | S2 | The system ACK writes the shared reply-admission key (`plugin.bot_reply.admission.v1:{group}:{message}:{bot}`), so a later real reply for the same mention is refused as a duplicate even though no reply ever existed | fix subagent running |
+| D-20 | M-02 | S2 | In a bot's workspace rail the Projects list is unfiltered (all projects shown for every bot) even though per-project membership exists; the rail documents bot-scoped threads but not projects | fix subagent running |
 
 ### Improvements
 
