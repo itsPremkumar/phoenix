@@ -39,7 +39,12 @@ import {
   type ProactiveEngineConfig,
   type ProactiveEngineStatus,
   type ProactiveJudgmentMode,
+  type ProactiveSignalKind,
   type SuperagentOverview,
+  PROACTIVE_ATTENTION_STATES,
+  PROACTIVE_SIGNAL_KINDS,
+  isProactiveAttentionState,
+  isProactiveSignalKind,
   activatePlan,
   approvePlan,
   candidateDecision,
@@ -93,6 +98,14 @@ const STATUS_FILTERS: ProactiveCandidateStatusFilter[] = [
   "expired",
   "all",
 ];
+
+/** Display names for the server's AttentionState wire words. */
+const ATTENTION_LABELS: Record<ProactiveAttentionState, string> = {
+  engaged: "Engaged",
+  available: "Available",
+  away: "Away",
+  do_not_disturb: "Do Not Disturb",
+};
 
 function when(value: string | null | undefined): string {
   if (!value) return "not reported";
@@ -161,7 +174,7 @@ export function ProactiveSection() {
   const [superagentOverview, setSuperagentOverview] = useState<SuperagentOverview | null>(null);
   const [tickSummary, setTickSummary] = useState("Investigate recurring CI build failure on main");
   const [tickDetail, setTickDetail] = useState("Detected 3 consecutive CI failures on main; dispatch autonomous diagnosis ticket.");
-  const [tickKind, setTickKind] = useState("automation_failed");
+  const [tickKind, setTickKind] = useState<ProactiveSignalKind>("automation_failed");
   const [tickStrength, setTickStrength] = useState<"explicit" | "inferred">("explicit");
 
   const [events, setEvents] = useState<Record<string, ProactiveCandidateEvent[]>>({});
@@ -580,24 +593,34 @@ export function ProactiveSection() {
                         </select>
                       </SettingsRow>
                       {engineStatus && (
-                        <SettingsRow label="Attention State">
+                        <SettingsRow
+                          label="Attention State"
+                          description="The state the engine currently reports; changing it is an explicit operator action."
+                        >
                           <select
                             aria-label="Attention State"
                             className={`${inputCls} w-36`}
                             value={engineStatus.attention_state}
                             onChange={(e) => {
-                              const next = e.target.value as ProactiveAttentionState;
+                              const next = e.target.value;
+                              if (!isProactiveAttentionState(next)) return;
                               void act("attention-state", `Attention updated to ${next}.`, async () => {
                                 await setProactiveAttention(next);
                               });
                             }}
                           >
-                            <option value="available">Available</option>
-                            <option value="focused">Focused</option>
-                            <option value="in_meeting">In Meeting</option>
-                            <option value="sleeping">Sleeping</option>
-                            <option value="away">Away</option>
-                            <option value="do_not_disturb">Do Not Disturb</option>
+                            {!isProactiveAttentionState(engineStatus.attention_state) && (
+                              <option value={engineStatus.attention_state}>
+                                {engineStatus.attention_state
+                                  ? `${engineStatus.attention_state} (unrecognized server state)`
+                                  : "not reported"}
+                              </option>
+                            )}
+                            {PROACTIVE_ATTENTION_STATES.map((state) => (
+                              <option key={state} value={state}>
+                                {ATTENTION_LABELS[state]}
+                              </option>
+                            ))}
                           </select>
                         </SettingsRow>
                       )}
@@ -720,13 +743,15 @@ export function ProactiveSection() {
                     aria-label="Signal Kind"
                     className={`${inputCls} w-44`}
                     value={tickKind}
-                    onChange={(e) => setTickKind(e.target.value)}
+                    onChange={(e) => {
+                      if (isProactiveSignalKind(e.target.value)) setTickKind(e.target.value);
+                    }}
                   >
-                    <option value="automation_failed">automation_failed</option>
-                    <option value="goal_stalled">goal_stalled</option>
-                    <option value="ProviderDegraded">ProviderDegraded</option>
-                    <option value="RoutineCandidate">RoutineCandidate</option>
-                    <option value="AnomalyDetected">AnomalyDetected</option>
+                    {PROACTIVE_SIGNAL_KINDS.map((kind) => (
+                      <option key={kind} value={kind}>
+                        {kind}
+                      </option>
+                    ))}
                   </select>
                 </SettingsRow>
                 <SettingsRow label="Strength">

@@ -374,19 +374,65 @@ export async function fetchGoalPlanAnalysis(goalId: string): Promise<unknown> {
 
 export type ProactiveAutonomousMode = "off" | "observe" | "reversible_only" | "full";
 export type ProactiveJudgmentMode = "heuristic" | "model_assisted";
-export type ProactiveAttentionState =
-  | "available"
-  | "focused"
-  | "in_meeting"
-  | "sleeping"
-  | "away"
-  | "do_not_disturb";
 
+/** The AttentionState wire vocabulary declared in phoenix-proactive's attention.rs. */
+export const PROACTIVE_ATTENTION_STATES = [
+  "engaged",
+  "available",
+  "away",
+  "do_not_disturb",
+] as const;
+
+export type ProactiveAttentionState = (typeof PROACTIVE_ATTENTION_STATES)[number];
+
+/** True only for a state the server accepts; an unknown word stays a string. */
+export function isProactiveAttentionState(value: string): value is ProactiveAttentionState {
+  return (PROACTIVE_ATTENTION_STATES as readonly string[]).includes(value);
+}
+
+export type ProactiveAdmissionCell = "admit" | "defer" | "drop";
+
+/**
+ * One admission rule exactly as `AdmissionRule` serializes (policy.rs): a
+ * source is matched by id, and its explicit/inferred strength cells decide
+ * admit, defer or drop. `scope` is the rule's optional workspace scope, null
+ * when the server sends none; `id` is null only if the row omitted it.
+ */
 export interface ProactiveAdmissionRule {
-  source_id?: string | null;
-  strength?: "explicit" | "inferred" | null;
-  kind?: string | null;
-  cell: "admit" | "defer" | "drop";
+  id: string | null;
+  source_id: string;
+  scope: string | null;
+  explicit_cell: ProactiveAdmissionCell;
+  inferred_cell: ProactiveAdmissionCell;
+}
+
+function admissionCell(value: unknown): ProactiveAdmissionCell | null {
+  return value === "admit" || value === "defer" || value === "drop" ? value : null;
+}
+
+/**
+ * Map wire admission rows to the typed rule, never casting: a row without a
+ * source id or with a cell the server does not define is not a rule. The full
+ * raw config is kept by `normalizeConfig`, so a skipped row still round-trips.
+ */
+function admissionRules(value: unknown): ProactiveAdmissionRule[] {
+  if (!Array.isArray(value)) return [];
+  const rules: ProactiveAdmissionRule[] = [];
+  for (const entry of value) {
+    const row = recordOf(entry);
+    if (row === null || typeof row.source_id !== "string") continue;
+    const explicit = admissionCell(row.explicit_cell);
+    const inferred = admissionCell(row.inferred_cell);
+    if (explicit === null || inferred === null) continue;
+    rules.push({
+      id: typeof row.id === "string" ? row.id : null,
+      source_id: row.source_id,
+      scope: typeof row.scope === "string" ? row.scope : null,
+      explicit_cell: explicit,
+      inferred_cell: inferred,
+    });
+  }
+  return rules;
 }
 
 export interface ProactiveEngineConfig {
@@ -413,7 +459,12 @@ export interface ProactiveEngineConfig {
 export interface ProactiveEngineStatus {
   enabled: boolean;
   kill_switch: boolean;
-  attention_state: ProactiveAttentionState;
+  /**
+   * The server's raw AttentionState word, kept verbatim: `""` when it did not
+   * report one, and an unrecognized word is displayed as-is rather than being
+   * coerced into a state the server never chose.
+   */
+  attention_state: string;
   ticks_run: number;
   signals_observed: number;
   cards_emitted: number;
@@ -427,33 +478,80 @@ export interface ProactiveEngineStatus {
   pending_cards: number;
 }
 
-export interface ProactiveTrustRecord {
+/** AutonomyLevel serializes with its Rust variant names (mandate.rs). */
+export type ProactiveAutonomyLevel =
+  | "L0Observe"
+  | "L1Inform"
+  | "L2Recommend"
+  | "L3Prepare"
+  | "L4BoundedExecute"
+  | "L5WorkflowMandate";
+
+/** One ladder move exactly as `TrustEvent` serializes (trust.rs). */
+export interface ProactiveTrustEvent {
   kind: string;
-  level: string;
-  consecutive_accepts: number;
-  rejects: number;
+  from: ProactiveAutonomyLevel;
+  to: ProactiveAutonomyLevel;
+  reason: string;
+  at: string;
 }
 
+/**
+ * The trust route's answer (router.rs get_trust): the learned rung per signal
+ * kind plus the recorded ladder events. A kind absent from `levels` has no
+ * learned level yet; it is not at some assumed rung.
+ */
+export interface ProactiveTrustSnapshot {
+  levels: Record<string, ProactiveAutonomyLevel>;
+  events: ProactiveTrustEvent[];
+}
+
+/**
+ * One live insight exactly as `get_insights` serializes it: the route sends
+ * id/kind/subject/statement/confidence/support and nothing else.
+ */
 export interface ProactiveInsight {
   id: string;
   kind: string;
   subject: string;
-  summary: string;
+  statement: string;
   confidence: number;
-  updated_at: string;
+  support: number;
 }
 
+export type ProactiveSuggestionStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "snoozed"
+  | "executed"
+  | "ignored";
+
+/**
+ * One inbox card exactly as `SuggestionCard` serializes (inbox.rs): the
+ * description says why it was raised, recommended_action what to do about it,
+ * and priority is the 0-100 ranking score. Nullable fields are null when the
+ * server stores none, never a substituted value.
+ */
 export interface ProactivePluginCard {
   id: string;
   title: string;
-  body: string;
-  rationale: string;
-  priority_tier: string;
-  verdict: string;
-  status: string;
-  shadow?: boolean;
-  policy_version?: number;
+  description: string;
+  source_event_id: string;
+  recommended_action: string;
+  autonomy_level: ProactiveAutonomyLevel;
+  confidence: number;
+  status: ProactiveSuggestionStatus;
   created_at: string;
+  snoozed_until: string | null;
+  priority: number;
+  score_version: number;
+  rationale: string;
+  evidence: unknown;
+  expires_at: string | null;
+  signal_kind: string | null;
+  shadow: boolean;
+  policy_version: number;
 }
 
 export interface SuperagentOverview {
@@ -505,7 +603,7 @@ function normalizeStatus(payload: WireEngineStatus | null): ProactiveEngineStatu
   return {
     enabled: e.running ?? false,
     kill_switch: payload.kill_switch_engaged ?? false,
-    attention_state: (e.attention_state as ProactiveAttentionState) ?? "available",
+    attention_state: e.attention_state ?? "",
     ticks_run: e.total_ticks ?? 0,
     signals_observed: e.signals_processed ?? 0,
     cards_emitted: e.suggestions_emitted ?? 0,
@@ -536,7 +634,7 @@ function normalizeConfig(raw: Record<string, unknown>): ProactiveEngineConfig {
     cooldown_minutes: Number(raw.min_gap_minutes ?? raw.cooldown_minutes ?? 0),
     model_calls_per_tick: Number(raw.model_calls_per_tick_cap ?? raw.model_calls_per_tick ?? 0),
     ...(raw.policy_version !== undefined ? { policy_version: Number(raw.policy_version) } : {}),
-    ...(Array.isArray(raw.admission) ? { admission: raw.admission as ProactiveAdmissionRule[] } : {}),
+    ...(Array.isArray(raw.admission) ? { admission: admissionRules(raw.admission) } : {}),
     __raw: raw,
   };
 }
@@ -580,16 +678,23 @@ export async function setProactiveAttention(state: ProactiveAttentionState): Pro
   await send(`${PROACTIVE_PLUGIN_BASE}/attention`, "POST", { state });
 }
 
-export async function fetchProactiveTrust(): Promise<ProactiveTrustRecord[]> {
-  const payload = await get<{ records?: ProactiveTrustRecord[] }>(
-    `${PROACTIVE_PLUGIN_BASE}/trust`,
-  );
-  return Array.isArray(payload?.records) ? payload.records : [];
+export async function fetchProactiveTrust(): Promise<ProactiveTrustSnapshot> {
+  const payload = await get<{
+    levels?: Record<string, ProactiveAutonomyLevel>;
+    events?: ProactiveTrustEvent[];
+  }>(`${PROACTIVE_PLUGIN_BASE}/trust`);
+  return {
+    levels: payload?.levels ?? {},
+    events: Array.isArray(payload?.events) ? payload.events : [],
+  };
 }
 
 export async function fetchProactiveInsights(): Promise<ProactiveInsight[]> {
-  const payload = await get<unknown>(`${PROACTIVE_PLUGIN_BASE}/insights`);
-  return rows<ProactiveInsight>(payload);
+  // This route answers {insights, count}, not the {data} envelope `rows` reads.
+  const payload = await get<{ insights?: ProactiveInsight[] }>(
+    `${PROACTIVE_PLUGIN_BASE}/insights`,
+  );
+  return Array.isArray(payload?.insights) ? payload.insights : [];
 }
 
 export async function fetchProactivePluginInbox(): Promise<ProactivePluginCard[]> {
@@ -597,8 +702,41 @@ export async function fetchProactivePluginInbox(): Promise<ProactivePluginCard[]
   return rows<ProactivePluginCard>(payload);
 }
 
+/** The SignalKind wire vocabulary declared in phoenix-proactive's signal.rs. */
+export const PROACTIVE_SIGNAL_KINDS = [
+  "run_failed",
+  "run_completed",
+  "run_cancelled",
+  "stalled_run",
+  "approval_waiting",
+  "tool_error_spike",
+  "budget_exhausted",
+  "capability_denied",
+  "watch_triggered",
+  "disk_pressure",
+  "brief_due",
+  "automation_failed",
+  "custom",
+  "deadline_approaching",
+  "resource_threshold",
+  "anomaly_detected",
+  "goal_discrepancy",
+  "prediction_ready",
+  "security_alert",
+  "data_stale",
+  "heartbeat_missed",
+  "external_webhook",
+  "human_response_arrived",
+] as const;
+
+export type ProactiveSignalKind = (typeof PROACTIVE_SIGNAL_KINDS)[number];
+
+export function isProactiveSignalKind(value: string): value is ProactiveSignalKind {
+  return (PROACTIVE_SIGNAL_KINDS as readonly string[]).includes(value);
+}
+
 export async function triggerProactiveTick(input: {
-  kind: string;
+  kind: ProactiveSignalKind;
   severity: "info" | "notable" | "urgent";
   summary: string;
   detail: string;
@@ -612,6 +750,9 @@ export async function triggerProactiveTick(input: {
         severity: input.severity,
         summary: input.summary,
         detail: input.detail,
+        // `Signal.occurred_at` is a required field (signal.rs); stamp the real
+        // send time instead of letting the whole tick 422.
+        occurred_at: new Date().toISOString(),
         signature: `${input.kind}:${input.summary.toLowerCase().slice(0, 32)}`,
         source_id: input.source_id ?? "operator.console",
         strength: input.strength ?? "explicit",
