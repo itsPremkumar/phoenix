@@ -17,6 +17,8 @@ import { Btn, inputCls } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import { errMsg } from "@/lib/http";
 
+import { ledgerIsEmpty, ledgerRead, ledgerRows, type LedgerRead } from "./evolution-read";
+
 interface Proposal {
   id: string;
   bot_id: string;
@@ -89,8 +91,10 @@ function parseEvidence(evidence: string | null): {
 }
 
 export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged?: () => void }) {
-  const [proposals, setProposals] = useState<Proposal[]>([]);
-  const [revisions, setRevisions] = useState<Revision[]>([]);
+  // Each ledger read keeps its own answer: a failed proposals read must not
+  // render as "no proposals" while the revision timeline below it is healthy.
+  const [proposalsRead, setProposalsRead] = useState<LedgerRead<Proposal>>({ rows: null, error: null });
+  const [revisionsRead, setRevisionsRead] = useState<LedgerRead<Revision>>({ rows: null, error: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -101,20 +105,11 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
     setError(null);
     const enc = encodeURIComponent(name);
     const [proposalsRes, revisionsRes] = await Promise.allSettled([
-      jsonGet<{ data?: Proposal[] }>(`/bots/${enc}/profile/proposals?limit=50`),
-      jsonGet<{ data?: Revision[] }>(`/bots/${enc}/profile/revisions?limit=50`),
+      jsonGet<{ data?: Proposal[] }>(`/bots/${enc}/profile/proposals?limit=50`).then(ledgerRows),
+      jsonGet<{ data?: Revision[] }>(`/bots/${enc}/profile/revisions?limit=50`).then(ledgerRows),
     ]);
-    setProposals(
-      proposalsRes.status === "fulfilled"
-        ? (proposalsRes.value.data ?? [])
-        : [],
-    );
-    setRevisions(
-      revisionsRes.status === "fulfilled" ? (revisionsRes.value.data ?? []) : [],
-    );
-    if (proposalsRes.status === "rejected" && revisionsRes.status === "rejected") {
-      setError(errMsg(proposalsRes.reason));
-    }
+    setProposalsRead(ledgerRead(proposalsRes));
+    setRevisionsRead(ledgerRead(revisionsRes));
     setLoading(false);
   }, [name]);
 
@@ -156,8 +151,13 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
     [name, load, onChanged, reviewNote],
   );
 
+  const proposals = proposalsRead.rows ?? [];
+  const revisions = revisionsRead.rows ?? [];
   const pending = proposals.filter((proposal) => proposal.state === "pending");
   const decided = proposals.filter((proposal) => proposal.state !== "pending");
+  // "Nothing here" is only sayable when both reads answered. A failed read is
+  // unknown, and printing the empty sentence over it would close the question.
+  const ledgerEmpty = ledgerIsEmpty(proposalsRead, revisionsRead);
 
   return (
     <section className="space-y-2">
@@ -183,7 +183,20 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
       )}
       {loading && <p className="text-xs text-muted-foreground">Reading the ledger…</p>}
 
-      {!loading && pending.length === 0 && decided.length === 0 && revisions.length === 0 && (
+      {proposalsRead.error && (
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+          Soul proposals could not be read: <span className="font-mono">{proposalsRead.error}</span>. The proposal
+          list is unknown, not empty.
+        </p>
+      )}
+      {revisionsRead.error && (
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+          Soul revisions could not be read: <span className="font-mono">{revisionsRead.error}</span>. The timeline is
+          unknown, not empty.
+        </p>
+      )}
+
+      {!loading && ledgerEmpty && (
         <p className="text-xs text-muted-foreground">
           No proposals yet — propose the first evolution after the bot has some
           work behind it.

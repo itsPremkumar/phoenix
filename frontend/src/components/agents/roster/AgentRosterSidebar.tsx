@@ -10,7 +10,7 @@ import {
   Search,
   Users,
 } from "lucide-react";
-import { AgentCard } from "@/components/agents/shared";
+import { AgentCard, rosterReadState } from "@/components/agents/shared";
 import type { AgentRosterItem } from "@/components/agents/shared";
 import type { AgentRosterSnapshot } from "@/lib/agent-roster";
 import { cn } from "@/lib/utils";
@@ -66,6 +66,33 @@ function ReadError(props: { reason: string; onRetry: () => void }): JSX.Element 
         className="flex items-center gap-1.5 self-start rounded-md border border-agent-line-default px-2 py-1 text-xs font-medium text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
       >
         <RefreshCw aria-hidden="true" className="size-3.5" />
+        Retry
+      </button>
+    </div>
+  );
+}
+
+/**
+ * A refresh failed over a roster we still hold.
+ *
+ * The last good snapshot stays on screen and the failure is named above it:
+ * replacing the list with the error box would lose the roster because a
+ * refresh blipped, and silently keeping the list would hide that it is stale.
+ */
+function StaleReadError(props: { reason: string; onRetry: () => void }): JSX.Element {
+  return (
+    <div
+      role="alert"
+      className="mb-2 flex items-start gap-2 rounded-lg border border-agent-status-attention/40 bg-agent-surface-card px-2 py-1.5 text-xs text-agent-ink-secondary"
+    >
+      <span className="min-w-0 flex-1">
+        The roster could not be refreshed: {props.reason}. The list below is the last successful read.
+      </span>
+      <button
+        type="button"
+        onClick={props.onRetry}
+        className="shrink-0 rounded border border-agent-line-default px-1.5 py-0.5 font-medium text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
+      >
         Retry
       </button>
     </div>
@@ -135,12 +162,20 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
   const searching = query.trim().length > 0;
   const visibleCount = agents.filter((agent) => !agent.hidden).length;
 
+  // A failed refresh over a held snapshot keeps the roster AND names the
+  // failure; only a failed first read is an unknown roster.
+  const readState = rosterReadState(snapshot, (held) => held.agents.length, readError);
+  const staleError = readState.kind === "ready" ? readState.staleError : null;
+
   let body: JSX.Element;
-  if (readError) {
-    body = <ReadError reason={readError} onRetry={onRefresh} />;
-  } else if (!snapshot) {
-    body = <RosterSkeleton />;
-  } else if (agents.length === 0) {
+  if (readState.kind === "unknown") {
+    body =
+      readState.reason !== null ? (
+        <ReadError reason={readState.reason} onRetry={onRefresh} />
+      ) : (
+        <RosterSkeleton />
+      );
+  } else if (readState.agentCount === 0) {
     body = <p className="px-2 py-3 text-sm text-agent-ink-tertiary">No agents yet</p>;
   } else {
     body = (
@@ -189,7 +224,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
           />
           <AgentRosterTree
             agents={agents}
-            sections={snapshot.sections}
+            sections={readState.snapshot.sections}
             query={query}
             sort={sort}
             selected={selected}
@@ -197,7 +232,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
           />
         </section>
 
-        {hidden.length > 0 || snapshot.hiddenCount > 0 ? (
+        {hidden.length > 0 || readState.snapshot.hiddenCount > 0 ? (
           <section aria-label="Hidden agents" className="flex flex-col gap-1">
             <button
               type="button"
@@ -208,7 +243,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
             >
               <EyeOff aria-hidden="true" className="size-3.5" />
               Hidden agents
-              <span className="tabular-nums">{snapshot.hiddenCount}</span>
+              <span className="tabular-nums">{readState.snapshot.hiddenCount}</span>
               <ChevronDown
                 aria-hidden="true"
                 className={cn("ml-auto size-3.5 transition-transform", hiddenOpen && "rotate-180")}
@@ -281,7 +316,10 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">{body}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {staleError !== null ? <StaleReadError reason={staleError} onRetry={onRefresh} /> : null}
+        {body}
+      </div>
 
       <footer className="border-t border-agent-line-subtle p-2">
         <button

@@ -197,7 +197,19 @@ export interface ModelConfigDraft {
   sampling: SamplingRow[];
   counsel: CounselDraft;
   mixture: MixtureDraft;
+  /**
+   * Stored top-level keys this build has no editor for, carried verbatim.
+   *
+   * The stored block may hold keys a newer (or hand-edited) schema wrote. A
+   * draft that forgot them would drop them on the next save - a save meant to
+   * change `sampling.temperature` must not silently erase a key the operator
+   * never saw. They round-trip untouched; the panel lists them read-only.
+   */
+  extra: Record<string, unknown>;
 }
+
+/** The top-level keys the typed draft owns; everything else rides in `extra`. */
+const KNOWN_CONFIG_KEYS = new Set(["primary", "fallbacks", "sampling", "counsel", "mixture"]);
 
 /** Server defaults, mirrored so "unchanged" can be detected without a diff. */
 export const DEFAULT_COUNSEL: CounselDraft = { enabled: false, members: [], rounds: 1, quorum: 0, effort: "" };
@@ -210,7 +222,14 @@ export const DEFAULT_MIXTURE: MixtureDraft = {
 };
 
 export function emptyDraft(): ModelConfigDraft {
-  return { primary: "", fallbacks: [], sampling: [], counsel: { ...DEFAULT_COUNSEL }, mixture: { ...DEFAULT_MIXTURE } };
+  return {
+    primary: "",
+    fallbacks: [],
+    sampling: [],
+    counsel: { ...DEFAULT_COUNSEL },
+    mixture: { ...DEFAULT_MIXTURE },
+    extra: {},
+  };
 }
 
 const asString = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -299,6 +318,12 @@ export function configToDraft(config: unknown): ModelConfigDraft {
     };
   }
 
+  // Keys this build does not edit are kept, not dropped: a save must not
+  // silently erase what it could not show.
+  for (const [key, value] of Object.entries(rec)) {
+    if (!KNOWN_CONFIG_KEYS.has(key)) draft.extra[key] = value;
+  }
+
   return draft;
 }
 
@@ -308,10 +333,11 @@ export function configToDraft(config: unknown): ModelConfigDraft {
  * Empty sections are OMITTED rather than sent as empty objects: the server
  * treats "absent" as inherit-everything, so sending `counsel: {enabled:false}`
  * would store a block that changes nothing while making the profile look
- * configured.
+ * configured. Keys the typed draft does not own are written back first and
+ * untouched - the editor never saw them, so it may not delete them.
  */
 export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> {
-  const config: Record<string, unknown> = {};
+  const config: Record<string, unknown> = { ...draft.extra };
   const primary = draft.primary.trim();
   if (primary) config.primary = primary;
   const fallbacks = draft.fallbacks.map((f) => f.trim()).filter(Boolean);

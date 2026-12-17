@@ -124,6 +124,17 @@ test("bot match mutation uses CSRF and credentials with encoded names", async ()
   assertRequest(f.calls[0], "POST", "/api/bots/alice%2Fbob/match");
 });
 
+test("bot match mutation sends a JSON content type and body", async () => {
+  // D-34 regression pin: the gateway reads this POST with a JSON extractor.
+  // A bodyless POST was answered 415, so the request must declare JSON and
+  // carry an object body even though the match route needs no parameters.
+  const f = fixture(() => Response.json({ matched: true }));
+  assert.equal(await f.bots.touchBot("alice"), undefined);
+  assertRequest(f.calls[0], "POST", "/api/bots/alice/match");
+  assert.equal(f.calls[0].headers.get("Content-Type"), "application/json");
+  assert.equal(String(f.calls[0].body), "{}");
+});
+
 for (const kind of ["http", "network"]) {
   test(`bot ${kind} failures keep fallback shapes and sanitized errors`, async () => {
     const f = fixture(() => {

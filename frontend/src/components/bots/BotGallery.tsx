@@ -8,7 +8,12 @@ import React, {
   useState,
 } from "react";
 import { BotProfile, collidingBotLabels, botRosterLabel } from "@/types/bots";
-import { uniqueDepartments, computeFleetHealth } from "@/lib/bots";
+import {
+  uniqueDepartments,
+  computeFleetHealth,
+  summarizeUnread,
+  unreadSummaryLine,
+} from "@/lib/bots";
 import { isRecent, PRESENCE_WINDOW_SECONDS } from "@/lib/time";
 import {
   fetchBotHealthOverview,
@@ -51,7 +56,9 @@ import { BotCreateDialog } from "./BotCreateDialog";
 import { FleetHealthBar } from "./FleetHealthBar";
 import { BotLivenessStrip } from "./BotLivenessStrip";
 import { Notice } from "@/components/ui";
-import { Search, RotateCcw, UserPlus, X } from "lucide-react";
+import { Search, RotateCcw, UserPlus, X, Eye } from "lucide-react";
+import { hiddenOnlyMessage } from "./gallery-hidden";
+import { filedSections, namedSection, NEW_SECTION_OPTION } from "./gallery-sections";
 
 interface BotGalleryProps {
   bots: BotProfile[];
@@ -136,6 +143,9 @@ export function BotGallery({
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const [sectionFilter, setSectionFilter] = useState<string>("all");
   const [showHidden, setShowHidden] = useState(false);
+  // The bot whose "+ New section…" naming input is open, and the draft name.
+  const [newSectionFor, setNewSectionFor] = useState<string | null>(null);
+  const [newSectionName, setNewSectionName] = useState("");
 
   /* ---------------------------------------------------------------- health */
 
@@ -245,15 +255,9 @@ export function BotGallery({
     () => bots.filter((b) => isRecent(b.last_active, PRESENCE_WINDOW_SECONDS)),
     [bots],
   );
-  const unreadTotal = useMemo(
-    () =>
-      bots.reduce(
-        (sum, b) =>
-          sum + (typeof b.unread_count === "number" ? b.unread_count : 0),
-        0,
-      ),
-    [bots],
-  );
+  // Unread is a requested projection: bots that did not report a count are
+  // disclosed rather than silently summed as zero.
+  const unreadLine = useMemo(() => unreadSummaryLine(summarizeUnread(bots)), [bots]);
 
   /** Bots a human has to act on: stalled on a task, or stopped by an operator. */
   const attentionBots = useMemo(
@@ -384,10 +388,12 @@ export function BotGallery({
             <button
               type="button"
               onClick={() => setShowHidden((prev) => !prev)}
+              aria-pressed={showHidden}
               className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
               title={showHidden ? "Hide the hidden bots again" : "Show bots you have hidden"}
             >
-              👁 {showHidden ? "Hiding off" : `Hidden (${hiddenBots.length})`}
+              <Eye className="size-3.5" aria-hidden="true" />
+              {showHidden ? `Showing hidden (${hiddenBots.length})` : `Show hidden (${hiddenBots.length})`}
             </button>
           )}
         </div>
@@ -548,10 +554,8 @@ export function BotGallery({
               {b.display_name || b.name}
             </button>
           ))}
-          {unreadTotal > 0 && (
-            <span className="ml-auto text-xs text-muted-foreground">
-              {unreadTotal} unread across the team
-            </span>
+          {unreadLine !== null && (
+            <span className="ml-auto text-xs text-muted-foreground">{unreadLine}</span>
           )}
         </div>
       )}
@@ -721,6 +725,20 @@ export function BotGallery({
             </button>
           )}
         </div>
+      ) : visible.length === 0 ? (
+        /* Hiding is a view preference, not an empty roster: say what is
+           hidden and offer the one click that brings it back, instead of a
+           bare "Showing 0 of N bots" over nothing. */
+        <div className="text-center py-14 text-xs text-muted-foreground space-y-2">
+          <p>{hiddenOnlyMessage(filtered.length, filterSummary)}</p>
+          <button
+            type="button"
+            onClick={() => setShowHidden(true)}
+            className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-border hover:bg-muted"
+          >
+            <Eye className="size-3.5" aria-hidden="true" /> Show hidden bots
+          </button>
+        </div>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">
@@ -776,15 +794,18 @@ export function BotGallery({
                             👁 {hidden ? "hidden" : "hide"}
                           </button>
                           <select
-                            value={sections[bot.name] ?? ""}
-                            onChange={(e) =>
-                              setSections((prev) => {
-                                const next = { ...prev };
-                                if (e.target.value) next[bot.name] = e.target.value;
-                                else delete next[bot.name];
-                                return next;
-                              })
-                            }
+                            value={newSectionFor === bot.name ? NEW_SECTION_OPTION : (sections[bot.name] ?? "")}
+                            onChange={(e) => {
+                              // The sentinel opens the naming input; it is
+                              // never stored as a section name itself.
+                              if (e.target.value === NEW_SECTION_OPTION) {
+                                setNewSectionFor(bot.name);
+                                setNewSectionName("");
+                                return;
+                              }
+                              setNewSectionFor(null);
+                              setSections((prev) => filedSections(prev, bot.name, e.target.value));
+                            }}
                             aria-label={`Section for ${bot.name}`}
                             className="min-h-6 text-xs rounded border border-border/50 bg-transparent px-1 py-0.5 text-muted-foreground cursor-pointer"
                           >
@@ -794,10 +815,46 @@ export function BotGallery({
                                 {section}
                               </option>
                             ))}
-                            {sectionNames.every((section) => section !== "New section") && (
-                              <option value="New section">+ New section</option>
-                            )}
+                            <option value={NEW_SECTION_OPTION}>+ New section…</option>
                           </select>
+                          {newSectionFor === bot.name && (
+                            <span className="inline-flex items-center gap-1">
+                              <input
+                                autoFocus
+                                value={newSectionName}
+                                onChange={(e) => setNewSectionName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    if (namedSection(newSectionName) !== null) {
+                                      setSections((prev) => filedSections(prev, bot.name, newSectionName));
+                                    }
+                                    setNewSectionFor(null);
+                                    setNewSectionName("");
+                                  }
+                                  if (e.key === "Escape") {
+                                    setNewSectionFor(null);
+                                    setNewSectionName("");
+                                  }
+                                }}
+                                placeholder="Section name"
+                                aria-label={`Name the new section for ${bot.name}`}
+                                className="min-h-6 w-28 rounded border border-border/50 bg-transparent px-1 py-0.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                disabled={namedSection(newSectionName) === null}
+                                onClick={() => {
+                                  setSections((prev) => filedSections(prev, bot.name, newSectionName));
+                                  setNewSectionFor(null);
+                                  setNewSectionName("");
+                                }}
+                                className="min-h-6 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40"
+                              >
+                                Add
+                              </button>
+                            </span>
+                          )}
                           {preview && (
                             <span
                               className="ml-auto text-xs text-muted-foreground truncate max-w-40"

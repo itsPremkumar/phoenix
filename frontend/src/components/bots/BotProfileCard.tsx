@@ -16,9 +16,9 @@ import {
   CheckCircle2,
   PauseCircle,
   XCircle,
-  Building2,
   Mail,
   ExternalLink,
+  User,
 } from "lucide-react";
 import type { WorkingStatus } from "@/lib/bot-working-status";
 import { WorkingStatusBadge, WorkingStatusDetail } from "./WorkingStatusView";
@@ -134,6 +134,11 @@ export function BotProfileCard({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        // The card contains real controls (Chat, Project, Details). A keypress
+        // on one of them belongs to that control alone - without this guard
+        // Enter on "Chat" both opened the chat and selected the card, and
+        // Space on "Details" did the same. Only the card itself acts here.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onSelect(bot);
@@ -260,6 +265,11 @@ export function BotProfileCard({
         </span>
         <span>{total !== null ? `${total} tasks` : "tasks not measured"}</span>
         <div className="flex items-center gap-1.5 flex-wrap">
+          {/* This button opens the same profile panel as the card itself - it
+              cannot create a project on its own. It used to be labelled
+              "Project" with a create-project title, which promised an action
+              it never performed; the honest label names what it does. The
+              panel it opens is where a project led by this bot can be made. */}
           <button
             type="button"
             onClick={(event) => {
@@ -267,9 +277,9 @@ export function BotProfileCard({
               onSelect(bot);
             }}
             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-xs font-semibold hover:bg-muted"
-            title={`Create a project led by ${botDisplayName(bot)}`}
+            title={`Open ${botDisplayName(bot)}'s profile panel - projects, capabilities and model settings live there`}
           >
-            <Building2 className="size-3" /> Project
+            <User className="size-3" /> Profile
           </button>
           <button
             type="button"

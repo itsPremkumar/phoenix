@@ -122,6 +122,15 @@ test("the header has exactly one h1 and an Open chat action", () => {
   assert.match(header, /Open chat/);
 });
 
+test("the overflow menu is keyboard operable and returns focus", () => {
+  const header = hub["../../src/components/bots/hub/AgentHubHeader.tsx"];
+  assert.match(header, /onKeyDown=\{onMenuKeyDown\}/, "the menu owns its key handling");
+  assert.match(header, /event\.key === "Escape"/, "Escape must close the menu");
+  assert.match(header, /moreButtonRef\.current\?\.focus\(\)/, "closing must return focus to the trigger");
+  assert.match(header, /ArrowDown/, "arrow keys move between menu controls");
+  assert.match(header, /\[data-menu-confirm\]/, "a confirmation block receives focus when it replaces an action");
+});
+
 test("identity is a definition list and timestamps keep the raw value in title", () => {
   assert.match(view, /<dl\b/, "expected a <dl>");
   assert.match(view, /<dt\b/, "expected <dt> rows");

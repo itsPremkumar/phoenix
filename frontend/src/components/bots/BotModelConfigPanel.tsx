@@ -230,6 +230,15 @@ function OrderedList({
   );
 }
 
+/** One preserved value as text: the JSON it is, never "[object Object]". */
+function formatPreserved(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
 export function BotModelConfigPanel({ name, botModel }: { name: string; botModel?: string | null }) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [state, setState] = useState<EditorState | null>(null);
@@ -748,6 +757,26 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
               </>
             )}
           </div>
+
+          {/* ---- Stored keys this build cannot edit ---- */}
+          {Object.keys(draft.extra).length > 0 && (
+            <div className="rounded-lg border border-border/60 p-3 space-y-1.5">
+              <p className="text-xs font-semibold">Preserved keys (read-only)</p>
+              <p className="text-xs text-muted-foreground">
+                Stored keys this build has no editor for. They are written back unchanged on save.
+              </p>
+              <ul className="space-y-1">
+                {Object.entries(draft.extra).map(([key, value]) => (
+                  <li key={key} className="flex items-start justify-between gap-3">
+                    <span className="font-mono text-xs">{key}</span>
+                    <span className="min-w-0 break-all text-right font-mono text-xs text-muted-foreground">
+                      {formatPreserved(value)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
         {/* ---- Actions ---- */}

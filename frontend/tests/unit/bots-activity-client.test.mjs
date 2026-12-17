@@ -103,6 +103,24 @@ test("an unrequested projection stays null instead of reading as zero unread", a
   assert.equal(bot.last_message_withheld, false);
 });
 
+test("the live `unread_messages` counter maps onto unread_count", async () => {
+  // The Rust routes name the counter `unread_messages` (on the profile row, or
+  // beside `data` in the single-bot envelope). Reading only `unread_count`
+  // kept every badge at "not reported" over a payload that carried the count.
+  const { bots } = rosterClient([{ ...BASE_ROW, unread_messages: 2 }]);
+  const [bot] = await bots.fetchBots({ activity: true });
+  assert.equal(bot.unread_count, 2);
+
+  const outer = bots.normalizeBot({ data: { ...BASE_ROW }, unread_messages: 5 });
+  assert.equal(outer.unread_count, 5, "the single-bot envelope carries the counter beside `data`");
+});
+
+test("the older `unread_count` name still wins when both are present", async () => {
+  const { bots } = rosterClient([{ ...BASE_ROW, unread_count: 1, unread_messages: 9 }]);
+  const [bot] = await bots.fetchBots({ activity: true });
+  assert.equal(bot.unread_count, 1);
+});
+
 test("a withheld message keeps its null preview and its withheld flag", async () => {
   const { bots } = rosterClient([
     { ...BASE_ROW, unread_count: 1, last_message_preview: null, last_message_at: 1750000000, last_message_withheld: true },

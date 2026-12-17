@@ -150,6 +150,20 @@ test("both counts travel together on every group row", () => {
   assert.match(view, /room\.effective_count/);
 });
 
+test("an unknown bot is not dressed as a failed profile read", () => {
+  // A 404 means "no such bot": the read answered. The header badge must say
+  // that instead of borrowing the smoke vocabulary's "profile read failed",
+  // and the summary strip must not render four "not reported" tiles over a
+  // bot that does not exist.
+  const missingAt = view.indexOf("if (missing !== null)");
+  assert.ok(missingAt !== -1, "expected the unknown-bot landing");
+  const block = view.slice(missingAt, missingAt + 1200);
+  assert.doesNotMatch(block, /AgentHubSummary/, "no summary strip for a bot that does not exist");
+  assert.match(view, /value="bot not found"/);
+  // The genuine failed-read badge is still there for the failure case.
+  assert.match(view, /<SmokeBadge badge=\{botSmokeBadge\(bot\)\}/);
+});
+
 test("archive is wired next to delete without replacing it", () => {
   // Archive keeps the profile for history; delete removes it. Both controls
   // must exist, each with its own confirmation and its own refusal line.

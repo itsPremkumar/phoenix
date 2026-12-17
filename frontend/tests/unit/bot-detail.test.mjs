@@ -229,6 +229,56 @@ test("normalizeGroups coerces a non-boolean effective flag to false rather than 
   assert.equal(g.rooms[0].effective, false);
 });
 
+test("normalizeGroups reads the membership rows under `data` when `rooms` is empty", () => {
+  // The Rust route answers `rooms: []` and carries the membership rows under
+  // `data`. An empty array is not "unread", so a plain `??` kept it and the
+  // group section claimed the bot was in no room at all.
+  const g = normalizeGroups({ bot: "tester", rooms: [], data: [ROOM] });
+  assert.equal(g.rooms.length, 1);
+  assert.equal(g.rooms[0].name, ROOM.name);
+});
+
+test("normalizeGroups keeps the legacy `rooms` rows when `data` is empty", () => {
+  // The mirror case: an older Gateway build sends `rooms` only, so an empty
+  // `data` must not erase what was actually reported.
+  const g = normalizeGroups({ bot: "tester", rooms: [ROOM], data: [] });
+  assert.equal(g.rooms.length, 1);
+  assert.equal(g.rooms[0].name, ROOM.name);
+});
+
+test("normalizeGroups still reports a genuinely empty room list as empty, not unread", () => {
+  const g = normalizeGroups({ bot: "tester", rooms: [], data: [] });
+  assert.deepEqual(g.rooms, []);
+});
+
+test("normalizeGroups does not render a checked count its own membership rows contradict", () => {
+  // The Rust route answers a literal `rooms_checked: 0` beside a populated
+  // `data`: "0 rooms checked" over two listed memberships would be a
+  // confident false measurement, so the count is shown as unreported and the
+  // disagreement is stated in the note.
+  const g = normalizeGroups({
+    bot: "tester",
+    rooms: [],
+    data: [ROOM, { ...ROOM, room_id: "r2", name: "beta" }],
+    rooms_checked: 0,
+  });
+  assert.equal(g.rooms.length, 2);
+  assert.equal(g.rooms_checked, null);
+  assert.match(g.note, /reported 0 groups checked/);
+  assert.match(g.note, /2 memberships/);
+});
+
+test("normalizeGroups keeps a checked count that is consistent with the rows", () => {
+  const g = normalizeGroups({ rooms: [ROOM], rooms_checked: 1 });
+  assert.equal(g.rooms_checked, 1);
+  assert.equal(g.note, null);
+});
+
+test("normalizeGroups keeps the server's own note when it explains a contradicted count", () => {
+  const g = normalizeGroups({ rooms: [], data: [ROOM], rooms_checked: 0, note: "server note" });
+  assert.match(g.note, /^server note The Gateway reported/);
+});
+
 /* -------------------------------------------------------------------------- */
 /* Companies                                                                  */
 /* -------------------------------------------------------------------------- */

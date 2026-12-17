@@ -427,7 +427,16 @@ export function BotDetailView({ name }: { name: string }) {
     <AgentHubHeader
       name={name}
       bot={bot}
-      smokeBadge={<SmokeBadge badge={botSmokeBadge(bot)} />}
+      smokeBadge={
+        // A 404 is "no such bot", not "the profile read failed": the read
+        // answered, and it said the handle names nothing. The verification
+        // vocabulary must not borrow the failure sentence for it.
+        missing !== null ? (
+          <VerbatimBadge value="bot not found" empty="bot not found" />
+        ) : (
+          <SmokeBadge badge={botSmokeBadge(bot)} />
+        )
+      }
       smokeBusy={smokeBusy}
       deleteBusy={deleteBusy}
       confirmingDelete={confirmingDelete}
@@ -453,7 +462,8 @@ export function BotDetailView({ name }: { name: string }) {
     return (
       <main className="mx-auto w-full max-w-[1180px] space-y-6 px-4 py-6 sm:px-6">
         {header}
-        <AgentHubSummary items={summary} />
+        {/* No summary strip: every tile would read "not reported" over a bot
+            that does not exist, which is noise dressed as a measurement. */}
         <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
           <p className="text-sm font-medium text-destructive">The bot profile could not be loaded.</p>
           <p className="mt-1 text-xs text-muted-foreground">

@@ -147,8 +147,13 @@ export interface BotGroups {
   /** `null` when the Gateway sent no room list at all. */
   rooms: BotGroupRoom[] | null;
   unreadable: BotUnreadableRow[] | null;
-  /** How many rooms were examined, `null` when the server omitted it. */
+  /**
+   * How many rooms were examined. `null` when the server omitted it, or when
+   * the number it sent contradicts the memberships it listed (the Rust route
+   * answers a literal `0` beside a populated `data`); `note` then says so.
+   */
   rooms_checked: number | null;
+  /** The server's note, plus the client's explanation of a contradicted count. */
   note: string | null;
 }
 
@@ -419,8 +424,31 @@ export function normalizeProjects(raw: Record<string, unknown>): BotProjects {
 export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
   // The Rust route puts membership rows under `data` and leaves `rooms` empty;
   // older Gateway builds used `rooms`. Accept either so the group section is
-  // never blank merely because of an envelope difference.
-  const list = asList<unknown>(raw.rooms) ?? asList<unknown>(raw.data);
+  // never blank merely because of an envelope difference. An empty array is a
+  // real answer, not a missing one, so `??` is wrong here: the non-empty list
+  // wins, and only when both are empty (or absent) is the answer empty/unread.
+  const rooms = asList<unknown>(raw.rooms);
+  const data = asList<unknown>(raw.data);
+  const list =
+    data && data.length > 0 ? data : rooms && rooms.length > 0 ? rooms : (rooms ?? data);
+  // The Rust route answers a literal `rooms_checked: 0` while filling `data`.
+  // A checked count below the memberships it just listed cannot describe the
+  // check that produced them, so it is not rendered as a measurement: the
+  // server's number is kept only when it can be true.
+  const reportedChecked = optNum(raw.rooms_checked);
+  const checkedContradicted =
+    reportedChecked !== null && list !== null && reportedChecked < list.length;
+  const serverNote = optStr(raw.note);
+  const note = checkedContradicted
+    ? [
+        serverNote,
+        `The Gateway reported ${reportedChecked} group${reportedChecked === 1 ? "" : "s"} checked while listing ${
+          list.length
+        } membership${list.length === 1 ? "" : "s"}; the checked count is shown as unreported because the two disagree.`,
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(" ")
+    : serverNote;
   return {
     bot: optStr(raw.bot) ?? "",
     rooms:
@@ -443,8 +471,8 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
             };
           }),
     unreadable: normalizeUnreadable(raw.unreadable),
-    rooms_checked: optNum(raw.rooms_checked),
-    note: optStr(raw.note),
+    rooms_checked: checkedContradicted ? null : reportedChecked,
+    note,
   };
 }
 

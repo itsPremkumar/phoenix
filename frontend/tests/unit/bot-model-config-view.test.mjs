@@ -124,6 +124,15 @@ test("a panel left off by default reads as off, with the reason", () => {
   assert.match(mixtureLabel, /off by default, spends nothing while off/);
 });
 
+test("stored keys this build cannot edit are listed, not silently kept", () => {
+  // Keys the editor does not understand still round-trip on save; the panel
+  // must say they are there so the operator is not surprised by a save that
+  // preserves what the screen never showed.
+  assert.match(panel, /draft\.extra/);
+  assert.match(panel, /Preserved keys \(read-only\)/);
+  assert.match(panel, /written back unchanged on save/);
+});
+
 test("clearing overrides is an explicit two-step destructive action", () => {
   assert.match(panel, /setConfirmClear\(true\)/);
   assert.match(panel, /Confirm clear/);

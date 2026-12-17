@@ -232,6 +232,25 @@ test("an unreadable scope fails the read instead of rendering an empty grant", a
   assert.throws(() => module.normalizeCapabilityScope(null), /unreadable capability scope/);
 });
 
+test("a save answered with the route's profile summary is not read as a refusal", async () => {
+  // `PUT /api/bots/{bot_id}/capabilities` answers the stored profile:
+  // `{bot_id, capabilities, toolsets, skills}` - not the full scope `GET`
+  // returns. Requiring a `bot` envelope turned every successful save into
+  // "unreadable capability scope", which the panel painted as a refusal.
+  const f = fixture(() =>
+    Response.json({
+      bot_id: "bot_123",
+      capabilities: ["observe", "reason"],
+      toolsets: ["fs"],
+      skills: [],
+    }),
+  );
+  const scope = await f.client.put("quill", ["observe", "reason"]);
+  assert.equal(scope.bot, "bot_123", "the durable id is the identity the answer carries");
+  assert.deepEqual(scope.requested, ["observe", "reason"], "the stored grant is the answer's `capabilities`");
+  assert.equal(scope.change, null, "the summary carries no change record");
+});
+
 // ── The refusal path ───────────────────────────────────────────────────────
 
 const refusalBody = {

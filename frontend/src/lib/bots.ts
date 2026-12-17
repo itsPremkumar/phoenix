@@ -56,6 +56,19 @@ export function normalizeBot(raw: Record<string, unknown>): BotProfile {
     statusStr === "active" ||
     source.state === "active" ||
     source.dispatchable === true;
+  // Activity is a requested projection. Absent stays null: rendering an
+  // unrequested row as "0 unread" would claim the server measured zero rather
+  // than that nobody asked. The live routes name the counter
+  // `unread_messages` - on the profile row, or beside `data` in the single-bot
+  // envelope - while `unread_count` is the older name, kept first.
+  const unreadCount =
+    typeof source.unread_count === "number"
+      ? source.unread_count
+      : typeof source.unread_messages === "number"
+        ? source.unread_messages
+        : typeof raw.unread_messages === "number"
+          ? raw.unread_messages
+          : null;
   return {
     name: String(source.name || "unknown"),
     display_name: String(source.display_name || source.name || "Unknown"),
@@ -92,10 +105,7 @@ export function normalizeBot(raw: Record<string, unknown>): BotProfile {
     routines: Array.isArray(source.routines) ? (source.routines as Array<Record<string, unknown>>) : [],
     created_at: typeof source.created_at === "string" ? source.created_at : null,
     updated_at: typeof source.updated_at === "string" ? source.updated_at : null,
-    // Activity is a requested projection. Absent stays null: rendering an
-    // unrequested row as "0 unread" would claim the server measured zero
-    // rather than that nobody asked.
-    unread_count: typeof source.unread_count === "number" ? source.unread_count : null,
+    unread_count: unreadCount,
     last_message_preview: typeof source.last_message_preview === "string" ? source.last_message_preview : null,
     last_message_at: typeof source.last_message_at === "number" ? source.last_message_at : null,
     last_message_sender: typeof source.last_message_sender === "string" ? source.last_message_sender : null,
@@ -298,6 +308,51 @@ export function computeFleetHealth(bots: BotProfile[]): FleetHealth {
 
 export function uniqueDepartments(bots: BotProfile[]): string[] {
   return Array.from(new Set(bots.map((b) => b.department || "general"))).sort();
+}
+
+/** What the roster's unread counts can honestly say as a team total. */
+export interface UnreadSummary {
+  /** The sum over the bots that reported a count. */
+  total: number;
+  /** How many bots reported one. */
+  reported: number;
+  /** How many did not - while this is non-zero, `total` is a lower bound. */
+  unreported: number;
+}
+
+/**
+ * Sum the unread counts the roster actually reported.
+ *
+ * Activity is a requested projection, so a bot whose `unread_count` is null was
+ * not asked (or could not answer) - that is not "0 unread". Summing with `?? 0`
+ * printed a team total that silently omitted those bots; the count of
+ * unreported rows travels with the sum so the line can disclose it.
+ */
+export function summarizeUnread(bots: Array<Pick<BotProfile, "unread_count">>): UnreadSummary {
+  let total = 0;
+  let reported = 0;
+  for (const bot of bots) {
+    const count = measuredCount(bot.unread_count);
+    if (count === null) continue;
+    total += count;
+    reported += 1;
+  }
+  return { total, reported, unreported: bots.length - reported };
+}
+
+/**
+ * The one sentence the roster strip may print for those counts.
+ *
+ * `null` when nothing is unread - an idle badge is noise. When some bots did
+ * not report, the total is labelled as the partial sum it is instead of
+ * reading as the whole team's.
+ */
+export function unreadSummaryLine(summary: UnreadSummary): string | null {
+  if (summary.total <= 0) return null;
+  if (summary.unreported === 0) return `${summary.total} unread across the team`;
+  return `${summary.total} unread across ${summary.reported} bot${
+    summary.reported === 1 ? "" : "s"
+  } · ${summary.unreported} did not report a count`;
 }
 
 /** Tell the server this bot was invoked in a run (updates last_active/version). Best-effort. */

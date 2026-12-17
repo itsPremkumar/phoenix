@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import Link from "@/components/Link";
 import { Button } from "@/components/primitives/Button";
@@ -105,6 +105,8 @@ export function AgentHubHeader({
 }: AgentHubHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuListRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const displayName = bot ? botDisplayName(bot) : name;
   const handle = displayName.trim().toLowerCase() === name.trim().toLowerCase() ? null : name;
 
@@ -119,7 +121,49 @@ export function AgentHubHeader({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [menuOpen]);
 
-  const close = () => setMenuOpen(false);
+  // Opening the menu moves focus into it, the way a menu button is expected
+  // to behave; closing returns focus to the trigger so a keyboard user is
+  // never dropped on <body> when the menu unmounts. When a confirmation block
+  // replaces an action, focus follows it into the block (and back out again on
+  // cancel) instead of being lost with the button that was removed.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const target =
+      menuListRef.current?.querySelector<HTMLElement>("[data-menu-confirm]") ??
+      menuListRef.current?.querySelector<HTMLElement>("button:not([disabled])");
+    target?.focus();
+  }, [menuOpen, confirmingArchive, confirmingDelete]);
+
+  const close = () => {
+    setMenuOpen(false);
+    moreButtonRef.current?.focus();
+  };
+
+  /** Arrow/Home/End move between the menu's enabled controls. */
+  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    const items = Array.from(
+      menuListRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],
+    );
+    if (items.length === 0) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? items.length - 1
+          : event.key === "ArrowDown"
+            ? (current + 1 + items.length) % items.length
+            : (current - 1 + items.length) % items.length;
+    items[next]?.focus();
+  };
 
   return (
     <header className="space-y-3">
@@ -186,6 +230,7 @@ export function AgentHubHeader({
 
           <div ref={menuRef} className="relative">
             <Button
+              ref={moreButtonRef}
               size="sm"
               variant="ghost"
               aria-haspopup="menu"
@@ -198,8 +243,10 @@ export function AgentHubHeader({
 
             {menuOpen && (
               <div
+                ref={menuListRef}
                 role="menu"
                 aria-label="More bot actions"
+                onKeyDown={onMenuKeyDown}
                 className="absolute right-0 top-full z-20 mt-1 w-64 space-y-0.5 rounded-xl border border-border/70 bg-popover p-1 elev-3"
               >
                 <MenuItem
@@ -228,7 +275,13 @@ export function AgentHubHeader({
                       Archive keeps the profile and history. Continue?
                     </p>
                     <div className="flex gap-1">
-                      <Button size="sm" variant="secondary" onClick={onConfirmArchive} loading={archiveBusy}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={onConfirmArchive}
+                        loading={archiveBusy}
+                        data-menu-confirm
+                      >
                         {archiveBusy ? "Archiving…" : "Confirm archive"}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
@@ -251,7 +304,13 @@ export function AgentHubHeader({
                       Delete removes the bot, its model config and routines permanently.
                     </p>
                     <div className="flex gap-1">
-                      <Button size="sm" variant="danger" onClick={onConfirmDelete} loading={deleteBusy}>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={onConfirmDelete}
+                        loading={deleteBusy}
+                        data-menu-confirm
+                      >
                         {deleteBusy ? "Deleting…" : "Confirm delete"}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={onCancelDelete} disabled={deleteBusy}>

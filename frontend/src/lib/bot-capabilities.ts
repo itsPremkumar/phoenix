@@ -151,7 +151,10 @@ function normalizeChange(raw: unknown): CapabilityChange | null {
  */
 export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
   const row = asRecord(raw);
-  const bot = row ? asString(row.bot) : null;
+  // `GET` names the bot (`bot`); the save's summary answer carries only the
+  // durable `bot_id`. Either is an identity the server reported - neither is
+  // invented - so both are accepted and the rest stays honestly absent.
+  const bot = row ? (asString(row.bot) ?? asString(row.bot_id)) : null;
   if (!row || !bot) throw new Error("The Gateway returned an unreadable capability scope.");
   const known = Array.isArray(row.known_capabilities)
     ? row.known_capabilities
@@ -169,7 +172,9 @@ export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
   }
   return {
     bot,
-    requested: asList(row.requested_capabilities),
+    // The save answer names the stored grant `capabilities`; the scope read
+    // names it `requested_capabilities`. Same fact, one reading.
+    requested: asList(row.requested_capabilities) ?? asList(row.capabilities),
     effective: asList(row.effective_capabilities),
     denied: asList(row.denied_capabilities),
     demoted: asList(row.demoted_capabilities),

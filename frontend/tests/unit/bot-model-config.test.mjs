@@ -291,6 +291,37 @@ test("configToDraft round-trips the canonical server form", () => {
   assert.deepEqual(module.draftToConfig(draft), config);
 });
 
+test("keys this build has no editor for survive the draft round-trip", () => {
+  const { module } = fixture(() => Response.json(planEnvelope()));
+  // A stored block may hold keys a newer schema (or a hand edit) wrote. The
+  // editor cannot show them, so it must at least not delete them on save.
+  const config = {
+    primary: "flagship",
+    sampling: { temperature: 0.2 },
+    future_policy: { mode: "strict", retries: 2 },
+    max_output_tokens: 900,
+    tags: ["fast", "reviewed"],
+  };
+  const draft = module.configToDraft(config);
+  assert.deepEqual(draft.extra, {
+    future_policy: { mode: "strict", retries: 2 },
+    max_output_tokens: 900,
+    tags: ["fast", "reviewed"],
+  });
+  assert.deepEqual(module.draftToConfig(draft), config);
+});
+
+test("an edit to a known section still writes back the preserved keys", () => {
+  const { module } = fixture(() => Response.json(planEnvelope()));
+  const draft = module.configToDraft({ primary: "flagship", temperature_policy: "strict" });
+  draft.sampling = [{ key: "temperature", value: "0.5" }];
+  assert.deepEqual(module.draftToConfig(draft), {
+    temperature_policy: "strict",
+    primary: "flagship",
+    sampling: { temperature: 0.5 },
+  });
+});
+
 test("configToDraft tolerates junk so a broken block can still be opened and fixed", () => {
   const { module } = fixture(() => Response.json(planEnvelope()));
   for (const junk of [null, undefined, "primary", 42, ["primary"], { primary: 7, fallbacks: "cheap", counsel: "x", mixture: [] }]) {
