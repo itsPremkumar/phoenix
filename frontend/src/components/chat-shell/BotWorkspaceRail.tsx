@@ -2,7 +2,9 @@
 
 import React, {
   useCallback,
+  useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -18,8 +20,10 @@ import {
   ListChecks,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
+  Trash2,
   Settings,
   SquareStack,
   Star,
@@ -52,12 +56,15 @@ import {
   type ProjectRailRow,
 } from "@/lib/chat-shell";
 import { groupThreadsByAge, nextGrowCount } from "@/lib/chat-experience";
-import { errMsg } from "@/lib/http";
+import { errMsg, send } from "@/lib/http";
+import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { MeasuredCount, LeadGlyph, PresenceLine, PresenceDot } from "./Honest";
 import { BotDropdownMenu } from "./BotDropdownMenu";
 import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 import { NewProjectDialog } from "./NewProjectDialog";
-import { threadTitle } from "@/lib/threads-ext";
+import { deleteThread, threadTitle } from "@/lib/threads-ext";
 import type { Thread } from "@/types/chat";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
@@ -119,6 +126,48 @@ export interface BotWorkspaceRailProps {
   onTogglePin?: ((threadId: string) => void) | undefined;
 }
 
+/**
+ * What a conversation row needs from whoever owns the thread list.
+ *
+ * `BotWorkspaceRail` is mounted inside `ChatShell`, whose props do not carry
+ * these callbacks, so `ThreadSidebar` provides them around the shell. The
+ * defaults keep the rail renderable on its own: a row still performs its
+ * action and hides or renames itself, it just cannot ask the parent to
+ * re-read the list.
+ */
+export interface ThreadRowActionsContextValue {
+  /** Re-read the conversation list after a rename or delete. */
+  onThreadsChanged?: (() => void) | undefined;
+  /** Why the conversation list could not be read, or null. */
+  threadsError?: string | null | undefined;
+  /** True while the conversation list is still being read. */
+  threadsLoading?: boolean | undefined;
+  /** Ask the owner to try the conversation list again. */
+  onRetryThreads?: (() => void) | undefined;
+}
+
+export const ThreadRowActionsContext =
+  React.createContext<ThreadRowActionsContextValue>({});
+
+/**
+ * Rename one conversation through the route the Gateway actually serves.
+ *
+ * `PATCH /api/threads/{id}` reads the title from the request's top-level
+ * `title` field (`patch_thread` in
+ * `crates/hosts/phoenix-api-core/src/core/threads.rs`), not from `metadata`.
+ * `renameThread` in `lib/threads-ext.ts` still sends `{ metadata: { title } }`,
+ * which that handler ignores while answering `{ updated: true }` - a rename
+ * that reports success and changes nothing. This is the same route with the
+ * body the handler reads. It lives here because both the rail rows and the
+ * sidebar list call it, and `lib/threads-ext.ts` is not owned by this change.
+ */
+export async function renameConversationTitle(
+  threadId: string,
+  title: string,
+): Promise<void> {
+  await send(`/threads/${encodeURIComponent(threadId)}`, "PATCH", { title });
+}
+
 export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const {
     bots,
@@ -142,6 +191,12 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const [standaloneCollapsed, setStandaloneCollapsed] = useState(false);
   const [projectsCollapsed, setProjectsCollapsed] = useState(false);
   const [projectScope, setProjectScope] = useState<"bot" | "all">("bot");
+  // The list's failure state comes from the owner (`ThreadSidebar`): this rail
+  // renders conversations it was handed and cannot tell a failed read from a
+  // genuinely empty one by itself.
+  const { threadsError, threadsLoading, onRetryThreads } = useContext(
+    ThreadRowActionsContext,
+  );
   /**
    * The selected bot's project memberships, from ONE aggregated read.
    *
@@ -550,9 +605,24 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         {!standaloneCollapsed && (
           <>
             {standalone.length === 0 ? (
-              <p className="px-2 py-2 text-[11px] text-muted-foreground italic">
-                No standalone chats with {currentBotDisplayName} yet.
-              </p>
+              threadsError ? (
+                <ThreadListFailure
+                  message={threadsError}
+                  onRetry={onRetryThreads}
+                />
+              ) : threadsLoading ? (
+                <p
+                  role="status"
+                  className="px-2 py-2 text-[11px] text-muted-foreground italic"
+                >
+                  Reading conversations…
+                </p>
+              ) : (
+                <p className="px-2 py-2 text-[11px] text-muted-foreground italic">
+                  No standalone chats with {currentBotDisplayName} yet. Use the
+                  + above or New Conversation to start one.
+                </p>
+              )
             ) : (
               <div className="space-y-0.5 mt-1">
                 {visibleStandalone.map((thread) => {
@@ -576,50 +646,14 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                           {heading}
                         </div>
                       )}
-                      <div className="group/thread flex items-center gap-0.5">
-                        <button
-                          data-thread-id={thread.thread_id}
-                          type="button"
-                          onClick={() => onSelectThread(thread.thread_id)}
-                          className={`min-w-0 flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
-                            isActive
-                              ? "bg-primary text-primary-foreground font-semibold elev-1"
-                              : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <MessageSquare
-                              className={`size-3 shrink-0 ${isActive ? "text-primary-foreground" : "text-muted-foreground"}`}
-                            />
-                            <span className="truncate">{title}</span>
-                          </div>
-                        </button>
-                        {/* Hover action: pin. Pinned rows keep the star visible
-                            so the state is readable without hovering. */}
-                        {onTogglePin && (
-                          <button
-                            type="button"
-                            onClick={() => onTogglePin(thread.thread_id)}
-                            aria-pressed={isPinned}
-                            aria-label={`${isPinned ? "Unpin" : "Pin"} ${title}`}
-                            title={
-                              isPinned
-                                ? "Unpin this conversation"
-                                : "Pin this conversation to the top of the roster"
-                            }
-                            className={`p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 ${
-                              isPinned
-                                ? "text-primary hover:bg-primary/10"
-                                : "text-muted-foreground opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100 hover:text-foreground hover:bg-muted/60"
-                            }`}
-                          >
-                            <Star
-                              className={`size-3 ${isPinned ? "fill-current" : ""}`}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        )}
-                      </div>
+                      <ThreadRow
+                        thread={thread}
+                        title={title}
+                        active={isActive}
+                        pinned={isPinned}
+                        onSelectThread={onSelectThread}
+                        onTogglePin={onTogglePin}
+                      />
                     </React.Fragment>
                   );
                 })}
@@ -755,7 +789,14 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
 
         {rowsError && (
           <p className="px-1 text-[11px] text-destructive" role="alert">
-            Refresh failed: {rowsError}
+            Refresh failed: {rowsError}{" "}
+            <button
+              type="button"
+              onClick={() => void loadRows()}
+              className="min-h-6 font-semibold text-primary hover:underline"
+            >
+              Retry
+            </button>
           </p>
         )}
 
@@ -1048,29 +1089,43 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                           </div>
 
                           {projThreads.length === 0 ? (
-                            <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
-                              {row.conversationCount === null ? (
-                                // The count read did not answer, so nothing is
-                                // known about this project - not even whether the
-                                // agent has conversations here.
-                                "Conversations not reported."
-                              ) : row.conversationCount > 0 ? (
-                                // THE FIX. This row's list is built from the
-                                // BOT-FILTERED thread set, while the badge counts
-                                // the whole project. A project with three
-                                // conversations and none of them this agent's
-                                // used to read "No conversations in this project
-                                // yet" - which is false, and contradicted the
-                                // badge two inches above it. Say what is actually
-                                // true: the project has some, this agent has none.
-                                <>
-                                  {row.conversationCount} in this project, none
-                                  with {currentBotDisplayName} yet.
-                                </>
-                              ) : (
-                                "No loaded conversations for this project."
-                              )}
-                            </span>
+                            threadsError ? (
+                              <ThreadListFailure
+                                message={threadsError}
+                                onRetry={onRetryThreads}
+                              />
+                            ) : threadsLoading ? (
+                              <span
+                                role="status"
+                                className="block px-2 py-1 text-[11px] text-muted-foreground italic"
+                              >
+                                Reading conversations…
+                              </span>
+                            ) : (
+                              <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
+                                {row.conversationCount === null ? (
+                                  // The count read did not answer, so nothing is
+                                  // known about this project - not even whether the
+                                  // agent has conversations here.
+                                  "Conversations not reported."
+                                ) : row.conversationCount > 0 ? (
+                                  // THE FIX. This row's list is built from the
+                                  // BOT-FILTERED thread set, while the badge counts
+                                  // the whole project. A project with three
+                                  // conversations and none of them this agent's
+                                  // used to read "No conversations in this project
+                                  // yet" - which is false, and contradicted the
+                                  // badge two inches above it. Say what is actually
+                                  // true: the project has some, this agent has none.
+                                  <>
+                                    {row.conversationCount} in this project, none
+                                    with {currentBotDisplayName} yet.
+                                  </>
+                                ) : (
+                                  "No loaded conversations for this project."
+                                )}
+                              </span>
+                            )
                           ) : (
                             projThreads.map((thread) => {
                               const isCurrent =
@@ -1080,23 +1135,18 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                               );
 
                               return (
-                                <button
+                                <ThreadRow
                                   key={thread.thread_id}
-                                  type="button"
-                                  onClick={() =>
-                                    onSelectThread(thread.thread_id)
-                                  }
-                                  className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-left text-[11px] transition-colors cursor-pointer ${
-                                    isCurrent
-                                      ? "bg-primary text-primary-foreground font-semibold elev-1"
-                                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                    <MessageSquare className="size-2.5 shrink-0 opacity-70" />
-                                    <span className="truncate">{title}</span>
-                                  </div>
-                                </button>
+                                  thread={thread}
+                                  title={title}
+                                  active={isCurrent}
+                                  pinned={pinnedThreadIds.includes(
+                                    thread.thread_id,
+                                  )}
+                                  dense
+                                  onSelectThread={onSelectThread}
+                                  onTogglePin={onTogglePin}
+                                />
                               );
                             })
                           )}
@@ -1142,6 +1192,353 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
             onProjectsChanged();
           }}
         />
+      )}
+    </div>
+  );
+}
+
+/**
+ * One conversation row, shared by the standalone list and the rows nested
+ * under a project.
+ *
+ * Both lists used to grow their own markup: the standalone row had a pin
+ * action, the project-nested row had none at all, and a pinned row looked
+ * different from an unpinned one. One component means the actions, their
+ * names and their keyboard behaviour cannot drift between the two.
+ *
+ * The row's own menu offers only what the Gateway actually serves:
+ *
+ *   - Rename: `PATCH /api/threads/{id}` with a top-level `title`.
+ *   - Delete: `DELETE /api/threads/{id}`, behind `ConfirmDialog` because it
+ *     removes the conversation's history.
+ *
+ * There is no Archive item because there is no thread archive route:
+ * `qa/endpoint-manifest.json` lists archive endpoints for bots, companies and
+ * projects, but none under `/api/threads`. Offering one would be a control
+ * that cannot do what its label says.
+ */
+function ThreadRow(props: {
+  thread: Thread;
+  title: string;
+  active: boolean;
+  pinned: boolean;
+  dense?: boolean;
+  onSelectThread: (threadId: string) => void;
+  onTogglePin?: ((threadId: string) => void) | undefined;
+}) {
+  const {
+    thread,
+    title,
+    active,
+    pinned,
+    dense = false,
+    onSelectThread,
+    onTogglePin,
+  } = props;
+  const { onThreadsChanged } = useContext(ThreadRowActionsContext);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(title);
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [localTitle, setLocalTitle] = useState<string | null>(null);
+  const [removed, setRemoved] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const renameInputId = useId();
+
+  const displayTitle = localTitle ?? title;
+
+  useEffect(() => {
+    // A fresh list read is authoritative: drop the local echo so the row
+    // cannot keep showing a title the list no longer has.
+    setLocalTitle(null);
+  }, [title]);
+
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+    setActionError(null);
+  }, []);
+
+  const cancelRename = () => {
+    setRenaming(false);
+    setActionError(null);
+  };
+
+  useFloatingMenu(rootRef, rootRef, {
+    open: menuOpen,
+    setOpen: setMenuOpen,
+    onClose: closeMenu,
+    focusTriggerOnEscape: true,
+  });
+
+  if (removed) return null;
+
+  const saveRename = async () => {
+    const next = draftTitle.trim();
+    if (!next) {
+      setActionError("A conversation needs a name.");
+      return;
+    }
+    if (next === displayTitle) {
+      cancelRename();
+      return;
+    }
+    setSaving(true);
+    setActionError(null);
+    try {
+      await renameConversationTitle(thread.thread_id, next);
+    } catch (error) {
+      setActionError(`The conversation was not renamed. ${errMsg(error)}`);
+      setSaving(false);
+      return;
+    }
+    setLocalTitle(next);
+    let localError: string | null = null;
+    try {
+      await upsertLocalThread({
+        ...thread,
+        title: next,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      localError = errMsg(error);
+    }
+    setSaving(false);
+    if (localError) {
+      setActionError(
+        `Renamed on the server, but the local copy was not updated. ${localError}`,
+      );
+    } else {
+      setRenaming(false);
+    }
+    onThreadsChanged?.();
+  };
+
+  const confirmDelete = async () => {
+    try {
+      await deleteThread(thread.thread_id);
+      await removeLocalThread(thread.thread_id);
+    } catch (error) {
+      throw new Error(`The conversation was not deleted. ${errMsg(error)}`);
+    }
+    setRemoved(true);
+    setDeleteOpen(false);
+    setMenuOpen(false);
+    onThreadsChanged?.();
+  };
+
+  return (
+    <div ref={rootRef} className="group/thread" data-thread-row={thread.thread_id}>
+      <div className="flex items-center gap-0.5">
+        <button
+          data-thread-id={thread.thread_id}
+          type="button"
+          onClick={() => onSelectThread(thread.thread_id)}
+          aria-current={active ? "page" : undefined}
+          className={
+            dense
+              ? `min-w-0 flex-1 flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-left text-[11px] transition-colors cursor-pointer ${
+                  active
+                    ? "bg-primary text-primary-foreground font-semibold elev-1"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                }`
+              : `min-w-0 flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                  active
+                    ? "bg-primary text-primary-foreground font-semibold elev-1"
+                    : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
+                }`
+          }
+        >
+          <div
+            className={`flex items-center min-w-0 ${dense ? "gap-1.5 flex-1" : "gap-2"}`}
+          >
+            <MessageSquare
+              aria-hidden="true"
+              className={`shrink-0 ${dense ? "size-2.5 opacity-70" : "size-3"} ${
+                active
+                  ? "text-primary-foreground"
+                  : "text-muted-foreground"
+              }`}
+            />
+            <span className="truncate">{displayTitle}</span>
+          </div>
+        </button>
+
+        {onTogglePin && (
+          <button
+            type="button"
+            onClick={() => onTogglePin(thread.thread_id)}
+            aria-pressed={pinned}
+            aria-label={`${pinned ? "Unpin" : "Pin"} ${displayTitle}`}
+            title={
+              pinned
+                ? "Unpin this conversation"
+                : "Pin this conversation to the top of the roster"
+            }
+            className={`p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 ${
+              pinned
+                ? "text-primary hover:bg-primary/10"
+                : "text-muted-foreground opacity-60 group-hover/thread:opacity-100 focus-visible:opacity-100 hover:text-foreground hover:bg-muted/60"
+            }`}
+          >
+            <Star
+              className={`size-3 ${pinned ? "fill-current" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setMenuOpen((open) => !open);
+            setActionError(null);
+          }}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          aria-label={`Conversation actions for ${displayTitle}`}
+          title="Rename or delete this conversation"
+          className={`p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 hover:text-foreground hover:bg-muted/60 ${
+            menuOpen
+              ? "text-foreground bg-muted/60"
+              : "text-muted-foreground opacity-60 group-hover/thread:opacity-100 focus-visible:opacity-100"
+          }`}
+        >
+          <MoreHorizontal className="size-3" aria-hidden="true" />
+        </button>
+      </div>
+
+      {renaming && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveRename();
+          }}
+          className={`${dense ? "mx-1 mb-1" : "mx-2 mb-1.5"} relative z-[2] space-y-1 rounded-lg border border-border bg-card p-2 elev-3`}
+        >
+          <label
+            htmlFor={renameInputId}
+            className="block text-[11px] font-semibold text-muted-foreground"
+          >
+            Rename conversation
+          </label>
+          <input
+            id={renameInputId}
+            value={draftTitle}
+            autoFocus
+            onChange={(event) => setDraftTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                cancelRename();
+              }
+            }}
+            className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+          />
+          <div className="flex items-center gap-1">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <button
+              type="button"
+              onClick={cancelRename}
+              className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              Cancel
+            </button>
+          </div>
+          {actionError && (
+            <p role="alert" className="text-[11px] text-destructive">
+              {actionError}
+            </p>
+          )}
+        </form>
+      )}
+
+      {menuOpen && !renaming && (
+        <div
+          role="menu"
+          aria-label={`Actions for ${displayTitle}`}
+          className={`${dense ? "mx-1 mb-1" : "mx-2 mb-1.5"} relative z-[2] rounded-lg border border-border bg-card p-1 elev-3`}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDraftTitle(displayTitle);
+              setRenaming(true);
+              setMenuOpen(false);
+              setActionError(null);
+            }}
+            className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-foreground/85 hover:bg-muted"
+          >
+            <Pencil
+              className="size-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            Rename conversation
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDeleteOpen(true);
+              setMenuOpen(false);
+            }}
+            className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-destructive hover:bg-destructive/10"
+          >
+            <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
+            Delete conversation…
+          </button>
+        </div>
+      )}
+
+      {deleteOpen && (
+        <ConfirmDialog
+          open
+          onCancel={() => setDeleteOpen(false)}
+          onConfirm={confirmDelete}
+          title="Delete conversation?"
+          description={`Delete "${displayTitle}"? Its messages are removed from the server and from this computer's archive. This cannot be undone.`}
+          confirmLabel="Delete"
+          destructive
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * A conversation list that could not be read.
+ *
+ * The rail used to draw its empty groups whether the list was empty or the
+ * read had failed, so a Gateway failure read as "you have no chats" - a
+ * different and false claim. This keeps the server's reason and offers the
+ * owner's retry instead.
+ */
+function ThreadListFailure(props: {
+  message: string;
+  onRetry?: (() => void) | undefined;
+}) {
+  return (
+    <div
+      role="alert"
+      className="mx-1 my-1 rounded-lg border border-dashed border-destructive/40 px-2 py-1.5 text-[11px] text-destructive space-y-1"
+    >
+      <p>Conversations could not be read. {props.message}</p>
+      {props.onRetry && (
+        <button
+          type="button"
+          onClick={props.onRetry}
+          className="min-h-6 font-semibold text-primary hover:underline"
+        >
+          Retry
+        </button>
       )}
     </div>
   );

@@ -26,7 +26,6 @@ import { BotProfile } from "@/types/bots";
 import { WorkspaceView } from "@/lib/workspace-view";
 import {
   searchThreads,
-  renameThread,
   deleteThread,
   branchThread,
   moveThread,
@@ -51,6 +50,10 @@ import { errMsg } from "@/lib/http";
 import { branding } from "@/lib/branding";
 import { BrandLogo, BrandMark } from "@/components/BrandLogo";
 import { ChatShell } from "@/components/chat-shell/ChatShell";
+import {
+  ThreadRowActionsContext,
+  renameConversationTitle,
+} from "@/components/chat-shell/BotWorkspaceRail";
 import { ChatRoster } from "@/components/chat/ChatRoster";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
@@ -502,7 +505,7 @@ export function ThreadSidebar({
     if (!renaming || !renaming.title.trim()) return;
     const target = threads.find((t) => t.thread_id === renaming.id);
     try {
-      await renameThread(renaming.id, renaming.title.trim());
+      await renameConversationTitle(renaming.id, renaming.title.trim());
     } catch (e) {
       setError(`The chat was not renamed. ${errMsg(e)}`);
       return;
@@ -685,24 +688,33 @@ export function ThreadSidebar({
               pinnedThreadIds={pinnedThreadIds}
             >
               {(visibleThreads) => (
-                <ChatShell
-                  bots={bots}
-                  activeBot={activeBot}
-                  threads={visibleThreads}
-                  projects={rosterProjects}
-                  activeThreadId={activeThreadId}
-                  activeProjectId={activeProjectId}
-                  onSelectBot={onSelectBot}
-                  onSelectThread={selectThread}
-                  onNewConversation={onNewConversation}
-                  onPickProject={onPickProject}
-                  onOpenView={onOpenView}
-                  onProjectsChanged={onProjectsChanged}
-                  pinnedThreadIds={pinnedThreadIds}
-                  onTogglePin={togglePin}
-                  {...(onOpenProjectDetails ? { onOpenProjectDetails } : {})}
-                  {...(onOpenProjectBoard ? { onOpenProjectBoard } : {})}
-                />
+                <ThreadRowActionsContext.Provider
+                  value={{
+                    onThreadsChanged,
+                    threadsError,
+                    threadsLoading,
+                    onRetryThreads: onThreadsChanged,
+                  }}
+                >
+                  <ChatShell
+                    bots={bots}
+                    activeBot={activeBot}
+                    threads={visibleThreads}
+                    projects={rosterProjects}
+                    activeThreadId={activeThreadId}
+                    activeProjectId={activeProjectId}
+                    onSelectBot={onSelectBot}
+                    onSelectThread={selectThread}
+                    onNewConversation={onNewConversation}
+                    onPickProject={onPickProject}
+                    onOpenView={onOpenView}
+                    onProjectsChanged={onProjectsChanged}
+                    pinnedThreadIds={pinnedThreadIds}
+                    onTogglePin={togglePin}
+                    {...(onOpenProjectDetails ? { onOpenProjectDetails } : {})}
+                    {...(onOpenProjectBoard ? { onOpenProjectBoard } : {})}
+                  />
+                </ThreadRowActionsContext.Provider>
               )}
             </ChatRoster>
           ) : (
@@ -782,9 +794,22 @@ export function ThreadSidebar({
                 ) : (serverHits !== null ? [] : local).length === 0 &&
                   serverHits === null ? (
                   <div className="text-center py-8 text-xs text-muted-foreground">
-                    {search.trim()
-                      ? "No conversations found"
-                      : "No conversations yet — send a message to start one."}
+                    {threadsError ? (
+                      <div role="alert" className="space-y-1.5 text-destructive">
+                        <p>Conversations could not be read. {threadsError}</p>
+                        <button
+                          type="button"
+                          onClick={() => onThreadsChanged()}
+                          className="min-h-6 rounded-md border border-current px-2 py-0.5 text-[11px] font-semibold hover:bg-destructive/10"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : search.trim() ? (
+                      "No conversations found"
+                    ) : (
+                      "No conversations yet — send a message to start one."
+                    )}
                   </div>
                 ) : (
                   <>
@@ -991,10 +1016,13 @@ export function ThreadSidebar({
                 <button
                   type="button"
                   onClick={() => setEraseOpen(true)}
-                  className="min-h-6 inline-flex items-center font-semibold text-destructive/80 hover:text-destructive"
-                  title="Erase this browser's saved history (server copies are kept)"
+                  className="min-h-6 inline-flex flex-col items-end justify-center text-right font-semibold leading-tight text-destructive/80 hover:text-destructive"
+                  title="Erases only the archive saved in this browser on this computer. Server copies are kept."
                 >
-                  Erase local history
+                  <span>Erase local history</span>
+                  <span className="text-[11px] font-normal text-muted-foreground">
+                    this computer only
+                  </span>
                 </button>
                 <span className="text-xs px-1.5 py-0.5 rounded bg-muted/80">
                   v{packageJson.version}
@@ -1029,17 +1057,13 @@ export function ThreadSidebar({
             setEraseOpen(false);
             await doEraseLocalHistory();
           }}
-          title={
-            serverOnline
-              ? "Erase the complete local copy of all chats?"
-              : "Erase all local chats?"
-          }
+          title="Erase this computer's local history copy?"
           description={
             serverOnline
-              ? "Server copies are kept."
-              : "No server connection - this cannot be undone."
+              ? "This removes the chat archive saved in this browser on this computer only. It does not delete anything from the server - server copies of your conversations are kept."
+              : "This removes the chat archive saved in this browser on this computer only. The server is unreachable right now, so no server copy can be checked or restored from here."
           }
-          confirmLabel="Erase local history"
+          confirmLabel="Erase local copy"
           destructive
         />
       )}
