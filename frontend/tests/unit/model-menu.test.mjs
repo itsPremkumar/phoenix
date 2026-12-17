@@ -134,6 +134,53 @@ test("filterModelMenuModels bounds the unfiltered render and says so", () => {
   assert.ok(narrowed.models.length < bounded.models.length);
 });
 
+/* ══ The free/keyless view and the pinned selection ═════════════════════ */
+
+const filterSource = read("../../src/components/chat/composer/model-menu-filter.ts");
+const filterCode = ts
+  .transpileModule(filterSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  })
+  .outputText.replace(/from\s+"@\/lib\/model-menu"/, `from "${toDataUrl(code)}"`);
+assert.doesNotMatch(filterCode, /from\s+"@\//, "the filter module must only import model-menu at runtime");
+const { isFreeModel, freeOnlyModels, hiddenSelectedModel } = await import(toDataUrl(filterCode));
+
+test("freeOnlyModels keeps catalog-free entries and models a free provider lists", () => {
+  const models = [
+    model({ id: "free:pollinations", name: "Pollinations", is_free: true }),
+    model({ id: "kilo/nemotron", name: "Nemotron", is_free: true, free_status: "quota" }),
+    model({ id: "openrouter/served", name: "Served", is_free: false }),
+    model({ id: "openai/gpt", name: "GPT", is_free: false }),
+  ];
+  const providers = [provider({ name: "openrouter", modelIds: ["openrouter/served"] })];
+  assert.deepEqual(freeOnlyModels(models, providers).map((m) => m.id), [
+    "free:pollinations",
+    "kilo/nemotron",
+    "openrouter/served",
+  ]);
+});
+
+test("the free view is a catalog classification, never a health verdict", () => {
+  // A failing or never-probed provider still serves the model it lists: the
+  // filter may not drop it for being unhealthy, and it may not add one the
+  // catalog never listed.
+  const failing = provider({ name: "openrouter", healthy: false, modelIds: ["openrouter/served"] });
+  const unprobed = provider({ name: "kilo", healthy: null, modelIds: [] });
+  assert.equal(isFreeModel(model({ id: "openrouter/served", is_free: false }), [failing]), true);
+  assert.equal(isFreeModel(model({ id: "openrouter/other", is_free: false }), [failing]), false);
+  assert.equal(isFreeModel(model({ id: "kilo/x", is_free: false }), [unprobed]), false);
+});
+
+test("hiddenSelectedModel pins a selection the visible list lost", () => {
+  const catalog = [model({ id: "a" }), model({ id: "b" })];
+  assert.equal(hiddenSelectedModel(catalog, catalog, "b"), null, "a visible selection is not duplicated");
+  assert.equal(hiddenSelectedModel(catalog, [catalog[0]], "b")?.id, "b", "a filtered-out selection is pinned");
+  // Auto-routing is the default row, always rendered, so it is never pinned.
+  assert.equal(hiddenSelectedModel(catalog, [], "default"), null);
+  // An id the catalog does not hold is not invented as a row.
+  assert.equal(hiddenSelectedModel(catalog, [], "gone"), null);
+});
+
 /* ══ Capability marks: not reported is not "no" ═══════════════════════════ */
 
 const CAPS = (over = {}) => ({ vision: null, tools: null, reasoningEffort: null, contextWindow: null, ...over });
@@ -319,3 +366,27 @@ test("ModelMenu pins its action block to the panel floor so the controls stay re
   const disclosureIdx = menu.indexOf("HEALTH_SCOPE_DISCLOSURE", menu.indexOf("return ("));
   assert.ok(stickyIdx > 0 && disclosureIdx > stickyIdx, "the disclosure must render inside the pinned block");
 });
+
+test("ModelMenu offers the free view as a filter, never as an availability claim", () => {
+  // The toggle is a real pressed state, not a menu entry that looks selected.
+  assert.match(menu, /aria-pressed=\{freeOnly\}/);
+  assert.match(menu, /Free \/ keyless only/);
+  // The row's title and the note both say what the view is not: free is the
+  // catalog's classification, and only a provider chip carries health.
+  assert.match(menu, /Not an availability test/);
+  assert.match(menu, /provider chip is the only health claim/);
+  // The view narrows before the render cap, so a free model past the cap is
+  // still reachable rather than cut by the unfiltered prefix.
+  const freeIdx = menu.indexOf("freeOnlyModels(models, providers)");
+  const filterIdx = menu.indexOf("filterModelMenuModels(freeScoped, modelQuery)");
+  assert.ok(freeIdx > 0 && filterIdx > freeIdx, "the free view must narrow the catalog before the search/cap");
+});
+
+test("ModelMenu keeps the current selection visible when a filter hides it", () => {
+  assert.match(menu, /hiddenSelectedModel\(models, filtered\.models, selectedModel\)/);
+  assert.match(menu, /Current selection/);
+  // The pinned row reuses the ordinary row renderer, so it carries the same
+  // provider chip (or none) as any other row.
+  assert.match(menu, /renderModelRow\(pinnedSelection\)/);
+});
+

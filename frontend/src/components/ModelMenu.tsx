@@ -38,11 +38,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Check, ChevronDown, Key, RefreshCw, Settings } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
 import type { AIModel } from "@/types/chat";
 import type { FreeProviderHealth } from "@/lib/freeModels";
+import { freeOnlyModels, hiddenSelectedModel } from "@/components/chat/composer/model-menu-filter";
 import {
   GROUP_LABELS,
   HEALTH_SCOPE_DISCLOSURE,
@@ -92,6 +93,7 @@ export function ModelMenu(props: ModelMenuProps) {
 
   const [open, setOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
   const [portalReady, setPortalReady] = useState(false);
   const [showKeyForm, setShowKeyForm] = useState(false);
   const [quickProvider, setQuickProvider] = useState(keyProviders[0]?.id ?? "");
@@ -116,8 +118,12 @@ export function ModelMenu(props: ModelMenuProps) {
     focusTriggerOnEscape: true,
   });
 
-  const filtered = filterModelMenuModels(models, modelQuery);
+  const freeScoped = freeOnly ? freeOnlyModels(models, providers) : models;
+  const filtered = filterModelMenuModels(freeScoped, modelQuery);
   const groups = groupModels(filtered.models);
+  // A search, the free filter or the render cap can hide the active model.
+  // Pin it above the list so the panel never loses track of what is in effect.
+  const pinnedSelection = hiddenSelectedModel(models, filtered.models, selectedModel);
   const triggerLabel = selectedModelLabel(models, selectedModel);
   const summary = probeSummaryText(providers, props.readFailed === true);
 
@@ -224,6 +230,35 @@ export function ModelMenu(props: ModelMenuProps) {
                 aria-label="Search models"
                 className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
               />
+
+              {/* The free view is a catalog classification, not a probe. The
+                  toggle narrows the list to entries the catalog marks free or
+                  that a free-catalog provider lists; the per-provider chips
+                  below stay the only health claim, so nothing here can read as
+                  "available". */}
+              <div className="flex items-center gap-1.5 flex-wrap px-1">
+                <button
+                  type="button"
+                  aria-pressed={freeOnly}
+                  onClick={() => setFreeOnly((value) => !value)}
+                  title="Show only catalog entries marked free/keyless or served by a free provider. Not an availability test."
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${freeOnly ? "border-primary/50 bg-primary/10 text-primary" : "border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground"}`}
+                >
+                  <Filter className="size-2.5" aria-hidden="true" />
+                  Free / keyless only
+                </button>
+                {freeOnly ? (
+                  <span className="text-[11px] text-muted-foreground">
+                    {filtered.total} catalog {filtered.total === 1 ? "entry" : "entries"}
+                  </span>
+                ) : null}
+              </div>
+              {freeOnly ? (
+                <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
+                  Free is the catalog's own classification; a model's provider chip is the only health claim shown.
+                </p>
+              ) : null}
+
               {filtered.truncated ? (
                 <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
                   Showing {filtered.models.length} of {filtered.total} models — search to narrow.
@@ -232,6 +267,18 @@ export function ModelMenu(props: ModelMenuProps) {
               {modelQuery.trim() && filtered.total === 0 ? (
                 <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">
                   No models match “{modelQuery.trim()}”.
+                </div>
+              ) : null}
+              {!modelQuery.trim() && freeOnly && filtered.total === 0 ? (
+                <div className="rounded-lg border border-border/50 px-2 py-3 text-[11px] text-muted-foreground">
+                  The catalog reports no free or keyless models.
+                </div>
+              ) : null}
+
+              {pinnedSelection ? (
+                <div className="space-y-0.5">
+                  <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Current selection</div>
+                  <ul className="space-y-0.5">{renderModelRow(pinnedSelection)}</ul>
                 </div>
               ) : null}
 
