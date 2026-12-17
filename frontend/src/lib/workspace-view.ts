@@ -745,7 +745,13 @@ export function companyViewUrl(companyId: string, panel?: string): string {
  * The bot detail page route. This is a real route (`/bots/:name`), not a
  * workspace view, so company employee links can send the operator to the full
  * read-only profile page instead of the in-workspace quick panel.
+ *
+ * An empty handle is not a bot: `/bots/` matches no route and renders a blank
+ * document. Callers hold handles from the Gateway (an employment row, a crew
+ * member, an entity ref), and one that came back empty must still lead
+ * somewhere useful - the roster - rather than to a dead URL.
  */
 export function botDetailUrl(handle: string): string {
+  if (handle.trim() === "") return workspaceViewUrl("bots");
   return `/bots/${encodeURIComponent(handle)}`;
 }

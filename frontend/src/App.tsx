@@ -1,9 +1,9 @@
 import { lazy, Suspense } from "react";
-import { Routes, Route, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, Routes, Route, useParams, useSearchParams } from "react-router-dom";
 
 import ChatView from "@/components/ChatView";
 import { parseRunInspectorHash } from "@/lib/runs-inspector-picker";
-import { isWorkspaceView } from "@/lib/workspace-view";
+import { isWorkspaceView, workspaceViewUrl } from "@/lib/workspace-view";
 
 // The bot detail page is a distinct route; loading it only when `/bots/:name`
 // is opened keeps its settings/editor tree out of the chat shell's chunk.
@@ -42,14 +42,25 @@ function Home() {
 }
 
 function BotDetailRoute() {
+  // React Router decodes the path segment before `useParams` hands it over, so
+  // decoding again would throw on a handle containing a literal `%` and blank
+  // the page. A blank handle names no bot: send it to the roster instead of
+  // fanning out reads for "".
   const { name } = useParams();
-  return <BotDetailView name={decodeURIComponent(name ?? "")} />;
+  const handle = name ?? "";
+  if (handle.trim() === "") {
+    return <Navigate to={workspaceViewUrl("bots")} replace />;
+  }
+  return <BotDetailView name={handle} />;
 }
 
 export default function App() {
   return (
     <Routes>
       <Route path="/" element={<Home />} />
+      {/* `/bots/` (an empty handle) matches no `:name` route; without this
+          redirect the whole document rendered blank. */}
+      <Route path="/bots" element={<Navigate to={workspaceViewUrl("bots")} replace />} />
       <Route
         path="/bots/:name"
         element={
@@ -66,6 +77,8 @@ export default function App() {
           </Suspense>
         }
       />
+      {/* No URL may ever render an empty document. */}
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

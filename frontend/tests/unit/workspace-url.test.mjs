@@ -106,6 +106,15 @@ test("the bot detail page link is real route, not a view param", () => {
   assert.equal(view.botDetailUrl("a/b c"), "/bots/a%2Fb%20c");
 });
 
+test("a bot link with no handle goes to the roster, never a blank route", () => {
+  // `/bots/` matches no route (`/bots/:name` needs a segment), so an empty
+  // handle rendered a completely blank document. A caller holding an empty
+  // handle (an employment row, a crew member, an entity ref) must still lead
+  // somewhere useful.
+  assert.equal(view.botDetailUrl(""), "/?view=bots");
+  assert.equal(view.botDetailUrl("   "), "/?view=bots");
+});
+
 // ------------------------------------------------ the wiring, pinned in source
 
 const CHAT = read("../../src/components/ChatView.tsx");
