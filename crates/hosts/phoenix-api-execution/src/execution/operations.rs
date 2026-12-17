@@ -552,20 +552,175 @@ async fn ops_integration_health(State(state): State<AppState>) -> Response {
     Json(json!({"data": plugins})).into_response()
 }
 
-async fn ops_reliability(State(state): State<AppState>, principal: Principal) -> Response {
-    let runs = recent_runs(&state, &principal, 1000).await;
-    let failed = runs.iter().filter(|run| run.state == "failed").count();
-    let cancelled = runs.iter().filter(|run| run.state == "cancelled").count();
-    let completed = runs.iter().filter(|run| run.state == "completed").count();
-    let total = runs.len();
-    Json(json!({
-        "runs": total,
+/// How many run rows one reliability read considers.
+const RELIABILITY_RUN_LIMIT: usize = 1_000;
+/// How many workload rows the response carries; the counts cover every run read.
+const RELIABILITY_WORKLOAD_ROWS: usize = 200;
+/// The longest run input echoed back as a workload title.
+const RELIABILITY_TITLE_CHARS: usize = 160;
+/// The longest detail sentence carried on one workload row.
+const RELIABILITY_DETAIL_CHARS: usize = 500;
+
+/// Cut `text` to at most `limit` characters, marking a cut with an ellipsis.
+///
+/// Character-based, so a multi-byte input is never split mid-codepoint.
+fn bounded_text(text: &str, limit: usize) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    let bounded: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() {
+        format!("{bounded}…")
+    } else {
+        bounded
+    }
+}
+
+/// The verdict word for one run.
+///
+/// `completed` is the only state that can be called a pass, and a completed run
+/// that still carries an error is not one. `failed` is the only certain
+/// failure, and a cancelled run is a skip rather than a failure. Every other
+/// state (running, paused, waiting, or a word from a newer build) is
+/// `UNVERIFIED`: no verdict exists yet, and assuming one would be the exact
+/// dishonesty this surface exists to catch.
+fn reliability_verdict(run: &phoenix_storage_surrealdb::RunRow) -> &'static str {
+    let has_error = run
+        .error
+        .as_deref()
+        .is_some_and(|error| !error.trim().is_empty());
+    match run.state.as_str() {
+        "completed" if has_error => "FAIL",
+        "completed" => "PASS",
+        "failed" => "FAIL",
+        "cancelled" => "SKIP",
+        _ => "UNVERIFIED",
+    }
+}
+
+/// Measured wall time between a run's start (or creation) and its end.
+fn run_elapsed_seconds(run: &phoenix_storage_surrealdb::RunRow) -> Option<f64> {
+    let started = run.started_at.as_deref().unwrap_or(run.created_at.as_str());
+    let started = chrono::DateTime::parse_from_rfc3339(started).ok()?;
+    let finished = chrono::DateTime::parse_from_rfc3339(run.ended_at.as_deref()?).ok()?;
+    let millis = (finished - started).num_milliseconds();
+    (millis >= 0).then(|| millis as f64 / 1000.0)
+}
+
+/// One workload row, derived from a real run record.
+///
+/// Every field is either the run's own value or `null`; nothing is filled in.
+/// The title is the task text the run was given, and the detail says what the
+/// verdict is based on so a PASS cannot be read as an independent side-effect
+/// check this build does not perform.
+fn reliability_workload(run: &phoenix_storage_surrealdb::RunRow) -> Value {
+    let verdict = reliability_verdict(run);
+    let detail = match verdict {
+        "PASS" => "the run completed; this build records the run state, not an independent side-effect check"
+            .to_string(),
+        "FAIL" => run
+            .error
+            .clone()
+            .filter(|error| !error.trim().is_empty())
+            .unwrap_or_else(|| "the run failed with no recorded error".to_string()),
+        "SKIP" => "the run was cancelled before it produced a verdict".to_string(),
+        _ => format!("the run is {}; no verdict exists yet", run.state),
+    };
+    json!({
+        "workload": run.id,
+        "title": bounded_text(&run.input, RELIABILITY_TITLE_CHARS),
+        "kind": Value::Null,
+        "verdict": verdict,
+        "detail": bounded_text(&detail, RELIABILITY_DETAIL_CHARS),
+        "run_id": run.id,
+        "thread_id": run.thread_id,
+        "elapsed_s": run_elapsed_seconds(run),
+        "model": run.model,
+        "server_error": run.error,
+        "checked_at": run.ended_at,
+    })
+}
+
+/// The validation matrix the operator's page reads, built from the runs that
+/// were actually read.
+///
+/// `reported` is true because this answer follows a successful read; a failed
+/// one is an HTTP error and never reaches here. The counts are over every run
+/// read, while `workloads` carries only the newest [`RELIABILITY_WORKLOAD_ROWS`]
+/// rows - `returned` and `truncated` say so. `success_rate` is `null` for an
+/// empty ledger: a rate over nothing is not a perfect score.
+fn reliability_matrix(runs: &[phoenix_storage_surrealdb::RunRow], ledger_truncated: bool) -> Value {
+    let mut counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut completed = 0usize;
+    let mut failed = 0usize;
+    let mut cancelled = 0usize;
+    for run in runs {
+        *counts
+            .entry(reliability_verdict(run).to_string())
+            .or_insert(0) += 1;
+        match run.state.as_str() {
+            "completed" => completed += 1,
+            "failed" => failed += 1,
+            "cancelled" => cancelled += 1,
+            _ => {}
+        }
+    }
+    let passed = counts.get("PASS").copied().unwrap_or(0);
+    let broken = counts.get("FAIL").copied().unwrap_or(0)
+        + counts.get("UNVERIFIED").copied().unwrap_or(0);
+    let returned = runs.len().min(RELIABILITY_WORKLOAD_ROWS);
+    let workloads: Vec<Value> = runs
+        .iter()
+        .take(RELIABILITY_WORKLOAD_ROWS)
+        .map(reliability_workload)
+        .collect();
+    json!({
+        "reported": true,
+        "reason": "reported",
+        // The run repository is the source; there is no ledger file to name.
+        "ledger_path": Value::Null,
+        "total": runs.len(),
+        "passed": passed,
+        "broken": broken,
+        "counts": counts,
+        "returned": returned,
+        "truncated": ledger_truncated || runs.len() > returned,
+        "workloads": workloads,
+        "basis": "derived from the most recent run rows; a run records its state, not an independent side-effect check",
+        "runs": runs.len(),
         "completed": completed,
         "failed": failed,
         "cancelled": cancelled,
-        "success_rate": if total > 0 { completed as f64 / total as f64 } else { 1.0 },
-    }))
-    .into_response()
+        "success_rate": if runs.is_empty() {
+            Value::Null
+        } else {
+            json!(passed as f64 / runs.len() as f64)
+        },
+    })
+}
+
+async fn ops_reliability(State(state): State<AppState>, principal: Principal) -> Response {
+    // One row past the window, so a full window is disclosed as truncated
+    // instead of looking like the whole history.
+    let mut runs = match run_repository(&state, &principal)
+        .list_runs(RELIABILITY_RUN_LIMIT + 1)
+        .await
+    {
+        Ok(runs) => runs,
+        // A failed read is an error, never an empty matrix that reads healthy.
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "the run ledger could not be read: {}",
+                    error.public_message()
+                ),
+            );
+        }
+    };
+    let ledger_truncated = runs.len() > RELIABILITY_RUN_LIMIT;
+    runs.truncate(RELIABILITY_RUN_LIMIT);
+    Json(reliability_matrix(&runs, ledger_truncated)).into_response()
 }
 
 async fn ops_advice(State(state): State<AppState>, principal: Principal) -> Response {
@@ -2242,6 +2397,113 @@ mod feature_tests {
         assert_eq!(
             polished_reply("```text\nPlease review the diff."),
             Some("```text\nPlease review the diff.")
+        );
+    }
+
+    fn run_row(id: &str, state: &str) -> phoenix_storage_surrealdb::RunRow {
+        phoenix_storage_surrealdb::RunRow {
+            id: id.into(),
+            thread_id: "thread-1".into(),
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: None,
+            state: state.into(),
+            input: "  a task the operator asked for  ".into(),
+            output: None,
+            error: None,
+            model: None,
+            created_at: "2026-12-17T00:00:00Z".into(),
+            started_at: None,
+            ended_at: None,
+            steps: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            cancel_requested: false,
+            checkpoint: None,
+            failure_class: None,
+        }
+    }
+
+    #[test]
+    fn an_empty_reliability_ledger_has_no_success_rate() {
+        let payload = reliability_matrix(&[], false);
+        assert_eq!(payload["reported"], json!(true));
+        assert_eq!(payload["total"], json!(0));
+        // A rate over nothing is not a perfect score.
+        assert_eq!(payload["success_rate"], Value::Null);
+        assert_ne!(payload["success_rate"], json!(1.0));
+        assert_eq!(payload["workloads"], json!([]));
+    }
+
+    #[test]
+    fn reliability_verdicts_follow_the_run_state() {
+        let runs = [
+            run_row("r1", "completed"),
+            run_row("r2", "failed"),
+            run_row("r3", "cancelled"),
+            run_row("r4", "running"),
+        ];
+        let payload = reliability_matrix(&runs, false);
+        assert_eq!(payload["total"], json!(4));
+        assert_eq!(payload["passed"], json!(1));
+        // The running run is not a pass, and the cancelled one is a skip.
+        assert_eq!(payload["broken"], json!(2));
+        assert_eq!(
+            payload["counts"],
+            json!({"PASS": 1, "FAIL": 1, "SKIP": 1, "UNVERIFIED": 1})
+        );
+        assert_eq!(payload["success_rate"], json!(0.25));
+    }
+
+    #[test]
+    fn a_completed_run_that_carries_an_error_is_not_a_pass() {
+        let mut run = run_row("r1", "completed");
+        run.error = Some("the tool call could not be persisted".into());
+        let payload = reliability_matrix(&[run], false);
+        assert_eq!(payload["passed"], json!(0));
+        assert_eq!(payload["broken"], json!(1));
+        assert_eq!(payload["workloads"][0]["verdict"], json!("FAIL"));
+        assert_eq!(
+            payload["workloads"][0]["server_error"],
+            json!("the tool call could not be persisted")
+        );
+    }
+
+    #[test]
+    fn reliability_rows_are_bounded_and_disclose_it() {
+        let total = RELIABILITY_WORKLOAD_ROWS + 1;
+        let runs: Vec<_> = (0..total)
+            .map(|index| run_row(&format!("r{index}"), "completed"))
+            .collect();
+        let payload = reliability_matrix(&runs, false);
+        assert_eq!(payload["total"], json!(total));
+        assert_eq!(payload["returned"], json!(RELIABILITY_WORKLOAD_ROWS));
+        assert_eq!(payload["truncated"], json!(true));
+        assert_eq!(
+            payload["workloads"].as_array().map(Vec::len),
+            Some(RELIABILITY_WORKLOAD_ROWS)
+        );
+    }
+
+    #[test]
+    fn a_truncated_ledger_is_disclosed_even_when_every_row_fits() {
+        let payload = reliability_matrix(&[run_row("r1", "completed")], true);
+        assert_eq!(payload["truncated"], json!(true));
+    }
+
+    #[test]
+    fn workload_elapsed_time_is_measured_not_assumed() {
+        let mut run = run_row("r1", "completed");
+        assert_eq!(run_elapsed_seconds(&run), None);
+        run.started_at = Some("2026-12-17T00:00:00Z".into());
+        run.ended_at = Some("2026-12-17T00:01:30Z".into());
+        assert_eq!(run_elapsed_seconds(&run), Some(90.0));
+        run.ended_at = Some("2026-12-16T23:59:00Z".into());
+        assert_eq!(
+            run_elapsed_seconds(&run),
+            None,
+            "a negative span is not a measurement"
         );
     }
 }

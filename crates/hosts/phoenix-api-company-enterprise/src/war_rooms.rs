@@ -234,48 +234,41 @@ async fn tally(state: &AppState, room_id: &str) -> Result<RoomTally, phoenix_cor
     })
 }
 
-async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQuery>) -> Response {
-    let repository = war_rooms(&state);
-    let rooms = match repository.list_war_rooms(None, 500).await {
-        Ok(rooms) => rooms,
-        Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
-        }
-    };
+/// One room's measured contribution to the analytics payload.
+struct RoomMeasurement {
+    state: String,
+    policy: String,
+    tally: RoomTally,
+    duration_seconds: Option<f64>,
+}
+
+/// Build the analytics answer from what was actually read.
+///
+/// Nothing here is a placeholder: a field this build cannot measure is `null`
+/// and named in `notes`, never a zero that reads as a measurement. A war room
+/// records no strategy of its own - the client renders its quorum policy as
+/// the room's strategy - so `by_strategy` is the measured policy distribution
+/// rather than an empty map.
+fn analytics_payload(room_scope: Option<String>, rooms: &[RoomMeasurement]) -> Value {
     let mut by_status: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut by_policy: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut durations: Vec<f64> = Vec::new();
     let mut dissent_stages = 0i64;
     let mut agreeing_members = 0i64;
     let mut undecided_members = 0i64;
-    for room in &rooms {
+    for room in rooms {
         *by_status.entry(room.state.clone()).or_insert(0) += 1;
         *by_policy.entry(room.policy.clone()).or_insert(0) += 1;
-        let counters = match tally(&state, &room.id).await {
-            Ok(counters) => counters,
-            Err(error) => {
-                return crate::api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    &error.public_message(),
-                );
-            }
-        };
-        agreeing_members += counters.supports;
-        undecided_members += counters.unsure;
-        if counters.opposes > 0 {
+        agreeing_members += room.tally.supports;
+        undecided_members += room.tally.unsure;
+        if room.tally.opposes > 0 {
             dissent_stages += 1;
         }
-        let closed_at = room.closed_at.as_deref();
-        if let (Some(closed_at), Ok(started)) = (
-            closed_at,
-            chrono::DateTime::parse_from_rfc3339(&room.created_at),
-        ) {
-            if let Ok(finished) = chrono::DateTime::parse_from_rfc3339(closed_at) {
-                durations.push((finished - started).num_milliseconds() as f64 / 1000.0);
-            }
+        if let Some(duration) = room.duration_seconds {
+            durations.push(duration);
         }
     }
-    durations.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+    durations.sort_by(f64::total_cmp);
     let percentile = |fraction: f64| -> f64 {
         if durations.is_empty() {
             return 0.0;
@@ -284,15 +277,20 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
         let value = durations[index.min(durations.len() - 1)];
         (value * 1000.0).round() / 1000.0
     };
-    Json(json!({
+    let by_strategy = by_policy.clone();
+    json!({
         "ok": true,
-        "room": query.room,
+        "room": room_scope,
         "runs": rooms.len(),
-        "unreadable": 0,
+        // No partial read exists: a room whose contributions cannot be read
+        // fails the whole request, so there is no unreadable count to report.
+        "unreadable": Value::Null,
         "by_status": by_status,
         "by_policy": by_policy,
-        "by_strategy": serde_json::Map::<String, Value>::new(),
-        "tainted_runs": 0,
+        "by_strategy": by_strategy,
+        // Taint and collusion screening are not recorded by Phoenix war
+        // rooms; a zero would claim the screen ran and found nothing.
+        "tainted_runs": Value::Null,
         "stages_with_dissent": dissent_stages,
         "total_agreeing_members": agreeing_members,
         "total_undecided_members": undecided_members,
@@ -306,11 +304,49 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
                 .unwrap_or(0.0),
         },
         "notes": [
-            "taint and collusion screening are not recorded by Phoenix war rooms, so tainted_runs is absent rather than zero-valued",
+            "taint and collusion screening are not recorded by Phoenix war rooms, so tainted_runs is null rather than zero-valued",
+            "unreadable is null: a war-room read either succeeds or fails the whole request, so there is no partial count to report",
+            "war rooms record no per-room strategy; by_strategy counts the quorum policy the room ran under, the value the client shows as its strategy",
             "durations are measured from a room's creation to its close",
         ],
-    }))
-    .into_response()
+    })
+}
+
+async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQuery>) -> Response {
+    let repository = war_rooms(&state);
+    let rooms = match repository.list_war_rooms(None, 500).await {
+        Ok(rooms) => rooms,
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+        }
+    };
+    let mut measurements = Vec::with_capacity(rooms.len());
+    for room in &rooms {
+        let counters = match tally(&state, &room.id).await {
+            Ok(counters) => counters,
+            Err(error) => {
+                return crate::api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    error.public_message(),
+                );
+            }
+        };
+        let duration_seconds = room
+            .closed_at
+            .as_deref()
+            .and_then(|closed_at| {
+                let started = chrono::DateTime::parse_from_rfc3339(&room.created_at).ok()?;
+                let finished = chrono::DateTime::parse_from_rfc3339(closed_at).ok()?;
+                Some((finished - started).num_milliseconds() as f64 / 1000.0)
+            });
+        measurements.push(RoomMeasurement {
+            state: room.state.clone(),
+            policy: room.policy.clone(),
+            tally: counters,
+            duration_seconds,
+        });
+    }
+    Json(analytics_payload(query.room, &measurements)).into_response()
 }
 
 async fn trigger_policy() -> Response {
@@ -736,4 +772,67 @@ fn contribution_json(
         "body": contribution.body,
         "created_at": contribution.created_at,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measured(state: &str, policy: &str, supports: i64, opposes: i64) -> RoomMeasurement {
+        RoomMeasurement {
+            state: state.to_string(),
+            policy: policy.to_string(),
+            tally: RoomTally {
+                supports,
+                opposes,
+                unsure: 0,
+            },
+            duration_seconds: None,
+        }
+    }
+
+    #[test]
+    fn an_unmeasured_field_is_null_not_a_zero() {
+        let payload = analytics_payload(None, &[]);
+        // The note says screening is not recorded; the payload must agree.
+        assert_eq!(payload["tainted_runs"], Value::Null);
+        assert_eq!(payload["unreadable"], Value::Null);
+        assert_eq!(payload["runs"], json!(0));
+        assert_eq!(payload["by_strategy"], json!({}));
+        assert_eq!(payload["duration_seconds"]["count"], json!(0));
+    }
+
+    #[test]
+    fn every_distribution_is_derived_from_the_rooms() {
+        let rooms = vec![
+            measured("open", "majority", 2, 0),
+            measured("open", "majority", 1, 1),
+            measured("closed", "any", 3, 0),
+        ];
+        let payload = analytics_payload(Some("alpha".to_string()), &rooms);
+        assert_eq!(payload["room"], json!("alpha"));
+        assert_eq!(payload["runs"], json!(3));
+        assert_eq!(payload["by_status"], json!({"open": 2, "closed": 1}));
+        assert_eq!(payload["by_policy"], json!({"majority": 2, "any": 1}));
+        // A room's recorded strategy is its quorum policy, so the two
+        // distributions are the same measurement, not an empty placeholder.
+        assert_eq!(payload["by_strategy"], payload["by_policy"]);
+        assert_eq!(payload["stages_with_dissent"], json!(1));
+        assert_eq!(payload["total_agreeing_members"], json!(6));
+    }
+
+    #[test]
+    fn durations_come_only_from_closed_rooms() {
+        let mut first = measured("closed", "any", 1, 0);
+        first.duration_seconds = Some(10.0);
+        let mut second = measured("closed", "any", 1, 0);
+        second.duration_seconds = Some(20.0);
+        let mut third = measured("closed", "any", 1, 0);
+        third.duration_seconds = Some(30.0);
+        let open = measured("open", "any", 1, 0);
+        let payload = analytics_payload(None, &[first, second, third, open]);
+        assert_eq!(payload["duration_seconds"]["count"], json!(3));
+        assert_eq!(payload["duration_seconds"]["p50"], json!(20.0));
+        assert_eq!(payload["duration_seconds"]["max"], json!(30.0));
+    }
 }

@@ -86,6 +86,16 @@ pub fn get_role_preset(role: &str) -> &'static RolePreset {
     }
 }
 
+/// Every role preset, so a catalog can be the union of what roles declare.
+pub fn all_role_presets() -> [&'static RolePreset; 4] {
+    [
+        &PHOENIX_PRESET,
+        &CODER_PRESET,
+        &RESEARCHER_PRESET,
+        &REVIEWER_PRESET,
+    ]
+}
+
 pub const WORK_TOOLSETS: &[&str] = &["kanban", "projects", "messages", "collaboration"];
 
 pub fn effective_toolsets(raw_toolsets: &[String], preset: &RolePreset) -> Vec<String> {

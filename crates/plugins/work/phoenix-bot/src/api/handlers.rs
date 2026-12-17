@@ -105,18 +105,21 @@ pub(crate) async fn create_bot(State(state): State<ApiState>, Json(request): Jso
 pub(crate) async fn get_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.get_bot(&id).await {
         Ok(Some(bot)) => {
-            let unread = state
-                .service
-                .get_inbox(&bot.id, true, 1)
-                .await
-                .map(|inbox| inbox.unread_count)
-                .unwrap_or(0);
-            let usage = state
-                .service
-                .get_performance(&bot.id)
-                .await
-                .map(|performance| performance.usage)
-                .unwrap_or_default();
+            // A failed inbox or usage read is an error, never a zero: "no
+            // unread messages" and "the inbox could not be read" lead to
+            // opposite decisions. The host route propagates these too.
+            let unread = match state.service.get_inbox(&bot.id, true, 1).await {
+                Ok(inbox) => inbox.unread_count,
+                Err(err) => {
+                    return not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err);
+                }
+            };
+            let usage = match state.service.get_performance(&bot.id).await {
+                Ok(performance) => performance.usage,
+                Err(err) => {
+                    return not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err);
+                }
+            };
             let mut val = serde_json::to_value(&bot).unwrap_or(json!({}));
             if let Some(obj) = val.as_object_mut() {
                 obj.insert(
@@ -376,7 +379,9 @@ pub(crate) async fn get_inbox(
             "count": inbox.messages.len(),
         }))
         .into_response(),
-        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
+        // The service resolves a name or an id; an unknown bot is a 404, and a
+        // message-store failure keeps its 500.
+        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 

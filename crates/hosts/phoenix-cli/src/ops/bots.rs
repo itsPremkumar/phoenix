@@ -163,11 +163,11 @@ async fn capabilities(service: &BotService, args: crate::cli::BotsCapabilitiesAr
     println!("toolsets    {}", scope.toolsets.join(", "));
     println!("skills      {}", scope.skills.join(", "));
     println!("mcp servers {}", scope.declared.mcp_servers.join(", "));
-    if !scope.denied_capabilities.is_empty() {
-        println!("denied      {}", scope.denied_capabilities.join(", "));
+    if let Some(denied) = scope.denied_capabilities.filter(|denied| !denied.is_empty()) {
+        println!("denied      {}", denied.join(", "));
     }
-    if !scope.demoted_capabilities.is_empty() {
-        println!("demoted     {}", scope.demoted_capabilities.join(", "));
+    if let Some(demoted) = scope.demoted_capabilities.filter(|demoted| !demoted.is_empty()) {
+        println!("demoted     {}", demoted.join(", "));
     }
     Ok(())
 }
@@ -184,9 +184,19 @@ async fn performance(service: &BotService, args: crate::cli::BotsPerformanceArgs
     println!("bot          {}", performance.bot_name);
     println!(
         "reputation   {} ({})",
-        performance.reputation_score, performance.reputation_tier
+        performance
+            .reputation_score
+            .map(|score| score.to_string())
+            .unwrap_or_else(|| "not measured".into()),
+        performance.reputation_tier
     );
-    println!("success      {:.1}%", performance.success_rate_percent);
+    println!(
+        "success      {}",
+        performance
+            .success_rate_percent
+            .map(|rate| format!("{rate:.1}%"))
+            .unwrap_or_else(|| "not measured".into())
+    );
     println!("runs         {}", performance.total_runs);
     println!("basis        {}", performance.basis);
     println!(

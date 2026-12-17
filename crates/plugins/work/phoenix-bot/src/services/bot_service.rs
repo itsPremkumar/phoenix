@@ -249,9 +249,12 @@ impl BotService {
             bot_id: bot.id.clone(),
             capabilities: bot.capabilities.clone(),
             requested_capabilities: bot.capabilities.clone(),
-            effective_capabilities: bot.capabilities.clone(),
-            denied_capabilities: Vec::new(),
-            demoted_capabilities: Vec::new(),
+            // No live ceiling is reachable from this plugin, so the effective
+            // grant is not measured: `None` rather than a copy of the request
+            // that would read as "every requested capability was admitted".
+            effective_capabilities: None,
+            denied_capabilities: None,
+            demoted_capabilities: None,
             known_capabilities: known_capabilities(),
             toolsets: bot.toolsets.clone(),
             skills: bot.skills.clone(),
@@ -262,7 +265,7 @@ impl BotService {
                 memory_scope,
                 model: bot.model.clone(),
             },
-            effect: "narrow".into(),
+            effect: "not_measured".into(),
         })
     }
 
@@ -272,11 +275,20 @@ impl BotService {
 
     pub async fn get_inbox(
         &self,
-        bot_id: &str,
+        id_or_name: &str,
         unread_only: bool,
         limit: usize,
     ) -> Result<BotInbox, String> {
-        self.repo.get_inbox(bot_id, unread_only, limit).await
+        // The message and unread stores are keyed by the durable bot id, while
+        // the route accepts a name or an id like its sibling routes: resolve
+        // first, and let an unknown bot be a "not found" the handler maps to
+        // 404 instead of a 500 from the message store.
+        let bot = self
+            .repo
+            .get_bot(id_or_name)
+            .await?
+            .ok_or_else(|| format!("bot not found: {id_or_name}"))?;
+        self.repo.get_inbox(&bot.id, unread_only, limit).await
     }
 
     pub async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String> {
@@ -979,6 +991,7 @@ mod tests {
         roster: Arc<Mutex<RosterStore>>,
         events: Vec<BotEvent>,
         requested_event_limits: Arc<Mutex<Vec<usize>>>,
+        requested_inbox_ids: Arc<Mutex<Vec<String>>>,
         fail_settings: bool,
         fail_roster: bool,
     }
@@ -1003,6 +1016,7 @@ mod tests {
             roster: roster_store(),
             events: Vec::new(),
             requested_event_limits: Arc::new(Mutex::new(Vec::new())),
+            requested_inbox_ids: Arc::new(Mutex::new(Vec::new())),
             fail_settings: false,
             fail_roster: false,
         }
@@ -1076,11 +1090,21 @@ mod tests {
 
         async fn get_inbox(
             &self,
-            _bot_id: &str,
+            bot_id: &str,
             _unread_only: bool,
             _limit: usize,
         ) -> Result<BotInbox, String> {
-            Err(unused())
+            self.requested_inbox_ids
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(bot_id.to_string());
+            if bot_id != self.bot.id {
+                return Err(format!("bot not found: {bot_id}"));
+            }
+            Ok(BotInbox {
+                messages: Vec::new(),
+                unread_count: 0,
+            })
         }
 
         async fn get_performance(&self, _id_or_name: &str) -> Result<BotPerformance, String> {
@@ -1851,5 +1875,46 @@ mod tests {
             .create_routine("", "no bot", vec!["tick".into()], trigger)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn an_inbox_read_accepts_a_name_and_reaches_the_durable_id() {
+        let repository = Arc::new(repo("local", store()));
+        let requested = repository.requested_inbox_ids.clone();
+        let service = BotService::new(repository);
+        let inbox = service.get_inbox("ops", true, 5).await.unwrap();
+        assert_eq!(inbox.unread_count, 0);
+        assert_eq!(
+            *requested.lock().unwrap_or_else(PoisonError::into_inner),
+            vec!["bot_local".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_inbox_read_for_an_unknown_bot_is_not_found() {
+        let service = BotService::new(Arc::new(repo("local", store())));
+        let error = service.get_inbox("ghost", true, 5).await.unwrap_err();
+        assert!(
+            error.contains("not found"),
+            "the handler maps this to 404: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn capabilities_report_the_declared_grant_and_no_measured_ceiling() {
+        let service = BotService::new(Arc::new(repo("local", store())));
+        let scope = service.get_capabilities("ops").await.unwrap();
+        assert_eq!(scope.requested_capabilities, scope.capabilities);
+        // No ceiling was read, so nothing can be said about what was admitted.
+        assert_eq!(scope.effective_capabilities, None);
+        assert_eq!(scope.denied_capabilities, None);
+        assert_eq!(scope.demoted_capabilities, None);
+        assert_eq!(scope.effect, "not_measured");
+        let names: Vec<&str> = scope
+            .known_capabilities
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert!(names.contains(&"code_generation"));
     }
 }

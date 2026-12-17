@@ -3,32 +3,32 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnownCapability {
     pub name: String,
-    pub rank: u32,
+    /// No rank is recorded for a capability in this build; `None` is
+    /// "unknown", which the editor must not read as rank 0.
+    pub rank: Option<u32>,
 }
 
+/// The capability vocabulary this build actually declares.
+///
+/// The names are the union of the role presets' capabilities - the same
+/// strings a bot profile stores - so the catalog can never drift into a
+/// private vocabulary that shares no name with a real grant.
 pub fn known_capabilities() -> Vec<KnownCapability> {
-    vec![
-        KnownCapability {
-            name: "search".into(),
-            rank: 1,
-        },
-        KnownCapability {
-            name: "summarise".into(),
-            rank: 1,
-        },
-        KnownCapability {
-            name: "write".into(),
-            rank: 2,
-        },
-        KnownCapability {
-            name: "test".into(),
-            rank: 2,
-        },
-        KnownCapability {
-            name: "review".into(),
-            rank: 3,
-        },
-    ]
+    let mut names: Vec<&'static str> = Vec::new();
+    for preset in crate::presets::all_role_presets() {
+        for capability in preset.capabilities {
+            if !names.contains(capability) {
+                names.push(capability);
+            }
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| KnownCapability {
+            name: name.to_string(),
+            rank: None,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,9 +46,11 @@ pub struct CapabilityScope {
     pub bot_id: String,
     pub capabilities: Vec<String>,
     pub requested_capabilities: Vec<String>,
-    pub effective_capabilities: Vec<String>,
-    pub denied_capabilities: Vec<String>,
-    pub demoted_capabilities: Vec<String>,
+    /// `None` when no live ceiling was read, so nothing can be said about
+    /// which requested grants were admitted. Never a copy of the request.
+    pub effective_capabilities: Option<Vec<String>>,
+    pub denied_capabilities: Option<Vec<String>>,
+    pub demoted_capabilities: Option<Vec<String>>,
     pub known_capabilities: Vec<KnownCapability>,
     pub toolsets: Vec<String>,
     pub skills: Vec<String>,
@@ -63,9 +65,9 @@ impl Default for CapabilityScope {
             bot_id: String::new(),
             capabilities: Vec::new(),
             requested_capabilities: Vec::new(),
-            effective_capabilities: Vec::new(),
-            denied_capabilities: Vec::new(),
-            demoted_capabilities: Vec::new(),
+            effective_capabilities: None,
+            denied_capabilities: None,
+            demoted_capabilities: None,
             known_capabilities: known_capabilities(),
             toolsets: Vec::new(),
             skills: Vec::new(),
@@ -76,7 +78,7 @@ impl Default for CapabilityScope {
                 memory_scope: "workspace".into(),
                 model: None,
             },
-            effect: "narrow".into(),
+            effect: "not_measured".into(),
         }
     }
 }

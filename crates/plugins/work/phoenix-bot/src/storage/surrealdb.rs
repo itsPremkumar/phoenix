@@ -221,87 +221,43 @@ impl BotProfileRepository for SurrealBotStore {
     }
 
     async fn get_health_overview(&self) -> Result<FleetHealthOverview, String> {
-        let bots = self.list_bots(None, None, 200).await?;
-        let total = bots.len();
-        let healthy = bots.iter().filter(|b| b.alive && !b.paused).count();
-        let paused = bots.iter().filter(|b| b.paused).count();
-        let archived = bots
-            .iter()
-            .filter(|b| b.state == BotState::Archived)
-            .count();
-        let sleeping = bots.iter().filter(|b| b.state == BotState::Sleeping).count();
-        let suspended = bots
-            .iter()
-            .filter(|b| b.state == BotState::Suspended)
-            .count();
+        // Read the raw rows: the domain profile drops an unreadable heartbeat
+        // timestamp, and this overview must distinguish "unreadable" from
+        // "never recorded" instead of reporting both as healthy.
+        let rows = self
+            .core_repo
+            .list_bots(None, None, 200)
+            .await
+            .map_err(|error| error.to_string())?;
         let now = Utc::now();
-        let heartbeat_age = |bot: &BotProfile| -> Option<i64> {
-            bot.last_heartbeat_at.map(|beat| (now - beat).num_seconds())
-        };
-        let overdue = |bot: &BotProfile| {
-            heartbeat_age(bot).is_some_and(|seconds| seconds > HEARTBEAT_STALE_SECONDS)
-        };
-        let dead = bots.iter().filter(|b| overdue(b)).count();
-        let stale = bots.iter().filter(|b| overdue(b) && b.alive).count();
-
-        let health_rows: Vec<BotHealthRow> = bots
+        let mut health_rows = Vec::with_capacity(rows.len());
+        for row in rows {
+            let heartbeat = read_heartbeat(row.last_heartbeat_at.as_deref(), now);
+            let bot = Self::to_domain_bot(row);
+            health_rows.push(classify_health(&bot, heartbeat));
+        }
+        let summary = health_summary(&health_rows);
+        let fleet_health_score = fleet_health_score(&summary);
+        let stalled_workers = health_rows
             .iter()
-            .map(|b| {
-                let age = heartbeat_age(b);
-                let liveness = if !b.alive {
-                    "inactive"
-                } else if b.paused {
-                    "paused"
-                } else if overdue(b) {
-                    "dead"
-                } else if b.last_heartbeat_at.is_none() {
-                    "idle"
-                } else {
-                    "healthy"
-                };
-                BotHealthRow {
-                    bot_name: b.name.clone(),
-                    status: b.status.clone(),
-                    liveness: liveness.into(),
-                    is_responsive: b.alive && !overdue(b),
-                    seconds_since_heartbeat: age,
-                    last_heartbeat: b.last_heartbeat_at,
-                    active_task_id: b.heartbeat_task_id.clone(),
-                    lease_expired: overdue(b),
-                    heartbeat_parse_error: false,
-                }
-            })
+            .filter(|row| row.liveness == "stalled")
+            .map(|row| row.bot_name.clone())
             .collect();
-
-        let working = bots.iter().filter(|b| b.alive && !b.paused).count();
-        let score = if total == 0 {
-            1.0
-        } else {
-            working as f64 / total as f64
-        };
+        // A failed kill-switch read is an error, not "the switch is off".
+        let kill_switch = self
+            .core_repo
+            .get_kill_switch()
+            .await
+            .map_err(|error| error.to_string())?
+            .active;
 
         Ok(FleetHealthOverview {
             timestamp: now,
-            summary: HealthSummary {
-                total,
-                healthy,
-                stale,
-                stalled: 0,
-                dead,
-                sleeping,
-                suspended,
-                archived,
-                paused,
-            },
-            fleet_health_score: score,
+            summary,
+            fleet_health_score,
             bots: health_rows,
-            stalled_workers: Vec::new(),
-            kill_switch: self
-                .core_repo
-                .get_kill_switch()
-                .await
-                .map(|row| row.active)
-                .unwrap_or(false),
+            stalled_workers,
+            kill_switch,
         })
     }
 
@@ -353,45 +309,20 @@ impl BotProfileRepository for SurrealBotStore {
             .bot_usage_totals(&bot.id)
             .await
             .map_err(|error| error.to_string())?;
-        let runs = usage.runs.max(0) as f64;
-        let input_tokens = usage.input_tokens.max(0) as u64;
-        let output_tokens = usage.output_tokens.max(0) as u64;
-        let cost_micros = usage.cost_micros.max(0) as u64;
-        let (reputation_score, reputation_tier, success_rate_percent, basis) = if runs == 0.0 {
-            (0, "unrated".to_string(), 0.0, "no_runs".to_string())
-        } else {
-            let score = ((input_tokens + output_tokens) as f64).min(100.0) as u32;
-            let tier = match score {
-                0..=24 => "bronze",
-                25..=49 => "silver",
-                50..=74 => "gold",
-                _ => "platinum",
-            };
-            (score, tier.to_string(), 100.0, "verified_runs".to_string())
+        let routines = match &self.config_repo {
+            Some(repository) => {
+                let rows = repository
+                    .list_routines(&bot.name)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Some((
+                    rows.len() as u64,
+                    rows.iter().map(|row| row.runs.max(0) as u64).sum::<u64>(),
+                ))
+            }
+            None => None,
         };
-        Ok(BotPerformance {
-            bot_id: bot.id,
-            bot_name: bot.name,
-            display_name: bot.display_name,
-            role: bot.role,
-            department: bot.department,
-            reputation_score,
-            reputation_tier,
-            success_rate_percent,
-            total_runs: runs,
-            completed_runs: runs,
-            failed_runs: 0,
-            avg_duration_seconds: 0.0,
-            routine_runs: 0,
-            routines: 0,
-            basis,
-            usage: BotUsage {
-                runs: usage.runs.max(0) as u64,
-                input_tokens,
-                output_tokens,
-                cost_micros,
-            },
-        })
+        Ok(performance_from_usage(&bot, usage, routines))
     }
 
     async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String> {
@@ -585,15 +516,7 @@ impl BotProfileRepository for SurrealBotStore {
             .get_kill_switch()
             .await
             .map_err(|e| e.to_string())?;
-        Ok(KillSwitchState {
-            engaged: row.active,
-            reason: row.reason,
-            engaged_at: row.changed_at.and_then(|value| {
-                chrono::DateTime::parse_from_rfc3339(&value)
-                    .ok()
-                    .map(|value| value.with_timezone(&Utc))
-            }),
-        })
+        Ok(kill_switch_state(row))
     }
 
     async fn set_kill_switch(
@@ -607,15 +530,7 @@ impl BotProfileRepository for SurrealBotStore {
             .set_kill_switch(active, reason, actor)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(KillSwitchState {
-            engaged: row.active,
-            reason: row.reason,
-            engaged_at: row.changed_at.and_then(|value| {
-                chrono::DateTime::parse_from_rfc3339(&value)
-                    .ok()
-                    .map(|value| value.with_timezone(&Utc))
-            }),
-        })
+        Ok(kill_switch_state(row))
     }
 
     async fn get_model_config(
@@ -812,5 +727,366 @@ fn settings_store_error(error: phoenix_core::PhoenixError) -> String {
             format!("{SETTINGS_CONFLICT_PREFIX}{detail}")
         }
         other => other.to_string(),
+    }
+}
+
+/// A heartbeat as the store recorded it: parsed, aged, or provably unreadable.
+#[derive(Debug, Clone, Copy, Default)]
+struct HeartbeatReading {
+    at: Option<chrono::DateTime<Utc>>,
+    age_seconds: Option<i64>,
+    parse_error: bool,
+}
+
+/// A heartbeat older than this no longer counts as an answer at all.
+///
+/// [`HEARTBEAT_STALE_SECONDS`] is the lease window; this longer window is the
+/// point at which the client stops calling a worker reachable ("Dead · no
+/// heartbeat for over five minutes"). Both are facts about the timestamp, not
+/// guesses about the process.
+const HEARTBEAT_DEAD_SECONDS: i64 = 300;
+
+/// Parse one raw heartbeat timestamp without hiding an unreadable value.
+fn read_heartbeat(raw: Option<&str>, now: chrono::DateTime<Utc>) -> HeartbeatReading {
+    let Some(raw) = raw else {
+        return HeartbeatReading::default();
+    };
+    match chrono::DateTime::parse_from_rfc3339(raw) {
+        Ok(parsed) => {
+            let at = parsed.with_timezone(&Utc);
+            HeartbeatReading {
+                at: Some(at),
+                age_seconds: Some((now - at).num_seconds()),
+                parse_error: false,
+            }
+        }
+        // The timestamp exists but cannot be read: say so instead of
+        // rendering it as "no heartbeat".
+        Err(_) => HeartbeatReading {
+            at: None,
+            age_seconds: None,
+            parse_error: true,
+        },
+    }
+}
+
+/// One bot's liveness row.
+///
+/// The word is chosen from what the record proves: a bot with no heartbeat is
+/// `idle` and not responsive - nothing has ever answered for it - while only a
+/// fresh heartbeat earns `healthy`. The summary is counted from these rows, so
+/// the two can never disagree.
+fn classify_health(bot: &BotProfile, heartbeat: HeartbeatReading) -> BotHealthRow {
+    let age = heartbeat.age_seconds;
+    let overdue = age.is_some_and(|seconds| seconds > HEARTBEAT_STALE_SECONDS);
+    let silent = age.is_some_and(|seconds| seconds > HEARTBEAT_DEAD_SECONDS);
+    let holds_task = bot.heartbeat_task_id.is_some();
+    let liveness = match bot.state {
+        BotState::Archived => "archived",
+        BotState::Suspended => "suspended",
+        BotState::Sleeping => "sleeping",
+        _ if bot.paused => "paused",
+        _ if heartbeat.parse_error => "unknown",
+        _ if age.is_none() => "idle",
+        _ if !overdue => "healthy",
+        _ if silent && holds_task => "stalled",
+        _ if silent => "dead",
+        _ => "stale",
+    };
+    BotHealthRow {
+        bot_name: bot.name.clone(),
+        status: bot.status.clone(),
+        liveness: liveness.into(),
+        // A missing or unreadable heartbeat is not an answer: it is
+        // specifically not responsive rather than assumed reachable.
+        is_responsive: bot.alive
+            && !bot.paused
+            && !heartbeat.parse_error
+            && age.is_some_and(|seconds| seconds <= HEARTBEAT_DEAD_SECONDS),
+        seconds_since_heartbeat: age,
+        last_heartbeat: heartbeat.at,
+        active_task_id: bot.heartbeat_task_id.clone(),
+        lease_expired: overdue,
+        heartbeat_parse_error: heartbeat.parse_error,
+    }
+}
+
+/// Count the fleet summary from the classified rows, so every counter is the
+/// number of rows that actually carry that word.
+///
+/// Rows classified `idle` or `unknown` have no counter of their own; they stay
+/// in `total` and are visible in the rows, never counted as healthy.
+fn health_summary(rows: &[BotHealthRow]) -> HealthSummary {
+    let count = |word: &str| rows.iter().filter(|row| row.liveness == word).count();
+    HealthSummary {
+        total: rows.len(),
+        healthy: count("healthy"),
+        stale: count("stale"),
+        stalled: count("stalled"),
+        dead: count("dead"),
+        sleeping: count("sleeping"),
+        suspended: count("suspended"),
+        archived: count("archived"),
+        paused: count("paused"),
+    }
+}
+
+/// The share of the fleet that a fresh heartbeat proves healthy.
+///
+/// An empty fleet scores zero, not one: a perfect score must be earned by a
+/// measured bot, never granted to a fleet that does not exist.
+fn fleet_health_score(summary: &HealthSummary) -> f64 {
+    if summary.total == 0 {
+        return 0.0;
+    }
+    summary.healthy as f64 / summary.total as f64
+}
+
+/// Project the measured usage totals onto the performance contract.
+///
+/// The usage totals carry runs, tokens and cost - that is all this build
+/// records per bot. Completion, failure, duration and reputation are `None`
+/// rather than invented, and `basis` says so in words the client renders.
+fn performance_from_usage(
+    bot: &BotProfile,
+    usage: phoenix_storage_surrealdb::BotUsageTotals,
+    routines: Option<(u64, u64)>,
+) -> BotPerformance {
+    BotPerformance {
+        bot_id: bot.id.clone(),
+        bot_name: bot.name.clone(),
+        display_name: bot.display_name.clone(),
+        role: bot.role.clone(),
+        department: bot.department.clone(),
+        // No reputation model is measured here, so there is no score and no
+        // tier; a token count is not a reputation.
+        reputation_score: None,
+        reputation_tier: "unrated".to_string(),
+        success_rate_percent: None,
+        total_runs: usage.runs.max(0) as f64,
+        completed_runs: None,
+        failed_runs: None,
+        avg_duration_seconds: None,
+        routine_runs: routines.map(|(_, runs)| runs),
+        routines: routines.map(|(count, _)| count),
+        basis: "usage totals only: runs, tokens and cost are measured; per-run completion, failure, duration and reputation are not recorded per bot in this build".to_string(),
+        usage: BotUsage {
+            runs: usage.runs.max(0) as u64,
+            input_tokens: usage.input_tokens.max(0) as u64,
+            output_tokens: usage.output_tokens.max(0) as u64,
+            cost_micros: usage.cost_micros.max(0) as u64,
+        },
+    }
+}
+
+/// Project a stored kill-switch row onto the plugin contract.
+///
+/// `engaged_at` dates an engagement, so it is only reported while the switch
+/// is engaged. The row's `changed_at` is also set on a disengage (the host
+/// calls it exactly that), and echoing it as "engaged at" would date an
+/// engagement that is not active.
+fn kill_switch_state(row: phoenix_storage_surrealdb::KillSwitchRow) -> KillSwitchState {
+    KillSwitchState {
+        engaged: row.active,
+        reason: row.reason,
+        engaged_at: if row.active {
+            row.changed_at.and_then(|value| {
+                chrono::DateTime::parse_from_rfc3339(&value)
+                    .ok()
+                    .map(|value| value.with_timezone(&Utc))
+            })
+        } else {
+            None
+        },
+    }
+}
+
+#[cfg(test)]
+mod honesty_tests {
+    use super::*;
+
+    fn bot(name: &str) -> BotProfile {
+        BotProfile {
+            id: format!("bot_{name}"),
+            name: name.to_string(),
+            ..BotProfile::default()
+        }
+    }
+
+    #[test]
+    fn a_bot_with_runs_is_not_given_a_perfect_success_rate() {
+        let performance = performance_from_usage(
+            &bot("quill"),
+            phoenix_storage_surrealdb::BotUsageTotals {
+                runs: 5,
+                input_tokens: 40,
+                output_tokens: 60,
+                cost_micros: 7,
+            },
+            None,
+        );
+        assert_eq!(performance.total_runs, 5.0);
+        assert_eq!(performance.success_rate_percent, None);
+        assert_eq!(performance.completed_runs, None);
+        assert_eq!(performance.failed_runs, None);
+        assert_eq!(performance.avg_duration_seconds, None);
+        assert_eq!(
+            performance.routines, None,
+            "an unmounted routine store is not zero routines"
+        );
+        assert_eq!(performance.usage.input_tokens, 40);
+        assert_eq!(performance.usage.cost_micros, 7);
+    }
+
+    #[test]
+    fn reputation_is_not_derived_from_token_volume() {
+        let performance = performance_from_usage(
+            &bot("quill"),
+            phoenix_storage_surrealdb::BotUsageTotals {
+                runs: 3,
+                input_tokens: 1_000,
+                output_tokens: 1_000,
+                cost_micros: 0,
+            },
+            Some((2, 9)),
+        );
+        assert_eq!(performance.reputation_score, None);
+        assert_eq!(performance.reputation_tier, "unrated");
+        assert_eq!(performance.routines, Some(2));
+        assert_eq!(performance.routine_runs, Some(9));
+    }
+
+    #[test]
+    fn a_disengaged_kill_switch_reports_no_engagement_time() {
+        let released = kill_switch_state(phoenix_storage_surrealdb::KillSwitchRow {
+            active: false,
+            reason: Some("released".into()),
+            changed_at: Some("2026-12-17T00:00:00Z".into()),
+        });
+        assert!(!released.engaged);
+        assert_eq!(released.engaged_at, None);
+
+        let engaged = kill_switch_state(phoenix_storage_surrealdb::KillSwitchRow {
+            active: true,
+            reason: None,
+            changed_at: Some("2026-12-17T00:00:00Z".into()),
+        });
+        assert!(engaged.engaged);
+        assert!(engaged.engaged_at.is_some());
+    }
+
+    #[test]
+    fn the_capability_catalog_names_real_capabilities() {
+        let catalog = known_capabilities();
+        let names: Vec<&str> = catalog.iter().map(|entry| entry.name.as_str()).collect();
+        // A coder and a researcher preset capability - the catalog is the
+        // vocabulary the profiles actually use, not a private list.
+        assert!(names.contains(&"code_generation"));
+        assert!(names.contains(&"research"));
+        // No rank is recorded, so every entry is unknown rather than rank 0.
+        assert!(catalog.iter().all(|entry| entry.rank.is_none()));
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+
+    fn bot(name: &str, heartbeat_minutes_ago: Option<i64>) -> BotProfile {
+        let now = Utc::now();
+        BotProfile {
+            name: name.to_string(),
+            state: BotState::Active,
+            status: "active".to_string(),
+            alive: true,
+            last_heartbeat_at: heartbeat_minutes_ago
+                .map(|minutes| now - chrono::Duration::minutes(minutes)),
+            ..BotProfile::default()
+        }
+    }
+
+    fn row_for(bot: &BotProfile) -> BotHealthRow {
+        let now = Utc::now();
+        let raw = bot.last_heartbeat_at.map(|at| at.to_rfc3339());
+        classify_health(bot, read_heartbeat(raw.as_deref(), now))
+    }
+
+    #[test]
+    fn a_missing_heartbeat_is_idle_and_not_responsive() {
+        let row = row_for(&bot("quill", None));
+        assert_eq!(row.liveness, "idle");
+        assert!(!row.is_responsive, "nothing answered, so nothing is responsive");
+        assert_eq!(row.seconds_since_heartbeat, None);
+        assert!(!row.heartbeat_parse_error);
+    }
+
+    #[test]
+    fn an_unreadable_heartbeat_is_named_not_dropped() {
+        let now = Utc::now();
+        let heartbeat = read_heartbeat(Some("not-a-timestamp"), now);
+        assert!(heartbeat.parse_error);
+        let row = classify_health(&bot("quill", None), heartbeat);
+        assert_eq!(row.liveness, "unknown");
+        assert!(!row.is_responsive);
+        assert!(row.heartbeat_parse_error);
+    }
+
+    #[test]
+    fn only_a_fresh_heartbeat_is_healthy_and_responsive() {
+        let fresh = row_for(&bot("quill", Some(0)));
+        assert_eq!(fresh.liveness, "healthy");
+        assert!(fresh.is_responsive);
+        let old = row_for(&bot("quill", Some(2)));
+        assert_eq!(old.liveness, "stale");
+        assert!(old.lease_expired);
+    }
+
+    #[test]
+    fn an_expired_lease_with_a_task_is_stalled_and_named() {
+        let mut stalled = bot("quill", Some(600));
+        stalled.heartbeat_task_id = Some("run-1".into());
+        let row = row_for(&stalled);
+        assert_eq!(row.liveness, "stalled");
+        assert!(!row.is_responsive);
+        let rows = vec![row];
+        assert_eq!(health_summary(&rows).stalled, 1);
+    }
+
+    #[test]
+    fn the_summary_is_counted_from_the_rows() {
+        let idle: Vec<BotHealthRow> = (0..13).map(|index| row_for(&bot(&format!("bot{index}"), None))).collect();
+        let summary = health_summary(&idle);
+        assert_eq!(summary.total, 13);
+        // A fleet that never heartbeated has no healthy member, and the
+        // summary must say exactly what the rows say.
+        assert_eq!(summary.healthy, 0);
+        assert_eq!(summary.stalled, 0);
+        assert_eq!(summary.dead, 0);
+        assert_eq!(fleet_health_score(&summary), 0.0);
+    }
+
+    #[test]
+    fn an_empty_fleet_does_not_score_perfect() {
+        let summary = health_summary(&[]);
+        assert_eq!(summary.total, 0);
+        assert_ne!(fleet_health_score(&summary), 1.0);
+        assert_eq!(fleet_health_score(&summary), 0.0);
+    }
+
+    #[test]
+    fn the_paused_and_terminal_states_keep_their_own_words() {
+        let now = Utc::now();
+        let mut paused = bot("paused", Some(0));
+        paused.paused = true;
+        let row = classify_health(&paused, read_heartbeat(Some(now.to_rfc3339()).as_deref(), now));
+        assert_eq!(row.liveness, "paused");
+        assert!(!row.is_responsive);
+
+        let mut archived = bot("archived", Some(0));
+        archived.state = BotState::Archived;
+        archived.alive = false;
+        let row = classify_health(&archived, read_heartbeat(Some(now.to_rfc3339()).as_deref(), now));
+        assert_eq!(row.liveness, "archived");
+        assert!(!row.is_responsive);
     }
 }
