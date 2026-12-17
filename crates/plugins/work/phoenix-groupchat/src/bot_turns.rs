@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 
 use phoenix_core::BotState;
 
+use crate::project_context::{render_project_context, ProjectContext};
+
 /// Capability-ledger collection that carries queued group work, including
 /// bot turns. Shared with the host's managed runner.
 pub const GROUP_RUN_COLLECTION: &str = "group_run";
@@ -28,6 +30,22 @@ pub const DEFAULT_MAX_CONCURRENT_SPEAKERS: usize = 3;
 /// Hard ceiling for a policy-supplied speaker count. A room policy is operator
 /// input; an absurd value must not fan a single message out to every member.
 pub const MAX_CONCURRENT_SPEAKERS: usize = 8;
+
+/// Handles that request sharing with every active member of the room.
+///
+/// This is the explicit share-all form of a room message. A member literally
+/// named `all` or `everyone` cannot be addressed individually: the token
+/// always means the whole room. Ordinary messages never fan out.
+pub const SHARE_ALL_HANDLES: &[&str] = &["all", "everyone"];
+
+/// Whether the message explicitly asks to share with every active member.
+pub fn share_all_requested(content: &str) -> bool {
+    mentioned_handles(content).iter().any(|handle| {
+        SHARE_ALL_HANDLES
+            .iter()
+            .any(|token| handle.eq_ignore_ascii_case(token))
+    })
+}
 
 /// Room mode that governs turn dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +99,8 @@ pub enum TurnSuppression {
     NotMentionMode,
     /// No `@handle` resolved to an active member.
     NoMention,
+    /// A share-all request reached a room without active members.
+    NoActiveMembers,
 }
 
 impl TurnSuppression {
@@ -90,6 +110,7 @@ impl TurnSuppression {
             Self::SilenceRequested => "the message requested silence",
             Self::NotMentionMode => "the room mode does not dispatch mention turns",
             Self::NoMention => "no mention resolved to an active member",
+            Self::NoActiveMembers => "the room has no active members",
         }
     }
 }
@@ -196,10 +217,12 @@ fn silence_requested(content: &str) -> bool {
 
 /// Decide which bots a message targets.
 ///
-/// This slice dispatches mention-mode rooms only: a message with explicit
-/// `@` handles that resolve to active members. A message without a mention
-/// never spends tokens, even when the room's routing policy would name a
-/// fallback speaker - the acknowledgement path keeps that behaviour.
+/// An explicit share-all request (`@all` / `@everyone`) targets every active
+/// member, capped by the room policy. Any other message in this slice
+/// dispatches mention-mode rooms only: explicit `@` handles that resolve to
+/// active members. A message without a mention never spends tokens, even when
+/// the room's routing policy would name a fallback speaker - the
+/// acknowledgement path keeps that behaviour.
 pub fn plan_bot_turns(
     policy: &str,
     sender: &str,
@@ -220,6 +243,26 @@ pub fn plan_bot_turns(
     }
     if mode != RoomTurnMode::Mention {
         return suppress(TurnSuppression::NotMentionMode);
+    }
+    if share_all_requested(content) {
+        // Deterministic order shared with the host's enqueue planner: the
+        // runner authorizes exactly the bots the durable plan selected.
+        let mut targets: Vec<String> = active_members
+            .iter()
+            .map(|member| member.trim().to_ascii_lowercase())
+            .filter(|member| !member.is_empty())
+            .collect();
+        targets.sort();
+        targets.dedup();
+        if targets.is_empty() {
+            return suppress(TurnSuppression::NoActiveMembers);
+        }
+        targets.truncate(max_concurrent_speakers(policy));
+        return TurnPlan {
+            mode,
+            targets,
+            suppressed: None,
+        };
     }
     let mut targets = Vec::new();
     for handle in mentioned_handles(content) {
@@ -260,6 +303,12 @@ pub struct BotTurn {
     pub admission_key: String,
     /// Position among the message's targets; the speaker cap applies to it.
     pub rank: usize,
+    /// True when the source message asked to share with the whole room rather
+    /// than mentioning this bot by name.
+    pub share_all: bool,
+    /// Bounded project context assembled by the enqueuer, if the room belongs
+    /// to a project. Rendered into the prompt by [`Self::prompt`].
+    pub project_context: Option<ProjectContext>,
 }
 
 impl BotTurn {
@@ -270,7 +319,7 @@ impl BotTurn {
     }
 
     pub fn body(&self) -> Value {
-        json!({
+        let mut body = json!({
             "kind": BOT_TURN_KIND,
             "group_id": self.group_id,
             "group": self.group_name,
@@ -278,7 +327,14 @@ impl BotTurn {
             "bot": self.bot,
             "admission_key": self.admission_key,
             "rank": self.rank,
-        })
+            "share_all": self.share_all,
+        });
+        if let Some(context) = &self.project_context {
+            if let Ok(serialized) = serde_json::to_value(context) {
+                body["project_context"] = serialized;
+            }
+        }
+        body
     }
 
     /// Parse a ledger body. `Ok(None)` means the record is not a bot turn and
@@ -295,6 +351,12 @@ impl BotTurn {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("bot turn record is missing `{field}`"))
         };
+        let project_context = match body.get("project_context") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(serde_json::from_value::<ProjectContext>(value.clone()).map_err(
+                |error| format!("bot turn record has a malformed `project_context`: {error}"),
+            )?),
+        };
         Ok(Some(Self {
             group_id: required("group_id")?,
             group_name: required("group")?,
@@ -306,7 +368,23 @@ impl BotTurn {
                 .and_then(Value::as_u64)
                 .and_then(|rank| usize::try_from(rank).ok())
                 .unwrap_or(0),
+            share_all: body
+                .get("share_all")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            project_context,
         }))
+    }
+
+    /// The user turn this bot receives for this record.
+    pub fn prompt(&self, room: &str, sender: &str, content: &str) -> String {
+        bot_turn_prompt_with_context(
+            room,
+            &self.bot,
+            sender,
+            content,
+            self.project_context.as_ref(),
+        )
     }
 
     /// The stored admission must be the canonical reply namespace for this
@@ -359,6 +437,26 @@ pub fn bot_turn_prompt(room: &str, bot: &str, sender: &str, content: &str) -> St
     format!(
         "You are @{bot}, a specialist member of the group room #{room}. @{sender} mentioned you:\n\n{content}\n\nAnswer the mention as @{bot} with a concise, helpful reply. Do not invent tool results or claim work you did not do; if you cannot answer, say what is missing."
     )
+}
+
+/// The room turn prompt with the bounded project context appended when the
+/// room belongs to a project.
+///
+/// The context is assembled and bounded by the enqueuer and re-bounded here by
+/// [`render_project_context`], so a malformed or oversized durable record can
+/// never flood the prompt.
+pub fn bot_turn_prompt_with_context(
+    room: &str,
+    bot: &str,
+    sender: &str,
+    content: &str,
+    context: Option<&ProjectContext>,
+) -> String {
+    let prompt = bot_turn_prompt(room, bot, sender, content);
+    match context.and_then(render_project_context) {
+        Some(rendered) => format!("{prompt}\n\n{}", rendered.text),
+        None => prompt,
+    }
 }
 
 /// Terminal result of one claimed turn, stored on the ledger record.
@@ -535,6 +633,50 @@ mod tests {
     }
 
     #[test]
+    fn share_all_targets_every_active_member_capped_by_policy() {
+        let room = members(&["a", "b", "c", "d"]);
+        let plan = plan_bot_turns("{}", "operator", "@all please sync", &room);
+        assert_eq!(plan.mode, RoomTurnMode::Mention);
+        assert_eq!(plan.targets, vec!["a", "b", "c"]);
+        assert_eq!(plan.suppressed, None);
+        let capped = plan_bot_turns(
+            &json!({ "phoenix_group_chat": { "max_concurrent_speakers": 2 } }).to_string(),
+            "operator",
+            "@everyone sync",
+            &room,
+        );
+        assert_eq!(capped.targets, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn share_all_is_explicit_and_never_an_ordinary_word() {
+        assert!(!share_all_requested("hello all"));
+        assert!(!share_all_requested("@allison hi"));
+        assert!(share_all_requested("@ALL hi"));
+        assert!(share_all_requested("@everyone hi"));
+    }
+
+    #[test]
+    fn share_all_respects_room_mode_and_human_sender() {
+        let room = members(&["a"]);
+        let parallel =
+            json!({ "phoenix_group_chat": { "mode": "parallel" } }).to_string();
+        let plan = plan_bot_turns(&parallel, "operator", "@all hi", &room);
+        assert!(plan.is_empty());
+        assert_eq!(plan.suppressed, Some(TurnSuppression::NotMentionMode));
+        let bot = plan_bot_turns("{}", "architect", "@all hi", &room);
+        assert_eq!(bot.suppressed, Some(TurnSuppression::NonHumanSender));
+    }
+
+    #[test]
+    fn share_all_in_an_empty_room_spends_nothing() {
+        let plan = plan_bot_turns("{}", "operator", "@all hi", &[]);
+        assert!(plan.is_empty());
+        assert_eq!(plan.suppressed, Some(TurnSuppression::NoActiveMembers));
+    }
+
+
+    #[test]
     fn a_turn_record_round_trips_and_duplicates_share_an_id() {
         let turn = BotTurn {
             group_id: "grp_a".into(),
@@ -543,6 +685,8 @@ mod tests {
             bot: "architect".into(),
             admission_key: "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect".into(),
             rank: 0,
+            share_all: false,
+            project_context: None,
         };
         let parsed = BotTurn::from_body(&turn.body()).unwrap().unwrap();
         assert_eq!(parsed, turn);
@@ -571,6 +715,8 @@ mod tests {
             bot: "architect".into(),
             admission_key: "plugin.system_ack.admission.v1:grp_a:gmsg_1:architect".into(),
             rank: 0,
+            share_all: false,
+            project_context: None,
         };
         let canonical = "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect";
         assert!(turn.validate_admission_key(canonical).is_err());
@@ -616,6 +762,61 @@ mod tests {
         assert!(prompt.contains("@operator"));
         assert!(prompt.contains("Do not invent tool results"));
     }
+
+    #[test]
+    fn project_context_round_trips_and_reaches_the_prompt() {
+        let context = ProjectContext {
+            project_id: "prj_1".into(),
+            name: "Phoenix".into(),
+            description: Some("Local-first agent OS".into()),
+            instructions: Some("Keep the build clean".into()),
+            crew: vec!["alice".into(), "bob".into()],
+            open_tasks: vec!["[ready] Fix login".into()],
+            recent_messages: vec!["operator: ship it".into()],
+        };
+        let turn = BotTurn {
+            group_id: "grp_a".into(),
+            group_name: "general".into(),
+            message_id: "gmsg_1".into(),
+            bot: "architect".into(),
+            admission_key: "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect".into(),
+            rank: 1,
+            share_all: true,
+            project_context: Some(context.clone()),
+        };
+        let parsed = BotTurn::from_body(&turn.body()).expect("body parses").expect("a bot turn");
+        assert_eq!(parsed, turn);
+        assert!(parsed.share_all);
+        assert_eq!(parsed.project_context, Some(context.clone()));
+        let prompt = parsed.prompt("general", "operator", "@all review this");
+        assert!(prompt.contains("Project: Phoenix (prj_1)"));
+        assert!(prompt.contains("alice"));
+        assert!(prompt.contains("Fix login"));
+        assert!(prompt.contains("ship it"));
+        let without =
+            bot_turn_prompt_with_context("general", "architect", "operator", "hi", None);
+        assert!(!without.contains("Project:"));
+        assert_eq!(without, bot_turn_prompt("general", "architect", "operator", "hi"));
+    }
+
+    #[test]
+    fn a_malformed_project_context_is_rejected_not_ignored() {
+        let mut body = BotTurn {
+            group_id: "grp_a".into(),
+            group_name: "general".into(),
+            message_id: "gmsg_1".into(),
+            bot: "architect".into(),
+            admission_key: "plugin.bot_reply.admission.v1:grp_a:gmsg_1:architect".into(),
+            rank: 0,
+            share_all: false,
+            project_context: None,
+        }
+        .body();
+        body["project_context"] = json!({ "project_id": 7 });
+        let error = BotTurn::from_body(&body).expect_err("a malformed context must be reported");
+        assert!(error.contains("project_context"), "{error}");
+    }
+
 
     #[test]
     fn outcomes_report_their_terminal_state() {

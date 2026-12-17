@@ -99,7 +99,7 @@ impl MessagesService {
     }
 
     pub async fn post_message(&self, room: &str, params: PostMessageParams) -> Result<ChatMessage> {
-        self.get_room(room).await?;
+        let room_view = self.get_room(room).await?;
         let id = format!("msg-{}", uuid::Uuid::new_v4());
         let intent = params.intent.unwrap_or_else(|| "discussion".into());
         let mut msg = ChatMessage::new(&id, &params.sender, &params.content, intent).in_room(room);
@@ -120,21 +120,26 @@ impl MessagesService {
         }
 
         if let Some(handler) = &self.mention_handler {
-            for word in params.content.split_whitespace() {
-                if let Some(mention) = word.strip_prefix('@') {
-                    let clean = mention
-                        .trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-                    if !clean.is_empty() {
-                        handler(MentionDispatch {
-                            repository: self.repository.clone(),
-                            room: room.to_string(),
-                            sender: params.sender.clone(),
-                            bot: clean.to_string(),
-                            content: params.content.clone(),
-                            message_id: msg.id.clone(),
-                        });
-                    }
-                }
+            // An explicit share-all request (`@all` / `@everyone`) dispatches
+            // to the whole room; every other message stays mention-only.
+            let targets = if crate::domain::share_all_requested(&params.content) {
+                crate::domain::share_all_targets(
+                    &room_view.members,
+                    &params.sender,
+                    crate::domain::MAX_SHARE_ALL_TARGETS,
+                )
+            } else {
+                crate::domain::mentioned_handles(&params.content)
+            };
+            for bot in targets {
+                handler(MentionDispatch {
+                    repository: self.repository.clone(),
+                    room: room.to_string(),
+                    sender: params.sender.clone(),
+                    bot,
+                    content: params.content.clone(),
+                    message_id: msg.id.clone(),
+                });
             }
         }
 

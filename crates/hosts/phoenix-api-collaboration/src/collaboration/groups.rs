@@ -8,13 +8,50 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-use phoenix_core::PhoenixError;
+use phoenix_core::{BotState, PhoenixError, TaskState};
 use phoenix_storage_surrealdb::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
-    GroupPresenceRow, GroupRow, GroupRuleRow,
+    GroupPresenceRow, GroupRow, GroupRuleRow, ProjectCrewRow, ProjectRow, TaskRow,
 };
 
 use phoenix_api_kernel::{AppState, Principal};
+
+/// Handles that request sharing with every active member of the room.
+///
+/// Keep in sync with `phoenix_groupchat::bot_turns::SHARE_ALL_HANDLES` and
+/// `phoenix_messages::SHARE_ALL_HANDLES` (a host route crate cannot depend on
+/// the plugins). Ordinary messages never fan out.
+const SHARE_ALL_HANDLES: &[&str] = &["all", "everyone"];
+
+/// Speaker cap when the room policy is silent. Keep in sync with
+/// `phoenix_groupchat::bot_turns::DEFAULT_MAX_CONCURRENT_SPEAKERS`.
+const DEFAULT_ROOM_SPEAKER_CAP: usize = 3;
+
+/// Hard ceiling for a policy-supplied speaker cap. Keep in sync with
+/// `phoenix_groupchat::bot_turns::MAX_CONCURRENT_SPEAKERS`.
+const MAX_ROOM_SPEAKER_CAP: usize = 8;
+
+/// Bounds of the project context stored on one durable bot turn. The plugin
+/// renders the bundle under its own hard character budget
+/// (`phoenix_groupchat::project_context::PROJECT_CONTEXT_CHAR_BUDGET`).
+const CONTEXT_MAX_CREW: usize = 32;
+const CONTEXT_MAX_TASKS: usize = 12;
+const CONTEXT_MAX_MESSAGES: usize = 8;
+const CONTEXT_MAX_DESCRIPTION_CHARS: usize = 2_000;
+const CONTEXT_MAX_INSTRUCTIONS_CHARS: usize = 2_000;
+const CONTEXT_MAX_TASK_CHARS: usize = 200;
+const CONTEXT_MAX_MESSAGE_CHARS: usize = 300;
+
+/// Task states that still count as open board work for the context bundle.
+const OPEN_TASK_STATES: &[&str] = &[
+    "pending",
+    "ready",
+    "running",
+    "waiting_dependency",
+    "retrying",
+    "verifying",
+    "blocked",
+];
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -933,18 +970,8 @@ async fn post_message(
         })
         .await;
 
-    let mut next_speakers = Vec::new();
-    for word in content.split_whitespace() {
-        if let Some(candidate) = word.strip_prefix('@') {
-            let clean =
-                candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-            if !clean.is_empty() && !next_speakers.contains(&clean.to_string()) {
-                next_speakers.push(clean.to_string());
-            }
-        }
-    }
-    // One member read serves both the routing fallback and the turn dispatch.
-    // A failed read must not silently look like an empty room.
+    // One member read serves the share-all plan, the routing fallback and the
+    // turn dispatch. A failed read must not silently look like an empty room.
     let members = match state.groups().list_group_members(&group.id).await {
         Ok(members) => members,
         Err(error) => {
@@ -952,7 +979,22 @@ async fn post_message(
             Vec::new()
         }
     };
-    if next_speakers.is_empty() {
+    // An explicit share-all request (`@all` / `@everyone`) is the only way a
+    // message reaches the whole room. It is planned once and reused for the
+    // acknowledgements and the durable turns so both agree on the targets.
+    let share_all = share_all_requested(content);
+    let share_all_targets = if share_all && room_dispatches_turns(&group.policy) {
+        let candidates = share_all_candidates(&state, &group, &members).await;
+        plan_share_all_targets(&candidates, room_speaker_cap(&group.policy))
+    } else {
+        Vec::new()
+    };
+    let mut next_speakers = if share_all {
+        share_all_targets.clone()
+    } else {
+        mentioned_handles(content)
+    };
+    if next_speakers.is_empty() && !share_all {
         let policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
         let routing = policy
             .get("routing")
@@ -990,7 +1032,9 @@ async fn post_message(
             }
         }
     }
-    if next_speakers.len() > 3 {
+    // The three-speaker acknowledgement cap is the historical mention
+    // behavior. A share-all request is already capped by the room policy.
+    if !share_all && next_speakers.len() > 3 {
         next_speakers.truncate(3);
     }
 
@@ -1015,10 +1059,19 @@ async fn post_message(
             }
             release_admission(&ack_key);
         }
-        // An explicit mention is real work: queue one durable turn per active
-        // member. Messages without a mention keep the acknowledgement-only
-        // behavior and never spend tokens.
-        enqueue_group_bot_turns(&state, &group, &message, &members, &owner).await;
+        // An explicit mention or share-all request is real work: queue one
+        // durable turn per targeted bot. Messages without either keep the
+        // acknowledgement-only behavior and never spend tokens.
+        enqueue_group_bot_turns(
+            &state,
+            &group,
+            &message,
+            &members,
+            &owner,
+            share_all,
+            &share_all_targets,
+        )
+        .await;
     }
 
     crate::collaboration::live::publish_group_event(
@@ -1206,60 +1259,232 @@ async fn admit_system_ack(
     Ok(())
 }
 
-/// Queue one durable bot turn per mentioned active member.
+/// One candidate for a share-all fan-out with the lifecycle fields that gate it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShareCandidate {
+    name: String,
+    state: String,
+    paused_reason: Option<String>,
+    archived_at: Option<String>,
+}
+
+/// Handles mentioned in a message, in order and deduplicated
+/// case-insensitively. Mirrors `phoenix_groupchat::mentioned_handles`.
+fn mentioned_handles(content: &str) -> Vec<String> {
+    let mut handles: Vec<String> = Vec::new();
+    for word in content.split_whitespace() {
+        let Some(candidate) = word.strip_prefix('@') else {
+            continue;
+        };
+        let clean = candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+        if clean.is_empty() || handles.iter().any(|handle| handle.eq_ignore_ascii_case(clean)) {
+            continue;
+        }
+        handles.push(clean.to_string());
+    }
+    handles
+}
+
+/// Whether the message explicitly asks to share with every active member.
+///
+/// `@all` / `@everyone` is the request form. Ordinary messages - including
+/// "hello all" without the `@` - never fan out.
+fn share_all_requested(content: &str) -> bool {
+    mentioned_handles(content).iter().any(|handle| {
+        SHARE_ALL_HANDLES
+            .iter()
+            .any(|token| handle.eq_ignore_ascii_case(token))
+    })
+}
+
+/// Speaker cap for one source message, clamped to `1..=8`.
+fn room_speaker_cap(policy: &str) -> usize {
+    let value: Value = serde_json::from_str(policy).unwrap_or(Value::Null);
+    value
+        .pointer("/phoenix_group_chat/max_concurrent_speakers")
+        .or_else(|| value.get("max_concurrent_speakers"))
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .unwrap_or(DEFAULT_ROOM_SPEAKER_CAP)
+        .clamp(1, MAX_ROOM_SPEAKER_CAP)
+}
+
+/// Whether the room mode dispatches automatic turns at all.
+///
+/// Mirrors `phoenix_groupchat::room_turn_mode`: the plugin policy first, then
+/// the room API's top-level broadcast announcement, then mention. Share-all is
+/// only honored in mention mode; the managed runner suppresses the rest.
+fn room_dispatches_turns(policy: &str) -> bool {
+    if room_is_broadcast(policy) {
+        return false;
+    }
+    let value: Value = serde_json::from_str(policy).unwrap_or(Value::Null);
+    match value
+        .pointer("/phoenix_group_chat/mode")
+        .and_then(Value::as_str)
+    {
+        None => true,
+        Some(mode) => mode.eq_ignore_ascii_case("mention"),
+    }
+}
+
+/// Whether a bot may execute a turn, from its stored lifecycle fields.
+///
+/// Keep in sync with `phoenix_groupchat::bot_turn_eligibility`: archived and
+/// paused bots never run, and only dispatchable states (active, sleeping) do.
+fn bot_can_take_turn(candidate: &ShareCandidate) -> bool {
+    if candidate.archived_at.is_some() || candidate.paused_reason.is_some() {
+        return false;
+    }
+    BotState::parse(&candidate.state).is_some_and(|state| state.is_dispatchable())
+}
+
+/// Deterministic share-all target list: eligible bots only, sorted by name,
+/// deduplicated and capped.
+fn plan_share_all_targets(candidates: &[ShareCandidate], cap: usize) -> Vec<String> {
+    let cap = cap.clamp(1, MAX_ROOM_SPEAKER_CAP);
+    let mut eligible: Vec<String> = candidates
+        .iter()
+        .filter(|candidate| bot_can_take_turn(candidate))
+        .map(|candidate| candidate.name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect();
+    eligible.sort();
+    eligible.dedup();
+    eligible.truncate(cap);
+    eligible
+}
+
+/// Active crew of the room's project, read through the project repository.
+///
+/// Empty when the room has no project, no project repository, or no crew rows;
+/// callers then fall back to the room's active members.
+async fn project_crew_names(state: &AppState, group: &GroupRow) -> Vec<String> {
+    let Some(project_id) = group
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return Vec::new();
+    };
+    let Some(repository) = state.project_repository.as_ref() else {
+        return Vec::new();
+    };
+    let repository = match group.owner_id.as_deref() {
+        Some(owner) if !owner.trim().is_empty() => repository.scoped_to(owner),
+        _ => repository.clone(),
+    };
+    match repository.list_domain_rows("crew", project_id).await {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|row| serde_json::from_value::<ProjectCrewRow>(row).ok())
+            .filter(|row| row.state == "active")
+            .map(|row| row.agent)
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, project = project_id, "could not read the project crew");
+            Vec::new()
+        }
+    }
+}
+
+/// Lifecycle snapshots for every bot a share-all message could reach.
+///
+/// The roster is the project crew when the room is project-linked, otherwise
+/// the room's active members. A bot missing from the bot repository is never
+/// dispatched: an unknown identity cannot be checked for pause state.
+async fn share_all_candidates(
+    state: &AppState,
+    group: &GroupRow,
+    members: &[GroupMemberRow],
+) -> Vec<ShareCandidate> {
+    let mut names = project_crew_names(state, group).await;
+    if names.is_empty() {
+        names = members
+            .iter()
+            .filter(|member| member.state == "active")
+            .map(|member| member.bot_name.clone())
+            .collect();
+    }
+    let mut candidates = Vec::new();
+    for name in names {
+        match state.bots().get_bot_by_name(&name).await {
+            Ok(Some(bot)) => candidates.push(ShareCandidate {
+                name: bot.name,
+                state: bot.state,
+                paused_reason: bot.paused_reason,
+                archived_at: bot.archived_at,
+            }),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, bot = %name, "could not read a bot profile for share-all planning");
+            }
+        }
+    }
+    candidates
+}
+
+/// Queue one durable bot turn per targeted bot.
 ///
 /// The record id is deterministic (`{message id}:{bot}`), so a duplicate
-/// mention or a replayed request cannot queue a second turn. The reply itself
-/// is admitted exactly once under the real reply namespace by the managed
-/// runner; this function never spends tokens.
+/// mention, a share-all replay or a replayed request cannot queue a second
+/// turn. The reply itself is admitted exactly once under the real reply
+/// namespace by the managed runner; this function never spends tokens.
 async fn enqueue_group_bot_turns(
     state: &AppState,
     group: &GroupRow,
     message: &GroupMessageRow,
     members: &[GroupMemberRow],
     owner: &str,
+    share_all: bool,
+    share_all_targets: &[String],
 ) {
     let Some(ledger) = state.capability_ledger.as_ref() else {
         return;
     };
     let ledger = ledger.scoped_to(owner);
-    let active = members
-        .iter()
-        .filter(|member| member.state == "active")
-        .map(|member| member.bot_name.as_str())
-        .collect::<Vec<_>>();
-    let mut targets: Vec<String> = Vec::new();
-    for word in message.content.split_whitespace() {
-        let Some(candidate) = word.strip_prefix('@') else {
-            continue;
-        };
-        let clean = candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-        if clean.is_empty() {
-            continue;
-        }
-        let Some(member) = active
+    let targets = if share_all {
+        share_all_targets.to_vec()
+    } else {
+        let active = members
             .iter()
-            .find(|member| member.eq_ignore_ascii_case(clean))
-        else {
-            continue;
-        };
-        if targets
-            .iter()
-            .any(|target| target.eq_ignore_ascii_case(member))
-        {
-            continue;
+            .filter(|member| member.state == "active")
+            .map(|member| member.bot_name.as_str())
+            .collect::<Vec<_>>();
+        let mut targets: Vec<String> = Vec::new();
+        for handle in mentioned_handles(&message.content) {
+            let Some(member) = active
+                .iter()
+                .find(|member| member.eq_ignore_ascii_case(&handle))
+            else {
+                continue;
+            };
+            if targets
+                .iter()
+                .any(|target| target.eq_ignore_ascii_case(member))
+            {
+                continue;
+            }
+            // The bot identity is the normalized lowercase name used by the
+            // bot repository; the room member row may keep another casing.
+            targets.push(member.to_ascii_lowercase());
         }
-        // The bot identity is the normalized lowercase name used by the bot
-        // repository; the room member row may keep another casing.
-        targets.push(member.to_ascii_lowercase());
+        targets
+    };
+    if targets.is_empty() {
+        return;
     }
+    // The project context is read once per source message and copied to every
+    // turn of that message, so all turns of one fan-out see the same bundle.
+    let project_context = project_context_for_room(state, group, owner, &message.id).await;
     for (rank, bot) in targets.into_iter().enumerate() {
         let admission_key = bot_reply_admission_key(&group.id, &message.id, &bot);
         let record_id = format!("{}:{}", message.id, bot);
         // Schema consumed by `phoenix_groupchat::bot_turns::BotTurn::from_body`;
         // keep the two crates in sync (the plugin cannot be a dependency of
         // this host route crate).
-        let body = json!({
+        let mut body = json!({
             "kind": "bot_turn",
             "run_id": record_id,
             "objective": format!("@{bot} answers @{} in #{}", message.from_bot, group.name),
@@ -1269,8 +1494,12 @@ async fn enqueue_group_bot_turns(
             "bot": bot.clone(),
             "admission_key": admission_key,
             "rank": rank,
+            "share_all": share_all,
             "created_at": chrono::Utc::now().to_rfc3339(),
         });
+        if let Some(context) = &project_context {
+            body["project_context"] = context.clone();
+        }
         match ledger
             .put("group_run", &record_id, "queued", body, Some(0))
             .await
@@ -1280,6 +1509,7 @@ async fn enqueue_group_bot_turns(
                 message = %message.id,
                 bot = %bot,
                 rank,
+                share_all,
                 "queued a durable group bot turn"
             ),
             // The deterministic record already exists: a duplicate mention or
@@ -1293,6 +1523,178 @@ async fn enqueue_group_bot_turns(
             ),
         }
     }
+}
+
+/// Clip to a character (not byte) budget.
+fn clip_chars(value: &str, max_chars: usize) -> String {
+    value.trim().chars().take(max_chars).collect()
+}
+
+/// Human-readable instructions from a stored project constitution.
+///
+/// The constitution is the project's instruction document; an object carries
+/// `instructions` or `rules`, anything else is rendered compactly.
+fn project_instructions(constitution: &str) -> Option<String> {
+    let raw = constitution.trim();
+    if raw.is_empty() || raw == "{}" || raw == "null" {
+        return None;
+    }
+    let text = match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(value)) => value,
+        Ok(Value::Object(map)) => {
+            let selected = map
+                .get("instructions")
+                .or_else(|| map.get("rules"))
+                .map(|value| match value {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                });
+            selected.unwrap_or_else(|| Value::Object(map).to_string())
+        }
+        Ok(Value::Null) => return None,
+        Ok(other) => other.to_string(),
+        Err(_) => raw.to_string(),
+    };
+    let clipped = clip_chars(&text, CONTEXT_MAX_INSTRUCTIONS_CHARS);
+    (!clipped.is_empty()).then_some(clipped)
+}
+
+fn task_summary(task: &TaskRow) -> String {
+    let mut line = format!("[{}] {}", task.state, task.title.trim());
+    if let Some(owner) = task
+        .owner_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|owner| !owner.is_empty())
+    {
+        line.push_str(&format!(" (owner: {owner})"));
+    }
+    clip_chars(&line, CONTEXT_MAX_TASK_CHARS)
+}
+
+/// One summary line per open board task of the project, read through the task
+/// repository (the same rows the board shows - no second task store).
+async fn open_task_summaries(state: &AppState, project_id: &str, owner: &str) -> Vec<String> {
+    let Some(repository) = state.tasks() else {
+        return Vec::new();
+    };
+    let repository = repository.scoped_to(owner);
+    let mut by_id: std::collections::BTreeMap<String, TaskRow> = std::collections::BTreeMap::new();
+    for raw in OPEN_TASK_STATES {
+        let Some(task_state) = TaskState::parse(raw) else {
+            continue;
+        };
+        match repository.list_tasks_by_state(task_state, 200).await {
+            Ok(rows) => {
+                for task in rows {
+                    if task.project_id.as_deref() == Some(project_id) {
+                        by_id.entry(task.id.clone()).or_insert(task);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, state = raw, "could not list open board tasks for the project context");
+            }
+        }
+    }
+    let mut tasks: Vec<TaskRow> = by_id.into_values().collect();
+    tasks.sort_by(|left, right| {
+        right
+            .priority
+            .cmp(&left.priority)
+            .then_with(|| left.created_at.cmp(&right.created_at))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    tasks
+        .iter()
+        .take(CONTEXT_MAX_TASKS)
+        .map(task_summary)
+        .collect()
+}
+
+/// The bounded project context stored on one turn, or `None` when the
+/// projection is not project-scoped.
+fn project_context_value(
+    project: &ProjectRow,
+    crew: &[String],
+    tasks: &[String],
+    messages: &[GroupMessageRow],
+) -> Option<Value> {
+    if project.id.trim().is_empty() || project.name.trim().is_empty() {
+        return None;
+    }
+    let description = project
+        .description
+        .as_deref()
+        .map(|value| clip_chars(value, CONTEXT_MAX_DESCRIPTION_CHARS))
+        .filter(|value| !value.is_empty());
+    let recent_messages: Vec<String> = messages
+        .iter()
+        .rev()
+        .take(CONTEXT_MAX_MESSAGES)
+        .rev()
+        .map(|message| {
+            let content = message.content.replace('\n', " ");
+            clip_chars(
+                &format!("{}: {content}", message.from_bot),
+                CONTEXT_MAX_MESSAGE_CHARS,
+            )
+        })
+        .collect();
+    Some(json!({
+        "project_id": project.id,
+        "name": project.name,
+        "description": description,
+        "instructions": project_instructions(&project.constitution),
+        "crew": crew.iter().take(CONTEXT_MAX_CREW).cloned().collect::<Vec<_>>(),
+        "open_tasks": tasks.iter().take(CONTEXT_MAX_TASKS).cloned().collect::<Vec<_>>(),
+        "recent_messages": recent_messages,
+    }))
+}
+
+/// Assemble the project context of one room turn from the existing
+/// repositories: the project row (name, description, constitution), its active
+/// crew, the open board tasks and the last room messages.
+///
+/// `None` when the room does not belong to a project. Every read is best
+/// effort: a failed secondary read is logged and the bundle is still produced
+/// from what was available, while a missing project means no bundle at all.
+async fn project_context_for_room(
+    state: &AppState,
+    group: &GroupRow,
+    owner: &str,
+    source_message_id: &str,
+) -> Option<Value> {
+    let project_id = group
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())?;
+    let repository = state.project_repository.as_ref()?;
+    let project = match repository.scoped_to(owner).get_project(project_id).await {
+        Ok(Some(project)) => project,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(%error, project = project_id, "could not read the project for the bot turn context");
+            return None;
+        }
+    };
+    let crew = project_crew_names(state, group).await;
+    let tasks = open_task_summaries(state, project_id, owner).await;
+    let messages = match state.groups().list_group_messages(&group.id, 40).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, group = %group.id, "could not read the room messages for the bot turn context");
+            return project_context_value(&project, &crew, &tasks, &[]);
+        }
+    };
+    // The triggering message already frames the turn; it is not repeated in
+    // the recent-message list.
+    let recent: Vec<GroupMessageRow> = messages
+        .into_iter()
+        .filter(|message| message.id != source_message_id)
+        .collect();
+    project_context_value(&project, &crew, &tasks, &recent)
 }
 
 async fn edit_message(
@@ -3553,5 +3955,192 @@ mod room_list_envelope_tests {
         assert_eq!(body["rooms"], body["data"]);
         assert_eq!(body["groups"], body["data"]);
         assert_eq!(body["count"], json!(2));
+    }
+}
+
+#[cfg(test)]
+mod share_all_and_project_context_tests {
+    use super::{
+        bot_can_take_turn, plan_share_all_targets, project_context_value, room_dispatches_turns,
+        room_speaker_cap, share_all_requested, ShareCandidate, CONTEXT_MAX_CREW,
+        CONTEXT_MAX_DESCRIPTION_CHARS, CONTEXT_MAX_MESSAGES, CONTEXT_MAX_TASK_CHARS,
+    };
+    use phoenix_storage_surrealdb::{GroupMessageRow, ProjectRow};
+
+    fn candidate(
+        name: &str,
+        state: &str,
+        paused: Option<&str>,
+        archived: Option<&str>,
+    ) -> ShareCandidate {
+        ShareCandidate {
+            name: name.into(),
+            state: state.into(),
+            paused_reason: paused.map(str::to_owned),
+            archived_at: archived.map(str::to_owned),
+        }
+    }
+
+    fn message(id: &str, sender: &str, content: &str) -> GroupMessageRow {
+        GroupMessageRow {
+            id: id.into(),
+            group_id: "grp_room".into(),
+            from_bot: sender.into(),
+            to_bot: None,
+            kind: "note".into(),
+            content: content.into(),
+            payload: "{}".into(),
+            correlation_id: None,
+            reply_to: None,
+            status: "unread".into(),
+            pinned: false,
+            read_at: None,
+            acked_at: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    fn project() -> ProjectRow {
+        ProjectRow {
+            id: "prj_1".into(),
+            name: "Phoenix".into(),
+            description: Some("Local-first agent OS".into()),
+            constitution: r#"{"instructions":"keep it clean"}"#.into(),
+            phase: "build".into(),
+            state: "active".into(),
+            owner_id: Some("owner-1".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+            company_id: None,
+            folder: None,
+            presentation: None,
+        }
+    }
+
+    /// Share-all planning: paused, archived and non-dispatchable bots are
+    /// excluded, duplicates fold and the policy cap is respected.
+    #[test]
+    fn share_all_plans_only_dispatchable_bots_within_the_cap() {
+        let candidates = vec![
+            candidate("alice", "active", None, None),
+            candidate("bob", "active", Some("operator pause"), None),
+            candidate("carol", "suspended", None, None),
+            candidate("dave", "sleeping", None, None),
+            candidate("erin", "active", None, Some("2026-01-01")),
+            candidate("Alice", "active", None, None),
+        ];
+        assert_eq!(
+            plan_share_all_targets(&candidates, 8),
+            vec!["alice", "dave"]
+        );
+        assert_eq!(plan_share_all_targets(&candidates, 1), vec!["alice"]);
+        assert_eq!(
+            plan_share_all_targets(&candidates, 0),
+            vec!["alice"],
+            "the cap clamps to at least one speaker"
+        );
+    }
+
+    #[test]
+    fn an_unknown_bot_state_is_not_dispatchable() {
+        assert!(!bot_can_take_turn(&candidate(
+            "mystery",
+            "hyperdrive",
+            None,
+            None
+        )));
+    }
+
+    #[test]
+    fn share_all_is_explicit_and_never_an_ordinary_word() {
+        assert!(!share_all_requested("hello all"));
+        assert!(!share_all_requested("@allison hi"));
+        assert!(share_all_requested("@ALL hi"));
+        assert!(share_all_requested("@everyone hi"));
+    }
+
+    #[test]
+    fn the_room_speaker_cap_is_clamped() {
+        assert_eq!(room_speaker_cap("{}"), 3);
+        assert_eq!(room_speaker_cap(r#"{"max_concurrent_speakers":999}"#), 8);
+        assert_eq!(room_speaker_cap(r#"{"max_concurrent_speakers":0}"#), 1);
+        assert_eq!(
+            room_speaker_cap(r#"{"phoenix_group_chat":{"max_concurrent_speakers":2}}"#),
+            2
+        );
+    }
+
+    #[test]
+    fn share_all_respects_the_room_mode() {
+        assert!(room_dispatches_turns("{}"));
+        assert!(room_dispatches_turns(
+            r#"{"phoenix_group_chat":{"mode":"mention"}}"#
+        ));
+        assert!(!room_dispatches_turns(
+            r#"{"phoenix_group_chat":{"mode":"parallel"}}"#
+        ));
+        assert!(!room_dispatches_turns(r#"{"mode":"broadcast"}"#));
+    }
+
+    /// The bundle is project-scoped (no project id, no bundle) and every
+    /// section is bounded.
+    #[test]
+    fn the_project_context_is_project_scoped_and_bounded() {
+        let project = project();
+        let crew: Vec<String> = (0..100).map(|index| format!("crew-{index}")).collect();
+        let tasks = vec!["[ready] Fix login".to_string()];
+        let messages: Vec<GroupMessageRow> = (0..100)
+            .map(|index| {
+                message(
+                    &format!("gmsg_{index}"),
+                    "operator",
+                    &format!("line {index}"),
+                )
+            })
+            .collect();
+        let context =
+            project_context_value(&project, &crew, &tasks, &messages).expect("project context");
+        assert_eq!(context["project_id"], "prj_1");
+        assert_eq!(context["name"], "Phoenix");
+        assert_eq!(context["instructions"], "keep it clean");
+        assert_eq!(
+            context["crew"].as_array().map(Vec::len),
+            Some(CONTEXT_MAX_CREW)
+        );
+        assert_eq!(
+            context["recent_messages"].as_array().map(Vec::len),
+            Some(CONTEXT_MAX_MESSAGES)
+        );
+        assert_eq!(
+            context["recent_messages"][0], "operator: line 92",
+            "only the last messages are kept, oldest first"
+        );
+        assert!(
+            context["open_tasks"][0]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .count()
+                <= CONTEXT_MAX_TASK_CHARS
+        );
+
+        let mut unscoped = project.clone();
+        unscoped.id = String::new();
+        assert!(
+            project_context_value(&unscoped, &crew, &tasks, &messages).is_none(),
+            "a projection without a project id must not produce a bundle"
+        );
+    }
+
+    #[test]
+    fn a_huge_project_description_is_clipped() {
+        let mut project = project();
+        project.description = Some("d".repeat(CONTEXT_MAX_DESCRIPTION_CHARS * 4));
+        let context = project_context_value(&project, &[], &[], &[]).expect("project context");
+        assert_eq!(
+            context["description"].as_str().map(str::len),
+            Some(CONTEXT_MAX_DESCRIPTION_CHARS)
+        );
     }
 }
