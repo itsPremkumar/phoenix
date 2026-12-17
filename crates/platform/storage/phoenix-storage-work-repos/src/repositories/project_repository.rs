@@ -74,6 +74,25 @@ struct ProjectDomainRecord {
     payload: String,
 }
 
+impl ProjectDomainRecord {
+    /// The content bound into a domain-row write.
+    ///
+    /// `sequence` is a column of the event table only (0015 defines it there
+    /// alone), and the SCHEMAFULL project tables reject any field they do not
+    /// declare. An unset sequence must therefore not be serialized at all:
+    /// sending it as NONE made every crew and presence write fail while the
+    /// caller still answered success.
+    fn into_content(self, kind: &str) -> surrealdb::types::Value {
+        let mut content = self.into_value();
+        if kind != "events" {
+            if let surrealdb::types::Value::Object(map) = &mut content {
+                map.remove("sequence");
+            }
+        }
+        content
+    }
+}
+
 #[derive(Debug, Clone, SurrealValue)]
 struct ProjectSequenceRecord {
     sequence: i64,
@@ -477,7 +496,7 @@ impl ProjectRepository for SurrealProjectRepository {
             .engine
             .db()
             .upsert(record.id.clone())
-            .content(record)
+            .content(record.into_content(kind))
             .await
             .map_err(Self::storage)?;
         Ok(())
@@ -546,11 +565,12 @@ impl ProjectRepository for SurrealProjectRepository {
         }
         record.payload =
             serde_json::to_string(&payload).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let record_id = record.id.clone();
         let _: Option<ProjectDomainRecord> = self
             .engine
             .db()
-            .upsert(record.id.clone())
-            .content(record)
+            .upsert(record_id)
+            .content(record.into_content(kind))
             .await
             .map_err(Self::storage)?;
         Ok(true)
@@ -607,6 +627,48 @@ mod tests {
             SurrealProjectRepository::domain_row_id("decisions", project_id, "d1"),
             "d1"
         );
+    }
+
+    fn domain_record(sequence: Option<i64>) -> ProjectDomainRecord {
+        ProjectDomainRecord {
+            id: RecordId::new("phoenix_project_crew", "project-1:scout"),
+            record_id: "project-1:scout".into(),
+            owner_id: "owner-a".into(),
+            project_id: "project-1".into(),
+            sequence,
+            payload: "{}".into(),
+        }
+    }
+
+    /// The write content and the read type must agree for every family. The
+    /// event-only `sequence` column is absent from the SCHEMAFULL crew and
+    /// presence tables, so serializing it as NONE made every such write fail
+    /// while the caller still answered success.
+    #[test]
+    fn non_event_write_content_omits_the_event_only_sequence_column() {
+        use surrealdb::types::{SurrealValue, Value};
+
+        for kind in ["crew", "presence", "decisions", "goals"] {
+            let content = domain_record(None).into_content(kind);
+            let Value::Object(map) = &content else {
+                panic!("domain content is an object");
+            };
+            assert!(
+                map.get("sequence").is_none(),
+                "{kind} content must not carry the event-only sequence column"
+            );
+            let read_back = ProjectDomainRecord::from_value(content)
+                .expect("the written content is what the read type parses");
+            assert_eq!(read_back.record_id, "project-1:scout");
+            assert_eq!(read_back.sequence, None);
+            assert_eq!(read_back.payload, "{}");
+        }
+
+        // The event family keeps its sequence, because that table defines it.
+        let content = domain_record(Some(7)).into_content("events");
+        let read_back = ProjectDomainRecord::from_value(content)
+            .expect("event content stays readable");
+        assert_eq!(read_back.sequence, Some(7));
     }
 
     fn rollback_project(id: &str) -> ProjectRow {
