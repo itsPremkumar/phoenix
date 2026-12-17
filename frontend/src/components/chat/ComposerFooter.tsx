@@ -24,6 +24,7 @@ import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import type { MentionAgent } from "@/lib/agent-mentions";
+import type { QueuedSend } from "@/components/chat/composer/queued-send";
 import type { SlashCommand } from "@/lib/commands";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 
@@ -93,6 +94,10 @@ export interface ComposerFooterProps {
   mentionAgentsState: "loading" | "ready" | "unavailable";
   botsError: string | null;
   switchAgentFromTag: (handle: string) => void;
+  /** Messages kept from a busy run, in dispatch order. */
+  queuedSends: QueuedSend[];
+  /** Drop one queued message before it is sent. */
+  onCancelQueuedSend: (id: string) => void;
 }
 
 export function ComposerFooter({
@@ -156,6 +161,8 @@ export function ComposerFooter({
   mentionAgentsState,
   botsError,
   switchAgentFromTag,
+  queuedSends,
+  onCancelQueuedSend,
 }: ComposerFooterProps) {
   return (
     <>
@@ -323,6 +330,8 @@ export function ComposerFooter({
                         mentionAgentsError={botsError}
                         activeAgentHandle={activeBot?.name ?? null}
                         onMentionSwitchAgent={switchAgentFromTag}
+                        queuedSends={queuedSends}
+                        onCancelQueuedSend={onCancelQueuedSend}
                       />
                     </footer>
     </>

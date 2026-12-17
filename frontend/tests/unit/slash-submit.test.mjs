@@ -117,11 +117,11 @@ test("completing a row can never rewrite a draft that carries arguments", () => 
 });
 
 test("slash Enter still reaches the host while a run is in flight", () => {
-  // Otherwise the host could not report the busy refusal it is responsible for.
-  assert.match(
-    composer,
-    /if \(input\.trim\(\) && \(!isLoading \|\| input\.trim\(\)\.startsWith\("\/"\)\)\) \{\s*onSubmit\(\);/,
-  );
+  // The Enter branch no longer filters on isLoading: a slash line must reach
+  // the host so it can report the busy refusal it owns, and an ordinary
+  // message is queued by the host instead of being swallowed here.
+  assert.match(composer, /if \(input\.trim\(\)\) onSubmit\(\);/);
+  assert.doesNotMatch(composer, /if \(input\.trim\(\) && \(!isLoading/);
 });
 
 test("runSlash reports a busy refusal instead of returning silently", () => {

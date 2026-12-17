@@ -136,11 +136,14 @@ test("ChatView seeds the mode from the shared default, not a duplicated literal"
   assert.match(chatView, /from "@\/lib\/delegation-preference"/);
 });
 
-test("Composer reads, validates and writes the mode", () => {
+test("Composer hydrates, validates and writes the mode", () => {
   // Composer owns this because it is the only holder of the *catalog*, and a
-  // stored mode is only restorable if the catalog still offers it.
+  // stored mode is only restorable if the catalog still offers it. The restore
+  // must await the server-backed read: reading the storage synchronously on
+  // first paint answered "nothing stored" and the write effect then destroyed
+  // the preference before the answer arrived.
   const composer = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
-  assert.match(composer, /readStoredDelegationMode\(/);
+  assert.match(composer, /hydrateDelegationMode\(/);
   assert.match(composer, /reconcileDelegationMode\(/);
   assert.match(composer, /storeDelegationMode\(/);
 });

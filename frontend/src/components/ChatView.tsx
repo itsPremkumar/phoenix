@@ -28,6 +28,13 @@ import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
 import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
+import {
+  cancelQueuedSend,
+  emptyQueuedSends,
+  enqueueQueuedSend,
+  takeNextQueuedSend,
+  type QueuedSendState,
+} from "@/components/chat/composer/queued-send";
 import { readServerPreference, writeServerPreference } from "@/lib/preferences";
 import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
 import { exportTranscript, exportFilename } from "@/lib/transcript-export";
@@ -325,6 +332,29 @@ export default function ChatView({
   const [input, setInput] = useState<string>(() =>
     readThreadDraft(browserStorage(), initialThreadId ?? "new"),
   );
+  /**
+   * Messages kept from a busy run (D-14).
+   *
+   * Enter during a run used to be swallowed with no trace. The draft now moves
+   * here, stays visible above the composer with a cancel action, and exactly
+   * one item is handed to `sendMessage` each time a run settles. The state
+   * machine lives in `components/chat/composer/queued-send.ts`; this shell owns
+   * the run lifecycle that drives it.
+   */
+  const [queuedSends, setQueuedSends] = useState<QueuedSendState>(emptyQueuedSends);
+  const queuedSendSequenceRef = useRef(0);
+  /** The queue as of the latest render, for the settle effect below. */
+  const queuedSendsRef = useRef(queuedSends);
+  queuedSendsRef.current = queuedSends;
+  /** The id already tried, so a refused dispatch waits instead of looping. */
+  const lastQueuedDispatchRef = useRef<string | null>(null);
+  const queueCurrentMessage = useCallback((text: string) => {
+    queuedSendSequenceRef.current += 1;
+    const id = `queued-${queuedSendSequenceRef.current}`;
+    setQueuedSends((current) =>
+      enqueueQueuedSend(current, { id, text, threadId: activeThreadId }),
+    );
+  }, [activeThreadId]);
   /** The scope the current draft belongs to (a thread id, or `new`). */
   const draftScopeRef = useRef<string>(initialThreadId ?? "new");
   /** The latest draft, for the switch effect that runs before the save effect. */
@@ -3258,6 +3288,11 @@ export default function ChatView({
     }
     return completed;
   };
+  // The queued-send effect below is keyed on run lifecycle, not on this
+  // function's identity (which changes every render), so it reads the latest
+  // send path through a ref instead of capturing a stale closure.
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
 
   const handleVoiceTranscript = async (text: string) => {
     const content = text.trim();
@@ -3301,13 +3336,48 @@ export default function ChatView({
 
   const handleSubmit = () => {
     const text = input.trim();
+    if (!text) return;
     // Slash shortcuts run directly instead of starting an agent run.
     if (text.startsWith("/")) {
       runSlash(text);
       return;
     }
+    // A busy run must not swallow the message (D-14): keep it in the visible
+    // queue and let the settle effect below send it exactly once.
+    if (isLoading || activeRunRef.current) {
+      queueCurrentMessage(input);
+      setInput("");
+      return;
+    }
     sendMessage(input);
   };
+
+  /**
+   * Dispatch one queued message when a run settles.
+   *
+   * The item leaves the queue in the same synchronous step that starts the
+   * send: `sendMessage` re-checks admission (busy, lock, empty text) before its
+   * first await, and this effect only runs when those same checks are clear, so
+   * a taken item is always accepted - it can neither vanish nor be sent twice.
+   * `lastQueuedDispatchRef` keeps the effect idempotent across the re-renders
+   * that accompany one settle.
+   */
+  useEffect(() => {
+    if (isLoading || activeRunRef.current) return;
+    const { state, next } = takeNextQueuedSend(queuedSendsRef.current, activeThreadId);
+    if (!next) {
+      lastQueuedDispatchRef.current = null;
+      return;
+    }
+    if (lastQueuedDispatchRef.current === next.id) return;
+    lastQueuedDispatchRef.current = next.id;
+    setQueuedSends(state);
+    // `sendMessage` clears the composer for the message it sends; this draft is
+    // not that message, so it is put back instead of being destroyed.
+    const draft = draftValueRef.current;
+    sendMessageRef.current(next.text);
+    if (draft) setInput(draft);
+  }, [isLoading, activeThreadId, queuedSends]);
 
   /** Execute a "/command" and show its result right in the chat. */
   const runSlash = async (command: string) => {
@@ -4725,14 +4795,13 @@ export default function ChatView({
                                   : "Toggle follow-up question suggestions for this session"
                             }
                           >
-                            Suggestions{" "}
                             {suggestionsServerState === null
-                              ? "unknown"
+                              ? "Follow-up suggestions unavailable"
                               : suggestionsServerState === false
-                                ? "off (server)"
+                                ? "Follow-up suggestions off (server)"
                                 : suggestionsOn
-                                  ? "on"
-                                  : "off"}
+                                  ? "Follow-up suggestions on"
+                                  : "Follow-up suggestions off"}
                           </button>
                           <button
                             type="button"
@@ -4871,6 +4940,10 @@ export default function ChatView({
                       mentionAgentsState={mentionAgentsState}
                       botsError={botsError}
                       switchAgentFromTag={switchAgentFromTag}
+                      queuedSends={queuedSends.pending}
+                      onCancelQueuedSend={(id) =>
+                        setQueuedSends((current) => cancelQueuedSend(current, id))
+                      }
                     />
                   </div>
                 ) : null}

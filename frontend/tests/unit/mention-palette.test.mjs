@@ -68,16 +68,19 @@ test("no matching rows says so instead of rendering silence", () => {
   assert.equal(sections.length, 1);
   assert.equal(sections[0].id, "empty");
   assert.deepEqual(sections[0].rows, [], "the empty state is a heading, never an option");
-  assert.match(sections[0].label, /create an agent in Agents/i);
+  assert.match(sections[0].label, /create a bot in Bots/i);
   // A typo against a full roster produces the same empty list as an empty
   // roster, so this case may not claim the roster has no agents.
   assert.doesNotMatch(sections[0].label, /No agents available/i);
+  // Agents are a different roster: sending the operator there cannot satisfy
+  // a tag, so the guidance names Bots.
+  assert.doesNotMatch(sections[0].label, /create (an|one) agent in Agents/i);
 });
 
 test("an empty roster's lone refused @everyone row is explained, and kept", () => {
   const sections = mentionSections([everyone([])]);
   assert.equal(sections[0].id, "empty", "the guidance leads");
-  assert.match(sections[0].label, /No agents available - create one in Agents/);
+  assert.match(sections[0].label, /No bots available - create one in Bots/);
   const rows = sections.flatMap((section) => section.rows);
   assert.deepEqual(
     rows.map(({ row: r, index }) => [r.id, index]),
@@ -106,5 +109,24 @@ test("ordinary rows are grouped in tag, mode, broad order with flat indices", ()
     sections.flatMap((section) => section.rows.map(({ index }) => index)),
     [0, 1, 2],
     "the flat row index survives grouping, for keyboard navigation and aria-selected",
+  );
+});
+
+test("the bot roster and the switch action are named, not merged", () => {
+  // D-15: `@` addresses bots (team profiles) while Agents holds personas. The
+  // grouping must keep the two ideas apart and say which is which.
+  const sections = mentionSections([
+    row(),
+    row({ id: "switch:ada", mode: "switch", token: "@bot:ada", title: "Ada" }),
+  ]);
+  const tag = sections.find((section) => section.id === "tag");
+  const mode = sections.find((section) => section.id === "mode");
+  assert.ok(tag && mode);
+  assert.match(tag.label, /^Bots\b/, "mention rows are bots, not an unnamed 'agent' roster");
+  assert.match(mode.label, /switch this chat's agent/i);
+  assert.equal(
+    tag.rows.some(({ row: r }) => r.mode === "switch"),
+    false,
+    "a switch row is a different action and stays out of the bot tag list",
   );
 });

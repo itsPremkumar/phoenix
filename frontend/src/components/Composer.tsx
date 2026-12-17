@@ -11,6 +11,7 @@ import {
   Check,
   X,
   AtSign,
+  Clock,
   Loader2,
   AlertTriangle,
   Layers,
@@ -42,7 +43,7 @@ import { listSubagentCatalog, type SubagentDef } from "@/lib/subagents";
 import {
   DEFAULT_DELEGATION_MODE,
   defaultStorage,
-  readStoredDelegationMode,
+  hydrateDelegationMode,
   reconcileDelegationMode,
   storeDelegationMode,
 } from "@/lib/delegation-preference";
@@ -55,7 +56,11 @@ import {
   optionText,
   selectedDetail,
 } from "@/lib/delegation-mode-view";
-import { chatModesByGroup, type ExecutionModeSettings } from "@/lib/chat-modes";
+import {
+  availableChatModes,
+  chatModesByGroup,
+  type ExecutionModeSettings,
+} from "@/lib/chat-modes";
 import {
   concurrencyForTotal,
   concurrencyOptionsForTotal,
@@ -76,6 +81,7 @@ import {
 import { mentionSections } from "@/lib/mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
 import { hasSlashArguments } from "@/components/chat/composer/slash-submit";
+import type { QueuedSend } from "@/components/chat/composer/queued-send";
 import {
   buildSlashCommandPalette,
   describePalette,
@@ -387,6 +393,15 @@ interface ComposerProps {
   threadId?: string | null;
   /** Current user's handle (to exclude from @everyone fan-out). */
   currentUserHandle?: string | null;
+  /**
+   * Messages kept from a busy run, in dispatch order.
+   *
+   * Enter during a run moves the draft here instead of doing nothing; each
+   * chip is one message that will be sent when its run settles.
+   */
+  queuedSends?: QueuedSend[];
+  /** Drop one queued message before it is sent. */
+  onCancelQueuedSend?: (id: string) => void;
 }
 
 export function Composer({
@@ -447,6 +462,8 @@ export function Composer({
   roomName = null,
   threadId = null,
   currentUserHandle = null,
+  queuedSends = [],
+  onCancelQueuedSend,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   /** Whether the message box has focus, for the inline shortcut strip. */
@@ -513,27 +530,89 @@ export function Composer({
   // refs are stable - so the effect needs no lint suppression.
   const onDelegationModeChangeRef = useRef(onDelegationModeChange);
   onDelegationModeChangeRef.current = onDelegationModeChange;
+  /** The mode as of the latest render, so the restore can tell "still default". */
+  const delegationModeRef = useRef(delegationMode);
+  delegationModeRef.current = delegationMode;
+  /** The value just restored, so it is not written straight back to the server. */
+  const restoredDelegationModeRef = useRef<string | null>(null);
+  /**
+   * Restore the mode from the server preference **after** the read resolves.
+   *
+   * The storage adapter is server-backed, so reading it synchronously on the
+   * first paint answered `null` (the request had not landed) and the write
+   * effect below stored the default over the saved value before the answer
+   * arrived - the preference was destroyed by the act of restoring it. Awaiting
+   * hydration first, and only then marking the mode ready, keeps both effects
+   * away from the stored value until it is actually known.
+   */
   useEffect(() => {
-    const storage = defaultStorage();
-    const stored = readStoredDelegationMode(storage);
-    if (stored) onDelegationModeChangeRef.current?.(stored);
-    delegationModeReady.current = true;
+    let active = true;
+    void hydrateDelegationMode().then((stored) => {
+      if (!active) return;
+      const current = delegationModeRef.current;
+      // An operator who chose a mode while the read was in flight outranks the
+      // stored one; only the untouched default may be replaced.
+      if (stored && stored !== current && current === DEFAULT_DELEGATION_MODE) {
+        restoredDelegationModeRef.current = stored;
+        onDelegationModeChangeRef.current?.(stored);
+      } else if (current !== DEFAULT_DELEGATION_MODE && current !== stored) {
+        // That in-flight choice was not written either - the write effect is
+        // gated on `ready` - so persist it now instead of losing it.
+        storeDelegationMode(defaultStorage(), current);
+      }
+      delegationModeReady.current = true;
+    });
+    return () => {
+      active = false;
+    };
     // Mount only: this is a restore, not a subscription to the value.
   }, []);
+
+  /**
+   * The mode families the running backend still exposes.
+   *
+   * The static catalog declares what this build can offer; `modeSettings` is
+   * what the server says it actually exposes. A stored mode must satisfy both
+   * to be restored, and an unreported choice (`undefined`) hides nothing.
+   */
+  const backendModeValues = useMemo(
+    () => new Set(availableChatModes(modeSettings).map((mode) => mode.value)),
+    [modeSettings],
+  );
 
   /** Drop a stored mode the current catalog no longer offers. */
   useEffect(() => {
     if (!delegationModeReady.current) return;
-    const available = delegationGroups.flatMap((group) => group.options.map((option) => option.value)).filter(Boolean);
+    const catalogValues = delegationGroups
+      .flatMap((group) => group.options.map((option) => option.value))
+      .filter(Boolean);
     // An empty catalog cannot verify anything, and treating "not loaded" as
     // "invalid" would make the restored setting depend on load ordering.
-    if (!available.length) return;
+    if (!catalogValues.length) return;
+    const available = catalogValues.filter((value) =>
+      // `type:` workers ride the delegation engine and have no catalog row of
+      // their own; every other value is a row the server must still expose.
+      value.startsWith("type:")
+        ? backendModeValues.has("auto")
+        : backendModeValues.has(value),
+    );
+    // `off` is the fallback, never a dead value: reconciling to it must remain
+    // possible even on a server that hides the answer group.
+    if (!available.includes(DEFAULT_DELEGATION_MODE)) {
+      available.push(DEFAULT_DELEGATION_MODE);
+    }
     const { mode, restored } = reconcileDelegationMode(delegationMode, available);
     if (!restored) onDelegationModeChange?.(mode);
-  }, [delegationGroups, delegationMode, onDelegationModeChange]);
+  }, [delegationGroups, delegationMode, onDelegationModeChange, backendModeValues]);
 
   useEffect(() => {
     if (!delegationModeReady.current) return;
+    // The restore already came from the server; writing it back would be a
+    // second write for one value.
+    if (restoredDelegationModeRef.current === delegationMode) {
+      restoredDelegationModeRef.current = null;
+      return;
+    }
     storeDelegationMode(defaultStorage(), delegationMode);
   }, [delegationMode]);
   /**
@@ -851,11 +930,11 @@ export function Composer({
    * that failed is a claim about the fleet that nothing measured.
    */
   const mentionHeaderNote = (() => {
-    if (mentionAgentsState === "loading") return "Reading the agent roster…";
+    if (mentionAgentsState === "loading") return "Reading the bot roster…";
     if (mentionAgentsState === "unavailable") {
       return mentionAgentsError
-        ? `Agent roster unavailable — ${mentionAgentsError}. Nothing can be tagged from this list.`
-        : "Agent roster unavailable — nothing can be tagged from this list.";
+        ? `Bot roster unavailable — ${mentionAgentsError}. Nothing can be tagged from this list.`
+        : "Bot roster unavailable — nothing can be tagged from this list.";
     }
     return null;
   })();
@@ -864,9 +943,9 @@ export function Composer({
   const mentionEmptyNote = (() => {
     if (mentionHeaderNote) return null;
     if (mentionAgents.length === 0) {
-      return "The agent roster is empty, so there is nothing to tag. Add a bot in the Bots view first.";
+      return "The bot roster is empty, so there is nothing to tag. Add a bot in the Bots view first.";
     }
-    return `No agent matches ${mentionTrigger?.kind ? `@${mentionTrigger.kind}:` : ""}${mentionTrigger?.query || "—"} exactly. A tag must name a real handle; use @role: for a whole department.`;
+    return `No bot matches ${mentionTrigger?.kind ? `@${mentionTrigger.kind}:` : ""}${mentionTrigger?.query || "—"} exactly. A tag must name a real bot handle; use @role: for a whole department.`;
   })();
 
   // Model grouping and the effective-list fallback live with the chip
@@ -1055,11 +1134,10 @@ export function Composer({
 
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      // Slash lines still reach the host while a run is in flight, so it can
-      // report that the shortcut could not run instead of dropping it silently.
-      if (input.trim() && (!isLoading || input.trim().startsWith("/"))) {
-        onSubmit();
-      }
+      // A busy run must not swallow Enter: the host queues ordinary messages,
+      // and slash lines still reach it so it can report that the shortcut
+      // could not run. Empty input stays a no-op.
+      if (input.trim()) onSubmit();
     }
   };
 
@@ -1088,7 +1166,10 @@ export function Composer({
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40 text-[11px] font-medium text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <AtSign className="size-3.5 text-primary" />
-              <span>Tag an AI agent</span>
+              <span>Tag a bot</span>
+              <span className="hidden sm:inline font-normal text-muted-foreground/70">
+                · agent personas live in Agents
+              </span>
             </div>
             <span>↑↓ to navigate • Tab or Enter to tag • Esc to dismiss</span>
           </div>
@@ -1254,6 +1335,44 @@ export function Composer({
         </div>
       )}
 
+
+      {/* Queued sends (D-14).
+
+          Enter during a run used to do nothing at all. Each chip below is one
+          message the operator kept: it is sent when its run settles, and it
+          can be cancelled before that. The chip states both facts so a queued
+          message never looks like a sent one. */}
+      {queuedSends.length > 0 && (
+        <div className="mb-2 space-y-1" role="list" aria-label="Queued messages">
+          {queuedSends.map((queued) => (
+            <div
+              key={queued.id}
+              role="listitem"
+              className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-2 py-1 text-[11px]"
+            >
+              <Clock className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="shrink-0 font-medium text-primary">Queued</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground" title={queued.text}>
+                {queued.text}
+              </span>
+              <span className="shrink-0 text-muted-foreground/70">
+                sends when this run finishes
+              </span>
+              {onCancelQueuedSend && (
+                <button
+                  type="button"
+                  onClick={() => onCancelQueuedSend(queued.id)}
+                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                  aria-label={`Cancel queued message: ${queued.text}`}
+                  title="Cancel this queued message"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* The lion companion reads this rect to stay off the composer. Without a
           marked keep-out region the pet's own hit area (`pointer-events: auto`)
@@ -1429,9 +1548,11 @@ export function Composer({
             setCaret(textareaRef.current?.selectionStart ?? caret);
           }}
           placeholder={
-            botDisplayName
-              ? `Ask ${botDisplayName} anything…  @ to tag an agent`
-              : "Ask anything • / for commands • @ to tag an agent"
+            isLoading
+              ? "A run is active - press Enter to queue your message…"
+              : botDisplayName
+                ? `Ask ${botDisplayName} anything…  @ to tag a bot`
+                : "Ask anything • / for commands • @ to tag a bot"
           }
           rows={1}
           aria-label="Message the agent"
@@ -1508,7 +1629,7 @@ export function Composer({
                 <Check className="size-3 text-primary" />
                 {authoritativeStatus.resolvedHandles.length === 1
                   ? `Tagging ${authoritativeStatus.resolvedHandles[0]}`
-                  : `Tagging ${authoritativeStatus.resolvedHandles.length} agents`}
+                  : `Tagging ${authoritativeStatus.resolvedHandles.length} bots`}
                 {authoritativeStatus.resolvedHandles.length > 0 && (
                   <span className="text-muted-foreground/70 font-mono">
                     {authoritativeStatus.resolvedHandles.map((h) => `@${h}`).join(" ")}
@@ -1691,11 +1812,11 @@ export function Composer({
         <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           @
         </kbd>{" "}
-        to tag an agent •{" "}
+        to tag a bot •{" "}
         <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           Enter
         </kbd>{" "}
-        to send •{" "}
+        to send or queue •{" "}
         <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           Shift + Enter
         </kbd>{" "}

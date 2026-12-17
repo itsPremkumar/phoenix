@@ -2,9 +2,16 @@
  * Section grouping for the `@` mention palette.
  *
  * Both the chat composer and the Messages section render the same palette
- * body: filtered rows bucketed under "Tag an agent", "Bot mode" and "Broad
- * tags", in that order, with the flat row index preserved so keyboard
+ * body: filtered rows bucketed under "Bots", "Switch this chat's agent" and
+ * "Broad tags", in that order, with the flat row index preserved so keyboard
  * navigation and `aria-selected` stay in sync with the filtered list.
+ *
+ * BOTS AND AGENT PERSONAS ARE DIFFERENT ROSTERS, and this palette never merges
+ * them. `@` resolves the bot roster (`BotProfile.name`, the team profiles the
+ * server's mention grammar knows); the personas managed in Agents are a
+ * separate catalog used for delegation. The headings therefore say "bots":
+ * an operator sent to Agents by a palette that said "Tag an agent" would find
+ * a list this palette never showed.
  *
  * The body was byte-identical in both callers; it lives here so a change to
  * one palette cannot silently leave the other behind.
@@ -41,11 +48,12 @@ export function mentionSections(rows: MentionRow[]): MentionSection[] {
   if (rows.length === 0) {
     // A query that matched nothing says so. It must not claim the roster is
     // empty: the same silence is produced by a typo against a full roster.
-    return [emptySection("Type a name, or create an agent in Agents")];
+    // It also names Bots, not Agents: only the bot roster can satisfy a tag.
+    return [emptySection("Type a name, or create a bot in Bots")];
   }
   const groups: MentionSection[] = [
-    { id: "tag", label: "Tag an agent", icon: <AtSign className="size-3.5 text-primary" />, rows: [] },
-    { id: "mode", label: "Bot mode — switch this chat's agent", icon: <ArrowLeftRight className="size-3.5 text-primary" />, rows: [] },
+    { id: "tag", label: "Bots — tag by handle", icon: <AtSign className="size-3.5 text-primary" />, rows: [] },
+    { id: "mode", label: "Switch this chat's agent (bot mode)", icon: <ArrowLeftRight className="size-3.5 text-primary" />, rows: [] },
     { id: "broad", label: "Broad tags", icon: <Users className="size-3.5 text-primary" />, rows: [] },
   ];
   rows.forEach((row, index) => {
@@ -59,7 +67,7 @@ export function mentionSections(rows: MentionRow[]): MentionSection[] {
   // dead end; the roster being empty is known from its zero targets, so the
   // palette also says how to make the next tag possible.
   if (rows.every((row) => row.mode === "everyone" && row.resolves.length === 0)) {
-    sections.unshift(emptySection("No agents available - create one in Agents"));
+    sections.unshift(emptySection("No bots available - create one in Bots"));
   }
   return sections;
 }
