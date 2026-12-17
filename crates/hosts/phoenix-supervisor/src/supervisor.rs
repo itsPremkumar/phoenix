@@ -91,6 +91,66 @@ fn is_terminal_exit(exit: &Exit) -> bool {
     exit.code == Some(crate::EXIT_SCHEMA_INCOMPATIBLE)
 }
 
+/// The identity of one child failure. Two failures are "identical" when their
+/// exit shape matches, so the supervisor only escalates a genuinely repeating
+/// failure instead of an alternating set of different ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FailureSignature {
+    exit_code: i64,
+    signal: i64,
+}
+
+impl FailureSignature {
+    fn from_exit(exit: &Exit) -> Self {
+        Self {
+            exit_code: exit.code.map(i64::from).unwrap_or(-1),
+            signal: exit.signal.map(i64::from).unwrap_or(-1),
+        }
+    }
+
+    /// A child stopped because its health probe failed. Deliberately distinct
+    /// from any real exit shape: the stop's own exit code is an artifact of
+    /// the supervisor, not the failure being diagnosed.
+    fn unhealthy() -> Self {
+        Self {
+            exit_code: -2,
+            signal: -1,
+        }
+    }
+}
+
+/// Consecutive identical failures across restarts. A healthy probe or a clean
+/// exit resets it, so only an endlessly repeating failure escalates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct FailureStreak {
+    signature: Option<FailureSignature>,
+    count: u32,
+}
+
+impl FailureStreak {
+    fn record(&mut self, signature: FailureSignature) -> u32 {
+        if self.signature == Some(signature) {
+            self.count = self.count.saturating_add(1);
+        } else {
+            self.signature = Some(signature);
+            self.count = 1;
+        }
+        self.count
+    }
+
+    fn reset(&mut self) {
+        self.signature = None;
+        self.count = 0;
+    }
+}
+
+/// The number of consecutive identical failures that exhausts the restart
+/// budget. `max_restarts` is defined per window; reusing it here also bounds a
+/// slow loop (for example a 60 s backoff) that never fills the window.
+fn consecutive_failure_limit(service: &ServiceConfig) -> u32 {
+    service.max_restarts.saturating_add(1)
+}
+
 /// One restart decision, extracted from the former `should_restart_for` so
 /// every decision can explain itself in a single `restart.decision` event.
 ///
@@ -151,10 +211,12 @@ fn restart_decision(
 /// visible), at INFO when the server will restart or the exit is terminal
 /// and at DEBUG for a routine policy decline (a clean exit under
 /// `on-failure`, or any exit under `never`), which is per-exit detail rather
-/// than a lifecycle milestone.
-fn log_restart_decision(decision: &RestartDecision) {
+/// than a lifecycle milestone. The child is always named: a restart event
+/// without an identity is what made an endless loop hard to attribute.
+fn log_restart_decision(decision: &RestartDecision, child: &std::path::Path) {
     if decision.restart || decision.terminal {
         tracing::info!(
+            child = %child.display(),
             attempt = decision.attempt,
             exit_code = decision.exit_code,
             terminal = decision.terminal,
@@ -165,6 +227,7 @@ fn log_restart_decision(decision: &RestartDecision) {
         );
     } else {
         tracing::debug!(
+            child = %child.display(),
             attempt = decision.attempt,
             exit_code = decision.exit_code,
             terminal = decision.terminal,
@@ -356,9 +419,28 @@ impl Supervisor {
         let mut attempt: u32 = 0;
         let mut unhealthy_streak: u32;
         let mut healthy_streak: u32 = 0;
+        let mut failure_streak = FailureStreak::default();
         let health_interval =
             Duration::from_secs(self.config.service.health_check_interval_seconds.max(1));
         let recovery_interval = crate::recovery::recovery_interval(&self.config.service);
+        // A terminal restart loop from an earlier generation stays in force
+        // until its cooldown has elapsed (or an operator clears the marker):
+        // starting the child again inside that window would resume the very
+        // loop that just stopped and hide the failure the marker surfaces.
+        if let Some(crash_loop) = self.journal.crash_loop.clone() {
+            let deadline = crash_loop.cooldown_deadline(self.crash_loop_cooldown().as_secs());
+            if Utc::now() < deadline {
+                tracing::error!(
+                    child = %self.config.program.display(),
+                    summary = %crash_loop.summary,
+                    "the server is still inside a terminal restart-loop cooldown; it is not being started"
+                );
+                return SupervisorOutcome::CrashLoop {
+                    crash_loop,
+                    starts: self.journal.total_starts,
+                };
+            }
+        }
         loop {
             if shutdown.is_cancelled() {
                 return SupervisorOutcome::Stopped {
@@ -428,7 +510,7 @@ impl Supervisor {
                 }
             };
             let pid = child.pid();
-            tracing::info!(pid = ?pid, attempt, "the server was started");
+            tracing::info!(pid = ?pid, attempt, child = %spec.program.display(), "the server was started");
             self.journal.record_start(chrono::Utc::now());
             self.write_pid_record(pid);
             self.save_journal();
@@ -479,6 +561,10 @@ impl Supervisor {
                                         unhealthy_streak =
                                             unhealthy_streak_after_probe(unhealthy_streak, true);
                                         healthy_streak = healthy_streak.saturating_add(1);
+                                        // A healthy heartbeat breaks any run of
+                                        // identical failures: only an
+                                        // unbroken loop escalates.
+                                        failure_streak.reset();
                                         // SL-09: a sustained healthy run restores the base
                                         // backoff. Without this the attempt counter only ever
                                         // grows and every later restart waits at the ceiling.
@@ -613,22 +699,23 @@ impl Supervisor {
                         };
                     }
                     // A server that stays up but keeps failing health probes
-                    // must be subject to the same crash-loop bound as one that
-                    // exits; otherwise it restarts forever.
+                    // must be subject to the same bounds as one that exits;
+                    // otherwise it restarts forever.
+                    let failures = failure_streak.record(FailureSignature::unhealthy());
+                    if failures >= consecutive_failure_limit(&self.config.service) {
+                        let crash_loop = self.record_exhausted_restart_budget(
+                            failures,
+                            "the server kept failing its health probe",
+                        );
+                        return self.escalate_restart_loop(crash_loop).await;
+                    }
                     if let Some(crash_loop) = self.journal.detect_crash_loop(
                         Utc::now(),
                         self.config.service.max_restarts,
                         self.config.service.restart_window_seconds,
                         self.crash_loop_cooldown().as_secs(),
                     ) {
-                        tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
-                        self.engage_kill_switch(&crash_loop.summary).await;
-                        self.wait_before_restart(attempt.saturating_add(6), shutdown)
-                            .await;
-                        // SL-05: the persisted marker (and its cooldown) is
-                        // deliberately NOT cleared here; the watchdog owns it.
-                        self.beat();
-                        continue;
+                        return self.escalate_restart_loop(crash_loop).await;
                     }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
@@ -656,7 +743,7 @@ impl Supervisor {
                         attempt,
                         &self.backoff,
                     );
-                    log_restart_decision(&decision);
+                    log_restart_decision(&decision, &self.config.program);
                     if !decision.restart {
                         return SupervisorOutcome::PolicyRefused {
                             reason: if decision.terminal {
@@ -671,20 +758,26 @@ impl Supervisor {
                             starts: self.journal.total_starts,
                         };
                     }
+                    if exit.is_clean() {
+                        failure_streak.reset();
+                    } else {
+                        let failures =
+                            failure_streak.record(FailureSignature::from_exit(&exit));
+                        if failures >= consecutive_failure_limit(&self.config.service) {
+                            let crash_loop = self.record_exhausted_restart_budget(
+                                failures,
+                                &format!("last exit: {}", exit.describe()),
+                            );
+                            return self.escalate_restart_loop(crash_loop).await;
+                        }
+                    }
                     if let Some(crash_loop) = self.journal.detect_crash_loop(
                         Utc::now(),
                         self.config.service.max_restarts,
                         self.config.service.restart_window_seconds,
                         self.crash_loop_cooldown().as_secs(),
                     ) {
-                        tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
-                        self.engage_kill_switch(&crash_loop.summary).await;
-                        self.wait_before_restart(attempt.saturating_add(6), shutdown)
-                            .await;
-                        // SL-05: the persisted marker (and its cooldown) is
-                        // deliberately NOT cleared here; the watchdog owns it.
-                        self.beat();
-                        continue;
+                        return self.escalate_restart_loop(crash_loop).await;
                     }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
@@ -694,6 +787,47 @@ impl Supervisor {
 
     fn unhealthy_restart_allowed(&self) -> bool {
         !matches!(self.config.service.restart_policy, RestartPolicy::Never)
+    }
+
+    /// Persist a crash-loop marker for a restart budget exhausted by
+    /// consecutive identical failures. The time-window detector may still be
+    /// far from full (a 60 s backoff yields few exits per window), so this is
+    /// the bound that catches slow, endless loops.
+    fn record_exhausted_restart_budget(&mut self, failures: u32, detail: &str) -> CrashLoop {
+        let child = self.config.program.display().to_string();
+        let summary = format!(
+            "the child {child} failed {failures} consecutive times with the same result ({detail}); \
+             the restart budget (max_restarts={}) was exhausted and the supervisor stopped restarting it",
+            self.config.service.max_restarts
+        );
+        let crash_loop = self.journal.record_crash_loop(
+            Utc::now(),
+            failures,
+            self.config.service.restart_window_seconds,
+            self.crash_loop_cooldown().as_secs(),
+            summary,
+        );
+        self.save_journal();
+        crash_loop
+    }
+
+    /// The terminal restart-loop state: no further restart happens, the
+    /// failure is persisted for status/log, and the kill switch suppresses
+    /// autopilot until the marker's cooldown (or an operator reset) retires it.
+    async fn escalate_restart_loop(&mut self, crash_loop: CrashLoop) -> SupervisorOutcome {
+        tracing::error!(
+            child = %self.config.program.display(),
+            failures = crash_loop.restarts_in_window,
+            summary = %crash_loop.summary,
+            "phoenix.supervisor.restart.exhausted"
+        );
+        self.engage_kill_switch(&crash_loop.summary).await;
+        self.escalate(&crash_loop.summary);
+        self.save_journal();
+        SupervisorOutcome::CrashLoop {
+            crash_loop,
+            starts: self.journal.total_starts,
+        }
     }
 
     /// A server that keeps writing its startup log is still starting, not
@@ -1322,6 +1456,65 @@ mod tests {
     }
 
     #[test]
+    fn identical_consecutive_failures_escalate_after_the_restart_budget() {
+        let mut service = phoenix_config::ServiceConfig::default();
+        service.max_restarts = 3;
+        let limit = consecutive_failure_limit(&service);
+        assert_eq!(limit, 4);
+
+        let mut streak = FailureStreak::default();
+        let repeated = FailureSignature {
+            exit_code: 1,
+            signal: -1,
+        };
+        for expected in 1..limit {
+            assert_eq!(streak.record(repeated), expected);
+        }
+        assert_eq!(
+            streak.record(repeated),
+            limit,
+            "the restart budget is exhausted at the limit"
+        );
+        assert!(streak.record(repeated) > limit);
+
+        // A different failure starts a new run...
+        assert_eq!(
+            streak.record(FailureSignature {
+                exit_code: 2,
+                signal: -1,
+            }),
+            1
+        );
+        // ...and a healthy probe or a clean exit clears it entirely.
+        streak.reset();
+        assert_eq!(streak, FailureStreak::default());
+    }
+
+    #[test]
+    fn the_consecutive_failure_limit_comes_from_the_restart_budget() {
+        let mut service = phoenix_config::ServiceConfig::default();
+        service.max_restarts = 10;
+        assert_eq!(consecutive_failure_limit(&service), 11);
+        // A zero budget means the first failure is already one too many.
+        service.max_restarts = 0;
+        assert_eq!(consecutive_failure_limit(&service), 1);
+    }
+
+    #[test]
+    fn an_unhealthy_child_has_its_own_failure_signature() {
+        let clean_stop = Exit {
+            code: Some(0),
+            signal: None,
+            ran: Duration::from_secs(1),
+        };
+        assert_ne!(
+            FailureSignature::unhealthy(),
+            FailureSignature::from_exit(&clean_stop),
+            "a health failure must not be conflated with the stop's exit code"
+        );
+    }
+
+    #[test]
     fn a_schema_incompatible_exit_is_terminal() {
         let exit = Exit {
             code: Some(crate::EXIT_SCHEMA_INCOMPATIBLE),
@@ -1704,9 +1897,16 @@ mod tests {
         let home = dir.path();
         let paths = ServicePaths::with_log_dir(home.to_path_buf(), home.join("logs"));
         paths.ensure_directories().expect("service directories");
-        let store = std::sync::Arc::new(
-            phoenix_storage_surrealdb::Store::new(&home.join("db")).expect("a store"),
-        );
+        // There is no embedded engine: open one isolated database on the
+        // external test service named by PHOENIX_TEST_SURREAL_ENDPOINT (run
+        // this under powershell/tests/Run-IsolatedDbTests.ps1). The store is
+        // created on the test's own runtime; `Store::new` would build the
+        // connection on a temporary runtime that is gone by the first query.
+        let owner = "supervisor-test";
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_isolated(owner)
+            .await
+            .expect("an isolated store; set PHOENIX_TEST_SURREAL_ENDPOINT");
+        let store = std::sync::Arc::new(repositories.store_for_owner(owner));
         store
             .set_kill_switch(true, Some("crash loop"), "supervisor")
             .await

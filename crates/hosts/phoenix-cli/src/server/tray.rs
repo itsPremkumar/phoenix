@@ -7,6 +7,13 @@ use std::time::Duration;
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "PhoenixTray";
 
+/// Hidden helper processes must never flash a console window; the tray itself
+/// may run without a console.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
 /// How long the tray host may go without a heartbeat before it counts as
 /// wedged. The host writes one every few seconds; a minute tolerates a
 /// suspended machine or a slow shell without treating a hung host as healthy.
@@ -175,8 +182,6 @@ pub(crate) fn spawn_detached_with_env(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
         cmd.spawn()
     }
@@ -423,19 +428,28 @@ fn host_pid() -> Option<u32> {
 }
 
 /// Whether the pid really is the PowerShell tray host, so a reused pid is
-/// never terminated by mistake.
+/// never terminated by mistake. The process name alone is not enough: any
+/// other PowerShell could have inherited the old pid, so the command line
+/// must actually run the tray script.
 fn process_is_tray_host(pid: u32) -> bool {
-    Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
+    let script = format!(
+        "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}' -ErrorAction SilentlyContinue; \
+         if ($p) {{ $p.CommandLine }}"
+    );
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.output()
         .map(|output| {
-            let text = String::from_utf8_lossy(&output.stdout).to_string();
-            text.lines().any(|line| {
-                let fields = line.trim_matches('"').split("\",\"").collect::<Vec<_>>();
-                fields.len() >= 2
-                    && fields[0].eq_ignore_ascii_case("powershell.exe")
-                    && fields[1] == pid.to_string()
-            })
+            String::from_utf8_lossy(&output.stdout)
+                .to_ascii_lowercase()
+                .contains("tray.ps1")
         })
         .unwrap_or(false)
 }
@@ -461,8 +475,50 @@ fn heartbeat_age() -> Option<Duration> {
 }
 
 /// Whether a heartbeat age means the host's message loop stopped.
+fn heartbeat_is_stale_after(age: Option<Duration>, stale_after: Duration) -> bool {
+    matches!(age, Some(age) if age > stale_after)
+}
+
 fn heartbeat_is_stale(age: Option<Duration>) -> bool {
-    matches!(age, Some(age) if age > HOST_STALE_AFTER)
+    heartbeat_is_stale_after(age, HOST_STALE_AFTER)
+}
+
+/// What startup should do with the host recorded in `tray.pid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostTakeover {
+    /// Nothing is recorded (or the recorded process is gone): register self.
+    None,
+    /// The recorded pid no longer names the tray host; never touch it.
+    NotTrayHost,
+    /// The recorded tray host is still heartbeating: leave it alone.
+    Alive,
+    /// The recorded tray host stopped heartbeating: it must be replaced.
+    Stale,
+}
+
+/// Decide whether the host recorded on disk must be taken over.
+///
+/// A pid alone proves nothing (it may have been reused) and a missing
+/// heartbeat proves nothing either (the host may have just started), so only
+/// a verified tray host whose heartbeat is older than the threshold is
+/// replaced. The PowerShell host applies the same rule at its own startup.
+fn takeover_decision(
+    recorded_pid: Option<u32>,
+    heartbeat_age: Option<Duration>,
+    is_tray_host: bool,
+    stale_after: Duration,
+) -> HostTakeover {
+    if recorded_pid.is_none() {
+        return HostTakeover::None;
+    }
+    if !is_tray_host {
+        return HostTakeover::NotTrayHost;
+    }
+    if heartbeat_is_stale_after(heartbeat_age, stale_after) {
+        HostTakeover::Stale
+    } else {
+        HostTakeover::Alive
+    }
 }
 
 /// A tray host is alive only while its message loop keeps writing
@@ -488,15 +544,19 @@ fn tray_state() -> String {
 
 /// A wedged host keeps the single-instance mutex and the log files it was
 /// started with, so a fresh launch would either exit at the mutex or fail to
-/// redirect. Terminate it first; the next host then starts cleanly.
+/// redirect. Terminate it first; the next host then starts cleanly. Only a
+/// verified tray host with a stale heartbeat is ever terminated.
 fn replace_wedged_host() {
-    if pid_alive() {
-        return;
-    }
     let Some(pid) = host_pid() else {
         return;
     };
-    if !process_is_tray_host(pid) {
+    let decision = takeover_decision(
+        Some(pid),
+        heartbeat_age(),
+        process_is_tray_host(pid),
+        HOST_STALE_AFTER,
+    );
+    if decision != HostTakeover::Stale {
         return;
     }
     tracing::info!(pid, "the tray host stopped sending heartbeats; replacing it");
@@ -628,6 +688,44 @@ mod tests {
         assert!(heartbeat_is_stale(Some(
             HOST_STALE_AFTER + Duration::from_secs(1)
         )));
+    }
+
+    #[test]
+    fn a_stale_heartbeat_at_startup_takes_the_host_over() {
+        let stale = HOST_STALE_AFTER + Duration::from_secs(1);
+        // The recorded host stopped heartbeating: replace it.
+        assert_eq!(
+            takeover_decision(Some(9700), Some(stale), true, HOST_STALE_AFTER),
+            HostTakeover::Stale
+        );
+        // A fresh heartbeat is a working host: leave it alone.
+        assert_eq!(
+            takeover_decision(Some(9700), Some(Duration::from_secs(5)), true, HOST_STALE_AFTER),
+            HostTakeover::Alive
+        );
+        // No heartbeat yet is a just-started host, not proof of a wedge.
+        assert_eq!(
+            takeover_decision(Some(9700), None, true, HOST_STALE_AFTER),
+            HostTakeover::Alive
+        );
+        // A reused pid that is not the tray host is never terminated.
+        assert_eq!(
+            takeover_decision(Some(9700), Some(stale * 10), false, HOST_STALE_AFTER),
+            HostTakeover::NotTrayHost
+        );
+        // Nothing recorded: nothing to take over.
+        assert_eq!(
+            takeover_decision(None, Some(stale), true, HOST_STALE_AFTER),
+            HostTakeover::None
+        );
+    }
+
+    #[test]
+    fn the_takeover_threshold_is_the_one_the_host_uses() {
+        // The PowerShell host hardcodes the same 60 s threshold; keep the
+        // embedded script and this crate in agreement.
+        assert_eq!(HOST_STALE_AFTER, Duration::from_secs(60));
+        assert!(SCRIPT.contains("$staleAfterSeconds = 60"));
     }
 
     #[test]

@@ -35,6 +35,29 @@ $pidPath = Join-Path $StateDir 'tray.pid'
 $heartbeatPath = Join-Path $StateDir 'tray.heartbeat'
 $staleAfterSeconds = 60
 
+# Registration is deliberately independent of the mutex, the icon and the
+# message loop: a host that is alive must always be visible to `phoenix tray
+# --status` and to the takeover logic, even if a later startup step blocks.
+# A failed write is reported but never stops the host.
+$script:iconPresent = $false
+function Write-PhoenixHeartbeat {
+    $state = if ($script:iconPresent) { 'present' } else { 'missing' }
+    try {
+        [System.IO.File]::WriteAllText($heartbeatPath, ("{0} pid={1} icon={2}" -f [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), $PID, $state))
+    } catch {
+        # Event-handler output is not part of the host pipeline, so warnings
+        # there are routed to stderr explicitly.
+        [Console]::Error.WriteLine(("the tray heartbeat could not be written: {0}" -f $_.Exception.Message))
+    }
+}
+function Write-PhoenixPid {
+    try {
+        [System.IO.File]::WriteAllText($pidPath, $PID.ToString(), [System.Text.Encoding]::ASCII)
+    } catch {
+        [Console]::Error.WriteLine(("the tray pid file could not be written: {0}" -f $_.Exception.Message))
+    }
+}
+
 # This asset is also deployed next to the app data, where no checkout exists.
 # When the repository is available, load its shared endpoint helpers; otherwise
 # use the host/port the launcher supplied.
@@ -163,37 +186,64 @@ public static class PhoenixTrayNative
 '@
 Write-Output ("Phoenix tray host starting: pid={0} script={1} exe={2} port={3} ui={4}" -f $PID, $PSCommandPath, $Exe, $Port, $UiUrl)
 
+# The record left by the previous host, read before this host registers itself
+# so a takeover decision never mistakes our own fresh state for the
+# predecessor's.
+$recordedPid = 0
+try { $recordedPid = [int]((Get-Content -LiteralPath $pidPath -Raw).Trim()) } catch { }
+$recordedAge = $null
+try {
+    $stamp = [long]((Get-Content -LiteralPath $heartbeatPath -Raw).Trim().Split(' ')[0])
+    $recordedAge = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $stamp
+} catch { }
+$recordedProcess = if ($recordedPid -gt 0) {
+    Get-CimInstance Win32_Process -Filter "ProcessId=$recordedPid" -ErrorAction SilentlyContinue
+} else { $null }
+# A reused pid is never killed: the command line must prove this is the host.
+$recordedIsTrayHost = [bool]($recordedProcess -and $recordedProcess.CommandLine -match 'tray\.ps1')
+$recordedIsStale = $recordedIsTrayHost -and $null -ne $recordedAge -and $recordedAge -gt $staleAfterSeconds
+
+# Register this host before any takeover kill or mutex wait. A host that is
+# alive is then always visible to `phoenix tray --status`, even if a later
+# startup step blocks. Both timers below keep refreshing the heartbeat whether
+# or not the shell holds the icon.
+Write-PhoenixPid
+Write-PhoenixHeartbeat
+
+# Takeover runs on every startup, not only when the mutex is already held: a
+# host killed without cleanup leaves a dead pid and an old heartbeat behind,
+# and the next host (for example one started by the desktop launcher, which
+# never consults the heartbeat) must replace that record deterministically.
+if ($recordedIsStale) {
+    Write-Output ("the running Phoenix tray host (pid {0}) is wedged: no heartbeat for {1}s; replacing it" -f $recordedPid, $recordedAge)
+    Stop-Process -Id $recordedPid -Force -ErrorAction SilentlyContinue
+}
+
 # One tray per desktop session. A named mutex is the cheapest reliable guard:
 # `phoenix tray` may be started by the startup entry, by the user, or by both.
 # A live process is not proof of a working tray: a host whose message loop is
 # wedged keeps the mutex forever, so every restart would silently no-op.
-# Replace such a host only when its heartbeat is stale and it really is the host.
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\PhoenixTrayHost', [ref]$created)
 if (-not $created) {
-    $previousPid = 0
-    try { $previousPid = [int]((Get-Content -LiteralPath $pidPath -Raw).Trim()) } catch { }
-    $previousAge = $null
-    try {
-        $stamp = [long]((Get-Content -LiteralPath $heartbeatPath -Raw).Trim().Split(' ')[0])
-        $previousAge = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $stamp
-    } catch { }
-    $previous = if ($previousPid -gt 0) {
-        Get-CimInstance Win32_Process -Filter "ProcessId=$previousPid" -ErrorAction SilentlyContinue
-    } else { $null }
-    $isTrayHost = $previous -and $previous.CommandLine -match 'tray\.ps1'
-    if ($isTrayHost -and $null -ne $previousAge -and $previousAge -gt $staleAfterSeconds) {
-        Write-Output ("the running Phoenix tray host (pid {0}) is wedged: no heartbeat for {1}s; replacing it" -f $previousPid, $previousAge)
-        Stop-Process -Id $previousPid -Force -ErrorAction SilentlyContinue
-        $owned = $false
+    $owned = $false
+    if ($recordedIsStale) {
         try { $owned = $mutex.WaitOne([TimeSpan]::FromSeconds(10)) }
         catch [System.Threading.AbandonedMutexException] { $owned = $true }
-        if (-not $owned) {
-            Write-Output ("the wedged Phoenix tray host (pid {0}) could not be replaced; leaving it alone" -f $previousPid)
-            exit 0
+    }
+    if (-not $owned) {
+        # This process never became the host: withdraw its registration so a
+        # dead pid is never reported as a running tray, but never delete a
+        # record another host has already written.
+        $recorded = Get-Content -LiteralPath $pidPath -Raw -ErrorAction SilentlyContinue
+        if ($recorded -and $recorded.Trim() -eq $PID.ToString()) {
+            Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue
         }
-    } else {
-        Write-Output ("the Phoenix tray host is already running (pid {0})." -f $previousPid)
+        $beat = Get-Content -LiteralPath $heartbeatPath -Raw -ErrorAction SilentlyContinue
+        if ($beat -and $beat -match ("pid={0}\b" -f $PID)) {
+            Remove-Item -LiteralPath $heartbeatPath -ErrorAction SilentlyContinue
+        }
+        Write-Output ("the Phoenix tray host is already running (pid {0})." -f $recordedPid)
         exit 0
     }
 }
@@ -231,7 +281,6 @@ function New-PhoenixIcon {
     return $idle
 }
 
-$script:iconPresent = $false
 $script:iconWasMissing = $false
 $script:iconMisses = 0
 $script:iconLocation = $null
@@ -244,17 +293,6 @@ function Test-PhoenixIcon {
     $script:iconLocation = [PhoenixTrayNative]::FindIcon([uint32]$PID)
     $script:iconPresent = $script:iconLocation.Found
     return $script:iconPresent
-}
-
-function Write-PhoenixHeartbeat {
-    $state = if ($script:iconPresent) { 'present' } else { 'missing' }
-    try {
-        [System.IO.File]::WriteAllText($heartbeatPath, ("{0} pid={1} icon={2}" -f [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), $PID, $state))
-    } catch {
-        # Event-handler output is not part of the host pipeline, so warnings
-        # there are routed to stderr explicitly.
-        [Console]::Error.WriteLine(("the tray heartbeat could not be written: {0}" -f $_.Exception.Message))
-    }
 }
 
 $httpHandler = [System.Net.Http.HttpClientHandler]::new()
@@ -425,6 +463,10 @@ if (Test-PhoenixIcon) {
 }
 
 $refresh = {
+    # Liveness is refreshed on every tick, before any health work: a slow or
+    # unreachable backend must never make this host look wedged, and the
+    # heartbeat stays honest even while the icon is missing.
+    Write-PhoenixHeartbeat
     $health = Test-PhoenixHealth
     if ($null -eq $health) { return }
     if ($health.Up -ne $script:healthy) {
@@ -464,8 +506,6 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.add_Tick($refresh)
 $timer.Start()
-
-Write-PhoenixHeartbeat
 
 # Verify the shell still holds the icon and re-add it when it was dropped (a
 # shell restart, a display change or a rejected first registration). Without
@@ -511,7 +551,6 @@ $iconTimer.add_Tick($iconWatch)
 $iconTimer.Start()
 
 if (-not $Quiet) { Write-Host ("Phoenix tray started for {0}:{1}" -f $script:TrayHost, $Port) }
-[System.IO.File]::WriteAllText($pidPath, $PID.ToString(), [System.Text.Encoding]::ASCII)
 
 try {
     [System.Windows.Forms.Application]::Run()

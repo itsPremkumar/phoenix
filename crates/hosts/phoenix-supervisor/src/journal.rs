@@ -276,6 +276,31 @@ impl SupervisorJournal {
         Some(crash_loop)
     }
 
+    /// Persist a crash-loop marker for a terminal decision that did not come
+    /// from the time window (the consecutive-failure bound). It behaves like
+    /// a window-detected marker: status reports `crash_looped` and the
+    /// watchdog stands down until the cooldown has elapsed.
+    pub fn record_crash_loop(
+        &mut self,
+        now: DateTime<Utc>,
+        failures: u32,
+        window_seconds: u64,
+        cooldown_seconds: u64,
+        summary: String,
+    ) -> CrashLoop {
+        let crash_loop = CrashLoop {
+            detected_at: now,
+            restarts_in_window: failures,
+            window_seconds,
+            summary,
+            cooldown_until: Some(now + chrono::Duration::seconds(cooldown_seconds as i64)),
+            recovered_at: None,
+        };
+        self.crash_loop = Some(crash_loop.clone());
+        self.updated_at = Some(now);
+        crash_loop
+    }
+
     /// Record a supervisor-owned kill-switch engagement with its TTL.
     pub fn engage_kill_switch(
         &mut self,
@@ -350,10 +375,26 @@ mod tests {
         SupervisorJournal::default()
     }
 
+    /// Seed the exit window the way the supervisor does: `detect_crash_loop`
+    /// only fires when the recorded exits exceed the restart budget.
+    fn record_failures(journal: &mut SupervisorJournal, at: DateTime<Utc>, count: usize) {
+        for attempt in 1..=count {
+            journal.record_exit(ExitRecord {
+                at,
+                attempt: attempt as u32,
+                reason: "the server crashed in the test".to_string(),
+                exit_code: Some(1),
+                signal: None,
+                ran_seconds: 1,
+            });
+        }
+    }
+
     #[test]
     fn a_healthy_probe_keeps_the_crash_loop_marker_until_the_deadline() {
         let mut journal = journal();
         let now = Utc::now();
+        record_failures(&mut journal, now, 3);
         journal.detect_crash_loop(now, 2, 300, 600).expect("a crash loop");
         assert!(journal.mark_crash_loop_recovered(now));
         assert!(
@@ -370,13 +411,31 @@ mod tests {
     fn a_new_burst_does_not_slide_an_active_cooldown() {
         let mut journal = journal();
         let now = Utc::now();
+        record_failures(&mut journal, now, 3);
         let first = journal
             .detect_crash_loop(now, 2, 300, 600)
             .expect("a crash loop");
+        record_failures(&mut journal, now + chrono::Duration::seconds(30), 3);
         let second = journal
             .detect_crash_loop(now + chrono::Duration::seconds(30), 2, 300, 600)
             .expect("the existing crash loop");
         assert_eq!(first.cooldown_until, second.cooldown_until);
+    }
+
+    #[test]
+    fn a_terminal_failure_streak_records_a_cooldown_marker() {
+        let mut journal = journal();
+        let now = Utc::now();
+        let crash_loop =
+            journal.record_crash_loop(now, 11, 300, 600, "eleven identical failures".into());
+        assert_eq!(journal.crash_loop.as_ref(), Some(&crash_loop));
+        assert_eq!(crash_loop.restarts_in_window, 11);
+        assert_eq!(
+            crash_loop.cooldown_until,
+            Some(now + chrono::Duration::seconds(600))
+        );
+        // The marker is independent of the exit records the window counts.
+        assert_eq!(journal.exits_in_window(now, 300), 0);
     }
 
     #[test]
