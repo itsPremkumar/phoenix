@@ -3210,7 +3210,15 @@ export default function ChatView({
 
   /** Execute a "/command" and show its result right in the chat. */
   const runSlash = async (command: string) => {
-    if (activeRunRef.current || isLoading) return;
+    if (activeRunRef.current || isLoading) {
+      // A silently dropped command is indistinguishable from a typo: nothing
+      // runs and nothing says why. Keep the line in the composer and say what
+      // blocked it, so it can be re-sent once the run finishes.
+      flash(
+        "That shortcut was not run because a run is already in progress. Wait for it to finish (or press Stop), then send it again.",
+      );
+      return;
+    }
     activeRunRef.current = true;
     cancelSpeech();
     let currentThreadId = activeThreadId;

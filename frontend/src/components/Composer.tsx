@@ -75,6 +75,7 @@ import {
 } from "@/lib/agent-mentions";
 import { mentionSections } from "@/lib/mention-palette";
 import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
+import { hasSlashArguments } from "@/components/chat/composer/slash-submit";
 import {
   buildSlashCommandPalette,
   describePalette,
@@ -904,8 +905,13 @@ export function Composer({
   }, [input]);
 
   const selectCommand = (cmd: PaletteCommand) => {
-    setInput(`${cmd.command} `);
-    completedTokenRef.current = cmd.command;
+    // A click can land while the draft already carries arguments. Completing
+    // the command must never rewrite that line to the bare command, because
+    // the arguments would vanish without a trace (D-24). Keep the line as the
+    // operator typed it; only a single-token draft is completed.
+    const next = hasSlashArguments(input) ? input : `${cmd.command} `;
+    setInput(next);
+    completedTokenRef.current = next.trim();
     setIsDismissed(true);
     textareaRef.current?.focus();
   };
@@ -1025,6 +1031,15 @@ export function Composer({
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
+        // A draft carrying arguments is a command LINE, not a token to
+        // complete: accepting a row would rewrite it to the bare command and
+        // discard the arguments, so the line never ran (D-24). Enter submits
+        // it intact; Tab keeps it and closes the palette instead of stripping.
+        if (hasSlashArguments(input)) {
+          if (e.key === "Enter") onSubmit();
+          else setIsDismissed(true);
+          return;
+        }
         // The list is re-derived from the draft on every keystroke, so a stale
         // index must not throw mid-draft and swallow the operator's Enter.
         const row = visibleSuggestions[selectedIndex];
@@ -1040,7 +1055,9 @@ export function Composer({
 
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (!isLoading && input.trim()) {
+      // Slash lines still reach the host while a run is in flight, so it can
+      // report that the shortcut could not run instead of dropping it silently.
+      if (input.trim() && (!isLoading || input.trim().startsWith("/"))) {
         onSubmit();
       }
     }
