@@ -200,6 +200,14 @@ test("project team clients use the real presence, attach, and detach routes", as
   });
 });
 
+test("a project scopes conversations only through a non-empty folder", () => {
+  const { projects } = loadProjects();
+  assert.equal(projects.projectWorkspaceFolder({ folder: " sandbox/demo " }), "sandbox/demo");
+  assert.equal(projects.projectWorkspaceFolder({ folder: "   " }), null);
+  assert.equal(projects.projectWorkspaceFolder({ folder: null }), null);
+  assert.equal(projects.projectWorkspaceFolder(undefined), null);
+});
+
 test("project thread load failures reject instead of looking like an empty project", async () => {
   const { projects } = loadProjects({
     get: async () => {

@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 
 use phoenix_core::{RunId, ThreadId};
 use phoenix_storage_surrealdb::{
-    ConversationRepository, EventRow, RunRepository, RunRow, ThreadAgentMessageRow,
-    ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
-    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
+    ConversationRepository, EventRow, ProjectRepository, ProjectRow, RunRepository, RunRow,
+    ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow,
+    ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow,
+    ThreadUploadRow,
 };
 
 use phoenix_api_kernel::{memory_owner_for_principal, AppState, Principal};
@@ -36,6 +37,47 @@ fn conversation_repository(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .scoped_to(&owner)
+}
+
+fn project_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn ProjectRepository> {
+    let owner = memory_owner_for_principal(principal);
+    state
+        .project_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&owner)
+}
+
+/// The directory a project owns, when it has one configured.
+///
+/// A conversation is associated with a project through this folder: the
+/// thread's `workspace` is the agent's filesystem jail, so it must stay a real
+/// directory, and the project folder is the one project-owned directory that
+/// is also a valid jail. The project *name* is deliberately not a key: a name
+/// written to `workspace` would break the next turn's jail.
+fn project_folder(project: &ProjectRow) -> Option<&str> {
+    project
+        .folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+}
+
+/// The project a thread's recorded workspace belongs to, if any.
+fn project_id_for_workspace(
+    projects: &[(String, String)],
+    workspace: Option<&str>,
+) -> Option<String> {
+    let workspace = workspace
+        .map(str::trim)
+        .filter(|workspace| !workspace.is_empty())?;
+    projects
+        .iter()
+        .find(|(folder, _)| folder == workspace)
+        .map(|(_, project_id)| project_id.clone())
 }
 
 async fn inspection_run(
@@ -442,6 +484,31 @@ async fn search_threads(
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
+    // One project read per page, then a plain folder match per thread: the
+    // project association lives on the thread's workspace, so the reverse
+    // lookup must not cost a query per row. `None` means the project list could
+    // not be read, which is different from "this thread is in no project".
+    let project_scopes = match project_repository(&state, &principal)
+        .list_projects(500)
+        .await
+    {
+        Ok(projects) => Some(
+            projects
+                .into_iter()
+                .filter_map(|project| {
+                    let folder = project_folder(&project)?.to_string();
+                    Some((folder, project.id))
+                })
+                .collect::<Vec<_>>(),
+        ),
+        // The project id is additive context on a conversation row. A failed
+        // project read leaves it unreported rather than failing the thread
+        // list, which is the primary answer, or asserting "no project".
+        Err(error) => {
+            tracing::warn!(%error, "thread list project scope unavailable");
+            None
+        }
+    };
     // Filter before deciding whether another page exists: a fully filtered
     // page must not be reported as "empty with more results" (empty-success).
     let mut data = threads
@@ -457,7 +524,12 @@ async fn search_threads(
                     .as_deref()
                     .is_some_and(|workspace| workspace.to_lowercase().contains(&needle))
         })
-        .map(thread_json)
+        .map(|thread| {
+            let project = project_scopes.as_ref().map(|scopes| {
+                project_id_for_workspace(scopes, thread.workspace.as_deref())
+            });
+            thread_json_with_project(thread, project)
+        })
         .collect::<Vec<_>>();
     let has_more = data.len() > limit;
     data.truncate(limit);
@@ -724,13 +796,60 @@ async fn move_thread(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let workspace = body.get("workspace").and_then(Value::as_str);
     let title = body.get("title").and_then(Value::as_str);
+    let mut workspace = body.get("workspace").and_then(Value::as_str).map(str::to_owned);
+    let mut moved_project = Value::Null;
+    if let Some(requested) = body.get("project_id") {
+        // The chat UI sends `project_id` when the operator switches a
+        // conversation into (or out of) a project. The durable association is
+        // the project folder recorded in the thread's `workspace`: it is the
+        // one thread field the project conversation list and the chat list
+        // both read, and it is also the agent's filesystem jail, so it must
+        // name a real directory.
+        if requested.is_null() {
+            workspace = Some(String::new());
+        } else {
+            let Some(project_id) = requested
+                .as_str()
+                .map(str::trim)
+                .filter(|project_id| !project_id.is_empty())
+            else {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "project_id must be a project id or null",
+                );
+            };
+            let project = match project_repository(&state, &principal)
+                .get_project(project_id)
+                .await
+            {
+                Ok(Some(project)) => project,
+                Ok(None) => return api_error(StatusCode::NOT_FOUND, "project not found"),
+                Err(error) => return thread_error(error),
+            };
+            let Some(folder) = project_folder(&project) else {
+                // Claiming the move anyway is exactly the false "1 chats"
+                // label this route used to produce. Refuse and say why.
+                return api_error(
+                    StatusCode::CONFLICT,
+                    "this project has no folder, so a conversation cannot be moved into it; set a project folder first",
+                );
+            };
+            workspace = Some(folder.to_string());
+            moved_project = json!(project.id);
+        }
+    }
     let result = conversation_repository(&state, &principal)
-        .update_thread(id, title, workspace)
+        .update_thread(id, title, workspace.as_deref())
         .await;
     match result {
-        Ok(true) => Json(json!({"id": id.to_string(), "moved": true})).into_response(),
+        Ok(true) => Json(json!({
+            "id": id.to_string(),
+            "moved": true,
+            "project_id": moved_project,
+            "workspace": workspace,
+        }))
+        .into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => thread_error(error),
     }
@@ -2308,6 +2427,24 @@ fn thread_json(thread: phoenix_storage_surrealdb::ThreadRow) -> Value {
     })
 }
 
+/// A thread row plus what is known about its project.
+///
+/// `project` is tri-state so the client can tell the two negative answers
+/// apart: `None` = the project list could not be read (unreported; the client
+/// keeps what it knows), `Some(None)` = this thread is in no project (an
+/// explicit null, which clears a stale client claim), `Some(Some(id))` = the
+/// owning project.
+fn thread_json_with_project(
+    thread: phoenix_storage_surrealdb::ThreadRow,
+    project: Option<Option<String>>,
+) -> Value {
+    let mut body = thread_json(thread);
+    if let (Some(project), Some(object)) = (project, body.as_object_mut()) {
+        object.insert("project_id".into(), project.map_or(Value::Null, Value::String));
+    }
+    body
+}
+
 fn state_json(entry: &ThreadStateRow) -> Value {
     json!({
         "key": entry.key,
@@ -2419,6 +2556,77 @@ fn agent_message_json(message: &ThreadAgentMessageRow) -> Value {
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod project_scope_tests {
+    use super::*;
+
+    fn project(name: &str, folder: Option<&str>) -> ProjectRow {
+        ProjectRow {
+            id: "prj_1".into(),
+            name: name.into(),
+            description: None,
+            constitution: String::new(),
+            phase: "planning".into(),
+            state: "active".into(),
+            owner_id: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+            company_id: None,
+            folder: folder.map(str::to_owned),
+            presentation: None,
+        }
+    }
+
+    fn thread(workspace: Option<&str>) -> phoenix_storage_surrealdb::ThreadRow {
+        phoenix_storage_surrealdb::ThreadRow {
+            id: "thr_1".into(),
+            title: Some("Chat".into()),
+            workspace: workspace.map(str::to_owned),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-02T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn only_a_non_empty_folder_is_a_project_key() {
+        assert_eq!(project_folder(&project("Demo", Some(" C:/work/demo "))), Some("C:/work/demo"));
+        assert_eq!(project_folder(&project("Demo", Some("   "))), None);
+        assert_eq!(project_folder(&project("Demo", None)), None);
+    }
+
+    #[test]
+    fn a_thread_workspace_resolves_to_the_project_owning_that_folder() {
+        let scopes = vec![("C:/work/demo".to_string(), "prj_1".to_string())];
+        assert_eq!(
+            project_id_for_workspace(&scopes, Some("C:/work/demo")),
+            Some("prj_1".into())
+        );
+        assert_eq!(
+            project_id_for_workspace(&scopes, Some(" C:/work/demo ")),
+            Some("prj_1".into())
+        );
+        assert_eq!(project_id_for_workspace(&scopes, Some("C:/work/other")), None);
+        assert_eq!(project_id_for_workspace(&scopes, Some("")), None);
+        assert_eq!(project_id_for_workspace(&scopes, None), None);
+    }
+
+    #[test]
+    fn a_thread_row_separates_no_project_from_an_unreported_project() {
+        let body = thread_json_with_project(
+            thread(Some("C:/work/demo")),
+            Some(Some("prj_1".into())),
+        );
+        assert_eq!(body["project_id"], "prj_1");
+        // A resolved absence is asserted, so a stale client claim is cleared.
+        let body = thread_json_with_project(thread(None), Some(None));
+        assert_eq!(body["project_id"], Value::Null);
+        // A failed project read keeps the key out entirely: "not reported".
+        let body = thread_json_with_project(thread(None), None);
+        assert!(body.get("project_id").is_none());
+    }
+}
 
 #[cfg(test)]
 mod run_event_tests {

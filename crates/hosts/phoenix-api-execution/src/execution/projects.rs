@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -29,6 +29,26 @@ fn project_repository(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .scoped_to(&memory_owner_for_principal(principal))
+}
+
+/// The directory a project owns, when it has one configured.
+///
+/// A conversation is associated with a project through this folder: the
+/// thread's `workspace` is the agent's filesystem jail, so it must stay a real
+/// directory, and the project folder is the one project-owned directory that
+/// is also a valid jail. The project *name* is deliberately not a key: a name
+/// written to `workspace` would break the next turn's jail.
+fn project_folder(project: &ProjectRow) -> Option<&str> {
+    project
+        .folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+}
+
+/// Whether a conversation belongs to the project that owns `folder`.
+fn thread_in_project(folder: &str, workspace: Option<&str>) -> bool {
+    workspace.map(str::trim) == Some(folder.trim())
 }
 
 async fn list_project_rows<T: DeserializeOwned>(
@@ -565,35 +585,88 @@ async fn restore_project(
     set_archived(&state, &principal, &project_id, false).await
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ProjectThreadsQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+}
+
 async fn project_threads(
     State(state): State<AppState>,
     principal: Principal,
     Path(project_id): Path<String>,
+    Query(query): Query<ProjectThreadsQuery>,
 ) -> Response {
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let threads = state
+    let Some(folder) = project_folder(&project) else {
+        // Moves into a folder-less project are refused, so it honestly owns
+        // no conversations and there is nothing to scan for.
+        return Json(json!({"data": [], "total": 0})).into_response();
+    };
+    let repository = state
         .conversation_repository
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
-        .scoped_to(&memory_owner_for_principal(&principal))
-        .list_threads(200)
-        .await
-        .unwrap_or_default();
-    let data = threads
+        .scoped_to(&memory_owner_for_principal(&principal));
+    // Filter over the whole owner list before paging: a project's
+    // conversations are scattered through the global list, so slicing first
+    // would hide rows - including a conversation moved into the project late.
+    let mut matching = Vec::new();
+    let mut offset = 0;
+    let mut previous_boundary = String::new();
+    loop {
+        let page = match repository.list_threads_page(offset, 500).await {
+            Ok(page) => page,
+            Err(error) => {
+                // A failed read is not "the project has no conversations".
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        };
+        let page_len = page.len();
+        if page_len == 0 {
+            break;
+        }
+        let page_first = page.first().map(|thread| thread.id.clone()).unwrap_or_default();
+        let page_last = page.last().map(|thread| thread.id.clone()).unwrap_or_default();
+        let boundary = format!("{page_first}:{page_last}");
+        if page_len == 500 && boundary == previous_boundary {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "project conversation pagination did not advance",
+            );
+        }
+        previous_boundary = boundary;
+        matching.extend(
+            page.into_iter()
+                .filter(|thread| thread_in_project(folder, thread.workspace.as_deref())),
+        );
+        if page_len < 500 {
+            break;
+        }
+        offset = offset.saturating_add(page_len);
+    }
+    let total = matching.len();
+    let limit = query.limit.unwrap_or(500).clamp(1, 1000);
+    let offset = query.offset.unwrap_or(0);
+    let data = matching
         .into_iter()
-        .filter(|thread| thread.workspace.as_deref() == Some(project.name.as_str()))
+        .skip(offset)
+        .take(limit)
         .map(|thread| {
             json!({
                 "id": thread.id,
                 "title": thread.title,
                 "workspace": thread.workspace,
                 "created_at": thread.created_at,
+                "updated_at": thread.updated_at,
             })
         })
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Json(json!({"data": data, "total": total})).into_response()
 }
 
 async fn list_agents(
@@ -3112,6 +3185,45 @@ mod project_projection_tests {
         assert_eq!(project_json(&project)["presentation"], json!({}));
         project.presentation = Some("not-json".into());
         assert_eq!(project_json(&project)["presentation"], json!({}));
+    }
+}
+
+#[cfg(test)]
+mod project_conversation_tests {
+    use super::*;
+
+    fn project(folder: Option<&str>) -> ProjectRow {
+        ProjectRow {
+            id: "prj_1".into(),
+            name: "Demo".into(),
+            description: None,
+            constitution: String::new(),
+            phase: "planning".into(),
+            state: "active".into(),
+            owner_id: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+            company_id: None,
+            folder: folder.map(str::to_owned),
+            presentation: None,
+        }
+    }
+
+    #[test]
+    fn only_a_non_empty_folder_is_a_project_key() {
+        assert_eq!(project_folder(&project(Some(" C:/work/demo "))), Some("C:/work/demo"));
+        assert_eq!(project_folder(&project(Some("   "))), None);
+        assert_eq!(project_folder(&project(None)), None);
+    }
+
+    #[test]
+    fn a_project_lists_the_conversations_recorded_under_its_folder() {
+        assert!(thread_in_project("C:/work/demo", Some("C:/work/demo")));
+        assert!(thread_in_project("C:/work/demo", Some(" C:/work/demo ")));
+        assert!(!thread_in_project("C:/work/demo", Some("C:/work/other")));
+        assert!(!thread_in_project("C:/work/demo", Some("")));
+        assert!(!thread_in_project("C:/work/demo", None));
     }
 }
 

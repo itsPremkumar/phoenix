@@ -224,6 +224,15 @@ export interface CreateThreadOptions {
   /** Specialist bot owning this conversation — stored on the server thread. */
   botName?: string | null;
   projectId?: string | null;
+  /**
+   * Filesystem workspace recorded on the thread row.
+   *
+   * This is how a project owns a conversation durably: the project's folder is
+   * written here, and both the project conversation list and the chat list
+   * resolve the project from it. It is also the agent's filesystem jail, so it
+   * must be a real directory. `project_id` alone is advisory metadata.
+   */
+  workspace?: string | null;
 }
 
 export async function createThread(title?: string, opts?: CreateThreadOptions): Promise<string> {
@@ -233,6 +242,7 @@ export async function createThread(title?: string, opts?: CreateThreadOptions): 
     metadata,
     ...(opts?.botName ? { assistant_id: opts.botName } : {}),
     ...(opts?.projectId ? { project_id: opts.projectId } : {}),
+    ...(opts?.workspace ? { workspace: opts.workspace } : {}),
   };
   const res = await apiFetch(`/threads`, {
     method: "POST",

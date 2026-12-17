@@ -131,7 +131,7 @@ import {
   moveThread,
   deleteThread,
 } from "@/lib/threads-ext";
-import { listProjects, Project } from "@/lib/projects";
+import { listProjects, projectWorkspaceFolder, Project } from "@/lib/projects";
 import type {
   CompanyWorkspaceDestination,
   CompanyWorkspaceOpenRequest,
@@ -1423,6 +1423,51 @@ export default function ChatView({
     [projects, activeProjectId],
   );
 
+  /**
+   * The workspace a project scopes its conversations to.
+   *
+   * Project ownership is durable only through the project folder: the thread's
+   * `workspace` carries it on the server, and it doubles as the agent's
+   * filesystem jail. A project without a folder therefore cannot own a
+   * conversation, and the chat surfaces must not claim one.
+   */
+  const projectWorkspace = (projectId: string | null): string | null =>
+    projectId
+      ? projectWorkspaceFolder(projects.find((project) => project.id === projectId))
+      : null;
+
+  /**
+   * The project scope a new conversation is admitted with.
+   *
+   * Both fields travel to the server: `workspace` is the durable association
+   * (and the agent's jail), `projectId` is the advisory metadata. A project
+   * without a folder yields no scope at all, so a draft never claims it.
+   */
+  const draftProjectScope = (
+    projectId: string | null,
+  ): { projectId: string | null; workspace: string | null } => {
+    const workspace = projectWorkspace(projectId);
+    return { projectId: workspace ? projectId : null, workspace };
+  };
+
+  /**
+   * Scope an unsent draft to a project, or refuse it in the open.
+   *
+   * Returns the project id only when the project can actually back the claim
+   * (it has a folder). The previous behavior kept the id in memory, painted
+   * "1 chats" and silently dropped it on reload.
+   */
+  const scopeDraftProject = (projectId: string | null): string | null => {
+    if (!projectId) return null;
+    const scope = draftProjectScope(projectId);
+    if (scope.projectId) return scope.projectId;
+    const name = projects.find((project) => project.id === projectId)?.name ?? projectId;
+    flash(
+      `“${name}” has no project folder, so a new chat cannot be scoped to it. Set a folder in the project settings first.`,
+    );
+    return null;
+  };
+
   // The thread the network-bubble timeline is read for. `local-*` ids are
   // browser-only archive rows, and the outage timeline is a server-side durable
   // record, so there is nothing to read for them and asking would be a guaranteed
@@ -1438,11 +1483,11 @@ export default function ChatView({
     () =>
       activeProjectId
         ? threads.filter(
-            (t) =>
-              (t as unknown as Record<string, unknown>).projectId ===
-                activeProjectId ||
-              (t as unknown as Record<string, unknown>).project_id ===
-                activeProjectId,
+            (thread) =>
+              // A browser-only draft is not a project conversation the
+              // project's own list can show, so it must not inflate the count.
+              !thread.thread_id.startsWith("local-") &&
+              thread.projectId === activeProjectId,
           ).length
         : null,
     [threads, activeProjectId],
@@ -1451,16 +1496,18 @@ export default function ChatView({
   /** Scope an unsent draft now, or move the current persisted thread. */
   const handlePickProject = async (projectId: string | null) => {
     if (!activeThreadId || activeThreadId.startsWith("local-")) {
-      setPendingProjectId(projectId);
-      flash(
-        projectId
-          ? "This new conversation will open in the selected project."
-          : "Project scope cleared.",
-      );
+      const scoped = scopeDraftProject(projectId);
+      setPendingProjectId(scoped);
+      if (scoped) flash("This new conversation will open in the selected project.");
+      else if (!projectId) flash("Project scope cleared.");
+      // A refused project already explained itself in scopeDraftProject.
       return;
     }
     try {
+      // The server persists the association (the project folder on the thread);
+      // only a confirmed move may update the chip, or "1 chats" is a lie.
       await moveThread(activeThreadId, projectId);
+      setPendingProjectId(null);
       setThreads((previous) =>
         previous.map((thread) =>
           thread.thread_id === activeThreadId
@@ -2326,8 +2373,9 @@ export default function ChatView({
     // or server thread until the first real message/file/command exists.
     // Keep its selected project on the draft itself; calling handlePickProject
     // here would still see the previous render's activeThreadId and move the
-    // old conversation instead of scoping this new one.
-    setPendingProjectId(projectId);
+    // old conversation instead of scoping this new one. A project without a
+    // folder cannot own the draft, so it is refused instead of claimed.
+    setPendingProjectId(scopeDraftProject(projectId));
     setActiveThreadId(null);
     setMessages([]);
     setGoalText(null);
@@ -2615,13 +2663,14 @@ export default function ChatView({
       // on Retry; it is never a valid server run target.
       const localId = threadId || `local-${Date.now()}`;
       const existingDraft = threads.find((thread) => thread.thread_id === localId);
+      const scope = draftProjectScope(pendingProjectId);
       const draft: Thread = existingDraft ?? {
         thread_id: localId,
         title: content.slice(0, 30),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
         botName: activeBot?.name ?? null,
-        projectId: pendingProjectId,
+        projectId: scope.projectId,
       };
       await persistLocalHistory(
         () => upsertLocalThread(draft),
@@ -2636,7 +2685,8 @@ export default function ChatView({
       try {
         serverId = await createThread(content.slice(0, 30), {
           botName: activeBot?.name ?? null,
-          projectId: pendingProjectId,
+          projectId: scope.projectId,
+          workspace: scope.workspace,
         });
       } catch (error) {
         threadAdmissionError = error;
@@ -3225,13 +3275,14 @@ export default function ChatView({
     if (!currentThreadId || currentThreadId.startsWith("local-")) {
       const localId = currentThreadId || `local-${Date.now()}`;
       const existingDraft = threads.find((thread) => thread.thread_id === localId);
+      const scope = draftProjectScope(pendingProjectId);
       const draft: Thread = existingDraft ?? {
         thread_id: localId,
         title: command.slice(0, 30),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
         botName: activeBot?.name ?? null,
-        projectId: pendingProjectId,
+        projectId: scope.projectId,
       };
       await persistLocalHistory(
         () => upsertLocalThread(draft),
@@ -3246,7 +3297,8 @@ export default function ChatView({
       try {
         serverId = await createThread(command.slice(0, 30), {
           botName: activeBot?.name ?? null,
-          projectId: pendingProjectId,
+          projectId: scope.projectId,
+          workspace: scope.workspace,
         });
       } catch (error) {
         flash(`Could not create a server chat, so the shortcut was not run. ${errMsg(error)}`);
@@ -3500,7 +3552,7 @@ export default function ChatView({
 
   const runAttachment = async (files: FileList | File[]) => {
     let threadId = activeThreadId;
-    const draftProjectId = pendingProjectId;
+    const draftScope = draftProjectScope(pendingProjectId);
     let draftLocalId: string | null = null;
     let draftServerId: string | null = null;
     if (!threadId || threadId.startsWith("local-")) {
@@ -3515,7 +3567,7 @@ export default function ChatView({
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
         botName: activeBot?.name ?? null,
-        projectId: draftProjectId,
+        projectId: draftScope.projectId,
       };
       await persistLocalHistory(
         () => upsertLocalThread(draft),
@@ -3530,7 +3582,8 @@ export default function ChatView({
       try {
         serverId = await createThread(draft.title, {
           botName: activeBot?.name ?? null,
-          projectId: draftProjectId,
+          projectId: draftScope.projectId,
+          workspace: draftScope.workspace,
         });
       } catch (error) {
         flash(`Could not create a server chat, so the files were not uploaded. ${errMsg(error)}`);
@@ -3593,7 +3646,7 @@ export default function ChatView({
                 : current,
             );
             setMessages([]);
-            setPendingProjectId(draftProjectId);
+            setPendingProjectId(draftScope.projectId);
             flash(
               `Upload failed: ${uploadError}. The empty draft was removed.`,
             );
@@ -3602,7 +3655,7 @@ export default function ChatView({
           }
         }
         if (cleanupError) {
-          setPendingProjectId(draftProjectId);
+          setPendingProjectId(draftScope.projectId);
           flash(
             `Upload failed: ${uploadError}. The empty draft could not be removed: ${cleanupError}`,
           );
@@ -3703,6 +3756,9 @@ export default function ChatView({
 
   const openThread = (id: string) => {
     stopVoiceForNavigation();
+    // A project picked for an unsent draft does not carry over to the thread
+    // that is actually opened; the thread's own server project is the truth.
+    setPendingProjectId(null);
     // Keep the bot space in sync: opening another bot's chat switches scope to it.
     const t = threads.find((x) => x.thread_id === id);
     const owner = t ? threadOwner(t) : null;

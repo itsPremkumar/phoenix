@@ -59,6 +59,22 @@ function toProject(p: Record<string, unknown>): Project {
   };
 }
 
+/**
+ * The directory a project owns, or null when it has none.
+ *
+ * A conversation is associated with a project through this folder: the
+ * thread's `workspace` is the agent's filesystem jail, so it must stay a real
+ * directory, and the project folder is the one project-owned directory that
+ * is also a valid jail. Callers must not present a project without a folder as
+ * owning a conversation.
+ */
+export function projectWorkspaceFolder(
+  project: Pick<Project, "folder"> | null | undefined,
+): string | null {
+  const folder = project?.folder?.trim();
+  return folder ? folder : null;
+}
+
 export async function listProjects(): Promise<Project[]> {
   const data = await get<unknown>("/projects");
   if (Array.isArray(data)) return data.map((project) => toProject(project as Record<string, unknown>));
