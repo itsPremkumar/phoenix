@@ -750,14 +750,30 @@ export function DetailRow(props: {
  * One owner for the identical copies `ForgeSection` and `ProtocolsSection`
  * carried. `WorkflowsSection`'s local variant adds `min-h-6` for the
  * comfortable-click floor; it stays local until that difference is reconciled.
+ *
+ * The strip is a real ARIA tablist: each control is a `tab` with its selected
+ * state announced, so the active view is not conveyed by background colour
+ * alone. The consumer owns the matching `tabpanel`s.
  */
-export function SubTabs(props: { value: string; onChange: (v: string) => void; tabs: Array<{ id: string; label: string }> }) {
+export function SubTabs(props: {
+  value: string;
+  onChange: (v: string) => void;
+  tabs: Array<{ id: string; label: string }>;
+  /** Accessible name for the tablist; without one the strip is announced unnamed. */
+  ariaLabel?: string;
+}) {
   return (
-    <div className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap">
+    <div
+      role="tablist"
+      aria-label={props.ariaLabel}
+      className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap"
+    >
       {props.tabs.map((t) => (
         <button
           key={t.id}
           type="button"
+          role="tab"
+          aria-selected={props.value === t.id}
           onClick={() => props.onChange(t.id)}
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${props.value === t.id ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
         >

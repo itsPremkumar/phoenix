@@ -658,13 +658,14 @@ export function SettingsSection({
                 app greeted everyone as "MK" - a developer's initials baked into
                 five component defaults - so there was no honest way to be called
                 anything. Alpha's gateway authenticates requests but exposes no
-                display name, so the operator states it here and it is stored
-                locally. Clearing the field is the supported way to go back to the
+                display name, so the operator states it here and it is stored on
+                this installation (SurrealDB, via /api/preferences/operator.identity).
+                Clearing the field is the supported way to go back to the
                 anonymous identity. */}
-            <SettingsCard title="Your name" description="Your local identity in this browser.">
+            <SettingsCard title="Your name" description="Your identity on this Phoenix installation.">
               <SettingsRow
                 label="Display name"
-                description="Used to greet you in the chat landing page and to label the account menu. Stored only in this browser. Leave it blank to stay anonymous."
+                description="Used to greet you in the chat landing page and to label the account menu. Stored on this Phoenix installation, not only in this browser. Leave it blank to stay anonymous."
               >
                 <div className="space-y-1.5 sm:max-w-md">
                   <div className="flex flex-wrap items-center gap-2">

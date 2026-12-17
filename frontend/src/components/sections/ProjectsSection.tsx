@@ -310,6 +310,18 @@ export function ProjectsSection(props: {
   const [membersByProject, setMembersByProject] = useState<Record<string, ProjectMember[]>>({});
   const [teamLoading, setTeamLoading] = useState<Record<string, boolean>>({});
   const [teamErrors, setTeamErrors] = useState<Record<string, string | null>>({});
+  /**
+   * A background re-read (the 15s poll) is in flight.
+   *
+   * Kept apart from `loading` on purpose: `loading` means "the surface has no
+   * answer yet" and blanks the summary, while this only says the answer on
+   * screen is being re-checked - the rows, their crews and the tiles stay put.
+   */
+  const [refreshing, setRefreshing] = useState(false);
+  /** Why the last background re-read could not update a crew; cleared per cycle. */
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  /** One background poll at a time; a slow read must not stack cycles. */
+  const backgroundLoadRef = useRef(false);
   const [selectedBots, setSelectedBots] = useState<Record<string, string[]>>({});
   const [memberRole, setMemberRole] = useState("worker");
   const [memberBusy, setMemberBusy] = useState<string | null>(null);
@@ -577,10 +589,16 @@ export function ProjectsSection(props: {
     // never be silently hidden by a filter the operator did not intend.
     if (shapeFilter !== "all") {
       const shape = shapeOf(project.id);
-      if (shape === "unknown") return false;
-      if (shapeFilter === "crew" && shape !== "crew") return false;
-      if (shapeFilter === "solo" && shape !== "solo") return false;
-      if (shapeFilter === "empty" && shape !== "empty") return false;
+      // A read in flight is not a shape claim yet: excluding "unknown" while
+      // one runs is what emptied a filtered list on every background poll. A
+      // read that settled unknown (failed or never answered) is still
+      // excluded, so a filter never silently hides a broken read.
+      const shapePending = Boolean(teamLoading[project.id]) || refreshing;
+      if (shape === "unknown") {
+        if (!shapePending) return false;
+      } else if (shapeFilter !== shape) {
+        return false;
+      }
     }
     if (companyFilter !== "all") {
       const linkedCompanies = companiesByProject?.get(project.id) || [];
@@ -605,16 +623,35 @@ export function ProjectsSection(props: {
     return counts;
   }, [projects, membersByProject, teamLoading, teamErrors]);
 
-  const refreshTeam = useCallback(async (projectId: string) => {
-    setTeamLoading((previous) => ({ ...previous, [projectId]: true }));
-    setTeamErrors((previous) => ({ ...previous, [projectId]: null }));
+  /**
+   * Read one project's roster.
+   *
+   * A background read (the poll) keeps the roster already on screen: it is a
+   * re-check, not a new claim, and flipping every row to "crew unknown" while
+   * it runs is the churn it used to cause. Its failure is disclosed through
+   * `refreshError` without wiping the last read; a foreground read still owns
+   * the per-project loading and error state.
+   */
+  const refreshTeam = useCallback(async (projectId: string, options?: { background?: boolean }) => {
+    const background = options?.background === true;
+    if (!background) {
+      setTeamLoading((previous) => ({ ...previous, [projectId]: true }));
+      setTeamErrors((previous) => ({ ...previous, [projectId]: null }));
+    }
     try {
       const members = await listProjectAgents(projectId);
       setMembersByProject((previous) => ({ ...previous, [projectId]: members }));
+      setTeamErrors((previous) => ({ ...previous, [projectId]: null }));
     } catch (err) {
-      setTeamErrors((previous) => ({ ...previous, [projectId]: errMsg(err) }));
+      if (background) {
+        setRefreshError(
+          `Background refresh could not update the project crew: ${errMsg(err)}. Showing the last read.`,
+        );
+      } else {
+        setTeamErrors((previous) => ({ ...previous, [projectId]: errMsg(err) }));
+      }
     } finally {
-      setTeamLoading((previous) => ({ ...previous, [projectId]: false }));
+      if (!background) setTeamLoading((previous) => ({ ...previous, [projectId]: false }));
     }
   }, []);
 
@@ -658,8 +695,25 @@ export function ProjectsSection(props: {
     }
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  /**
+   * Read the project list and every project's roster.
+   *
+   * `background` is the 15s poll (and the workspace-refresh event): it keeps
+   * the current rows, their crews and the summary strip on screen while it
+   * re-reads, because none of them became unknown just because a check
+   * started. An explicit read (Refresh, a retry, a mutation) keeps the
+   * original loading behaviour.
+   */
+  const load = useCallback(async (options?: { background?: boolean }) => {
+    const background = options?.background === true;
+    if (background) {
+      if (backgroundLoadRef.current) return;
+      backgroundLoadRef.current = true;
+      setRefreshing(true);
+      setRefreshError(null);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const loaded = await listProjects();
@@ -667,11 +721,16 @@ export function ProjectsSection(props: {
       setOpen((current) =>
         current && loaded.some((project) => project.id === current) ? current : null,
       );
-      await Promise.allSettled(loaded.map((project) => refreshTeam(project.id)));
+      await Promise.allSettled(loaded.map((project) => refreshTeam(project.id, { background })));
     } catch (e) {
       setError(errMsg(e));
     } finally {
-      setLoading(false);
+      if (background) {
+        backgroundLoadRef.current = false;
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
     }
     // Attribution is a separate read with its own failure: a company that will
     // not answer must not take the project list down with it, and a list that
@@ -696,12 +755,12 @@ export function ProjectsSection(props: {
   useEffect(() => {
     void load();
     const onRefresh = () => {
-      if (!editingRef.current && !creatingProjectRef.current) void load();
+      if (!editingRef.current && !creatingProjectRef.current) void load({ background: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible" && !editingRef.current && !creatingProjectRef.current) {
-        void load();
+        void load({ background: true });
       }
     }, PROJECT_REFRESH_MS);
     return () => {
@@ -1109,7 +1168,7 @@ export function ProjectsSection(props: {
               >
                 <Plus aria-hidden="true" className="size-3.5" /> New project
               </button>
-              <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
+              <Btn variant="ghost" onClick={() => void load()} disabled={loading || refreshing}>
                 <RefreshCw className="size-3.5" /> Refresh
               </Btn>
             </>
@@ -1117,6 +1176,7 @@ export function ProjectsSection(props: {
         />
 
         {notice && <Notice message={notice} />}
+        {refreshError && <Notice message={refreshError} tone="warn" />}
         {error && projects.length > 0 && <ErrorBox message={error} onRetry={() => void load()} />}
 
         <ProjectSummaryStrip summary={summary} loading={loading && projects.length === 0} />
@@ -2631,7 +2691,14 @@ export function ProjectsSection(props: {
 
                             <ProjectCard title="Live project state" icon={<Brain className="size-4 text-agent-ink-secondary" />}>
                               <ProjectOverviewPanel projectId={p.id} onOpenLive={props.onOpenLiveProject} />
-                              <ProjectCrewPanel projectId={p.id} projectName={p.name} />
+                              <ProjectCrewPanel
+                                projectId={p.id}
+                                projectName={p.name}
+                                onAddAgent={() => {
+                                  setDetailTab("crew");
+                                  setAddAgentOpen(true);
+                                }}
+                              />
                             </ProjectCard>
                             </DetailPanel>
 

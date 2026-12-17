@@ -18,7 +18,7 @@ import {
 import { errMsg } from "@/lib/http";
 import { Badge, Btn, ErrorBox, Notice, inputCls } from "@/components/ui";
 import { PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { Radio, Users, MessagesSquare, Settings2, ShieldAlert, RefreshCw, Lock } from "lucide-react";
+import { Radio, Users, MessagesSquare, Settings2, ShieldAlert, RefreshCw, Lock, UserPlus } from "lucide-react";
 import Link from "@/components/Link";
 
 /**
@@ -46,6 +46,15 @@ function crewTabLabel(id: CrewTab): string {
 export function ProjectCrewPanel(props: {
   projectId: string;
   projectName: string;
+  /**
+   * Opens the host's real agent picker, when it has one.
+   *
+   * The panel is rendered from the project hub (whose Crew tab owns "Add
+   * agent") and from the in-chat project panel (which has no picker), so the
+   * action is optional: the empty crew never points at a control that is not
+   * on screen.
+   */
+  onAddAgent?: () => void;
 }) {
   const [crew, setCrew] = useState<CrewView | null>(null);
   const [memory, setMemory] = useState<ProjectMemory | null>(null);
@@ -232,9 +241,16 @@ export function ProjectCrewPanel(props: {
                     <Users className="size-3.5 text-primary" /> Crew members ({members.length})
                   </h3>
                   {members.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      No agents are attached. Use “Add bots” above to build a crew.
-                    </p>
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] text-muted-foreground">
+                        No agents are attached to this project yet.
+                      </p>
+                      {props.onAddAgent && (
+                        <Btn variant="ghost" onClick={props.onAddAgent}>
+                          <UserPlus className="size-3.5" /> Add agent
+                        </Btn>
+                      )}
+                    </div>
                   ) : (
                     <div className="space-y-1.5">
                       {members.map((member) => (
@@ -286,7 +302,9 @@ export function ProjectCrewPanel(props: {
                     </h3>
                     {crew.active_locks.map((held, index) => (
                       <p key={index} className="text-[11px] text-muted-foreground">
-                        {String(held.scope ?? "scope")}:{String(held.path ?? "unknown")} — by {String(held.owner_bot ?? "unknown")}
+                        <span className="font-mono break-all">{held.resource || "resource not reported"}</span>
+                        {" — by "}
+                        {held.holder ?? "holder not reported"}
                       </p>
                     ))}
                   </section>
