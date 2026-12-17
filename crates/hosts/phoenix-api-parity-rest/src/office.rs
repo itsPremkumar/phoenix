@@ -13,7 +13,7 @@ use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate, new_id, not_found, ok,
-    record_json, required_str,
+    record_json, required_str, unprocessable,
 };
 use crate::AppState;
 
@@ -32,6 +32,30 @@ const ARENA_PROFILE: &str = "arena_profile";
 const ARENA_RUN: &str = "arena_run";
 
 const COLUMNS: [&str; 4] = ["backlog", "in_progress", "review", "done"];
+
+/// Canonical company board column for a requested stage.
+///
+/// The company board models exactly [`COLUMNS`]. A stage it does not model
+/// (`blocked`, `todo`, `ready`, ...) is refused by the caller with 422 rather
+/// than silently coerced to `backlog`, which used to make a 200 response lie
+/// about where the card was stored. The two aliases map onto real columns.
+fn canonical_column(raw: &str) -> Option<&'static str> {
+    let normalized = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+    match normalized.as_str() {
+        "backlog" => Some("backlog"),
+        "in_progress" | "doing" => Some("in_progress"),
+        "review" | "in_review" => Some("review"),
+        "done" => Some("done"),
+        _ => None,
+    }
+}
+
+fn unsupported_column(raw: &str) -> axum::response::Response {
+    unprocessable(format!(
+        "column '{raw}' is not on the company board; supported: {}",
+        COLUMNS.join(", ")
+    ))
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -320,14 +344,10 @@ async fn create_card(
         .or_else(|| body.get("status"))
         .and_then(Value::as_str)
         .unwrap_or("backlog");
-    let column = match raw_col.to_lowercase().as_str() {
-        "ready" | "todo" => "backlog",
-        "doing" => "in_progress",
-        "in_review" => "review",
-        other if COLUMNS.contains(&other) => other,
-        _ => "backlog",
-    }
-    .to_owned();
+    let column = match canonical_column(raw_col) {
+        Some(column) => column.to_owned(),
+        None => return unsupported_column(raw_col),
+    };
 
     let card_id = new_id("card");
     let detail_val = body
@@ -386,24 +406,18 @@ async fn update_card(
     Json(body): Json<Value>,
 ) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
-    let target_column = body
+    let target_column = match body
         .get("column")
         .or_else(|| body.get("new_status"))
         .or_else(|| body.get("status"))
         .and_then(Value::as_str)
-        .map(|s| {
-            if s.eq_ignore_ascii_case("ready") || s.eq_ignore_ascii_case("todo") {
-                "backlog"
-            } else if s.eq_ignore_ascii_case("doing") {
-                "in_progress"
-            } else if s.eq_ignore_ascii_case("in_review") {
-                "review"
-            } else if let Some(&col) = COLUMNS.iter().find(|&&c| c.eq_ignore_ascii_case(s)) {
-                col
-            } else {
-                "backlog"
-            }
-        });
+    {
+        Some(raw) => match canonical_column(raw) {
+            Some(column) => Some(column),
+            None => return unsupported_column(raw),
+        },
+        None => None,
+    };
 
     if let Err(response) = load(&ledger, BOARD, BOARD_ID).await {
         return response;
@@ -438,7 +452,9 @@ async fn update_card(
     .await
     {
         Ok(record) => {
-            let to_column = target_column.unwrap_or(&from_column);
+            let to_column = target_column
+                .map(str::to_owned)
+                .unwrap_or_else(|| from_column.clone());
             let _ = journal(
                 &ledger,
                 BOARD,
@@ -478,6 +494,26 @@ async fn board_events(State(state): State<AppState>, principal: Principal) -> Re
             "count": events.len(),
         })),
         Err(error) => map_error(error),
+    }
+}
+
+#[cfg(test)]
+mod kanban_contract_tests {
+    use super::canonical_column;
+
+    #[test]
+    fn the_company_board_refuses_stages_it_does_not_model() {
+        assert_eq!(canonical_column("backlog"), Some("backlog"));
+        assert_eq!(canonical_column(" Doing "), Some("in_progress"));
+        assert_eq!(canonical_column("in-review"), Some("review"));
+        assert_eq!(canonical_column("DONE"), Some("done"));
+        for unmodelled in ["blocked", "todo", "ready", "verifying", ""] {
+            assert_eq!(
+                canonical_column(unmodelled),
+                None,
+                "'{unmodelled}' must be refused, not coerced"
+            );
+        }
     }
 }
 

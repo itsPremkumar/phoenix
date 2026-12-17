@@ -12,24 +12,25 @@ use crate::policy_hooks::{
 };
 use crate::storage::KanbanRepository;
 
-/// Deserialize a three-state scope field from JSON.
+/// Deserialize a three-state patch field from JSON.
 ///
 /// Serde maps an explicit `null` on `Option<Option<T>>` to the outer `None`,
-/// which would make "clear the link" indistinguishable from "leave unchanged".
-/// Reading the raw value first keeps all three states distinct: absent -> None
-/// (handled by `#[serde(default)]`), null -> Some(None), string -> Some(Some(s)).
-fn deserialize_three_state<'de, D>(
+/// which would make "clear the value" indistinguishable from "leave
+/// unchanged". Reading the raw value first keeps all three states distinct:
+/// absent -> None (handled by `#[serde(default)]`), null -> Some(None),
+/// value -> Some(Some(value)).
+pub(crate) fn deserialize_three_state<'de, D, T>(
     deserializer: D,
-) -> std::result::Result<Option<Option<String>>, D::Error>
+) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
 {
     match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Null => Ok(Some(None)),
-        serde_json::Value::String(value) => Ok(Some(Some(value))),
-        other => Err(serde::de::Error::custom(format!(
-            "expected a string or null, got {other}"
-        ))),
+        other => serde_json::from_value(other)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
     }
 }
 
@@ -39,6 +40,9 @@ pub struct CardPatch {
     pub description: Option<String>,
     pub status: Option<CardStatus>,
     pub priority: Option<CardPriority>,
+    /// Three-state like the scope fields: `None` = unchanged, `Some(None)` =
+    /// clear the assignee, `Some(Some(name))` = set it.
+    #[serde(default, deserialize_with = "deserialize_three_state")]
     pub assignee: Option<Option<String>>,
     pub project_name: Option<String>,
     /// A note appended to the card's history trail (audit + discussion).
@@ -52,7 +56,10 @@ pub struct CardPatch {
     pub progress: Option<Option<f64>>,
     pub deadline: Option<String>,
     pub evidence: Option<String>,
-    pub estimate_hours: Option<f64>,
+    /// Three-state: `None` = unchanged, `Some(None)` = clear the estimate,
+    /// `Some(Some(hours))` = set it.
+    #[serde(default, deserialize_with = "deserialize_three_state")]
+    pub estimate_hours: Option<Option<f64>>,
 }
 
 /// The content fields of a new Kanban card.
@@ -349,7 +356,8 @@ impl KanbanService {
             None,
             Some(card.status.as_str().to_string()),
             format!("Card '{title}' created in {}", card.status),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         self.record_snapshot(board_id).await;
@@ -468,7 +476,8 @@ impl KanbanService {
             Some(old_status.clone()),
             Some(new_status.as_str().to_string()),
             note.unwrap_or_else(|| format!("Moved card to {new_status}")),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         self.record_snapshot(board_id).await;
@@ -588,7 +597,7 @@ impl KanbanService {
             card.evidence = Some(evidence);
         }
         if let Some(estimate_hours) = patch.estimate_hours {
-            card.estimate_hours = Some(estimate_hours);
+            card.estimate_hours = estimate_hours;
         }
 
         self.repository.save_card(board_id, &card).await?;
@@ -600,7 +609,8 @@ impl KanbanService {
             Some(old_status),
             Some(card.status.as_str().to_string()),
             "Card updated",
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         self.record_snapshot(board_id).await;
@@ -609,6 +619,9 @@ impl KanbanService {
     }
 
     pub async fn delete_card(&self, card_id: &str, actor: &str) -> Result<()> {
+        // Address only cards: a task row owned by another subsystem is not
+        // deletable through the board, and a missing id is a 404, not a 204.
+        self.get_card(card_id).await?;
         self.repository.delete_card(card_id).await?;
         let event = BoardEvent::new(
             "card_deleted",
@@ -644,7 +657,8 @@ impl KanbanService {
             None,
             None,
             format!("Work started on '{}'", card.title),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         Ok(card)
@@ -665,7 +679,8 @@ impl KanbanService {
                 "Work stopped on '{}' ({} session(s) closed, {}s total)",
                 card.title, closed, card.time_spent_seconds
             ),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         Ok(card)
@@ -695,7 +710,8 @@ impl KanbanService {
                 card.title,
                 card.time_spent_seconds as f64 / 3600.0
             ),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         Ok(card)
@@ -748,7 +764,8 @@ impl KanbanService {
                     cleaned.join(", ")
                 }
             ),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         Ok(card)
@@ -779,7 +796,8 @@ impl KanbanService {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         Ok(limits)
@@ -814,7 +832,8 @@ impl KanbanService {
                 "Recurring card definitions set for board '{board_id}': {}",
                 defs.len()
             ),
-        );
+        )
+        .with_board(board_id);
         let _ = self.repository.log_event(&event).await;
         self.publish(&event);
         Ok(defs)
@@ -1220,6 +1239,80 @@ mod scope_tests {
         assert_eq!(patch.company_id, None);
     }
 
+    #[test]
+    fn patch_assignee_and_estimate_are_three_state() {
+        let patch: CardPatch =
+            serde_json::from_str(r#"{"assignee":null,"estimate_hours":null}"#).unwrap();
+        assert_eq!(patch.assignee, Some(None));
+        assert_eq!(patch.estimate_hours, Some(None));
+
+        let patch: CardPatch =
+            serde_json::from_str(r#"{"assignee":"agent-1","estimate_hours":2.5}"#).unwrap();
+        assert_eq!(patch.assignee, Some(Some("agent-1".into())));
+        assert_eq!(patch.estimate_hours, Some(Some(2.5)));
+
+        let patch: CardPatch = serde_json::from_str(r#"{"title":"T"}"#).unwrap();
+        assert_eq!(patch.assignee, None, "an absent field stays unchanged");
+        assert_eq!(
+            patch.estimate_hours, None,
+            "an absent field stays unchanged"
+        );
+    }
+
+    #[tokio::test]
+    async fn clearing_assignee_and_estimate_persists() {
+        let (service, _) = service(&[]);
+        let created = service
+            .create_card(
+                "default",
+                "Task",
+                None,
+                None,
+                Some("agent-1".into()),
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let estimated = service
+            .update_card(
+                "default",
+                &created.id,
+                CardPatch {
+                    estimate_hours: Some(Some(3.5)),
+                    ..CardPatch::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(estimated.assignee.as_deref(), Some("agent-1"));
+        assert_eq!(estimated.estimate_hours, Some(3.5));
+
+        let cleared = service
+            .update_card(
+                "default",
+                &created.id,
+                CardPatch {
+                    assignee: Some(None),
+                    estimate_hours: Some(None),
+                    ..CardPatch::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(cleared.assignee, None);
+        assert_eq!(cleared.estimate_hours, None);
+
+        let reloaded = service.get_card(&created.id).await.unwrap();
+        assert_eq!(
+            reloaded.assignee, None,
+            "the clear must be stored, not local"
+        );
+        assert_eq!(reloaded.estimate_hours, None);
+    }
+
     #[tokio::test]
     async fn listing_cards_backfills_company_from_project() {
         let (service, repo) = service(&[("p1", Some("c1"))]);
@@ -1423,5 +1516,15 @@ mod scope_tests {
             .unwrap();
         assert_eq!(card.id, "task-owned-id");
         assert_eq!(service.get_card("task-owned-id").await.unwrap().id, card.id);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_missing_card_is_a_not_found() {
+        let (service, _) = service(&[]);
+        let error = service
+            .delete_card("card-missing", "operator")
+            .await
+            .expect_err("a missing card is not a successful delete");
+        assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
     }
 }

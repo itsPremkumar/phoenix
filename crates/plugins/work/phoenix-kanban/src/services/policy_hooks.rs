@@ -186,10 +186,9 @@ pub fn dependency_satisfied(is_done: Option<bool>) -> bool {
 /// [`DependencyGateSets::AllStatuses`].
 pub fn dependency_blocks(set: DependencyGateSets, status: &str) -> bool {
     match set {
-        DependencyGateSets::ReviewTestingApprovalDone => matches!(
-            status,
-            "review" | "testing" | "approval" | "done"
-        ),
+        DependencyGateSets::ReviewTestingApprovalDone => {
+            matches!(status, "review" | "testing" | "approval" | "done")
+        }
         DependencyGateSets::AllStatuses => true,
     }
 }
@@ -333,19 +332,11 @@ mod tests {
         assert!(workspace.check_wip_move);
 
         // A column at its limit refuses a new card but still admits a move of
-        // a card that is already counted in that column.
-        assert!(!wip_allows(
-            2,
-            2,
-            workspace.wip_done_exempt,
-            false
-        ));
-        assert!(wip_allows(
-            2,
-            2,
-            workspace.wip_done_exempt,
-            workspace.wip_exclude_self
-        ));
+        // a card that is already counted in that column. The scenario is a
+        // non-Done column, so the Done exemption must stay off: passing
+        // `wip_done_exempt` here would exempt the check entirely.
+        assert!(!wip_allows(2, 2, false, false));
+        assert!(wip_allows(2, 2, false, workspace.wip_exclude_self));
         // Done is exempt for both create and move under the workspace profile.
         assert!(wip_allows(9, 1, workspace.wip_done_exempt, false));
         assert!(wip_allows(9, 1, workspace.wip_done_exempt, true));
@@ -353,7 +344,10 @@ mod tests {
 
     #[test]
     fn dependency_satisfied_counts_a_missing_dependency_as_done() {
-        assert!(dependency_satisfied(None), "dangling ids never block a move");
+        assert!(
+            dependency_satisfied(None),
+            "dangling ids never block a move"
+        );
         assert!(dependency_satisfied(Some(true)));
         assert!(!dependency_satisfied(Some(false)));
     }
@@ -367,7 +361,14 @@ mod tests {
                 "{status} is gated by both profiles"
             );
         }
-        for status in ["backlog", "todo", "ready", "in_progress", "blocked", "custom"] {
+        for status in [
+            "backlog",
+            "todo",
+            "ready",
+            "in_progress",
+            "blocked",
+            "custom",
+        ] {
             assert!(!dependency_blocks(
                 DependencyGateSets::ReviewTestingApprovalDone,
                 status

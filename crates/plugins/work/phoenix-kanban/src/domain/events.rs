@@ -11,6 +11,13 @@ pub struct BoardEvent {
     pub actor: String,
     pub message: String,
     pub payload: serde_json::Value,
+    /// The board this event belongs to.
+    ///
+    /// Events written before the field existed decode as an empty string and
+    /// are therefore not shown on any board-specific stream or event log; a
+    /// board stream never mixes in another board's activity.
+    #[serde(default)]
+    pub board_id: String,
     pub timestamp: DateTime<Utc>,
 }
 
@@ -29,8 +36,15 @@ impl BoardEvent {
             actor: actor.into(),
             message: message.into(),
             payload: serde_json::json!({}),
+            board_id: String::new(),
             timestamp: Utc::now(),
         }
+    }
+
+    /// Attach the event to the board whose activity produced it.
+    pub fn with_board(mut self, board_id: impl Into<String>) -> Self {
+        self.board_id = board_id.into();
+        self
     }
 
     pub fn for_card(
@@ -50,6 +64,7 @@ impl BoardEvent {
             actor: actor.into(),
             message: message.into(),
             payload: serde_json::json!({}),
+            board_id: String::new(),
             timestamp: Utc::now(),
         }
     }

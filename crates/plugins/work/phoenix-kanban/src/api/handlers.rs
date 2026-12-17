@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::domain::{default_columns, CardPriority, CardStatus, KanbanCard};
-use crate::services::{CardDraft, CardPatch, CardScope, KanbanService};
+use crate::services::{
+    kanban_service::deserialize_three_state, CardDraft, CardPatch, CardScope, KanbanService,
+};
+use crate::storage::surrealdb::{DEFAULT_BOARD, EVENT_HISTORY_CAP, MAX_BOARD_CARDS};
 
 #[derive(Clone)]
 pub struct KanbanApiState {
@@ -96,6 +99,38 @@ pub struct SyncCardsRequest {
     pub cards: Vec<KanbanCard>,
 }
 
+/// Normalize a requested board id: a blank value means the default board,
+/// never a board of its own.
+fn board_id_of(raw: Option<&str>) -> &str {
+    raw.map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(DEFAULT_BOARD)
+}
+
+/// Parse the card limit of one board read.
+///
+/// The store reads at most [`MAX_BOARD_CARDS`] rows per board, so a limit
+/// outside `1..=MAX_BOARD_CARDS` is refused instead of silently truncated.
+fn card_limit(raw: Option<usize>) -> std::result::Result<usize, String> {
+    let limit = raw.unwrap_or(MAX_BOARD_CARDS);
+    if !(1..=MAX_BOARD_CARDS).contains(&limit) {
+        return Err(format!("limit must be from 1 to {MAX_BOARD_CARDS}"));
+    }
+    Ok(limit)
+}
+
+fn unprocessable(message: impl Into<String>) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({"error": message.into()})),
+    )
+        .into_response()
+}
+
+fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(json!({"error": message.into()}))).into_response()
+}
+
 pub async fn get_plugin_info() -> Response {
     Json(json!({
         "plugin": "phoenix.kanban.core",
@@ -118,14 +153,20 @@ pub async fn get_board(
     State(state): State<KanbanApiState>,
     Query(query): Query<ListCardsQuery>,
 ) -> Response {
-    let board_id = query.board_id.as_deref().unwrap_or("default");
+    let board_id = board_id_of(query.board_id.as_deref());
+    let limit = match card_limit(query.limit) {
+        Ok(limit) => limit,
+        Err(message) => return unprocessable(message),
+    };
     match state.service.get_board(board_id).await {
-        Ok(board) => Json(board).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": err.to_string()})),
-        )
-            .into_response(),
+        Ok(mut board) => {
+            board.cards.truncate(limit);
+            Json(board).into_response()
+        }
+        Err(err @ phoenix_core::PhoenixError::NotFound { .. }) => {
+            error_response(StatusCode::NOT_FOUND, err.to_string())
+        }
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }
 
@@ -133,14 +174,13 @@ pub async fn get_board_metrics(
     State(state): State<KanbanApiState>,
     Query(query): Query<ListCardsQuery>,
 ) -> Response {
-    let board_id = query.board_id.as_deref().unwrap_or("default");
+    let board_id = board_id_of(query.board_id.as_deref());
     match state.service.get_metrics(board_id).await {
         Ok(metrics) => Json(metrics).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": err.to_string()})),
-        )
-            .into_response(),
+        Err(err @ phoenix_core::PhoenixError::NotFound { .. }) => {
+            error_response(StatusCode::NOT_FOUND, err.to_string())
+        }
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }
 
@@ -148,7 +188,11 @@ pub async fn list_cards(
     State(state): State<KanbanApiState>,
     Query(query): Query<ListCardsQuery>,
 ) -> Response {
-    let board_id = query.board_id.as_deref().unwrap_or("default");
+    let board_id = board_id_of(query.board_id.as_deref());
+    let limit = match card_limit(query.limit) {
+        Ok(limit) => limit,
+        Err(message) => return unprocessable(message),
+    };
     let status_filter = query.column.as_deref().or(query.status.as_deref());
     let assignee_filter = query.assignee.as_deref();
 
@@ -172,6 +216,7 @@ pub async fn list_cards(
                     cards.retain(|card| card.project_id.as_deref() == Some(project));
                 }
             }
+            cards.truncate(limit);
             let now = chrono::Utc::now();
             let cards: Vec<Value> = cards
                 .iter()
@@ -182,11 +227,13 @@ pub async fn list_cards(
                         && card
                             .deadline
                             .as_deref()
-                            .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())
+                            .and_then(|deadline| {
+                                chrono::DateTime::parse_from_rfc3339(deadline).ok()
+                            })
                             .map(|deadline| deadline.with_timezone(&chrono::Utc) < now)
                             .unwrap_or(false);
-                    let stale = not_done
-                        && now.signed_duration_since(card.updated_at).num_days() >= 7;
+                    let stale =
+                        not_done && now.signed_duration_since(card.updated_at).num_days() >= 7;
                     if let Some(object) = value.as_object_mut() {
                         object.insert("overdue".into(), json!(overdue));
                         object.insert("stale".into(), json!(stale));
@@ -197,7 +244,9 @@ pub async fn list_cards(
             Json(json!({
                 "cards": cards,
                 "tasks": cards,
-                "count": cards.len()
+                "count": cards.len(),
+                "limit": limit,
+                "max_limit": MAX_BOARD_CARDS
             }))
             .into_response()
         }
@@ -227,7 +276,7 @@ pub async fn create_card(
     State(state): State<KanbanApiState>,
     Json(payload): Json<CreateCardRequest>,
 ) -> Response {
-    let board_id = payload.board_id.as_deref().unwrap_or("default");
+    let board_id = board_id_of(payload.board_id.as_deref());
     let st_str = payload.column.as_deref().or(payload.status.as_deref());
     let status = st_str.map(CardStatus::parse);
     let priority = payload.priority.as_deref().map(CardPriority::parse);
@@ -278,19 +327,30 @@ fn expected_version(
         .map_err(|_| format!("expected_updated_at must be an RFC3339 timestamp, got '{raw}'"))
 }
 
+/// Resolve the target stage of a move request.
+///
+/// A blank or absent stage is not a move: the old fallback to `in_progress`
+/// silently changed a card the caller never asked to move.
+fn move_target(payload: &MoveCardRequest) -> Option<CardStatus> {
+    payload
+        .new_status
+        .as_deref()
+        .or(payload.column.as_deref())
+        .or(payload.status.as_deref())
+        .map(str::trim)
+        .filter(|stage| !stage.is_empty())
+        .map(CardStatus::parse)
+}
+
 pub async fn move_card(
     State(state): State<KanbanApiState>,
     Path(card_id): Path<String>,
     Json(payload): Json<MoveCardRequest>,
 ) -> Response {
-    let board_id = payload.board_id.as_deref().unwrap_or("default");
-    let st_str = payload
-        .new_status
-        .as_deref()
-        .or(payload.column.as_deref())
-        .or(payload.status.as_deref())
-        .unwrap_or("in_progress");
-    let new_status = CardStatus::parse(st_str);
+    let board_id = board_id_of(payload.board_id.as_deref());
+    let Some(new_status) = move_target(&payload) else {
+        return unprocessable("new_status (or column/status) is required to move a card");
+    };
     let actor = payload.bot_name.as_deref().unwrap_or("operator");
     let expected = match expected_version(payload.expected_updated_at.as_deref()) {
         Ok(expected) => expected,
@@ -347,11 +407,10 @@ pub async fn update_card(
         .await
     {
         Ok(card) => Json(card).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": err.to_string()})),
-        )
-            .into_response(),
+        Err(err @ phoenix_core::PhoenixError::NotFound { .. }) => {
+            error_response(StatusCode::NOT_FOUND, err.to_string())
+        }
+        Err(err) => error_response(StatusCode::BAD_REQUEST, err.to_string()),
     }
 }
 
@@ -361,11 +420,10 @@ pub async fn delete_card(
 ) -> Response {
     match state.service.delete_card(&card_id, "operator").await {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": err.to_string()})),
-        )
-            .into_response(),
+        Err(err @ phoenix_core::PhoenixError::NotFound { .. }) => {
+            error_response(StatusCode::NOT_FOUND, err.to_string())
+        }
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }
 
@@ -373,14 +431,21 @@ pub async fn list_events(
     State(state): State<KanbanApiState>,
     Query(query): Query<ListCardsQuery>,
 ) -> Response {
-    let limit = query.limit.unwrap_or(50);
-    match state.service.list_events(limit).await {
-        Ok(events) => Json(json!({"events": events, "count": events.len()})).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": err.to_string()})),
-        )
-            .into_response(),
+    let board_id = board_id_of(query.board_id.as_deref()).to_string();
+    let limit = query.limit.unwrap_or(50).clamp(1, EVENT_HISTORY_CAP);
+    match state.service.list_events(EVENT_HISTORY_CAP).await {
+        Ok(events) => {
+            // The persisted log is shared by every board; a board read only
+            // reports its own activity (old unscoped events belong to none).
+            let events: Vec<_> = events
+                .into_iter()
+                .filter(|event| event.board_id == board_id)
+                .take(limit)
+                .collect();
+            Json(json!({"events": events, "count": events.len(), "board_id": board_id}))
+                .into_response()
+        }
+        Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }
 
@@ -388,7 +453,7 @@ pub async fn sync_cards(
     State(state): State<KanbanApiState>,
     Json(payload): Json<SyncCardsRequest>,
 ) -> Response {
-    let board_id = payload.board_id.as_deref().unwrap_or("default");
+    let board_id = board_id_of(payload.board_id.as_deref());
     match state.service.sync_cards(board_id, payload.cards).await {
         Ok(count) => Json(json!({"status": "synced", "count": count})).into_response(),
         Err(err) => (
@@ -406,13 +471,15 @@ pub struct BoardScope {
 
 impl BoardScope {
     fn board_id(&self) -> &str {
-        self.board_id.as_deref().unwrap_or("default")
+        board_id_of(self.board_id.as_deref())
     }
 }
 
 #[derive(Debug, Deserialize)]
 pub struct EstimateRequest {
-    pub estimate_hours: Option<f64>,
+    /// Three-state: absent = unchanged, null = clear, number = set.
+    #[serde(default, deserialize_with = "deserialize_three_state")]
+    pub estimate_hours: Option<Option<f64>>,
 }
 
 pub async fn start_work(
@@ -422,7 +489,11 @@ pub async fn start_work(
     Json(payload): Json<WorkStartRequest>,
 ) -> Response {
     let who = payload.who.unwrap_or_else(|| "human".to_string());
-    match state.service.start_work(board.board_id(), &card_id, &who).await {
+    match state
+        .service
+        .start_work(board.board_id(), &card_id, &who)
+        .await
+    {
         Ok(card) => Json(card).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
@@ -463,7 +534,13 @@ pub async fn log_time(
     let who = payload.who.unwrap_or_else(|| "human".to_string());
     match state
         .service
-        .log_time(board.board_id(), &card_id, &who, payload.seconds, payload.note)
+        .log_time(
+            board.board_id(),
+            &card_id,
+            &who,
+            payload.seconds,
+            payload.note,
+        )
         .await
     {
         Ok(card) => Json(card).into_response(),
@@ -558,7 +635,10 @@ pub async fn metrics_history(
 ) -> Response {
     match state
         .service
-        .metrics_history(query.board_id.as_deref().unwrap_or("default"), query.limit.unwrap_or(200).clamp(1, 400))
+        .metrics_history(
+            board_id_of(query.board_id.as_deref()),
+            query.limit.unwrap_or(200).clamp(1, 400),
+        )
         .await
     {
         Ok(history) => Json(json!({ "history": history, "count": history.len() })).into_response(),
@@ -570,24 +650,32 @@ pub async fn metrics_history(
     }
 }
 
-pub async fn events_stream(State(state): State<KanbanApiState>) -> Response {
+pub async fn events_stream(
+    State(state): State<KanbanApiState>,
+    Query(board): Query<BoardScope>,
+) -> Response {
+    let board_id = board.board_id().to_string();
     let rx = state.service.subscribe();
-    let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|result| async move {
-        match result {
-            Ok(event) => {
-                let data = serde_json::to_string(&event).ok()?;
-                Some(Ok::<_, std::convert::Infallible>(
-                    axum::response::sse::Event::default()
-                        .event("board_event")
-                        .data(data),
-                ))
-            }
-            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
-                Some(Ok::<_, std::convert::Infallible>(
-                    axum::response::sse::Event::default()
-                        .event("resync")
-                        .data("lagged"),
-                ))
+    let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |result| {
+        let board_id = board_id.clone();
+        async move {
+            match result {
+                Ok(event) if event.board_id == board_id => {
+                    let data = serde_json::to_string(&event).ok()?;
+                    Some(Ok::<_, std::convert::Infallible>(
+                        axum::response::sse::Event::default()
+                            .event("board_event")
+                            .data(data),
+                    ))
+                }
+                Ok(_) => None,
+                Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+                    Some(Ok::<_, std::convert::Infallible>(
+                        axum::response::sse::Event::default()
+                            .event("resync")
+                            .data("lagged"),
+                    ))
+                }
             }
         }
     });
@@ -613,7 +701,7 @@ pub struct CreateRecurringRequest {
 }
 
 fn board_of(board_id: Option<&str>) -> String {
-    board_id.unwrap_or("default").to_string()
+    board_id_of(board_id).to_string()
 }
 
 pub async fn list_recurring(
@@ -690,10 +778,8 @@ pub async fn delete_recurring(
                 .into_response()
         }
     };
-    let remaining: Vec<crate::domain::RecurringCardDef> = defs
-        .into_iter()
-        .filter(|def| def.id != def_id)
-        .collect();
+    let remaining: Vec<crate::domain::RecurringCardDef> =
+        defs.into_iter().filter(|def| def.id != def_id).collect();
     match state
         .service
         .set_recurring_definitions(&board, remaining, "operator")
@@ -719,18 +805,14 @@ pub async fn recurring_due(
             let rows: Vec<Value> = defs
                 .iter()
                 .map(|def| {
-                    let (due, reason) =
-                        crate::services::KanbanService::recurring_is_due(def, now);
+                    let (due, reason) = crate::services::KanbanService::recurring_is_due(def, now);
                     let mut value = serde_json::to_value(def).unwrap_or(Value::Null);
                     value["due"] = json!(due);
                     value["due_reason"] = json!(reason);
                     value
                 })
                 .collect();
-            let due_count = rows
-                .iter()
-                .filter(|row| row["due"] == json!(true))
-                .count();
+            let due_count = rows.iter().filter(|row| row["due"] == json!(true)).count();
             Json(json!({
                 "board": board,
                 "recurring": rows,
@@ -769,7 +851,72 @@ pub async fn instantiate_recurring(
 
 #[cfg(test)]
 mod version_tests {
-    use super::expected_version;
+    use super::{
+        board_id_of, card_limit, expected_version, move_target, BoardScope, EstimateRequest,
+        MoveCardRequest,
+    };
+    use crate::domain::CardStatus;
+    use crate::storage::surrealdb::MAX_BOARD_CARDS;
+
+    fn move_request(
+        new_status: Option<&str>,
+        column: Option<&str>,
+        status: Option<&str>,
+    ) -> MoveCardRequest {
+        MoveCardRequest {
+            new_status: new_status.map(str::to_string),
+            column: column.map(str::to_string),
+            status: status.map(str::to_string),
+            bot_name: None,
+            log_message: None,
+            board_id: None,
+            expected_updated_at: None,
+        }
+    }
+
+    #[test]
+    fn a_move_without_a_target_stage_is_not_a_move() {
+        assert_eq!(move_target(&move_request(None, None, None)), None);
+        assert_eq!(move_target(&move_request(Some("  "), None, None)), None);
+        assert_eq!(
+            move_target(&move_request(None, Some("doing"), None)),
+            Some(CardStatus::InProgress)
+        );
+        assert_eq!(
+            move_target(&move_request(Some("done"), None, None)),
+            Some(CardStatus::Done)
+        );
+    }
+
+    #[test]
+    fn a_blank_board_id_is_the_default_board() {
+        assert_eq!(board_id_of(None), "default");
+        assert_eq!(board_id_of(Some("")), "default");
+        assert_eq!(board_id_of(Some("   ")), "default");
+        assert_eq!(board_id_of(Some(" company:c1 ")), "company:c1");
+        let scope = BoardScope {
+            board_id: Some(String::new()),
+        };
+        assert_eq!(scope.board_id(), "default");
+    }
+
+    #[test]
+    fn the_card_limit_is_bounded_and_reported() {
+        assert_eq!(card_limit(None), Ok(MAX_BOARD_CARDS));
+        assert_eq!(card_limit(Some(25)), Ok(25));
+        assert!(card_limit(Some(0)).is_err());
+        assert!(card_limit(Some(MAX_BOARD_CARDS + 1)).is_err());
+    }
+
+    #[test]
+    fn the_estimate_patch_distinguishes_absent_null_and_value() {
+        let absent: EstimateRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.estimate_hours, None);
+        let clear: EstimateRequest = serde_json::from_str(r#"{"estimate_hours":null}"#).unwrap();
+        assert_eq!(clear.estimate_hours, Some(None));
+        let set: EstimateRequest = serde_json::from_str(r#"{"estimate_hours":2.5}"#).unwrap();
+        assert_eq!(set.estimate_hours, Some(Some(2.5)));
+    }
 
     #[test]
     fn an_absent_or_blank_version_keeps_the_unchecked_move() {

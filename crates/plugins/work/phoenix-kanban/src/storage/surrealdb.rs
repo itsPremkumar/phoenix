@@ -9,12 +9,77 @@ use crate::domain::{default_columns, BoardEvent, KanbanBoard, KanbanCard};
 
 pub const DEFAULT_BOARD: &str = "default";
 
+/// Hard cap on the cards returned by one board read. Reads larger than this
+/// need pagination, which the board API does not offer yet.
+pub const MAX_BOARD_CARDS: usize = 500;
+
+/// Number of board events kept in the persisted log.
+pub const EVENT_HISTORY_CAP: usize = 500;
+
+/// Marker written into a card payload so a task row owned by another
+/// subsystem is never addressed as a board card.
+const CARD_KIND: &str = "kanban";
+const CARD_KIND_KEY: &str = "card_kind";
+
 pub fn project_board(project_id: &str) -> String {
     format!("project:{project_id}")
 }
 
 pub fn company_board(company_id: &str) -> String {
     format!("company:{company_id}")
+}
+
+/// A board id that names a real board scope even when it is empty.
+///
+/// `default` and the project/company scopes are created by the application;
+/// any other id is only a board once it holds at least one card (see
+/// [`SurrealKanbanStore::get_board`]). This is what stops a typo or a blank
+/// query value from fabricating a board.
+fn is_named_board(board_id: &str) -> bool {
+    board_id == DEFAULT_BOARD
+        || board_id
+            .strip_prefix("project:")
+            .is_some_and(|id| !id.trim().is_empty())
+        || board_id
+            .strip_prefix("company:")
+            .is_some_and(|id| !id.trim().is_empty())
+}
+
+/// Normalize a board id: a blank value is the default board, never a board of
+/// its own. The HTTP layer normalizes as well; the store must not depend on it.
+fn board_scope(board_id: &str) -> &str {
+    let trimmed = board_id.trim();
+    if trimmed.is_empty() {
+        DEFAULT_BOARD
+    } else {
+        trimmed
+    }
+}
+
+/// Whether a task row belongs to the board's card id space.
+///
+/// A card is a row written by this card store (explicit marker), a row from
+/// before the marker that still carries the full kanban envelope, or a row
+/// from the older `/card` producers that use the `card-` id prefix. Anything
+/// else - a goal plan, a run, a swarm task - is a task, not a card, and is
+/// neither listed nor addressable through the board.
+fn is_card(row_id: &str, raw_payload: Option<&str>) -> bool {
+    if let Some(raw) = raw_payload {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
+            if let Some(object) = value.as_object() {
+                return match object
+                    .get(CARD_KIND_KEY)
+                    .and_then(serde_json::Value::as_str)
+                {
+                    Some(kind) => kind == CARD_KIND,
+                    None => ["history", "attachments", "work_sessions"]
+                        .iter()
+                        .all(|key| object.contains_key(*key)),
+                };
+            }
+        }
+    }
+    row_id.starts_with("card-")
 }
 
 #[derive(serde::Deserialize)]
@@ -85,8 +150,15 @@ impl SurrealKanbanStore {
 
     async fn board_cards(&self, board_id: &str) -> Result<Vec<KanbanCard>> {
         self.migrate_legacy_cards().await?;
-        let rows = self.tasks.list_tasks_by_board(board_id, 500).await?;
-        Ok(rows.into_iter().map(Self::card).collect())
+        let rows = self
+            .tasks
+            .list_tasks_by_board(board_scope(board_id), MAX_BOARD_CARDS)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| is_card(&row.id, row.payload.as_deref()))
+            .map(Self::card)
+            .collect())
     }
 
     fn card(row: TaskRow) -> KanbanCard {
@@ -150,7 +222,13 @@ impl SurrealKanbanStore {
             acceptance: row.acceptance.clone(),
             metadata: payload
                 .as_ref()
-                .map(|data| serde_json::Value::Object(data.extra.clone()))
+                .map(|data| {
+                    // The ownership marker is storage bookkeeping, never card
+                    // metadata exposed to a client.
+                    let mut extra = data.extra.clone();
+                    extra.remove(CARD_KIND_KEY);
+                    serde_json::Value::Object(extra)
+                })
                 .filter(|value| !value.as_object().is_some_and(serde_json::Map::is_empty))
                 .unwrap_or(serde_json::Value::Null),
         }
@@ -167,6 +245,12 @@ impl SurrealKanbanStore {
             "time_spent_seconds": card.time_spent_seconds,
             "work_sessions": card.work_sessions,
         });
+        if let serde_json::Value::Object(object) = &mut payload {
+            object.insert(
+                CARD_KIND_KEY.to_string(),
+                serde_json::Value::String(CARD_KIND.to_string()),
+            );
+        }
         if let (Some(object), serde_json::Value::Object(extra)) =
             (payload.as_object_mut(), &card.metadata)
         {
@@ -223,22 +307,33 @@ impl SurrealKanbanStore {
     }
 
     fn wip_key(board_id: &str) -> String {
-        format!("{}{board_id}", Self::WIP_KEY_PREFIX)
+        format!("{}{}", Self::WIP_KEY_PREFIX, board_scope(board_id))
     }
 
     fn metrics_key(board_id: &str) -> String {
-        format!("{}{board_id}", Self::METRICS_KEY_PREFIX)
+        format!("{}{}", Self::METRICS_KEY_PREFIX, board_scope(board_id))
     }
 
     fn recurring_key(board_id: &str) -> String {
-        format!("{}{board_id}", Self::RECURRING_KEY_PREFIX)
+        format!("{}{}", Self::RECURRING_KEY_PREFIX, board_scope(board_id))
     }
 }
 
 #[async_trait]
 impl KanbanRepository for SurrealKanbanStore {
     async fn get_board(&self, board_id: &str) -> Result<KanbanBoard> {
+        let board_id = board_scope(board_id);
         let cards = self.board_cards(board_id).await?;
+        // A board id is not a board just because it was requested: only the
+        // named scopes or an id that already holds cards resolve. Anything
+        // else is a typo or a stale link, not an empty board with a made-up
+        // name.
+        if !is_named_board(board_id) && cards.is_empty() {
+            return Err(PhoenixError::NotFound {
+                entity: "KanbanBoard",
+                id: board_id.to_string(),
+            });
+        }
         Ok(KanbanBoard {
             id: board_id.to_string(),
             name: board_name(board_id),
@@ -258,7 +353,10 @@ impl KanbanRepository for SurrealKanbanStore {
             .into_iter()
             .filter(|card| {
                 if let Some(state) = status {
-                    if card.column_id != state && card.status.as_str() != state {
+                    // One vocabulary: the filter accepts the same spellings
+                    // as create/move (doing, verifying, ...) by parsing them
+                    // into the same status the card stores.
+                    if card.status != crate::domain::CardStatus::of_column(state) {
                         return false;
                     }
                 }
@@ -278,17 +376,36 @@ impl KanbanRepository for SurrealKanbanStore {
             .tasks
             .get_task_by_record_id(card_id)
             .await?
+            // A task row owned by another subsystem (a goal plan, a run, a
+            // swarm task) is not a board card, even though it shares the task
+            // table.
+            .filter(|row| is_card(&row.id, row.payload.as_deref()))
             .map(Self::card))
     }
 
     async fn save_card(&self, board_id: &str, card: &KanbanCard) -> Result<()> {
         self.migrate_legacy_cards().await?;
-        self.tasks.insert_task(&Self::row(board_id, card)).await
+        self.tasks
+            .insert_task(&Self::row(board_scope(board_id), card))
+            .await
     }
 
     async fn delete_card(&self, card_id: &str) -> Result<()> {
         self.migrate_legacy_cards().await?;
-        self.tasks.delete_task(card_id).await?;
+        // A task row owned by another subsystem is not deletable through the
+        // board, even when its id exists in the shared task table.
+        if self.get_card(card_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "KanbanCard",
+                id: card_id.to_string(),
+            });
+        }
+        if !self.tasks.delete_task(card_id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "KanbanCard",
+                id: card_id.to_string(),
+            });
+        }
         Ok(())
     }
 
@@ -307,7 +424,7 @@ impl KanbanRepository for SurrealKanbanStore {
         expected_updated_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool> {
         self.migrate_legacy_cards().await?;
-        let row = Self::row(board_id, card);
+        let row = Self::row(board_scope(board_id), card);
         let owner = self.store.owner_id().to_string();
         let updated_at = row
             .updated_at
@@ -432,8 +549,8 @@ impl KanbanRepository for SurrealKanbanStore {
             }
         }
         events.insert(0, event.clone());
-        if events.len() > 500 {
-            events.truncate(500);
+        if events.len() > EVENT_HISTORY_CAP {
+            events.truncate(EVENT_HISTORY_CAP);
         }
         self.flush_events(&events).await
     }
@@ -459,13 +576,16 @@ impl KanbanRepository for SurrealKanbanStore {
 }
 
 fn board_name(board_id: &str) -> String {
+    if board_id == DEFAULT_BOARD {
+        return "Phoenix Project Board".to_string();
+    }
     if let Some(project) = board_id.strip_prefix("project:") {
         return format!("{project} board");
     }
     if let Some(company) = board_id.strip_prefix("company:") {
         return format!("{company} board");
     }
-    "Phoenix Project Board".to_string()
+    format!("{board_id} board")
 }
 
 #[cfg(test)]
@@ -552,6 +672,34 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn events_keep_their_board_across_a_store_reload() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo_a = SurrealKanbanStore::new(store.clone());
+        repo_a
+            .log_event(
+                &BoardEvent::new("card_moved", "tester", "moved").with_board("project:alpha"),
+            )
+            .await
+            .unwrap();
+        repo_a
+            .log_event(&BoardEvent::new("card_moved", "tester", "moved").with_board("default"))
+            .await
+            .unwrap();
+
+        let repo_b = SurrealKanbanStore::new(store);
+        let events = repo_b.list_events(10).await.unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].board_id, "default", "newest first");
+        assert_eq!(events[1].board_id, "project:alpha");
+
+        // An event written before the field existed still decodes.
+        let legacy: BoardEvent =
+            serde_json::from_str(r#"{"id":"evt-1","event_type":"card_moved","card_id":null,"from_status":null,"to_status":null,"actor":"tester","message":"moved","payload":{},"timestamp":"2026-01-01T00:00:00Z"}"#)
+                .unwrap();
+        assert_eq!(legacy.board_id, "");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn compare_and_set_writes_once_and_rejects_a_stale_version() {
         let store = Store::new(std::path::Path::new(":memory:")).unwrap();
         let repo = SurrealKanbanStore::new(store);
@@ -580,5 +728,169 @@ mod tests {
         );
         let persisted = repo.get_card("card-cas").await.unwrap().unwrap();
         assert_eq!(persisted.status, CardStatus::InProgress);
+    }
+
+    /// A task row written by another subsystem shares the task table but is
+    /// not a board card: it must not be readable or deletable through the
+    /// board's id space.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_foreign_task_row_is_not_a_board_card() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store.clone());
+        let foreign = TaskRow {
+            id: "task-foreign".into(),
+            title: "Goal task".into(),
+            state: "pending".into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            board_id: DEFAULT_BOARD.into(),
+            column_id: "todo".into(),
+            ..TaskRow::default()
+        };
+        store
+            .repositories()
+            .tasks
+            .insert_task(&foreign)
+            .await
+            .unwrap();
+
+        assert!(repo.get_card("task-foreign").await.unwrap().is_none());
+        assert!(
+            repo.list_cards(DEFAULT_BOARD, None, None)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a foreign task must not be listed as a card either"
+        );
+        let error = repo.delete_card("task-foreign").await.unwrap_err();
+        assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
+        assert!(
+            store
+                .repositories()
+                .tasks
+                .get_task_by_record_id("task-foreign")
+                .await
+                .unwrap()
+                .is_some(),
+            "the foreign task must survive the refused delete"
+        );
+    }
+
+    /// The older `/card` producers write task rows with a `card-` id and no
+    /// payload; they stay cards instead of disappearing from the board.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_legacy_card_row_without_a_payload_stays_addressable() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store.clone());
+        let legacy = TaskRow {
+            id: "card-legacy".into(),
+            title: "Legacy".into(),
+            state: "pending".into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            board_id: DEFAULT_BOARD.into(),
+            column_id: "todo".into(),
+            ..TaskRow::default()
+        };
+        store
+            .repositories()
+            .tasks
+            .insert_task(&legacy)
+            .await
+            .unwrap();
+
+        let card = repo
+            .get_card("card-legacy")
+            .await
+            .unwrap()
+            .expect("the older card producer is still a card");
+        assert_eq!(card.id, "card-legacy");
+        let listed = repo.list_cards(DEFAULT_BOARD, None, None).await.unwrap();
+        assert!(listed.iter().any(|card| card.id == "card-legacy"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn deleting_a_missing_card_is_not_a_success() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+        let error = repo.delete_card("card-missing").await.unwrap_err();
+        assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unnamed_empty_board_is_not_found() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+
+        let error = repo.get_board("typo-board").await.unwrap_err();
+        assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
+
+        assert!(repo.get_board(DEFAULT_BOARD).await.is_ok());
+        assert!(
+            repo.get_board("project:alpha").await.is_ok(),
+            "a named scope is a board even when it is empty"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blank_board_id_is_the_default_board() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+        repo.save_card(
+            "   ",
+            &KanbanCard::new("card-blank", "Blank", CardStatus::Todo),
+        )
+        .await
+        .unwrap();
+
+        let board = repo.get_board("").await.unwrap();
+        assert_eq!(board.id, DEFAULT_BOARD);
+        assert!(board.cards.iter().any(|card| card.id == "card-blank"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_custom_board_with_cards_keeps_an_honest_name() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+        repo.save_card(
+            "custom-board",
+            &KanbanCard::new("card-custom", "Custom", CardStatus::Todo),
+        )
+        .await
+        .unwrap();
+
+        let board = repo.get_board("custom-board").await.unwrap();
+        assert_eq!(board.name, "custom-board board");
+        assert_eq!(board.cards.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stage_filter_accepts_the_same_aliases_as_move() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo = SurrealKanbanStore::new(store);
+        repo.save_card(
+            "default",
+            &KanbanCard::new("card-doing", "Doing", CardStatus::InProgress),
+        )
+        .await
+        .unwrap();
+        repo.save_card(
+            "default",
+            &KanbanCard::new("card-verify", "Verifying", CardStatus::Testing),
+        )
+        .await
+        .unwrap();
+
+        let doing = repo
+            .list_cards("default", Some("doing"), None)
+            .await
+            .unwrap();
+        assert_eq!(doing.len(), 1, "doing is the move alias of in_progress");
+        assert_eq!(doing[0].id, "card-doing");
+
+        let verifying = repo
+            .list_cards("default", Some("verifying"), None)
+            .await
+            .unwrap();
+        assert_eq!(verifying.len(), 1, "verifying is the move alias of testing");
+        assert_eq!(verifying[0].id, "card-verify");
     }
 }
