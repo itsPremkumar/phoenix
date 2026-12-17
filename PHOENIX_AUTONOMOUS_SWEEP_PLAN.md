@@ -277,6 +277,195 @@ The integrator owns the defect row and fixes it serially. For each change, recor
 
 The seed inventory is roughly 150+ prompt-driven cases; at 1-3 minutes per real UI turn plus fix loops, the sweep spans multiple long sessions. Phases are independently useful and checkpointed in the ledger, so the sweep can stop between phases and resume from the register without losing evidence.
 
+---
+
+# Full-surface coverage: bot mode, projects, messages, kanban
+
+## Coverage method (how "all features" is proven, not remembered)
+
+Three inventory authorities, intersected, so no feature can be missed by memory:
+
+1. **Live UI**: every view in the workspace registry, every tab on each surface, every control in each panel (read from the rendered DOM, not the source comments).
+2. **API manifest**: `qa/endpoint-manifest.json` - every `/api/*` route the surface owns, matched to a case.
+3. **Plugin catalog**: the gateway's plugin list - every mounted plugin that contributes routes, tools or UI to the surface.
+
+The result is a **coverage register**: one row per feature/endpoint with `case id | verdict | evidence`. The register lives next to the ledger. A surface is complete only when every row is one of:
+- **PASS** - verified on the applicable layers with exact evidence;
+- **BLOCKED** - with the exact reason (provider outage, shared instance, missing capability);
+- **NOT-APPLICABLE** - with the reason (e.g. an endpoint only used by a non-existent client).
+
+`untested` is never a final state, and a row with no case is a plan gap, not a pass.
+
+## Per-surface sweep order and depth
+
+For each surface, run the same seven passes in this order before moving on:
+
+| Pass | What it proves |
+|---|---|
+| 1. Happy path | the feature does its advertised job from the UI |
+| 2. Edit/update | every editable field round-trips (one field at a time; nothing else cleared) |
+| 3. Destructive | delete/archive/remove is complete, dialog-safe, and leaves no orphans |
+| 4. Limits and permissions | caps, refusals, read-only paths, typed errors instead of silent no-ops |
+| 5. Realtime | a second tab sees each fact exactly once, no reload |
+| 6. Persistence | reload, then restart on an isolated instance, read-back identical |
+| 7. Error paths | provider down, bad input, malformed id, denied action - each shows a typed, actionable state |
+
+Order: **bots -> projects -> messages -> kanban -> cross-surface**, because projects depend on bots, rooms on both, and the board links every surface.
+
+## Feature checklists (each line becomes one or more register rows)
+
+### Bot mode (BM)
+- Selection: `@` palette tag rows, "make this the agent" switch rows, chip, pinned bot, switch mid-thread keeps old authors.
+- Identity: name/display_name/role/department/soul/persona, model pinning (per-bot model is the one that runs), capabilities, toolsets, skills (per-bot).
+- Isolation: own canonical thread, workspace rail scoped to the bot, memory scope, no bleed of another bot's context or identity.
+- Lifecycle: create, edit each field, clone, evolve, smoke, archive, delete (+ crew/room cascade), profile proposals/revisions.
+- Runtime: routines, inbox, presence/working state, subagent preset, settings panels, logs, screen, groups/companies/projects the bot belongs to.
+- Chat: bot-mode turn completes, reply attributed to the bot, run record carries the bot id and model, failure shows a typed error.
+- Rooms: bot as member, mention -> ACK + exactly one real reply, duplicate mention/reconnect still one, paused bot takes no work.
+
+### Projects (PRJ)
+- Create: name, description, instructions, folder, company, constitution/presentation JSON, template - each field verified separately after reload.
+- Settings: edit every field one at a time; no other field cleared.
+- Crew: add/remove, roles, presence rows, counts agree with the API.
+- Room: provisioned at 2 members or via Room, appears in Messages, members mirror crew.
+- Conversations: start, move into the project, durable after reload, listed across pages.
+- Tabs: Overview, Crew, Work, Messages, Memory, Governance, Activity, Work & cost, Autonomy, Board - each renders real data, never a blank or "unreadable".
+- List: counts, filters (team crews / single agent / unstaffed), scope filter, deep link `?project=`.
+- Delete: conversations/rooms handled per dialog, no orphans in API or DB.
+- Bot rail: shows only that bot's projects.
+
+### Messages (MSG)
+- Rooms: list, open, project rooms, bot rooms, direct chats, create/join, rename if offered, archive.
+- Send: text, unicode, long text, multiline, attachments/files, edit, delete, forward, reply threading, reactions.
+- Mentions: ACK, real dispatch, admission (one reply per mention), role/everyone tags, preview strip.
+- Members: count = rows, add, remove, roster agreement with the project crew.
+- Details: Members/Activity/Polls/Files tabs render honest states (never an invented value).
+- Realtime: second tab receives each message once; reconnect after restart has no duplicates.
+- Notifications: unread count, bell panel, mark-read.
+- Failures: unreadable room, zero-member room, missing group - typed errors, never a silent loop.
+
+### Kanban (K)
+- Boards: default + per project, scope switch, counts live, handshake state measured.
+- Cards: create via form, create via agent tool (same card in UI), edit every field, move stage via arrows AND via the dialog, priority, assignee, project, company, description, evidence, dependencies, estimate, blocked reason, progress, deadline, time tracking, comments.
+- Lifecycle: delete, duplicate, recurring, CSV export.
+- Views: search, filters (agent/company/project/priority), swimlanes, WIP limits, metrics history, bulk operations.
+- Realtime: two-tab sync exactly once; reload persistence; restart persistence on an isolated instance.
+- Failures: rejected move restores the previous stage with a typed error; no dead controls.
+
+### Cross-surface (X)
+- Bot added to project -> rail, crew, room agree live.
+- Room message -> notification/activity as designed.
+- Card <-> project board tab <-> bucket counts agree.
+- Restart persistence of every fact created in the sweep.
+- Console zero errors and server log zero new ERROR lines for the whole sweep.
+
+## Bug disposition (every FAIL)
+
+1. File `D-<n>` with severity (S1 blocks the surface, S2 wrong data/behavior, S3 cosmetic).
+2. One fix subagent per defect, exclusive write paths, gates in the report.
+3. Lead reviews the diff, runs the narrowest gate, re-runs the original prompt plus a changed variant.
+4. Regression pin: a unit/Rust test that would catch it again, or an explicit "no test possible: reason".
+5. S1/S2 must close before the surface is green; S3 is fixed after the surface is green or deferred with a reason.
+6. A defect that cannot be fixed in-session stays open in the register with its evidence - never silently dropped.
+
+## Definition of done for this plan
+
+- The coverage register has no `untested` rows for the four surfaces.
+- Every S1/S2 defect is closed or explicitly deferred by the operator with a reason.
+- Every originally failing case was re-run and passed (or is BLOCKED with a reason).
+- The ledger records exact counts, ids, paths, commands and exit codes.
+- The final summary lists cases run/passed/fixed/blocked and defects opened/closed/deferred per surface.
+
+---
+
+# Closed-loop operating protocol (advanced setup)
+
+One round = one full loop. Rounds repeat until the definition of done is met.
+
+```
+HUNT ──> FILE ──> TRIAGE ──> FIX ──> GATE ──> VERIFY ──> CLOSE / REGRESS ──> next round
+  ▲                                                                          │
+  └────────────────────────────--  (regressions reopen rows) ────────────────┘
+```
+
+| Stage | Owner | Output |
+|---|---|---|
+| HUNT | hunter lanes (read-only, one per surface) + the lead's live browser sweep | findings with evidence (endpoint or file:line, observed vs expected, repro) |
+| FILE | lead | one row in `PHOENIX_SWEEP_FINDINGS.md` (`BOT-`, `PRJ-`, `MSG-`, `KAN-`, `UX-`) or a `D-<n>` in the live-test register, with severity |
+| TRIAGE | lead | severity confirmed by effect, duplicate merged, owner path identified |
+| FIX | one fix lane per defect group, exclusive paths | diff + RED->GREEN test + gate report |
+| GATE | lead (never the lane alone) | narrowest gate re-run: typecheck+unit, or cargo check + isolated-DB test |
+| VERIFY | lead in the real browser (frontend) / gated tests (backend until a restart is authorized) | original prompt + a changed variant re-run |
+| CLOSE | lead | row marked fixed with evidence, or REGRESS back to FIX (max 2 attempts, then escalate) |
+
+## WIP and resource locks
+
+- At most one Cargo command at a time across all lanes (`CARGO_TARGET_DIR=C:\phx-t`, `-j 1`).
+- The isolated SurrealDB test store serves one run at a time (`Run-IsolatedDbTests.ps1`).
+- The in-app browser belongs to the lead only.
+- One owner per file: a lane's exclusive paths may not be edited by another lane until it reports. The ownership map is in `PHOENIX_SWEEP_FINDINGS.md`.
+- Max 8 concurrent lanes; a ninth request waits for a report.
+
+## Severity gates
+
+- S1 (surface unusable / data loss): fix immediately, before anything else.
+- S2 (wrong data, silent loss, lying UI): fix in the round; the surface is not green until closed.
+- S3 (cosmetic/papercut): batch after the surface's S2s are green, or defer with a reason.
+
+## Rules of the loop
+
+- A case that did not run is BLOCKED, never PASSED.
+- A provider outage is retried across up to 3 lanes, then BLOCKED - never FAIL, never PASS.
+- No fix merges blind: the lead reviews every diff and re-runs the gate.
+- No suppression, no weakened tests, no embedded DB, no commit/push without the operator.
+- Two failed fix attempts on one defect -> escalate with both reports; keep the row open.
+- Every closed row carries a regression pin (test) or an explicit "no test possible: reason".
+
+## Unattended rounds
+
+The loop can also run scheduled rounds through OpenCode's automation tools (a cron job that re-runs a hunt round). That spends model budget without an operator watching, so it is NOT enabled by default: enable it only with an explicit interval, a lane cap and a budget decision from the operator.
+
+## Hunter swarm and the shared queue (enhanced model)
+
+Goal: five different hunter varieties keep hunting on a rolling cadence, every finding lands in ONE common file, and a pool of fixer agents takes rows from that file, updates them with details, and completes them.
+
+### The five hunter varieties (each round rotates 2-3 of them)
+
+| Hunter | Looks for | Typical evidence |
+|---|---|---|
+| Contract | request/response shape vs what the client reads (envelopes, field names, aliases, types) | endpoint + client file:line |
+| Truth | dishonest values: invented defaults, empty-on-error, optimistic UI, "not reported" shown as 0 or ok | endpoint + observed vs expected |
+| Lifecycle | CRUD round-trips, by-name vs by-id, delete/archive orphans, idempotency, stale state | repro command |
+| Realtime | SSE/WS streams, two-tab sync, reconnect, duplicates, polling vs push | frame/HTTP slice |
+| Boundary | malformed ids, unknown handles, permissions, limits, oversized input, injection | repro command |
+
+### The single common file: the queue
+
+`PHOENIX_SWEEP_FINDINGS.md` is the one queue. The inventory tables hold existence and ownership; a row's STATE lives in the "Queue state" table at the bottom, one line per changed row:
+
+`ID | state | claimed by | attempt | details | verify-evidence | updated`
+
+States: `open -> claimed -> fixing -> gated -> verifying -> closed` (or `regressed` back to `fixing`, `escalated` after two failed attempts, `blocked` with a reason, `deferred` by the operator, `dup-of <ID>`). Absence of a row means `open`.
+
+### Write serialization (why hunters do not edit the file)
+
+Five agents appending to one file at the same time lose updates (read-modify-write races). Ruling: hunters are READ-ONLY and return their report; the queue owner (the lead, or the round's queue-writer agent) is the only writer of the common file. Fixers update their own state line through the same owner. This keeps ONE file and exactly one writer - the file stays the single source of truth.
+
+### Fixer pool
+
+- A fixer claims the highest-severity `open` row with a clear owner, sets `claimed`, and takes exclusive write paths.
+- It fixes, gates, and updates the line with the diff summary and gate exit codes (`gated`).
+- The verifier (a different agent, never the fixer) re-runs the original prompt and a changed variant, then sets `closed` with evidence, or `regressed` with the failure.
+- Two failed attempts -> `escalated` with both reports; the row stays visible.
+
+### WIP and resources (unchanged)
+
+Max 8 fixer lanes, one Cargo command at a time, one isolated-DB run, browser only in the lead, one owner per file. Hunters are read-only and do not consume write locks.
+
+### Cadence
+
+In-session rounds run while the operator is present; the overlapping 12h automation (`aut_2849ed78...`, overlap-guarded, expires 2027-01-16) keeps rounds running unattended. Each round: preflight -> hunt (rotating varieties) -> file -> claim -> fix -> gate -> verify -> close -> ledger.
+
 ## Planned gates and artifacts
 
 These commands are planned; no gate is passed merely because it appears here. Use the isolated fixture procedure in production plan §23.2, capture every command's exit code, and assert the discovered test count is nonzero.
