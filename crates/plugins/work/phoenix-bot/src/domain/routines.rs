@@ -13,4 +13,13 @@ pub struct BotRoutine {
     pub last_run_at: Option<DateTime<Utc>>,
     pub next_run_at: Option<DateTime<Utc>>,
     pub total_runs: u64,
+    /// The ordered steps the routine delivers, decoded from the stored row.
+    #[serde(default)]
+    pub steps: Vec<String>,
+    /// The schedule trigger exactly as stored (the consumer owns its shape).
+    #[serde(default)]
+    pub trigger: serde_json::Value,
+    /// The stored routine state verbatim (`active`, `paused`, ...).
+    #[serde(default)]
+    pub state: String,
 }

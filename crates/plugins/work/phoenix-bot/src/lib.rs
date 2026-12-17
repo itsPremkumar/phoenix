@@ -61,13 +61,13 @@ impl PhoenixTool for BotFleetTool {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec::new(
             "bot_fleet_manage",
-            "Create, inspect, edit, pause/resume, archive, or delete specialist bots, get or set a bot's model configuration, check fleet health, or read a bot's inbox and event history.",
+            "Create, inspect, edit, pause/resume, archive, or delete specialist bots, get or set a bot's model configuration, check fleet health, read a bot's inbox and event history, or list and create a bot's routines.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "get", "create", "update", "pause", "resume", "archive", "delete", "events", "health", "capabilities", "inbox", "model_get", "model_set", "model_clear"]
+                        "enum": ["list", "get", "create", "update", "pause", "resume", "archive", "delete", "events", "health", "capabilities", "inbox", "model_get", "model_set", "model_clear", "routine_list", "routine_create"]
                     },
                     "bot_id": { "type": "string" },
                     "name": { "type": "string" },
@@ -81,6 +81,8 @@ impl PhoenixTool for BotFleetTool {
                     "capabilities": { "type": "array", "items": { "type": "string" } },
                     "toolsets": { "type": "array", "items": { "type": "string" } },
                     "skills": { "type": "array", "items": { "type": "string" } },
+                    "steps": { "type": "array", "items": { "type": "string" }, "description": "The ordered steps a routine delivers" },
+                    "trigger": { "type": "object", "description": "The routine schedule, e.g. {\"schedule_type\":\"interval\",\"every_seconds\":3600} or {\"schedule_type\":\"cron\",\"spec\":{\"cron\":\"0 * * * *\"}}" },
                     "reason": { "type": "string" },
                     "state": { "type": "string" },
                     "limit": { "type": "integer", "default": 25 }
@@ -330,6 +332,46 @@ impl PhoenixTool for BotFleetTool {
                     Ok(inbox) => ToolOutput::ok(format!("Inbox for '{bot_id}'"))
                         .with_structured(serde_json::to_value(inbox).unwrap_or_default()),
                     Err(err) => ToolOutput::error(format!("Failed to get inbox: {err}")),
+                }
+            }
+            "routine_list" => {
+                let Some(bot_id) = arguments["bot_id"].as_str() else {
+                    return ToolOutput::error("bot_id is required for routine_list action");
+                };
+                match self.service.list_routines(bot_id).await {
+                    Ok(routines) => ToolOutput::ok(format!(
+                        "Found {} routines for bot '{bot_id}'",
+                        routines.len()
+                    ))
+                    .with_structured(json!({ "bot_id": bot_id, "routines": routines })),
+                    Err(err) => ToolOutput::error(format!("Failed to list bot routines: {err}")),
+                }
+            }
+            "routine_create" => {
+                let Some(bot_id) = arguments["bot_id"].as_str() else {
+                    return ToolOutput::error("bot_id is required for routine_create action");
+                };
+                let Some(name) = arguments["name"].as_str() else {
+                    return ToolOutput::error("name is required for routine_create action");
+                };
+                let Some(trigger) = arguments.get("trigger").filter(|value| value.is_object())
+                else {
+                    return ToolOutput::error(
+                        "trigger is required for routine_create and must be an object, e.g. {\"schedule_type\":\"interval\",\"every_seconds\":3600}",
+                    );
+                };
+                let steps = str_list(&arguments["steps"]);
+                match self
+                    .service
+                    .create_routine(bot_id, name, steps, trigger.clone())
+                    .await
+                {
+                    Ok(routine) => ToolOutput::ok(format!(
+                        "Created routine '{}' for bot '{}' (id '{}')",
+                        routine.name, bot_id, routine.id
+                    ))
+                    .with_structured(serde_json::to_value(routine).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to create bot routine: {err}")),
                 }
             }
             other => ToolOutput::error(format!("Unsupported bot action: {other}")),

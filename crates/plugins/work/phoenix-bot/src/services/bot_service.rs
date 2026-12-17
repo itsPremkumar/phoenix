@@ -4,7 +4,7 @@ use crate::scope::{BotMemoryScope, ResolvedBotModel};
 use crate::storage::{BotProfileRepository, SETTINGS_CONFLICT_PREFIX};
 use chrono::Utc;
 use phoenix_storage_surrealdb::{
-    redact_secrets_in_value, BotRosterRow, BotSectionRow, BotSettingsRow,
+    redact_secrets_in_value, BotRosterRow, BotRoutineRow, BotSectionRow, BotSettingsRow,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -386,6 +386,60 @@ impl BotService {
 
     pub async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String> {
         self.repo.list_routines(bot_name).await
+    }
+
+    /// Create one routine for a bot from the agent surface. `name` is the
+    /// routine's stable key per bot, so a duplicate is refused instead of
+    /// replaced; `trigger` is stored verbatim for the routine consumer.
+    pub async fn create_routine(
+        &self,
+        bot_name: &str,
+        name: &str,
+        steps: Vec<String>,
+        trigger: serde_json::Value,
+    ) -> Result<BotRoutine, String> {
+        let bot_name = bot_name.trim();
+        if bot_name.is_empty() {
+            return Err("bot_id is required to create a routine".into());
+        }
+        let name = name.trim();
+        if name.is_empty() || name.len() > 128 {
+            return Err("routine name must contain 1-128 bytes".into());
+        }
+        let steps: Vec<String> = steps
+            .into_iter()
+            .map(|step| step.trim().to_string())
+            .filter(|step| !step.is_empty())
+            .collect();
+        if steps.is_empty() {
+            return Err("a routine needs at least one non-empty step".into());
+        }
+        if !trigger.is_object() {
+            return Err("trigger must be a JSON object describing the schedule".into());
+        }
+        if self
+            .repo
+            .list_routines(bot_name)
+            .await?
+            .iter()
+            .any(|routine| routine.name == name)
+        {
+            return Err(format!(
+                "routine '{name}' already exists for bot '{bot_name}'"
+            ));
+        }
+        let row = BotRoutineRow {
+            id: format!("brtn_{}", phoenix_core::MemoryId::new().simple()),
+            bot_name: bot_name.to_string(),
+            name: name.to_string(),
+            steps: serde_json::to_string(&steps).map_err(|error| error.to_string())?,
+            trigger: trigger.to_string(),
+            state: "active".into(),
+            runs: 0,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: None,
+        };
+        self.repo.insert_routine(row).await
     }
 
     pub async fn forge(
@@ -907,6 +961,7 @@ mod tests {
     #[derive(Default)]
     struct SettingsStore {
         rows: BTreeMap<(String, String, String), BotSettingsRow>,
+        routines: BTreeMap<(String, String), BotRoutine>,
     }
 
     /// The backing roster and section rows, keyed like the real repository:
@@ -1141,8 +1196,36 @@ mod tests {
             Err(unused())
         }
 
-        async fn list_routines(&self, _bot_name: &str) -> Result<Vec<BotRoutine>, String> {
-            Err(unused())
+        async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String> {
+            Ok(self
+                .rows()
+                .routines
+                .iter()
+                .filter(|((owner, bot), _)| owner == &self.owner && bot == bot_name)
+                .map(|(_, routine)| routine.clone())
+                .collect())
+        }
+
+        async fn insert_routine(&self, row: BotRoutineRow) -> Result<BotRoutine, String> {
+            let routine = BotRoutine {
+                id: row.id,
+                bot_id: row.bot_name.clone(),
+                name: row.name.clone(),
+                description: Some(row.steps.clone()).filter(|value| !value.is_empty()),
+                cron_expression: Some(row.trigger.clone()).filter(|value| !value.is_empty()),
+                interval_seconds: None,
+                enabled: !matches!(row.state.as_str(), "disabled" | "paused"),
+                last_run_at: None,
+                next_run_at: None,
+                total_runs: row.runs.max(0) as u64,
+                steps: serde_json::from_str(&row.steps).unwrap_or_default(),
+                trigger: serde_json::from_str(&row.trigger).unwrap_or(serde_json::Value::Null),
+                state: row.state,
+            };
+            self.rows()
+                .routines
+                .insert((self.owner.clone(), row.bot_name), routine.clone());
+            Ok(routine)
         }
 
         async fn list_bot_settings(&self, bot_name: &str) -> Result<Vec<BotSettingsRow>, String> {
@@ -1701,5 +1784,72 @@ mod tests {
         assert!(!service.delete_section(&created.id).await?);
         assert_eq!(service.list_sections().await?.len(), 1);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn routine_create_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+        let service = BotService::new(Arc::new(repo("alice", store())));
+
+        let created = service
+            .create_routine(
+                "ops",
+                "hourly check",
+                vec!["  read the queue  ".into(), String::new()],
+                json!({ "schedule_type": "interval", "every_seconds": 3600 }),
+            )
+            .await?;
+        assert_eq!(created.bot_id, "ops");
+        assert_eq!(created.name, "hourly check");
+        assert_eq!(created.steps, vec!["read the queue".to_string()]);
+        assert_eq!(created.trigger["every_seconds"], json!(3600));
+        assert!(created.enabled);
+
+        let listed = service.list_routines("ops").await?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, created.id);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_routine_name_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let service = BotService::new(Arc::new(repo("alice", store())));
+        let trigger = json!({ "schedule_type": "interval", "every_seconds": 60 });
+
+        service
+            .create_routine("ops", "minute", vec!["tick".into()], trigger.clone())
+            .await?;
+        let duplicate = service
+            .create_routine("ops", "minute", vec!["tock".into()], trigger)
+            .await;
+        assert!(duplicate.is_err());
+        assert_eq!(service.list_routines("ops").await?.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_routine_without_steps_or_with_a_non_object_trigger_is_refused() {
+        let service = BotService::new(Arc::new(repo("alice", store())));
+        let trigger = json!({ "schedule_type": "interval", "every_seconds": 60 });
+
+        assert!(service
+            .create_routine("ops", "empty", Vec::new(), trigger.clone())
+            .await
+            .is_err());
+        assert!(service
+            .create_routine("ops", "blank", vec!["   ".into()], trigger.clone())
+            .await
+            .is_err());
+        assert!(service
+            .create_routine("ops", "  ", vec!["tick".into()], trigger.clone())
+            .await
+            .is_err());
+        assert!(service
+            .create_routine("ops", "bad trigger", vec!["tick".into()], json!("hourly"))
+            .await
+            .is_err());
+        assert!(service
+            .create_routine("", "no bot", vec!["tick".into()], trigger)
+            .await
+            .is_err());
     }
 }

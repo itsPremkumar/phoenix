@@ -147,6 +147,51 @@ impl SurrealBotStore {
                 .unwrap_or_else(|_| Utc::now()),
         }
     }
+
+    /// Decode one stored routine row. The steps and trigger are JSON text the
+    /// routine consumer owns, so an unreadable value is a storage error rather
+    /// than a silently empty routine.
+    fn routine_from_row(
+        row: phoenix_storage_surrealdb::BotRoutineRow,
+    ) -> Result<BotRoutine, String> {
+        let phoenix_storage_surrealdb::BotRoutineRow {
+            id,
+            bot_name,
+            name,
+            steps: raw_steps,
+            trigger: raw_trigger,
+            state,
+            runs,
+            ..
+        } = row;
+        let steps: Vec<String> = if raw_steps.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(&raw_steps)
+                .map_err(|error| format!("routine '{name}' has unreadable steps: {error}"))?
+        };
+        let trigger: serde_json::Value = if raw_trigger.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(&raw_trigger)
+                .map_err(|error| format!("routine '{name}' has an unreadable trigger: {error}"))?
+        };
+        Ok(BotRoutine {
+            id,
+            bot_id: bot_name,
+            name,
+            description: Some(raw_steps.clone()).filter(|value| !value.is_empty()),
+            cron_expression: Some(raw_trigger.clone()).filter(|value| !value.is_empty()),
+            interval_seconds: None,
+            enabled: !matches!(state.as_str(), "disabled" | "paused"),
+            last_run_at: None,
+            next_run_at: None,
+            total_runs: runs.max(0) as u64,
+            steps,
+            trigger,
+            state,
+        })
+    }
 }
 
 #[async_trait]
@@ -625,21 +670,18 @@ impl BotProfileRepository for SurrealBotStore {
             .list_routines(bot_name)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| BotRoutine {
-                id: row.id,
-                bot_id: row.bot_name,
-                name: row.name,
-                description: Some(row.steps).filter(|value| !value.is_empty()),
-                cron_expression: Some(row.trigger).filter(|value| !value.is_empty()),
-                interval_seconds: None,
-                enabled: !matches!(row.state.as_str(), "disabled" | "paused"),
-                last_run_at: None,
-                next_run_at: None,
-                total_runs: row.runs.max(0) as u64,
-            })
-            .collect())
+        rows.into_iter().map(Self::routine_from_row).collect()
+    }
+
+    async fn insert_routine(
+        &self,
+        row: phoenix_storage_surrealdb::BotRoutineRow,
+    ) -> Result<BotRoutine, String> {
+        let Some(repo) = &self.config_repo else {
+            return Err("the routine repository is not mounted".into());
+        };
+        repo.insert_routine(&row).await.map_err(|e| e.to_string())?;
+        Self::routine_from_row(row)
     }
 
     async fn list_bot_settings(

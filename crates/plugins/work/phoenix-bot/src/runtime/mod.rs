@@ -111,7 +111,10 @@ pub(crate) fn compose_soul(
     }
 
     if !added {
-        return profile.soul.clone();
+        return profile
+            .soul
+            .clone()
+            .filter(|soul| !soul.trim().is_empty());
     }
     Some(soul)
 }

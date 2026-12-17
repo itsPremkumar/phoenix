@@ -1,6 +1,6 @@
 use crate::domain::*;
 use async_trait::async_trait;
-use phoenix_storage_surrealdb::{BotRosterRow, BotSectionRow, BotSettingsRow};
+use phoenix_storage_surrealdb::{BotRosterRow, BotRoutineRow, BotSectionRow, BotSettingsRow};
 
 /// Prefix a settings-store conflict carries across the `String`-error trait
 /// boundary. The real repository rejects a stale optimistic-concurrency token
@@ -86,6 +86,9 @@ pub trait BotProfileRepository: Send + Sync {
     async fn set_model_config(&self, config: BotModelConfig) -> Result<BotModelConfig, String>;
     async fn clear_model_config(&self, bot_name: &str) -> Result<bool, String>;
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutine>, String>;
+    /// Store one routine row and answer with the routine as it was stored.
+    /// The caller owns validation; the row is the durable shape.
+    async fn insert_routine(&self, row: BotRoutineRow) -> Result<BotRoutine, String>;
 
     /// Every stored settings section for one bot, ordered by section name.
     async fn list_bot_settings(&self, bot_name: &str) -> Result<Vec<BotSettingsRow>, String>;
