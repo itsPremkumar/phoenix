@@ -1,4 +1,4 @@
-import { get, send } from "./http";
+import { get, send, asList } from "./http";
 import type {
   ProjectConstitution,
   ProjectDecision,
@@ -108,8 +108,20 @@ export async function routeTaskType(taskType: string): Promise<{ primary: string
   return send("/bots/route-task", "POST", { task_type: taskType });
 }
 
-export async function fetchOpsAdvice(currentWorkers = 1): Promise<{ recommendation: string; max_workers: number; model_class: string; reasons: string[] }> {
-  return get(`/ops/advice?current_workers=${currentWorkers}`);
+/** One row of GET /api/ops/advice: the resource monitor's severity-tagged advice. */
+export interface OpsAdviceRow {
+  severity: string | null;
+  advice: string | null;
+}
+
+export async function fetchOpsAdvice(currentWorkers = 1): Promise<OpsAdviceRow[]> {
+  // The Rust route answers {data: [{severity, advice}]} (operations.rs
+  // ops_advice); it never sends a recommendation/worker/model-class block.
+  const d = await get<Record<string, unknown>>(`/ops/advice?current_workers=${currentWorkers}`);
+  return asList(d, ["data"]).map((row) => ({
+    severity: typeof row.severity === "string" ? row.severity : null,
+    advice: typeof row.advice === "string" ? row.advice : null,
+  }));
 }
 
 export async function evaluatePolicy(action: string, actor = "*", projectId = "*"): Promise<{ verdict: string; reason: string }> {
@@ -195,17 +207,92 @@ export async function acceptHandoff(projectId: string, handoffId: string, toBot:
   return send(`/projects/${enc(projectId)}/handoffs/${enc(handoffId)}/accept`, "POST", { to_bot: toBot });
 }
 
-export async function fetchSkillUsage(): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ usage: Array<Record<string, unknown>> }>(`/skills/usage`);
-  return d.usage || [];
+/** One telemetry row of GET /api/skills/usage. */
+export interface SkillUsageRow {
+  skill_name: string;
+  count: number | null;
+  last_used_at: string | null;
 }
 
-export async function fetchCuratorReport(): Promise<Record<string, unknown>> {
-  return get(`/skills/curator`);
+export async function fetchSkillUsage(): Promise<SkillUsageRow[]> {
+  // The Rust route answers {data: [{skill_name, count, last_used_at}]}
+  // (evolution/skills.rs usage).
+  const d = await get<Record<string, unknown>>(`/skills/usage`);
+  return asList(d, ["data"]).map((row) => ({
+    skill_name: typeof row.skill_name === "string" ? row.skill_name : "",
+    count: typeof row.count === "number" ? row.count : null,
+    last_used_at: typeof row.last_used_at === "string" ? row.last_used_at : null,
+  }));
 }
 
-export async function runCurator(dryRun = true): Promise<Record<string, unknown>> {
-  return send(`/skills/curator/run?dry_run=${dryRun ? "true" : "false"}&suggest_merges=true`, "POST", {});
+/** One tier row of GET /api/skills/curator (tier_json). */
+export interface CuratorTierRow {
+  skill_name: string;
+  tier: string;
+  reason: string | null;
+  promoted_at: string | null;
+  updated_at: string | null;
+}
+
+/** One curator-log row (curator_json); `detail` is the stored JSON, already parsed. */
+export interface CuratorLogRow {
+  id: string;
+  action: string;
+  skill_name: string | null;
+  detail: unknown;
+  created_at: string | null;
+}
+
+export interface CuratorReport {
+  tiers: CuratorTierRow[];
+  recent: CuratorLogRow[];
+}
+
+export async function fetchCuratorReport(): Promise<CuratorReport> {
+  // The Rust route answers {tiers, recent} (evolution/skills.rs
+  // curator_status); there is no states/last_summary/run_count block.
+  const d = await get<Record<string, unknown>>(`/skills/curator`);
+  return {
+    tiers: asList(d, ["tiers"]).map((row) => ({
+      skill_name: typeof row.skill_name === "string" ? row.skill_name : "",
+      tier: typeof row.tier === "string" ? row.tier : "",
+      reason: typeof row.reason === "string" ? row.reason : null,
+      promoted_at: typeof row.promoted_at === "string" ? row.promoted_at : null,
+      updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+    })),
+    recent: asList(d, ["recent"]).map((row) => ({
+      id: typeof row.id === "string" ? row.id : "",
+      action: typeof row.action === "string" ? row.action : "",
+      skill_name: typeof row.skill_name === "string" ? row.skill_name : null,
+      detail: row.detail ?? null,
+      created_at: typeof row.created_at === "string" ? row.created_at : null,
+    })),
+  };
+}
+
+/** The counts a curator pass (or its log detail) reports. */
+export interface CuratorCounts {
+  observed: number | null;
+  promoted: number | null;
+}
+
+/** Read `{observed, promoted}` from an answer or a parsed log detail. */
+export function curatorCounts(value: unknown): CuratorCounts {
+  const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return {
+    observed: typeof record.observed === "number" ? record.observed : null,
+    promoted: typeof record.promoted === "number" ? record.promoted : null,
+  };
+}
+
+/**
+ * Run one curator pass. The route (evolution/skills.rs run_curator) ignores
+ * `dry_run` and `suggest_merges` and always writes tiers, so no flag is sent
+ * and callers must label the action as a real pass, not a dry run.
+ */
+export async function runCurator(): Promise<CuratorCounts> {
+  const d = await send<Record<string, unknown>>(`/skills/curator/run`, "POST", {});
+  return curatorCounts(d);
 }
 
 export async function fetchSkillTiers(): Promise<Array<Record<string, unknown>>> {

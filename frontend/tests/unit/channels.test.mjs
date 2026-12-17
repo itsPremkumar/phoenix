@@ -83,7 +83,7 @@ const httpUrl = toDataUrl(httpCode);
 let channelsCode = transpile(read("../../src/lib/channels.ts"));
 channelsCode = channelsCode.replace(/from\s+"\.\/http"/g, `from "${httpUrl}"`);
 assert.equal(channelsCode.includes('"./http"'), false, "channels.ts http specifier survived");
-const { channelStatus, listProviders, listConnections, larkStatus, saveChannelRuntimeConfig } = await import(toDataUrl(channelsCode));
+const { channelStatus, restartChannel, listProviders, listConnections, larkStatus, saveChannelRuntimeConfig } = await import(toDataUrl(channelsCode));
 const { setResponses, recorded, ApiClientError } = await import(apiClientUrl);
 
 // Verbatim from the live Gateway (GET /api/channels, 10 channels, all disabled).
@@ -148,6 +148,51 @@ test("channelStatus still tolerates an array-shaped channels payload", async () 
     ],
   );
 });
+
+/* ── The Rust roster rows ──────────────────────────────────────────────────
+ *
+ * GET /api/channels is served by phoenix_channels::routes::list_channels
+ * (crates/plugins/protocols/phoenix-channels/src/routes.rs):
+ *   {channels: [{id, state, enabled, respond_to, allowed_users}], count}
+ * `state` is the adapter health ("ok" | "degraded" | "unavailable"). The client
+ * used to read `name`/`channel` and `connected`/`running`, so every row had a
+ * blank label, duplicate React keys and a healthy adapter counted as "0
+ * running" - and Restart posted /channels//restart with an empty id.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+// Verbatim shape from the Rust route.
+const RUST_CHANNELS = {
+  channels: [
+    { id: "telegram", state: "ok", enabled: true, respond_to: "auto", allowed_users: 2 },
+    { id: "slack", state: "unavailable", enabled: true, respond_to: "mention", allowed_users: 0 },
+    { id: "discord", state: "ok", enabled: false, respond_to: null, allowed_users: 0 },
+  ],
+  count: 3,
+};
+
+test("channelStatus reads the Rust roster rows by id and derives running from enabled/state", async () => {
+  setResponses([{ body: RUST_CHANNELS }]);
+  const channels = await channelStatus();
+
+  assert.deepEqual(channels.map((c) => c.name), ["telegram", "slack", "discord"], "the id is the only label");
+  assert.deepEqual(
+    channels.map((c) => c.connected),
+    [true, false, false],
+    "a healthy enabled adapter is running; unavailable or disabled is not",
+  );
+  assert.deepEqual(channels.map((c) => c.status), ["ok", "unavailable", "ok"]);
+  assert.deepEqual(channels.map((c) => c.enabled), [true, true, false]);
+});
+
+test("Restart addresses the roster id, not a blank label", async () => {
+  setResponses([{ body: RUST_CHANNELS }]);
+  const [first] = await channelStatus();
+  setResponses([{ body: { message: "restart recorded" } }]);
+  await restartChannel(first.name);
+  assert.equal(recorded()[0].path, "/channels/telegram/restart", "the restart path carries the real roster id");
+  assert.equal(recorded()[0].method, "POST");
+});
+
 
 test("listProviders and listConnections read their envelope arrays", async () => {
   setResponses([

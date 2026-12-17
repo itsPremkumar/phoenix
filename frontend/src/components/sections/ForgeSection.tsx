@@ -175,11 +175,13 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [view, setView] = useState<WorkshopView>("proposals");
 
   const [dName, setDName] = useState("");
+  const [dTitle, setDTitle] = useState("");
   const [dDesc, setDDesc] = useState("");
-  const [dSteps, setDSteps] = useState("[]");
-  const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
+  const [dSources, setDSources] = useState("");
+  const [draft, setDraft] = useState<SkillEvolutionProposal | null>(null);
   const [pMarkdown, setPMarkdown] = useState("");
   const [propSkill, setPropSkill] = useState("");
+  const [propTitle, setPropTitle] = useState("");
   const [propCandidate, setPropCandidate] = useState("");
   const [propEvidence, setPropEvidence] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -244,17 +246,16 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     setDraft(null);
     setBusy(true);
     try {
-      if (!dName.trim()) throw new Error("Skill name is required.");
-      const steps = parseJson(dSteps, "Steps");
-      if (!Array.isArray(steps)) throw new Error("Steps must be a JSON array of step objects.");
+      const sources = dSources.split("\n").map((s) => s.trim()).filter(Boolean);
+      if (sources.length === 0) throw new Error("At least one source skill is required.");
       const out = await distillSkillDraft({
-        name: dName.trim(),
-        description: dDesc,
-        steps: steps as Array<Record<string, unknown>>,
+        sources,
+        ...(dName.trim() ? { name: dName.trim() } : {}),
+        ...(dTitle.trim() ? { title: dTitle.trim() } : {}),
       });
       setDraft(out);
-      setPMarkdown(typeof out.markdown_content === "string" ? out.markdown_content : "");
-      props.onNotice("Distill finished — review the draft below before publishing.");
+      setPMarkdown(typeof out.body === "string" ? out.body : "");
+      props.onNotice(`Distilled proposal ${out.id || "(id not returned)"} from ${sources.length} source(s) — review the body below before publishing.`);
     } catch (e) {
       setFormError(errMsg(e));
     } finally {
@@ -267,12 +268,14 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     setBusy(true);
     try {
       if (!dName.trim()) throw new Error("Skill name is required.");
+      if (!dTitle.trim()) throw new Error("Proposal title is required.");
       const out = await publishSkillDraft({
-        name: dName.trim(),
-        description: dDesc,
-        markdown_content: pMarkdown,
+        skill_name: dName.trim(),
+        title: dTitle.trim(),
+        body: pMarkdown,
+        rationale: dDesc,
       });
-      props.onNotice(`Publish answered: ${summarize(out)}`);
+      props.onNotice(`Publish stored proposal ${out.id || "(id not returned)"} with state ${out.status} — the active skill was not modified.`);
       setDraft(null);
     } catch (e) {
       setFormError(errMsg(e));
@@ -286,6 +289,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     setBusy(true);
     try {
       if (!propSkill.trim()) throw new Error("Skill name is required.");
+      if (!propTitle.trim()) throw new Error("Proposal title is required.");
       if (!propCandidate.trim()) throw new Error("Candidate markdown is required.");
       const evidence = propEvidence
         .split("\n")
@@ -293,7 +297,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         .filter(Boolean);
       const created = await proposeSkillEvolution({
         skill_name: propSkill.trim(),
-        candidate_markdown: propCandidate,
+        title: propTitle.trim(),
+        body: propCandidate,
         evidence,
       });
       props.onNotice(
@@ -308,8 +313,6 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
       setBusy(false);
     }
   };
-
-  const draftFindings = draft && Array.isArray(draft.findings) ? (draft.findings as unknown[]) : [];
 
   return (
     <div className="space-y-4">
@@ -473,17 +476,20 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 <Field label="Skill name">
                   <input className={inputCls} value={dName} onChange={(e) => setDName(e.target.value)} placeholder="research" />
                 </Field>
-                <Field label="Description">
-                  <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="What this skill does" />
+                <Field label="Proposal title" hint="Stored as the proposal's title; required to publish.">
+                  <input className={inputCls} value={dTitle} onChange={(e) => setDTitle(e.target.value)} placeholder="Sharper research skill" />
                 </Field>
-                <Field label="Steps (JSON array)" hint='e.g. [{"op": "read"}, {"op": "summarize"}]'>
-                  <textarea className={`${inputCls} font-mono h-20`} value={dSteps} onChange={(e) => setDSteps(e.target.value)} />
+                <Field label="Rationale / description" hint="Stored with a published proposal.">
+                  <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="Why this skill exists" />
+                </Field>
+                <Field label="Sources for distill (one per line)" hint="Skill names the distiller merges; at least one is required.">
+                  <textarea className={`${inputCls} font-mono h-20`} value={dSources} onChange={(e) => setDSources(e.target.value)} placeholder={"research\nwriting"} />
                 </Field>
                 <div className="flex gap-1.5 flex-wrap">
                   <Btn disabled={busy} onClick={onDistill}>
                     Distill draft
                   </Btn>
-                  <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: publishes exactly the markdown shown below">
+                  <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={onPublish} ariaLabel="Publish: stores the markdown shown below as a review proposal">
                     <Plus className="size-3.5" /> Publish
                   </Btn>
                 </div>
@@ -492,20 +498,12 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 {draft && (
                   <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-semibold">Draft: {String(draft.name ?? dName)}</span>
-                      {typeof draft.is_valid === "boolean" && (
-                        <Badge tone={draft.is_valid ? "green" : "amber"}>
-                          is_valid: {String(draft.is_valid)}
-                        </Badge>
-                      )}
+                      <span className="text-xs font-semibold">Draft: {strField(draft, "title") || draft.skill_name || dName || "(untitled)"}</span>
+                      <Badge tone={statusTone(draft.status)}>{draft.status}</Badge>
                       <BasisChips record={draft} />
                     </div>
-                    {draftFindings.map((f, i) => (
-                      <p key={i} className="text-xs text-muted-foreground">
-                        {String(f)}
-                      </p>
-                    ))}
-                    <Field label="Markdown to publish (exactly what is written)" hint="Publishing writes a real file via the gateway; 409/422 answers surface above.">
+                    {strField(draft, "rationale") && <p className="text-xs text-muted-foreground">{strField(draft, "rationale")}</p>}
+                    <Field label="Markdown to publish (sent as body)" hint="Publish stores a review proposal; it does not replace the active skill.">
                       <textarea
                         className={`${inputCls} font-mono h-32`}
                         value={pMarkdown}
@@ -516,8 +514,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 )}
 
                 <p className="text-xs text-muted-foreground">
-                  Distill is a draft builder only — nothing is written until Publish. Publish answers with{" "}
-                  <span className="font-mono">{"{status, name, path}"}</span> or a 409/422 rejection.
+                  Distill turns source skills into a stored proposal; Publish stores the authored markdown as a proposal
+                  for review. Neither changes the active skill, and both answer with the proposal record.
                 </p>
               </div>
             </SettingsCard>
@@ -526,6 +524,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
               <div className="py-3 space-y-2">
                 <Field label="Existing skill name">
                   <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
+                </Field>
+                <Field label="Proposal title">
+                  <input className={inputCls} value={propTitle} onChange={(e) => setPropTitle(e.target.value)} placeholder="Research v2" />
                 </Field>
                 <Field label="Candidate markdown" hint="The full replacement body for the skill.">
                   <textarea

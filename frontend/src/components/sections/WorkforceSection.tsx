@@ -12,7 +12,7 @@ import { absoluteStamp, relTime } from "@/lib/time";
 import { listProjects } from "@/lib/projects";
 import {
   fetchInbox, sendDM, ackDM, fetchPresence, fetchProjectState, fetchSkillUsage,
-  fetchCuratorReport, runCurator, fetchBlueprints, launchBlueprint, fetchBenchmarkSuites,
+  fetchCuratorReport, runCurator, curatorCounts, fetchBlueprints, launchBlueprint, fetchBenchmarkSuites,
   runBenchmarkSuite, fetchConsoleInsights, fetchOpsAdvice, listCouncilCases, fetchPendingApprovals,
   decideApproval, localEndpointHealth, fetchWarRoomData, resolveApprovalRequest,
   createCheckpoint, restoreCheckpoint, probeCanary,
@@ -346,21 +346,33 @@ function CuratorTab(props: { refreshToken: number }) {
     setRunning(true);
     setResult(null);
     try {
-      const r = (await runCurator(true)) as { transitions?: { staled?: string[]; archived?: string[] }; merge_suggestions?: string[][] };
-      const t = r.transitions || {};
-      setResult(`Dry run: stale ${(t.staled || []).length}, archive ${(t.archived || []).length}, merge groups ${(r.merge_suggestions || []).length}.`);
+      const counts = await runCurator();
+      setResult(
+        `Curator pass complete: observed ${counts.observed ?? "not reported"}, promoted ${counts.promoted ?? "not reported"}. Skill tiers were updated.`,
+      );
       report.reload();
+      usage.reload();
     } catch (e) {
       setResult(errMsg(e));
     } finally {
       setRunning(false);
     }
   };
-  const states = (report.data as { states?: Record<string, string>; last_summary?: string; run_count?: number } | null);
+  // The log is newest-first (skill_repository orders by created_at DESC), so
+  // the first `run` entry is the most recent pass.
+  const latestRun = report.data?.recent.find((entry) => entry.action === "run");
+  const latestCounts = latestRun ? curatorCounts(latestRun.detail) : null;
   return (
     <div className="grid gap-3 md:grid-cols-2">
-      <Panel title="Skill curator" hint="Lifecycle states. Archives are recoverable; nothing is deleted."
-        actions={<Btn variant="ghost" onClick={run} disabled={running}>{running ? "Running…" : "Dry-run pass"}</Btn>}>
+      <Panel
+        title="Skill curator"
+        hint="Stored tier rows and the most recent pass. A pass changes skill tiers; it is not a dry run."
+        actions={
+          <Btn variant="ghost" onClick={run} disabled={running} ariaLabel="Run curator pass: changes skill tiers">
+            {running ? "Running…" : "Run curator pass"}
+          </Btn>
+        }
+      >
         <StateBoundary
           loading={report.loading}
           error={report.error}
@@ -368,20 +380,26 @@ function CuratorTab(props: { refreshToken: number }) {
           skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
         >
           <div className="text-xs space-y-1.5">
-            {/* `?? 0` printed a measured-looking "runs: 0" for a build that did
-                not report the counter. Only a real measurement is a number. */}
             <p className="text-muted-foreground">
-              {states?.last_summary || "No run yet."} ·{" "}
-              {typeof states?.run_count === "number"
-                ? `runs: ${states.run_count}`
-                : "runs: not reported"}
+              {latestCounts
+                ? `Latest pass: observed ${latestCounts.observed ?? "not reported"}, promoted ${latestCounts.promoted ?? "not reported"} · ${report.data?.recent.length ?? 0} log row(s)`
+                : "No curator run recorded yet."}
             </p>
             {result && <p>{result}</p>}
-            <ul className="space-y-1">
-              {Object.entries(states?.states || {}).map(([name, st]) => (
-                <li key={name} className="flex items-center gap-2"><span className="font-mono">{name}</span><Badge tone={st === "active" ? "green" : "amber"}>{st}</Badge></li>
-              ))}
-            </ul>
+            {(report.data?.tiers.length ?? 0) === 0 ? (
+              <p className="text-muted-foreground">No skill tier rows are stored yet.</p>
+            ) : (
+              <ul className="space-y-1">
+                {report.data?.tiers.map((tier) => (
+                  <li key={tier.skill_name} className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono">{tier.skill_name || "(unnamed skill)"}</span>
+                    <Badge tone={curatorTierTone(tier.tier)}>{tier.tier || "tier not reported"}</Badge>
+                    {tier.reason && <span className="text-muted-foreground">{tier.reason}</span>}
+                    {tier.updated_at && <span className="ml-auto text-muted-foreground">{relTime(tier.updated_at) ?? tier.updated_at}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </StateBoundary>
       </Panel>
@@ -395,11 +413,13 @@ function CuratorTab(props: { refreshToken: number }) {
           skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
         >
           <ul className="space-y-1 text-xs">
-            {((usage.data ?? []) as Array<{ name?: string; uses?: number; created_by?: string }>).slice(0, 20).map((u, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <span className="font-mono">{u.name}</span>
-                <span className="text-muted-foreground">×{u.uses}</span>
-                <Badge tone="gray">{u.created_by}</Badge>
+            {(usage.data ?? []).slice(0, 20).map((u, i) => (
+              <li key={`${u.skill_name}-${i}`} className="flex items-center gap-2">
+                <span className="font-mono">{u.skill_name || "(unnamed skill)"}</span>
+                <span className="text-muted-foreground">{u.count === null ? "count not reported" : `×${u.count}`}</span>
+                <span className="ml-auto text-muted-foreground">
+                  {u.last_used_at ? relTime(u.last_used_at) ?? u.last_used_at : "never used"}
+                </span>
               </li>
             ))}
           </ul>
@@ -407,6 +427,15 @@ function CuratorTab(props: { refreshToken: number }) {
       </Panel>
     </div>
   );
+}
+
+/** Tier tone from the stored tier name (SkillTier::as_str). */
+function curatorTierTone(tier: string): "green" | "blue" | "red" | "amber" | "gray" {
+  if (tier === "graduated") return "green";
+  if (tier === "loadable") return "blue";
+  if (tier === "candidate") return "amber";
+  if (tier === "quarantined") return "red";
+  return "gray";
 }
 
 function AutomationTab(props: { refreshToken: number }) {
@@ -580,14 +609,20 @@ function InsightsTab(props: { refreshToken: number }) {
             loading={advice.loading}
             error={advice.error}
             onRetry={advice.reload}
-            empty={!advice.data}
+            empty={(advice.data?.length ?? 0) === 0}
             emptyState={<p className="text-xs text-muted-foreground">No autonomy advice reported.</p>}
             skeleton={<p className="text-xs text-muted-foreground">Loading…</p>}
           >
             {advice.data && (
               <div className="text-xs space-y-1">
-                <p><Badge tone="blue">{advice.data.recommendation}</Badge> · max workers {advice.data.max_workers} · {advice.data.model_class} models</p>
-                {advice.data.reasons.map((r, i) => (<p key={i} className="text-muted-foreground">• {r}</p>))}
+                {advice.data.map((row, i) => (
+                  <p key={i} className="flex items-start gap-1.5">
+                    <Badge tone={row.severity === "error" || row.severity === "critical" ? "red" : row.severity === "warning" ? "amber" : "blue"}>
+                      {row.severity ?? "severity not reported"}
+                    </Badge>
+                    <span className="text-muted-foreground">{row.advice ?? "advice text not reported"}</span>
+                  </p>
+                ))}
               </div>
             )}
           </StateBoundary>

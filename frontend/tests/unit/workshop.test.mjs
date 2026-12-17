@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import ts from "typescript";
-import { assertRustRoutes, assertParityWired, coreMount, parityMount } from "../support/rust-route-contract.mjs";
+import { assertRustRoutes, assertParityWired, assertHostFamilyWired, parityMount } from "../support/rust-route-contract.mjs";
 import { installFetchTransport, restoreFetchTransport } from "../support/transitive-import-stubs.mjs";
 
 afterEach(restoreFetchTransport);
@@ -113,32 +113,70 @@ test("proposal records keep the API's own validation/evidence/rejection labels v
   assert.equal(row.history?.length, 1);
 });
 
-test("distill and publish hit the real workshop routes with JSON bodies", async () => {
-  const f = fixture((url) =>
-    Response.json(
-      url.includes("distill")
-        ? { name: "skill-a", description: "d", markdown_content: "", parameters: [], findings: [], is_valid: false, metadata: {} }
-        : { status: "published", name: "skill-a", path: "C:/skills/skill-a" }
-    )
+test("distill posts sources to /api/skills/workshop/distil and returns the stored proposal", async () => {
+  const f = fixture(() =>
+    Response.json({
+      id: "spro_1",
+      skill_name: "merged",
+      kind: "distil",
+      title: "Merged research skill",
+      body: "---\nname: merged\n---\nbody",
+      rationale: "distilled from research, writing",
+      evidence: { sources: ["research", "writing"] },
+      state: "proposed",
+      author: null,
+      created_at: "2026-12-17T00:00:00Z",
+    })
   );
-  await f.workshop.distillSkillDraft({ name: "skill-a", description: "d", steps: [{ op: "read" }] });
-  assert.equal(f.calls[0].url, "/api/skills/workshop/distill");
+  const proposal = await f.workshop.distillSkillDraft({
+    sources: ["research", "writing"],
+    name: "merged",
+    title: "Merged research skill",
+  });
+  assert.equal(f.calls[0].url, "/api/skills/workshop/distil");
   assert.equal(f.calls[0].method, "POST");
-  assert.deepEqual(JSON.parse(f.calls[0].body), { name: "skill-a", description: "d", steps: [{ op: "read" }] });
+  assert.deepEqual(JSON.parse(f.calls[0].body), {
+    sources: ["research", "writing"],
+    name: "merged",
+    title: "Merged research skill",
+  });
+  assert.equal(proposal.id, "spro_1");
+  assert.equal(proposal.skill_name, "merged");
+  assert.equal(proposal.status, "proposed");
+  assert.equal(proposal.candidate_md, undefined, "the proposal body is not invented into a candidate markdown field");
+});
 
+test("publish sends the authored markdown as body to the proposal route", async () => {
+  const f = fixture(() =>
+    Response.json({
+      id: "spro_2",
+      skill_name: "skill-a",
+      kind: "publish",
+      title: "Publish skill-a",
+      body: "---\nname: skill-a\n---\nbody",
+      rationale: "operator authored",
+      evidence: null,
+      state: "proposed",
+      author: null,
+      created_at: "2026-12-17T00:00:00Z",
+    })
+  );
   const published = await f.workshop.publishSkillDraft({
-    name: "skill-a",
-    description: "d",
-    markdown_content: "---\nname: skill-a\n---\nbody",
+    skill_name: "skill-a",
+    title: "Publish skill-a",
+    body: "---\nname: skill-a\n---\nbody",
+    rationale: "operator authored",
   });
-  assert.equal(f.calls[1].url, "/api/skills/workshop/publish");
-  assert.equal(f.calls[1].method, "POST");
-  assert.deepEqual(JSON.parse(f.calls[1].body), {
-    name: "skill-a",
-    description: "d",
-    markdown_content: "---\nname: skill-a\n---\nbody",
+  assert.equal(f.calls[0].url, "/api/skills/workshop/publish");
+  assert.equal(f.calls[0].method, "POST");
+  assert.deepEqual(JSON.parse(f.calls[0].body), {
+    skill_name: "skill-a",
+    title: "Publish skill-a",
+    body: "---\nname: skill-a\n---\nbody",
+    rationale: "operator authored",
   });
-  assert.equal(published.status, "published");
+  assert.equal(published.id, "spro_2");
+  assert.equal(published.status, "proposed");
 });
 
 test("propose/get/evaluate/promote/rollback use the real evolution pipeline routes", async () => {
@@ -153,14 +191,16 @@ test("propose/get/evaluate/promote/rollback use the real evolution pipeline rout
 
   const proposed = await f.workshop.proposeSkillEvolution({
     skill_name: "research",
-    candidate_markdown: "# body",
+    title: "Research v2",
+    body: "# body",
     evidence: ["run:1"],
   });
   assert.equal(f.calls[0].url, "/api/skills/workshop/evolution");
   assert.equal(f.calls[0].method, "POST");
   assert.deepEqual(JSON.parse(f.calls[0].body), {
     skill_name: "research",
-    candidate_markdown: "# body",
+    title: "Research v2",
+    body: "# body",
     evidence: ["run:1"],
   });
   assert.equal(proposed.id, "abc123");
@@ -195,7 +235,7 @@ test("a gateway failure rejects instead of rendering an empty list (503)", async
 
 test("all 8 workshop routes are registered and composed by the Rust API", () => {
   assertRustRoutes([
-    ["POST", "/api/skills/workshop/distill"],
+    ["POST", "/api/skills/workshop/distil"],
     ["POST", "/api/skills/workshop/publish"],
     ["POST", "/api/skills/workshop/evolution"],
     ["GET", "/api/skills/workshop/evolution"],
@@ -204,7 +244,13 @@ test("all 8 workshop routes are registered and composed by the Rust API", () => 
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/promote"],
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/rollback"],
   ], { files: ["routes/evolution/skills.rs"], parityFiles: ["routes/tail.rs"], mounts: [
-    { file: "routes/evolution/mod.rs", contribution: "skills::router(state)" }, coreMount("routes::evolution::router(app_state.clone()).layer(auth_middleware.clone())"), parityMount("tail::router()"),
+    { file: "routes/evolution/mod.rs", contribution: "skills::router(state)" },
+    // The evolution family is mounted with the auth layer applied to the mount
+    // itself, so the contribution is the router and the layer is asserted
+    // separately instead of being glued into the mount expression.
+    { file: "lib.rs", operation: "router_with_extras", contribution: "routes::evolution::router(app_state.clone())", family: "evolution" },
+    parityMount("tail::router()"),
   ] });
+  assertHostFamilyWired({ family: "evolution", contribution: "routes::evolution::router(app_state.clone())" });
   assertParityWired();
 });

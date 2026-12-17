@@ -28,12 +28,26 @@ export async function channelStatus(): Promise<ChannelState[]> {
         }))
       : asList(channels ?? d, ["channels", "data"]);
   if (list.length === 0) return [];
-  return list.map((c) => ({
-    name: String(pick(c, ["name", "channel"], "")),
-    enabled: Boolean(pick(c, ["enabled"], false)),
-    connected: Boolean(pick(c, ["connected", "running"], false)),
-    status: String(pick(c, ["status", "state"], "")),
-  }));
+  return list.map((c) => {
+    const enabled = Boolean(pick(c, ["enabled"], false));
+    const state = String(pick(c, ["status", "state"], ""));
+    // Two roster shapes exist. The Rust route
+    // (phoenix_channels::routes::list_channels) sends
+    // `{id, state, enabled, respond_to, allowed_users}` where `state` is the
+    // adapter health ("ok" | "degraded" | "unavailable"); the older Gateway map
+    // sends `{enabled, running}` keyed by channel name. An explicit running flag
+    // wins; otherwise the adapter counts as running when its config is enabled
+    // and its health is not `unavailable`.
+    const explicitRunning = pick<boolean | undefined>(c, ["connected", "running"], undefined);
+    const connected = typeof explicitRunning === "boolean" ? explicitRunning : enabled && state !== "unavailable";
+    return {
+      // `id` is the row's only identifier; it is also what /channels/{id}/restart addresses.
+      name: String(pick(c, ["id", "name", "channel"], "")),
+      enabled,
+      connected,
+      status: state,
+    };
+  });
 }
 
 export async function restartChannel(name: string): Promise<string> {

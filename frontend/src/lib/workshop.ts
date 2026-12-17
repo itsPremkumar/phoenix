@@ -63,7 +63,9 @@ function toProposal(raw: Record<string, unknown>): SkillEvolutionProposal {
     id: String(pick(raw, ["id", "proposal_id"], "")),
     skill_name: String(pick(raw, ["skill_name", "name"], "")),
     candidate_version: String(pick(raw, ["candidate_version"], "")),
-    status: String(pick(raw, ["status"], "proposed")),
+    // The Rust proposal record stores its lifecycle in `state`; the old
+    // Gateway mirror spelled the same value `status`.
+    status: String(pick(raw, ["status", "state"], "proposed")),
     evidence: asList(raw.evidence, ["evidence"]).map((e) => ({
       ...e,
       ref: String(pick(e, ["ref"], "")),
@@ -88,35 +90,56 @@ export async function getWorkshopProposal(proposalId: string): Promise<SkillEvol
   return toProposal(d ?? {});
 }
 
-/** POST /api/skills/workshop/distill — SkillDraft.to_dict() on success. */
+/**
+ * POST /api/skills/workshop/distil — distils the named source skills into a
+ * stored proposal and answers `proposal_json` (201).
+ *
+ * The Rust route reads `sources` (a non-empty string array) and optional
+ * `name`/`title`/`body`/`author`; it rejects a request without sources with 400.
+ */
 export async function distillSkillDraft(input: {
-  name: string;
-  description: string;
-  steps: Array<Record<string, unknown>>;
-  verification_command?: string;
-  when_to_use?: string[];
-  prerequisites?: string[];
-  pitfalls?: string[];
-}): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>("/skills/workshop/distill", "POST", input);
+  sources: string[];
+  name?: string;
+  title?: string;
+  body?: string;
+  author?: string;
+}): Promise<SkillEvolutionProposal> {
+  const d = await send<Record<string, unknown>>("/skills/workshop/distil", "POST", input);
+  return toProposal(d ?? {});
 }
 
-/** POST /api/skills/workshop/publish — {status, name, path} on success; 422/409 on rejection. */
+/**
+ * POST /api/skills/workshop/publish — stores the authored skill markdown as a
+ * review proposal and answers `proposal_json` (201).
+ *
+ * The Rust route reads `skill_name` (required), `title`, `body` (the authored
+ * markdown) and `rationale`; it does not write the active skill.
+ */
 export async function publishSkillDraft(input: {
-  name: string;
-  description: string;
-  markdown_content: string;
-  overwrite?: boolean;
-}): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>("/skills/workshop/publish", "POST", input);
+  skill_name: string;
+  title: string;
+  body: string;
+  rationale?: string;
+  author?: string;
+}): Promise<SkillEvolutionProposal> {
+  const d = await send<Record<string, unknown>>("/skills/workshop/publish", "POST", input);
+  return toProposal(d ?? {});
 }
 
-/** POST /api/skills/workshop/evolution — propose a candidate (201, active skill untouched). */
+/**
+ * POST /api/skills/workshop/evolution — propose a candidate (201, active skill
+ * untouched). The Rust route reads `skill_name` and `title` (both required),
+ * `body` (the candidate markdown), and optional `kind`/`rationale`/`evidence`/
+ * `author`.
+ */
 export async function proposeSkillEvolution(input: {
   skill_name: string;
-  candidate_markdown: string;
-  evidence: string[];
-  created_by?: string;
+  title: string;
+  body: string;
+  kind?: string;
+  rationale?: string;
+  evidence?: string[];
+  author?: string;
 }): Promise<SkillEvolutionProposal> {
   const d = await send<Record<string, unknown>>("/skills/workshop/evolution", "POST", input);
   return toProposal(d ?? {});
