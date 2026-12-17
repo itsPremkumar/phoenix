@@ -21,7 +21,7 @@
 //  4. Bounded is not complete. `truncated` and `events_truncated` are rendered
 //     as warnings, not swallowed.
 //  5. A failed request is never an empty list.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -56,6 +56,11 @@ import {
   type TurnTrace,
 } from "@/lib/external-alpha";
 import { PhoenixLinkPanel } from "./PhoenixLinkPanel";
+import {
+  getPhoenixLinkIdentity,
+  getPhoenixLinkIdentityFailure,
+  subscribePhoenixLinkIdentityFailure,
+} from "@/lib/phoenix-link";
 import { errMsg } from "@/lib/http";
 import { clockTime, hasTime } from "@/lib/time";
 
@@ -420,6 +425,14 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const [searchError, setSearchError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // The Phoenix Link panel treats an unavailable identity as "optional", so a
+  // real identity failure (500, or a 503 the server explained) would otherwise
+  // be silent. An unconfigured link is not a failure and publishes nothing.
+  const linkIdentityFailure = useSyncExternalStore(
+    subscribePhoenixLinkIdentityFailure,
+    getPhoenixLinkIdentityFailure,
+    getPhoenixLinkIdentityFailure,
+  );
 
   const refresh = useCallback(async (quiet = false) => {
     if (!quiet) setRefreshing(true);
@@ -629,6 +642,12 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
         {notice && <Notice message={notice} />}
         {indexError && <ErrorBox message={`External Phoenix: ${indexError}`} onRetry={() => void refresh()} />}
         {exportError && <ErrorBox message={`Export failed: ${exportError}`} onRetry={() => void exportSelected()} />}
+        {linkIdentityFailure && (
+          <ErrorBox
+            message={`Phoenix Link identity: ${linkIdentityFailure}`}
+            onRetry={() => void getPhoenixLinkIdentity()}
+          />
+        )}
 
         {/* Phoenix Link is the single home for external agent messaging. Other
             surfaces only link here; this panel owns identity, contacts and send. */}
