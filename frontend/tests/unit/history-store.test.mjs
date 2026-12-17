@@ -72,7 +72,7 @@ test("bot profiles expose project creation and Projects manages multi-bot member
   assert.match(detail, /\[\{ name: bot\.name, role: "lead" \}\]/);
 
   const card = read("../../src/components/bots/BotProfileCard.tsx");
-  assert.match(card, /Building2/);
+  assert.match(card, /User/);
   assert.match(card, /onSelect\(bot\)/);
 
   const projects = read("../../src/components/sections/ProjectsSection.tsx");
