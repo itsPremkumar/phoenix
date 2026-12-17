@@ -86,6 +86,64 @@ test("project creation sends the selected bot as an initial crew member", async 
   });
 });
 
+test("project creation sends one project text, so a description cannot override the instructions", async () => {
+  const { projects, calls } = loadProjects({
+    send: async () => ({
+      id: "project/1",
+      name: "Launch",
+      instructions: "Ship safely",
+      presentation: {},
+      status: "active",
+      created_at: "now",
+      updated_at: "now",
+    }),
+  });
+
+  await projects.createProject("Launch", "Ship safely", [], {
+    folder: "C:/work/launch",
+    company_id: "northwind",
+  });
+  // The Gateway stores instructions and description in the same column, with
+  // description winning. Sending both is how the form's instructions were lost.
+  assert.deepEqual(calls[0].payload, {
+    name: "Launch",
+    instructions: "Ship safely",
+    agents: [],
+    folder: "C:/work/launch",
+    company_id: "northwind",
+  });
+  assert.equal("description" in calls[0].payload, false);
+});
+
+test("the create form offers one project text field, not a description that clobbers the instructions", () => {
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(section, /aria-label="Project instructions"/);
+  assert.doesNotMatch(section, /aria-label="Project description"/);
+  const create = section.slice(
+    section.indexOf("const createGlobalProject"),
+    section.indexOf("const attachSelectedBots"),
+  );
+  assert.match(create, /createProject\(projectName, draftInstructions, agents,/);
+  assert.doesNotMatch(create, /description:/);
+});
+
+test("a project folder the server reports is kept, and an absent one stays null", async () => {
+  const { projects } = loadProjects({
+    get: async () => ({
+      projects: [
+        { id: "p1", name: "With folder", folder: "C:/work/one" },
+        { id: "p2", name: "Without folder" },
+      ],
+    }),
+  });
+  const rows = await projects.listProjects();
+  assert.equal(rows[0].folder, "C:/work/one");
+  assert.equal(rows[1].folder, null);
+});
+
 test("project team clients use the real presence, attach, and detach routes", async () => {
   const member = {
     project_id: "project/1",

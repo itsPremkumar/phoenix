@@ -78,11 +78,19 @@ export async function listProjects(): Promise<Project[]> {
 export interface CreateProjectOptions {
   company_id?: string | null;
   folder?: string | null;
-  description?: string | null;
   constitution?: Record<string, unknown> | null;
   presentation?: Record<string, unknown> | null;
 }
 
+/**
+ * Create a project.
+ *
+ * `instructions` is the project's one text field. The Gateway stores it in the
+ * project's `description` column and serves it back as both `description` and
+ * `instructions`, so a second `description` key in the same request would
+ * silently override what the operator wrote here. There is deliberately no
+ * option to send one.
+ */
 export async function createProject(
   name: string,
   instructions = "",
@@ -92,7 +100,6 @@ export async function createProject(
   const body: Record<string, unknown> = { name, instructions, agents };
   if (options?.company_id?.trim()) body.company_id = options.company_id.trim();
   if (options?.folder?.trim()) body.folder = options.folder.trim();
-  if (options?.description?.trim()) body.description = options.description.trim();
   if (options?.constitution) body.constitution = options.constitution;
   if (options?.presentation) body.presentation = options.presentation;
   const d = await send<Record<string, unknown>>("/projects", "POST", body);

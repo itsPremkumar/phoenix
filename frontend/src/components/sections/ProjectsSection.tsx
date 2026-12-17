@@ -302,7 +302,6 @@ export function ProjectsSection(props: {
   const [filesErrors, setFilesErrors] = useState<Record<string, string | null>>({});
   const [draftCompanyId, setDraftCompanyId] = useState("");
   /** Every remaining field the project-create route accepts. */
-  const [draftDescription, setDraftDescription] = useState("");
   const [draftConstitution, setDraftConstitution] = useState("");
   const [draftPresentation, setDraftPresentation] = useState("");
   /** JSON parse errors are named before the request, not after a 422. */
@@ -637,6 +636,11 @@ export function ProjectsSection(props: {
    */
   const openProjectRoom = async (project: Project) => {
     if (!props.onOpenRoom) return;
+    // The notice for an empty or unreadable room read renders at the top of
+    // the section, so from a scrolled project detail the button looked inert.
+    // Land on the Messages tab first: it renders the same answer (the empty
+    // state, or the error with a Retry) beside the control that was pressed.
+    setDetailTab("messages");
     try {
       const view = await projectRooms(project.id);
       const room = view.rooms[0];
@@ -713,7 +717,6 @@ export function ProjectsSection(props: {
       const created = await createProject(projectName, draftInstructions, agents, {
         folder: draftFolder.trim() || null,
         company_id: draftCompanyId.trim() || null,
-        description: draftDescription.trim() || null,
         constitution,
         presentation,
       });
@@ -737,7 +740,6 @@ export function ProjectsSection(props: {
       setDraftInstructions("");
       setDraftFolder("");
       setDraftCompanyId("");
-      setDraftDescription("");
       setDraftConstitution("");
       setDraftPresentation("");
       setDraftBots([]);
@@ -996,6 +998,10 @@ export function ProjectsSection(props: {
                       </p>
                     )}
 
+                    {/* One project text on purpose: the Gateway stores
+                        instructions and description in the same column and
+                        lets a description override the instructions, so a
+                        second field here would silently lose this one. */}
                     <Field
                       label="Project instructions"
                       hint="Every conversation inside this project follows these."
@@ -1069,20 +1075,6 @@ export function ProjectsSection(props: {
                         )}
                       </div>
                     </div>
-
-                    <Field
-                      label="Description"
-                      hint="Optional. When set this becomes the stored description; instructions are used when it is empty."
-                    >
-                      <textarea
-                        value={draftDescription}
-                        onChange={(e) => setDraftDescription(e.target.value)}
-                        rows={2}
-                        placeholder="What this project is about…"
-                        className={inputCls}
-                        aria-label="Project description"
-                      />
-                    </Field>
 
                     <div className="grid gap-2 sm:grid-cols-2">
                       <Field
