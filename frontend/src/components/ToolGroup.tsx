@@ -89,12 +89,12 @@ export function ToolGroup({ toolCalls, live = false }: ToolGroupProps) {
           setOpen((value) => !value);
         }}
         aria-expanded={open}
-        aria-label={open ? "Hide tool calls" : "Show tool calls"}
+        aria-label={`Used ${total} tool${total === 1 ? "" : "s"}${summary ? ` ${summary}` : ""}${running > 0 ? ` ${running} running` : ""}`}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted/60 transition-colors"
       >
         <Wrench className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="shrink-0 font-semibold text-foreground/90">
-          Used {total} tool{total === 1 ? "" : "s"}
+          Used {total} tool{total === 1 ? "" : "s"}{" "}
         </span>
         {summary && (
           <span className="truncate text-muted-foreground" title={summary}>

@@ -1684,23 +1684,23 @@ export function Composer({
       </div>
       <div className="text-[11px] text-center text-muted-foreground mt-2">
         {branding.name} • Type{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           /
         </kbd>{" "}
         for commands •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           @
         </kbd>{" "}
         to tag an agent •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           Enter
         </kbd>{" "}
         to send •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           Shift + Enter
         </kbd>{" "}
         for new line •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono">
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           ?
         </kbd>{" "}
         for shortcuts

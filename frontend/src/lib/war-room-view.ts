@@ -237,7 +237,7 @@ export function sectionEmptyTitle(section: WarRoomSectionKey): string {
  */
 export interface SectionData {
   telemetry?: unknown;
-  hierarchy?: { csuite?: unknown[]; departments?: unknown[] } | null;
+  hierarchy?: { csuite?: unknown[]; departments?: unknown[]; chiefs?: unknown[] } | null;
   rfcs?: unknown[] | null;
   treasury?: unknown;
   sprints?: unknown[] | null;
@@ -263,7 +263,7 @@ export function sectionHasData(section: WarRoomSectionKey, data: SectionData): b
     case "hierarchy": {
       const h = data.hierarchy;
       if (h == null) return false;
-      return (h.csuite?.length ?? 0) > 0 || (h.departments?.length ?? 0) > 0;
+      return (h.csuite?.length ?? 0) > 0 || (h.departments?.length ?? 0) > 0 || (h.chiefs?.length ?? 0) > 0;
     }
     case "rfcs":
       return (data.rfcs?.length ?? 0) > 0;

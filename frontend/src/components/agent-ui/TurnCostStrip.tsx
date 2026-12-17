@@ -112,12 +112,12 @@ export function TurnCostStrip(props: {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        aria-label={open ? "Hide this turn's cost and detail" : "Show this turn's cost and detail"}
+        aria-label={`What did this answer cost and touch?${props.toolCount > 0 ? ` ${props.toolCount} tool${props.toolCount === 1 ? "" : "s"}` : ""}${props.artifactCount > 0 ? ` ${props.artifactCount} artifact${props.artifactCount === 1 ? "" : "s"}` : ""}`}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted/60 transition-colors"
       >
         <Coins className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="shrink-0 font-semibold text-foreground/90">
-          What did this answer cost and touch?
+          What did this answer cost and touch?{" "}
         </span>
         {/* Free, already-known counts. They describe the turn, not the
             Gateway's accounting, and are shown before any read happens. */}

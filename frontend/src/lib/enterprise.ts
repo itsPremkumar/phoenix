@@ -40,12 +40,28 @@ export interface DepartmentHierarchy {
   circuit_breaker_active: boolean;
 }
 
+/** One chief in the roster the Gateway actually serves. */
+export interface EnterpriseChief {
+  chief: string;
+  reports_to: string | null;
+  may_act_alone: boolean;
+}
+
+/**
+ * The enterprise hierarchy payload.
+ *
+ * The Gateway serves a flat chief roster (`sane` + `chiefs`); the richer
+ * org-tree fields are optional because a version that does not send them
+ * must not be read as an empty org. Absent fields stay absent.
+ */
 export interface EnterpriseHierarchyChart {
-  enterprise_name: string;
-  csuite: OrgNode[];
-  departments: DepartmentHierarchy[];
-  total_headcount: number;
-  roles: OrgNode[];
+  sane?: boolean;
+  chiefs?: EnterpriseChief[];
+  enterprise_name?: string;
+  csuite?: OrgNode[];
+  departments?: DepartmentHierarchy[];
+  total_headcount?: number;
+  roles?: OrgNode[];
 }
 
 export interface RFCReview {
@@ -182,7 +198,10 @@ export interface EnterpriseTelemetry {
 // --- API Calls ---
 
 export async function fetchEnterpriseHierarchy(): Promise<EnterpriseHierarchyChart> {
-  return req<EnterpriseHierarchyChart>("/enterprise/hierarchy");
+  // The Gateway wraps this read in { data: ... } while the other enterprise
+  // reads arrive unwrapped; accept both so the wrapper cannot blank the tab.
+  const raw = await req<EnterpriseHierarchyChart & { data?: EnterpriseHierarchyChart }>("/enterprise/hierarchy");
+  return raw?.data ?? raw ?? {};
 }
 
 export async function fetchEnterpriseRFCs(): Promise<EnterpriseRFC[]> {

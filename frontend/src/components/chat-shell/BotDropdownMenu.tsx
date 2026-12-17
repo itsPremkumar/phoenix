@@ -85,7 +85,6 @@ export function BotDropdownMenu({
           tabIndex={0}
           aria-haspopup="true"
           aria-expanded={open}
-          aria-label={`Agent options for ${botTitle}`}
           onClick={() => setOpen((v) => !v)}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {

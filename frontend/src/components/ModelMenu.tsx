@@ -185,7 +185,7 @@ export function ModelMenu(props: ModelMenuProps) {
         aria-controls={open ? MENU_ID : undefined}
         className="flex items-center gap-1 text-xs bg-muted/60 border border-border/80 rounded-lg px-2.5 py-1 text-foreground hover:bg-muted transition-colors focus:outline-none focus:ring-1 focus:ring-primary/40 font-medium cursor-pointer max-w-60"
         title={`${triggerLabel ?? "Default (auto-routed)"}${note ? ` — ${note}` : " — select a model, probe free providers, or configure an API key"}`}
-        aria-label="Language model"
+        aria-label={`Language model: ${triggerLabel ?? "Default (auto-routed)"}`}
       >
         <span className="truncate">{triggerLabel ?? "Default (auto-routed)"}</span>
         <ChevronDown className={`size-3 shrink-0 transition-transform dur-fast ${open ? "rotate-180" : ""}`} aria-hidden="true" />

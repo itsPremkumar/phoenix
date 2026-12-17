@@ -207,7 +207,7 @@ export function Badge(props: {
 }) {
   const tone =
     props.tone === "green"
-      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
       : props.tone === "amber"
         ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
         : props.tone === "blue"

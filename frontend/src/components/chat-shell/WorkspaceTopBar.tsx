@@ -106,7 +106,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
         type="button"
         onClick={onOpenSearch}
         className="flex-1 max-w-lg mx-auto flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground text-xs transition-all elev-1 group cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
-        aria-label="Search agents, projects, conversations"
+        aria-label="Search agents, projects, conversations... Ctrl+K"
         title="Search agents, projects, conversations (Ctrl + K)"
       >
         <div className="flex items-center gap-2.5 truncate">

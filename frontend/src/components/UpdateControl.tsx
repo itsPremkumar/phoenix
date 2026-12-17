@@ -194,7 +194,7 @@ export function UpdateControl() {
         disabled={busy}
         aria-expanded={open}
         title={title}
-        aria-label={title}
+        aria-label={`${label} - ${title}`}
         className={`inline-flex items-center justify-center gap-1 min-h-6 px-1.5 py-0.5 rounded-md hover:bg-muted transition-colors disabled:opacity-50 whitespace-nowrap ${tone}`}
       >
         {available ? (

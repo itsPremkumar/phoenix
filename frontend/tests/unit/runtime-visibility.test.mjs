@@ -106,7 +106,7 @@ const visibleText = (markup) =>
     .trim();
 
 //: The class `Badge` maps tone="green" to (components/ui.tsx).
-const GREEN = /text-emerald-600/;
+const GREEN = /text-emerald-700/;
 const AMBER = /text-amber-600/;
 const NEUTRAL = /bg-muted text-muted-foreground/;
 

@@ -249,12 +249,12 @@ function OtherToolGroup({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        aria-label={open ? "Hide tool calls" : "Show tool calls"}
+        aria-label={`Used ${calls.length} tool${calls.length === 1 ? "" : "s"}${names ? ` ${names}${extra > 0 ? ` +${extra} more` : ""}` : ""}${unreported > 0 ? ` ${unreported} ${live ? "running" : "without result"}` : ""}`}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted/60 transition-colors"
       >
         <Wrench className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="shrink-0 font-semibold text-foreground/90">
-          Used {calls.length} tool{calls.length === 1 ? "" : "s"}
+          Used {calls.length} tool{calls.length === 1 ? "" : "s"}{" "}
         </span>
         {names && (
           <span className="truncate text-muted-foreground" title={names}>

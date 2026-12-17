@@ -128,7 +128,7 @@ const render = (props) => renderToStaticMarkup(createElement(UnwiredBadge, props
 // than passed as substrings. Each pattern is the exact literal class fragment
 // `Badge` emits for its tone, so the matching meaning is unchanged.
 /** The class `Badge` maps tone="green" to (ui.tsx:123). */
-const GREEN = /text-emerald-600/;
+const GREEN = /text-emerald-700/;
 /** tone="amber" (ui.tsx:125). */
 const AMBER = /text-amber-600/;
 /** tone falls through to the neutral default (ui.tsx:136). */

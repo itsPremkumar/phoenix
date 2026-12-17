@@ -276,6 +276,13 @@ export function WarRoomSection() {
 
   const selectedRfc = rfcs.find((r) => r.rfc_id === selectedRfcId);
 
+  // The hierarchy read is a flat chief roster; the richer org tree is
+  // optional. Normalised once so the body renders what arrived instead of
+  // crashing on a field this Gateway version never sends.
+  const chiefs = hierarchy?.chiefs ?? [];
+  const csuite = hierarchy?.csuite ?? [];
+  const departments = hierarchy?.departments ?? [];
+
   // Which independent read the open tab draws from, and whether that read has
   // produced anything. Computed once so the tab bar, the status block and the
   // body can never disagree about which of the three states applies.
@@ -471,13 +478,53 @@ export function WarRoomSection() {
           {/* TAB 1: C-Suite & Org Tree */}
           {subTab === "org_chart" && hierarchy && (
             <div className="space-y-6">
-              {/* C-Suite Leadership Swarm */}
+              {/* The hierarchy the Gateway actually serves: a flat chief
+                  roster with each role's reporting line and standing
+                  authority. The richer org tree below is optional. */}
+              {chiefs.length > 0 && (
+                <PanelSection
+                  title={`C-Suite Roster (${chiefs.length})`}
+                  icon={<Sparkles className="size-4 text-agent-status-attention" />}
+                >
+                  {typeof hierarchy.sane === "boolean" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={hierarchy.sane ? "green" : "red"}>
+                        {hierarchy.sane ? "hierarchy sane" : "hierarchy not sane"}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">
+                        The Gateway's structural verdict on the chain of command.
+                      </span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {chiefs.map((chief) => (
+                      <div
+                        key={chief.chief}
+                        className="rounded-xl border border-primary/30 bg-card p-3.5 elev-1 space-y-2"
+                      >
+                        <div className="flex items-start justify-between">
+                          <p className="font-semibold text-xs text-foreground uppercase">{chief.chief}</p>
+                          <Badge tone={chief.may_act_alone ? "green" : "gray"}>
+                            {chief.may_act_alone ? "may act alone" : "needs sign-off"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {chief.reports_to ? `Reports to ${chief.reports_to}` : "Top of the org"}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </PanelSection>
+              )}
+
+              {/* C-Suite Leadership Swarm (richer org-tree payload) */}
+              {csuite.length > 0 && (
               <PanelSection
                 title="C-Suite Autonomous Leadership Swarm"
                 icon={<Sparkles className="size-4 text-agent-status-attention" />}
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {hierarchy.csuite.map((leader) => (
+                  {csuite.map((leader) => (
                     <div
                       key={leader.node_id}
                       className="rounded-xl border border-primary/30 bg-card p-3.5 elev-1 space-y-2 relative overflow-hidden"
@@ -503,14 +550,16 @@ export function WarRoomSection() {
                   ))}
                 </div>
               </PanelSection>
+              )}
 
-              {/* Synthesized Departments Tree */}
+              {/* Synthesized Departments Tree (richer org-tree payload) */}
+              {departments.length > 0 && (
               <PanelSection
                 title="Synthesized Sub-Departments & Specialist Workforce"
                 icon={<Layers className="size-4 text-agent-status-online" />}
               >
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  {hierarchy.departments.map((dept) => (
+                  {departments.map((dept) => (
                     <div
                       key={dept.dept_id}
                       className="rounded-xl border border-border/80 bg-card p-4 space-y-3"
@@ -587,7 +636,14 @@ export function WarRoomSection() {
                   ))}
                 </div>
               </PanelSection>
+              )}
             </div>
+          )}
+          {subTab === "org_chart" && !hierarchy && (
+            <EmptyState
+              title={sectionEmptyTitle("hierarchy")}
+              hint="The Gateway returned no hierarchy payload, so there is no roster to draw."
+            />
           )}
 
           {/* TAB 2: RFC Blackboard & Epistemic Debate */}
