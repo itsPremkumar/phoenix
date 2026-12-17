@@ -4,7 +4,7 @@ use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState};
+use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState, ThreadId};
 use phoenix_storage_surrealdb::TaskRepository;
 use phoenix_storage_surrealdb::{
     BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow,
@@ -1558,6 +1558,53 @@ async fn bot_handoff(
     Json(json!({"bot_id": bot_id, "to_bot": to_bot, "handoff": true})).into_response()
 }
 
+/// Versioned seed for a bot's canonical chat thread id.
+///
+/// Deriving the id from the bot's durable id (instead of minting a random one)
+/// is what makes the canonical thread idempotent: concurrent first reads and
+/// process restarts all converge on the same thread record, so a bot has
+/// exactly one canonical chat thread.
+const BOT_CANONICAL_THREAD_SEED_PREFIX: &str = "bot.canonical_thread.v1:";
+
+fn canonical_bot_thread_id(bot_id: &str) -> ThreadId {
+    let seed = format!("{BOT_CANONICAL_THREAD_SEED_PREFIX}{bot_id}");
+    ThreadId::from_uuid(uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        seed.as_bytes(),
+    ))
+}
+
+/// Ensure the bot's canonical chat thread exists and stays bound to the bot.
+///
+/// The persisted thread `bot_id` is the durable bot -> thread link the chat
+/// surfaces route on, so re-setting it is an idempotent update that also
+/// repairs a thread whose binding was lost. `create_thread` is only called
+/// when the deterministic record is absent, so an existing thread is never
+/// overwritten.
+async fn ensure_canonical_bot_thread(
+    state: &AppState,
+    bot: &phoenix_storage_surrealdb::BotRow,
+) -> phoenix_core::Result<ThreadId> {
+    let thread_id = canonical_bot_thread_id(&bot.id);
+    if state.store.get_thread(thread_id).await?.is_none() {
+        state
+            .store
+            .create_thread(thread_id, Some(&format!("{} chat", bot.name)), None)
+            .await?;
+    }
+    if !state
+        .store
+        .set_thread_bot(&thread_id.to_string(), &bot.id)
+        .await?
+    {
+        return Err(phoenix_core::PhoenixError::NotFound {
+            entity: "thread",
+            id: thread_id.to_string(),
+        });
+    }
+    Ok(thread_id)
+}
+
 async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
         Some(b) => b,
@@ -1579,10 +1626,14 @@ async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
             }
         },
     };
+    let canonical_thread_id = match ensure_canonical_bot_thread(&state, &bot).await {
+        Ok(thread_id) => thread_id.to_string(),
+        Err(error) => return phoenix_error(error),
+    };
     Json(json!({
         "bot_id": bot.id,
         "bot_name": bot.name,
-        "canonical_thread_id": Value::Null,
+        "canonical_thread_id": canonical_thread_id,
         "unread_count": 0,
         "recent": Vec::<Value>::new(),
         "soul": bot.soul,
@@ -4473,5 +4524,20 @@ mod hermes_parity_tests {
         assert!(md.contains("1. Fetch open PRs"));
         assert!(md.contains("2. Label by risk"));
         assert!(md.contains("run-123 passed"));
+    }
+}
+
+#[cfg(test)]
+mod canonical_thread_tests {
+    use super::*;
+
+    #[test]
+    fn a_bots_canonical_thread_id_is_stable_and_bot_specific() {
+        let first = canonical_bot_thread_id("bot_alpha");
+        // The id is derived, not minted: a restart resolves the same thread.
+        assert_eq!(first, canonical_bot_thread_id("bot_alpha"));
+        assert_ne!(first, canonical_bot_thread_id("bot_beta"));
+        // It is a normal thread id the storage and routes accept.
+        assert_eq!(first.to_string().parse::<ThreadId>().ok(), Some(first));
     }
 }

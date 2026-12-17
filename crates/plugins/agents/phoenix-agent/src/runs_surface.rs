@@ -65,7 +65,7 @@ pub fn run_detail_response(run: Option<RunRow>) -> Response {
         return surface_error(StatusCode::NOT_FOUND, "run not found");
     };
     Json(json!({
-        "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,
+        "id":run.id,"thread_id":run.thread_id,"agent_id":run.agent_id,"state":run.state,"model":run.model,
         "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
         "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
         "cost_micros":run.cost_micros,"error":run.error,
@@ -1417,7 +1417,8 @@ mod tests {
     #[tokio::test]
     async fn run_detail_discloses_the_failure_rule_next_to_the_class() {
         let runs = MockRunRepository::default();
-        let mut row = run_row("run_02", "failed");
+        let run_id = RunId::new().to_string();
+        let mut row = run_row(&run_id, "failed");
         row.failure_class = Some("timeout".to_string());
         runs.set_run(row);
         let ledger = MockToolLedgerRepository::default();
@@ -1425,7 +1426,7 @@ mod tests {
         let response = run_detail(
             State(surface(&runs, &ledger)),
             Some(Extension(owner_principal())),
-            Path("run_02".to_string()),
+            Path(run_id),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1436,7 +1437,7 @@ mod tests {
         let missing = run_detail(
             State(surface(&runs, &ledger)),
             Some(Extension(owner_principal())),
-            Path("run_absent".to_string()),
+            Path(RunId::new().to_string()),
         )
         .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
@@ -1467,7 +1468,7 @@ mod tests {
         let response = run_children(
             State(surface(&runs, &ledger)),
             Some(Extension(owner_principal())),
-            Path("run_parent".to_string()),
+            Path(RunId::new().to_string()),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1477,6 +1478,46 @@ mod tests {
         assert_eq!(
             body["data"][0]["latest_progress_at"],
             "2026-01-01T00:00:02Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_attribution_is_reported_on_detail_and_children_from_the_same_row() {
+        let runs = MockRunRepository::default();
+        let ledger = MockToolLedgerRepository::default();
+        let run_id = RunId::new().to_string();
+        let mut row = run_row(&run_id, "running");
+        row.agent_id = Some("bot_researcher".to_string());
+        runs.set_run(row.clone());
+        *runs
+            .shared
+            .children
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = vec![ChildRunActivity {
+            run: row,
+            latest_progress_payload: None,
+            latest_progress_at: None,
+        }];
+
+        let detail = run_detail(
+            State(surface(&runs, &ledger)),
+            Some(Extension(owner_principal())),
+            Path(run_id),
+        )
+        .await;
+        assert_eq!(detail.status(), StatusCode::OK);
+        assert_eq!(body_json(detail).await["agent_id"], "bot_researcher");
+
+        let children = run_children(
+            State(surface(&runs, &ledger)),
+            Some(Extension(owner_principal())),
+            Path(RunId::new().to_string()),
+        )
+        .await;
+        assert_eq!(children.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(children).await["data"][0]["agent_id"],
+            "bot_researcher"
         );
     }
 
@@ -1499,14 +1540,15 @@ mod tests {
     #[tokio::test]
     async fn run_events_shape_the_durable_event_rows() {
         let runs = MockRunRepository::default();
-        runs.set_run(run_row("run_03", "running"));
+        let run_id = RunId::new().to_string();
+        runs.set_run(run_row(&run_id, "running"));
         *runs
             .shared
             .events
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = vec![EventRow {
             id: "evt_1".to_string(),
-            run_id: "run_03".to_string(),
+            run_id: run_id.clone(),
             seq: 1,
             kind: "tool.requested".to_string(),
             severity: "info".to_string(),
@@ -1519,7 +1561,7 @@ mod tests {
         let response = run_events(
             State(surface(&runs, &ledger)),
             Some(Extension(owner_principal())),
-            Path("run_03".to_string()),
+            Path(run_id),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1530,7 +1572,7 @@ mod tests {
         let unknown = run_events(
             State(surface(&runs, &ledger)),
             Some(Extension(owner_principal())),
-            Path("run_absent".to_string()),
+            Path(RunId::new().to_string()),
         )
         .await;
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
@@ -1544,17 +1586,18 @@ mod tests {
 
         let missing = run_events_stream_response(
             repository.clone(),
-            RunId::from_str("run_absent").unwrap(),
+            RunId::new(),
             None,
             None,
         )
         .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-        runs.set_run(run_row("run_04", "running"));
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "running"));
         let bad_cursor = run_events_stream_response(
             repository.clone(),
-            RunId::from_str("run_04").unwrap(),
+            run_id,
             Some("not-a-number"),
             None,
         )
@@ -1563,7 +1606,7 @@ mod tests {
 
         let negative = run_events_stream_response(
             repository.clone(),
-            RunId::from_str("run_04").unwrap(),
+            run_id,
             Some("-1"),
             None,
         )
@@ -1646,11 +1689,12 @@ mod tests {
     #[tokio::test]
     async fn run_tools_scope_the_ledger_and_answer_the_ledger_contract() {
         let runs = MockRunRepository::default();
-        runs.set_run(run_row("run_05", "running"));
+        let run_id = RunId::new().to_string();
+        runs.set_run(run_row(&run_id, "running"));
         let ledger = MockToolLedgerRepository::default();
         ledger.set_invocations(vec![ToolInvocationRow {
             id: "ti_1".to_string(),
-            run_id: "run_05".to_string(),
+            run_id: run_id.clone(),
             call_id: "call_1".to_string(),
             tool: "fs.read".to_string(),
             args_digest: "abc".to_string(),
@@ -1664,7 +1708,7 @@ mod tests {
         let response = run_tools(
             State(surface(&runs, &ledger)),
             Some(Extension(principal.clone())),
-            Path("run_05".to_string()),
+            Path(run_id.clone()),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1673,7 +1717,7 @@ mod tests {
             Some(principal.id.to_string().as_str())
         );
         let body = body_json(response).await;
-        assert_eq!(body["run_id"], "run_05");
+        assert_eq!(body["run_id"], run_id);
         assert_eq!(body["data"][0]["tool"], "fs.read");
         assert_eq!(body["data"][0]["status"], "completed");
         assert_eq!(body["data"][0]["args_digest"], "abc");

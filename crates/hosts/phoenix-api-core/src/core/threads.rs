@@ -235,6 +235,31 @@ pub fn router() -> Router<AppState> {
         .route("/api/threads/{thread_id}/fork", post(fork_thread))
 }
 
+/// One run record exactly as the run read routes report it.
+///
+/// `assistant_id` carries the persisted agent attribution: a run executed by a
+/// bot names that bot, and a run the store never attributed stays `null`
+/// instead of claiming the default assistant.
+fn run_record_json(run: &RunRow) -> Value {
+    json!({
+        "run_id": run.id,
+        "thread_id": run.thread_id,
+        "assistant_id": run.agent_id,
+        "status": run.state,
+        "metadata": {},
+        "kwargs": {},
+        "multitask_strategy": "reject",
+        "created_at": run.created_at,
+        "updated_at": run.ended_at.as_deref().unwrap_or(&run.created_at),
+        "model": run.model,
+        "error": run.error,
+        "total_input_tokens": run.tokens_in,
+        "total_output_tokens": run.tokens_out,
+        "total_tokens": run.tokens_in.saturating_add(run.tokens_out),
+        "token_usage_by_model": Value::Null,
+    })
+}
+
 async fn get_thread_run(
     State(state): State<AppState>,
     Path((thread_raw, run_raw)): Path<(String, String)>,
@@ -257,24 +282,9 @@ async fn get_thread_run(
         .get_run(run_id)
         .await
     {
-        Ok(Some(run)) if run.thread_id == thread_id.to_string() => Json(json!({
-            "run_id": run.id,
-            "thread_id": run.thread_id,
-            "assistant_id": Value::Null,
-            "status": run.state,
-            "metadata": {},
-            "kwargs": {},
-            "multitask_strategy": "reject",
-            "created_at": run.created_at.clone(),
-            "updated_at": run.ended_at.as_deref().unwrap_or(&run.created_at),
-            "model": run.model,
-            "error": run.error,
-            "total_input_tokens": run.tokens_in,
-            "total_output_tokens": run.tokens_out,
-            "total_tokens": run.tokens_in.saturating_add(run.tokens_out),
-            "token_usage_by_model": Value::Null,
-        }))
-        .into_response(),
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {
+            Json(run_record_json(&run)).into_response()
+        }
         Ok(_) => api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => thread_error(error),
     }
@@ -1475,6 +1485,21 @@ async fn put_artifact(
     (StatusCode::CREATED, Json(artifact_json(&artifact))).into_response()
 }
 
+/// One row of the run page, sharing `assistant_id` with the detail record so
+/// the list and the detail agree on who executed a run.
+fn run_page_json(run: &RunRow) -> Value {
+    json!({
+        "id": run.id,
+        "assistant_id": run.agent_id,
+        "state": run.state,
+        "created_at": run.created_at,
+        "tokens_in": run.tokens_in,
+        "tokens_out": run.tokens_out,
+        "cost_micros": run.cost_micros,
+        "steps": run.steps,
+    })
+}
+
 async fn page_runs(
     State(state): State<AppState>,
     principal: Principal,
@@ -1500,17 +1525,7 @@ async fn page_runs(
         .iter()
         .skip(offset)
         .take(limit)
-        .map(|run| {
-            json!({
-                "id": run.id,
-                "state": run.state,
-                "created_at": run.created_at,
-                "tokens_in": run.tokens_in,
-                "tokens_out": run.tokens_out,
-                "cost_micros": run.cost_micros,
-                "steps": run.steps,
-            })
-        })
+        .map(run_page_json)
         .collect::<Vec<_>>();
     Json(json!({"data": data, "total": runs.len(), "offset": offset, "limit": limit}))
         .into_response()
@@ -2625,6 +2640,53 @@ mod project_scope_tests {
         // A failed project read keeps the key out entirely: "not reported".
         let body = thread_json_with_project(thread(None), None);
         assert!(body.get("project_id").is_none());
+    }
+}
+
+#[cfg(test)]
+mod run_attribution_tests {
+    use super::*;
+
+    fn attributed_run(agent: Option<&str>) -> RunRow {
+        RunRow {
+            id: "run_1".into(),
+            thread_id: "thr_1".into(),
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: agent.map(str::to_owned),
+            state: "completed".into(),
+            input: "hello".into(),
+            output: Some("hi".into()),
+            error: None,
+            model: Some("test-model".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            started_at: None,
+            ended_at: Some("2026-01-01T00:00:01Z".into()),
+            steps: 1,
+            tokens_in: 2,
+            tokens_out: 3,
+            cost_micros: 4,
+            cancel_requested: false,
+            checkpoint: None,
+            failure_class: None,
+        }
+    }
+
+    #[test]
+    fn a_run_reports_its_persisted_agent_as_the_assistant() {
+        let body = run_record_json(&attributed_run(Some("researcher")));
+        assert_eq!(body["assistant_id"], "researcher");
+        // The page projection carries the same attribution under the same key.
+        let page = run_page_json(&attributed_run(Some("researcher")));
+        assert_eq!(page["assistant_id"], "researcher");
+    }
+
+    #[test]
+    fn an_unattributed_run_stays_null_instead_of_claiming_an_assistant() {
+        let body = run_record_json(&attributed_run(None));
+        assert_eq!(body["assistant_id"], Value::Null);
+        let page = run_page_json(&attributed_run(None));
+        assert_eq!(page["assistant_id"], Value::Null);
     }
 }
 

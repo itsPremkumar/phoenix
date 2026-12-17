@@ -59,6 +59,12 @@ interface MessageItemProps {
    * match ring so "3 of 12" has a visible "3".
    */
   searchHit?: boolean;
+  /**
+   * Display name of the assistant that produced this row. The caller names
+   * the active bot; when it has no bot (a plain thread) the central branding
+   * label stands in. Sender envelopes (DM/group) keep their own name.
+   */
+  assistantLabel?: string;
 }
 
 /**
@@ -92,6 +98,7 @@ export const MessageItem = React.memo(function MessageItem({
   threadId = null,
   streaming = false,
   searchHit = false,
+  assistantLabel,
 }: MessageItemProps) {
   const isUser = message.role === "user";
   const [copied, setCopied] = useState(false);
@@ -260,7 +267,7 @@ export const MessageItem = React.memo(function MessageItem({
                     ? groupSender
                       ? `@${groupSender}`
                       : "Team Channel"
-                    : branding.assistantLabel}
+                    : assistantLabel?.trim() || branding.assistantLabel}
             </span>
             {/* The Gateway stamps every feed row; a row it never stamped shows
                 no time rather than the moment this page loaded (lib/time.ts). */}
