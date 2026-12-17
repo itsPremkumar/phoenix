@@ -219,6 +219,59 @@ Executed in this order, every case in the real UI, verified on UI + API + DB rea
 - **X-03** Everything above survives: reload, and a backend restart (read-back identical).
 - **X-04** Console stays free of errors through the whole matrix.
 
+## Tier 8A - advanced automation protocol (bot mode, projects, messages, kanban)
+
+Supersedes the automation rules of Tier 8; Tier 8's case list remains the seed inventory
+and the tables below are authoritative. Everything is prompt-driven through the real UI.
+
+### Verification stack - every assertion is checked on all applicable layers
+| Layer | Check |
+|---|---|
+| L1 UI | exact rendered text, DOM element counts, aria-labels, disabled states via page evaluation |
+| L2 API | the same fact re-read from the gateway (`/api/...`), never the UI's own optimistic copy |
+| L3 DB | read-back after page reload (and after restart when an isolated instance is available) |
+| L4 Logs | server log delta: zero new `ERROR`/failure-pattern lines; browser console zero errors |
+| L5 Disk | artifacts for file cases: exact path + exact bytes |
+| L6 Realtime | a second tab receives the fact with no reload |
+
+A case passes only when every applicable layer agrees. Any disagreement is a defect even if
+the UI looks right.
+
+### Harness rules
+- Each case starts from a fresh conversation or a uniquely named artifact (`<case>-<epoch>`),
+  so re-runs never collide with earlier data.
+- Waits are condition-based (text appears, tool pill settles, run state terminal via API),
+  never fixed sleeps for correctness.
+- Retry policy: up to 3 model lanes per case; a provider outage after that is BLOCKED, never FAIL.
+- Mutations are reversible or cleaned up (delete the bot/card/room at the end where the UI allows).
+- Every case row records: id, prompt, layers checked, observed, verdict, evidence (ids/paths).
+
+### Case tables
+Bot mode (BM): select bot via palette -> chip; reply attributed to bot; run record model; pinned bot
+model used; switch bot mid-thread keeps old authors; bot+project conversation; bot+tools; persona
+affects style; `/bot:create`; roster refresh; room mention (ACK, D-17); `/bot:delete`.
+Projects (PRJ): create; create with folder (round-trip); edit settings (no field cleared); add crew;
+remove crew; room ensured at 2; conversation -> Conversations tab; Board tab; Messages tab; every
+detail tab renders; memory & context; delete (no orphans); `?project=` deep link; list counts.
+Messages (MSG): rooms list; open room; send; second-tab live; unicode; long text; edit/delete if
+offered; reply threading; members count = rows; add member; remove member; polls; files honest
+state; details; 2-bot mention (ACK); project room in list.
+Kanban (K): boards + counts; create via form; create via agent tool with a real project; stage move;
+priority/assignee/project edit; description/evidence; project filter; search; delete; second-tab
+live; reload persistence; project board tab; recurring; CSV export (if downloads available).
+Cross-surface (X): bot added -> rail/crew/room agree; project room <-> messages list; card <-> project
+board; room message -> notifications; bot conversation -> bot rail; restart persistence (isolated
+instance only); console zero errors for the whole sweep; server log zero errors for the sweep.
+
+### Severity and exit criteria
+S1 blocks a surface (fix before continuing that surface); S2 wrong data/behavior (fix in loop);
+S3 cosmetic (fix after the surface is green). A surface is green only when all its S1/S2 are
+closed, every FAIL was re-run and passed, and L1-L4 are clean on the happy path.
+
+### Fix ownership
+One subagent per defect, exclusive write paths, gates in the report; the lead reviews the diff,
+re-runs the gates, re-runs the original prompt plus a changed variant, then closes the defect.
+
 ## Defect protocol (closed loop, subagent-owned fixes)
 
 Every failure gets a row: `D-<n>`, case ID, exact prompt, observed vs expected,
