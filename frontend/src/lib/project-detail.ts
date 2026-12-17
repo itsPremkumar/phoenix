@@ -74,6 +74,35 @@ const list = (value: unknown): Array<Record<string, unknown>> =>
   Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
 
 /**
+ * A server collection.
+ *
+ * The Rust project routes answer `{data:[...]}`; older envelopes named the
+ * rows. `data` wins when both exist because that is what the routes emit.
+ */
+const collected = (value: unknown, legacyKey: string): Array<Record<string, unknown>> => {
+  const record = asRecord(value);
+  if (!record) return [];
+  if (Array.isArray(record.data)) return list(record.data);
+  return list(record[legacyKey]);
+};
+
+/**
+ * The text of a stored constitution.
+ *
+ * The constitution route answers the stored value verbatim: a string for a
+ * plain constitution, an object (usually with a `markdown` key) for the
+ * structured one, and `null` when the project has none.
+ */
+const constitutionText = (value: unknown): string | null => {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  const record = asRecord(value);
+  if (record && typeof record.markdown === "string") return record.markdown;
+  if (record && typeof record.text === "string") return record.text;
+  return JSON.stringify(value, null, 2);
+};
+
+/**
  * Read one section, converting a rejection into the server's own reason.
  *
  * `errMsg` is applied inside the component, so the raw message is carried here to
@@ -93,17 +122,19 @@ export async function fetchProjectStateDigest(projectId: string): Promise<Detail
     const record = asRecord(body);
     if (!record) throw new Error("The server returned an unreadable project state.");
     return {
+      project_id: str(record, "project_id") ?? str(record, "id"),
       goal: str(record, "goal") ?? "",
       phase: str(record, "phase") ?? "",
+      state: str(record, "state") ?? "",
       arch_version: str(record, "arch_version") ?? "",
       active_agents: count(record, "active_agents"),
       active_tasks: count(record, "active_tasks"),
       blocked_tasks: count(record, "blocked_tasks"),
       completed_tasks: count(record, "completed_tasks"),
       failed_tasks: count(record, "failed_tasks"),
+      goals: count(record, "goals"),
       open_conflicts: count(record, "open_conflicts"),
-      last_verified: str(record, "last_verified"),
-      latest_decision: str(record, "latest_decision"),
+      pending_approvals: count(record, "pending_approvals"),
       // A risk arrives as a bare string on some paths and as an object on
       // others. `pick` only reads object keys, so passing a string through it
       // yields "" — a real risk rendered as a blank bullet, which is worse than
@@ -113,6 +144,9 @@ export async function fetchProjectStateDigest(projectId: string): Promise<Detail
           ? risk
           : String(pick(asRecord(risk) ?? {}, ["description", "title", "risk", "text"], "")),
       ),
+      // An absent key is "not reported"; an explicit null is "never verified".
+      last_verified: "last_verified" in record ? str(record, "last_verified") : undefined,
+      latest_decision: "latest_decision" in record ? str(record, "latest_decision") : undefined,
       updated_at: str(record, "updated_at") ?? "",
     };
   });
@@ -123,14 +157,18 @@ export async function fetchProjectDecisions(projectId: string): Promise<DetailSe
     const body = await get<unknown>(`/projects/${enc(projectId)}/decisions`);
     const record = asRecord(body);
     if (!record) throw new Error("The server returned an unreadable decisions list.");
-    return list(record.decisions).map((row, index) => ({
-      id: str(row, "decision_id") ?? str(row, "id") ?? `decision-${index}`,
+    return collected(record, "decisions").map((row, index) => ({
+      id: str(row, "id") ?? str(row, "decision_id") ?? `decision-${index}`,
       title: str(row, "title") ?? "",
-      body: str(row, "body") ?? "",
-      reason: str(row, "reason") ?? "",
-      made_by: str(row, "made_by") ?? "",
-      approved_by: str(row, "approved_by"),
+      // The row carries the text as `detail`; `body` is the older envelope's name.
+      body: str(row, "detail") ?? str(row, "body") ?? "",
+      state: str(row, "state") ?? "",
+      options: Array.isArray(row.options)
+        ? row.options.filter((option): option is string => typeof option === "string")
+        : [],
+      made_by: str(row, "author") ?? str(row, "made_by") ?? "",
       created_at: str(row, "created_at") ?? "",
+      decided_at: str(row, "decided_at"),
     }));
   });
 }
@@ -140,11 +178,13 @@ export async function fetchProjectEvents(projectId: string): Promise<DetailSecti
     const body = await get<unknown>(`/projects/${enc(projectId)}/events`);
     const record = asRecord(body);
     if (!record) throw new Error("The server returned an unreadable event feed.");
-    return list(record.events)
+    return collected(record, "events")
       .map((row, index) => ({
-        id: str(row, "event_id") ?? str(row, "id") ?? `event-${index}`,
-        type: str(row, "type") ?? "",
+        id: str(row, "id") ?? str(row, "event_id") ?? `event-${index}`,
+        // The row calls it `kind`; `type` is the older envelope's name.
+        type: str(row, "kind") ?? str(row, "type") ?? "",
         actor: str(row, "actor") ?? "",
+        message: str(row, "message"),
         created_at: str(row, "created_at") ?? "",
         seq: count(row, "seq"),
         payload: asRecord(row.payload),
@@ -163,23 +203,28 @@ export async function fetchProjectPendingWork(projectId: string): Promise<Detail
     // already reads that route in full, and the aggregate derives the decision
     // count from it. Reading it here too meant two identical requests per
     // project render, and the two answers could disagree.
-    const [locks, approvals, checkpoints, handoffs] = await Promise.allSettled([
+    //
+    // Lock requests are their own route: `/locks` lists held locks only.
+    const [locks, lockRequests, approvals, checkpoints, handoffs] = await Promise.allSettled([
       get<unknown>(`${base}/locks`),
+      get<unknown>(`${base}/lock-requests`),
       get<unknown>(`${base}/approvals`),
       get<unknown>(`${base}/checkpoints`),
       get<unknown>(`${base}/handoffs`),
     ]);
-    const rejected = [locks, approvals, checkpoints, handoffs].find((r) => r.status === "rejected");
+    const settled = [locks, lockRequests, approvals, checkpoints, handoffs];
+    const rejected = settled.find((r) => r.status === "rejected");
     if (rejected?.status === "rejected") {
       throw rejected.reason instanceof Error ? rejected.reason : new Error(String(rejected.reason));
     }
-    const lockBody = asRecord((locks as PromiseFulfilledResult<unknown>).value);
+    const value = (result: PromiseSettledResult<unknown>): unknown =>
+      result.status === "fulfilled" ? result.value : undefined;
     return {
-      locks: list(lockBody?.locks).length,
-      lock_requests: list(lockBody?.pending_requests).length,
-      approvals: list(asRecord((approvals as PromiseFulfilledResult<unknown>).value)?.approvals).length,
-      checkpoints: list(asRecord((checkpoints as PromiseFulfilledResult<unknown>).value)?.checkpoints).length,
-      handoffs: list(asRecord((handoffs as PromiseFulfilledResult<unknown>).value)?.handoffs).length,
+      locks: collected(value(locks), "locks").length,
+      lock_requests: collected(value(lockRequests), "pending_requests").length,
+      approvals: collected(value(approvals), "approvals").length,
+      checkpoints: collected(value(checkpoints), "checkpoints").length,
+      handoffs: collected(value(handoffs), "handoffs").length,
     };
   });
 }
@@ -189,9 +234,18 @@ export async function fetchProjectConstitution(projectId: string): Promise<Detai
     const body = await get<unknown>(`/projects/${enc(projectId)}/constitution`);
     const record = asRecord(body);
     if (!record) throw new Error("The server returned an unreadable constitution.");
+    const stored = record.constitution;
+    const markdown = constitutionText(stored);
     return {
-      // `present` is the server's claim. Absent means we do not know, not false.
-      present: record.present === true,
+      // The route answers with the stored constitution itself; an explicit
+      // `present` flag is only read from an older envelope that had no value.
+      present:
+        stored === undefined
+          ? typeof record.present === "boolean"
+            ? record.present
+            : null
+          : markdown !== null && markdown.length > 0,
+      markdown,
       template: str(record, "template") ?? "",
     };
   });

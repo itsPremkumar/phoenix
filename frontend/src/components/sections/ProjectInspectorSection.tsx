@@ -226,15 +226,18 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
   return (
     <Panel title="Lifecycle state" icon={<ShieldCheck className="size-3.5 text-primary" />} note="Folded from the project's event log by the server. Counts the server did not send stay unknown.">
       <Grid>
+        <Count label="goals" value={s.goals} />
+        <Count label="open conflicts" value={s.open_conflicts} />
+        <Count label="pending approvals" value={s.pending_approvals} />
         <Count label="active tasks" value={s.active_tasks} />
         <Count label="blocked" value={s.blocked_tasks} />
         <Count label="completed" value={s.completed_tasks} />
         <Count label="failed" value={s.failed_tasks} />
         <Count label="active agents" value={s.active_agents} />
-        <Count label="open conflicts" value={s.open_conflicts} />
       </Grid>
       <Grid cols={2}>
         <Field2 label="phase" value={s.phase || null} />
+        <Field2 label="state" value={s.state || null} />
         <Field2 label="architecture version" value={s.arch_version || null} mono />
       </Grid>
       <p className="text-[11px]">
@@ -243,7 +246,11 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
       </p>
       <p className="text-[11px]">
         <span className="text-muted-foreground">Last verified: </span>
-        {s.last_verified ? (
+        {s.last_verified === undefined ? (
+          // The route did not send this field, so "never verified" would be a
+          // measurement this read never made.
+          <span className="text-muted-foreground">not reported</span>
+        ) : s.last_verified ? (
           // The server sent a timestamp, so the project has been verified. This
           // panel rendering is NOT what makes that true.
           <span className="text-agent-status-online">
@@ -255,7 +262,11 @@ function StatePanel(props: { section: InspectorSection<ProjectStateDigest> }) {
       </p>
       <p className="text-[11px]">
         <span className="text-muted-foreground">Latest decision: </span>
-        {s.latest_decision || <span className="text-muted-foreground">none recorded</span>}
+        {s.latest_decision === undefined ? (
+          <span className="text-muted-foreground">not reported</span>
+        ) : (
+          s.latest_decision || <span className="text-muted-foreground">none recorded</span>
+        )}
       </p>
       {s.updated_at ? (
         <p className="text-[11px] text-muted-foreground">
@@ -1045,18 +1056,42 @@ function DecisionsPanel(props: { section: InspectorSection<ProjectDecision[]> })
               </summary>
               <div className="mt-1 space-y-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {d.approved_by ? (
-                    <Badge tone="green">approved by {d.approved_by}</Badge>
+                  {d.state ? (
+                    <Badge
+                      tone={
+                        d.state === "accepted" || d.state === "approved"
+                          ? "green"
+                          : d.state === "rejected"
+                            ? "red"
+                            : d.state === "proposed" || d.state === "open" || d.state === "pending"
+                              ? "amber"
+                              : "gray"
+                      }
+                    >
+                      {d.state}
+                    </Badge>
                   ) : (
-                    <Badge tone="gray">not approved</Badge>
+                    <Badge tone="gray">state not reported</Badge>
                   )}
-                  {d.arch_version ? <Badge tone="blue">{d.arch_version}</Badge> : null}
+                  {d.options.length > 0 ? (
+                    <Badge tone="blue">
+                      {d.options.length} option{d.options.length === 1 ? "" : "s"}
+                    </Badge>
+                  ) : null}
                 </div>
                 {d.body ? <p className="text-[11px] text-muted-foreground whitespace-pre-wrap">{d.body}</p> : null}
-                {d.reason ? <p className="text-[11px] text-muted-foreground">Why: {d.reason}</p> : null}
+                {d.options.length > 0 ? (
+                  <p className="text-[11px] text-muted-foreground">Options: {d.options.join(" · ")}</p>
+                ) : null}
                 <p className="text-[11px] text-muted-foreground">
                   {d.made_by ? `by ${d.made_by} · ` : ""}
                   <When value={d.created_at} />
+                  {d.decided_at ? (
+                    <>
+                      {" · decided "}
+                      <When value={d.decided_at} />
+                    </>
+                  ) : null}
                 </p>
               </div>
             </details>
@@ -1234,6 +1269,9 @@ function EventsPanel(props: { section: InspectorSection<ProjectEvent[]> }) {
                 <span className="font-medium shrink-0">{e.type || <span className="text-muted-foreground italic">untyped</span>}</span>
                 {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
               </div>
+              {e.message ? (
+                <p className="mt-0.5 text-[11px] text-muted-foreground whitespace-pre-wrap break-words">{e.message}</p>
+              ) : null}
               {e.payload ? (
                 <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
                   {JSON.stringify(e.payload, null, 2)}
@@ -1255,7 +1293,7 @@ function LocksPanel(props: { section: InspectorSection<LocksView> }) {
   const { locks, pending_requests } = section.data;
   return (
     <>
-      <Panel title={`Resource locks (${locks.length})`} icon={<Lock className="size-3.5 text-primary" />} note="Expired locks are swept server-side before this list is built.">
+      <Panel title={`Resource locks (${locks.length})`} icon={<Lock className="size-3.5 text-primary" />} note="Held and released locks from the project's lock store; the request queue is a separate route.">
         {locks.length === 0 ? (
           <p className="text-[11px] text-muted-foreground">No locks held.</p>
         ) : (
@@ -1263,18 +1301,23 @@ function LocksPanel(props: { section: InspectorSection<LocksView> }) {
             {locks.map((lock: ResourceLock) => (
               <div key={lock.lock_id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Badge tone="cyan">{lock.scope || "unknown scope"}</Badge>
-                  <span className="text-[11px] font-mono break-all">{lock.path || "no path reported"}</span>
+                  <Badge tone={lock.state === "held" ? "cyan" : "gray"}>{lock.state || "state not reported"}</Badge>
+                  <span className="text-[11px] font-mono break-all">{lock.resource || "resource not reported"}</span>
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  held by {lock.owner_bot || "not reported"}
-                  {lock.reason ? ` · ${lock.reason}` : ""}
+                  held by {lock.holder || "not reported"}
+                  {lock.detail ? ` · ${lock.detail}` : ""}
                 </p>
-                {lock.expires_at !== null && (
+                {lock.created_at ? (
                   <p className="text-[11px] text-muted-foreground">
-                    <When value={lock.expires_at} prefix="expires" />
+                    <When value={lock.created_at} prefix="acquired" />
+                    {lock.released_at ? <> · <When value={lock.released_at} prefix="released" /></> : null}
                   </p>
-                )}
+                ) : lock.released_at ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    <When value={lock.released_at} prefix="released" />
+                  </p>
+                ) : null}
               </div>
             ))}
           </div>
@@ -1289,12 +1332,21 @@ function LocksPanel(props: { section: InspectorSection<LocksView> }) {
             {pending_requests.map((r) => (
               <div key={r.request_id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Badge tone="amber">{r.status || "unknown"}</Badge>
-                  <span className="text-[11px]">{r.requester_bot || "requester not reported"}</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    wants {r.mode || "access"} on {r.scope} {r.path}
+                  <Badge tone={r.state === "pending" ? "amber" : r.state === "granted" ? "green" : r.state === "denied" ? "red" : "gray"}>
+                    {r.state || "state not reported"}
+                  </Badge>
+                  <span className="text-[11px]">{r.requester || "requester not reported"}</span>
+                  <span className="text-[11px] text-muted-foreground font-mono break-all">
+                    wants {r.resource || "an unnamed resource"}
                   </span>
                 </div>
+                {r.reason ? <p className="text-[11px] text-muted-foreground mt-0.5">{r.reason}</p> : null}
+                {r.created_at ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    <When value={r.created_at} prefix="asked" />
+                    {r.resolved_at ? <> · <When value={r.resolved_at} prefix="resolved" /></> : null}
+                  </p>
+                ) : null}
               </div>
             ))}
           </div>
@@ -1794,37 +1846,39 @@ function SelfConfigPanel(props: { section: InspectorSection<SelfConfigStatus> })
   const { section } = props;
   if (section.status === "error") return <Failed label="Self-configuration" section={section} />;
   const c = section.data;
+  const profileKeys = Object.keys(c.profile);
   return (
-    <Panel title="Self-configuration" icon={<Cpu className="size-3.5 text-primary" />}>
-      <Grid cols={2}>
-        <Field2 label="operating mode" value={c.operating_mode || null} />
-        <Field2 label="topology" value={c.topology || null} />
-        <Field2 label="model tier" value={c.model_tier || null} />
-        <Field2 label="primary model" value={c.primary_model || null} />
-        <Field2 label="fallback model" value={c.fallback_model || null} />
-        <Field2 label="thought depth" value={c.thought_depth || null} />
-      </Grid>
+    <Panel
+      title="Self-configuration"
+      icon={<Cpu className="size-3.5 text-primary" />}
+      note="The profile is the set of keys applied through self-config/tune; every value is shown verbatim."
+    >
+      <div className="flex items-center gap-2 flex-wrap">
+        <Badge tone={c.state === "tuned" ? "green" : "gray"}>{c.state || "state not reported"}</Badge>
+        <span className="text-[11px] text-muted-foreground">
+          tune version {c.tune_version ?? "not reported"} · record version {c.version ?? "not reported"}
+        </span>
+      </div>
       <Grid>
-        <Count label="reasoning budget" value={c.reasoning_budget_tokens} />
-        <Count label="max turns" value={c.max_turns} />
-        <Count label="compaction threshold" value={c.context_compaction_threshold} />
-        <Count label="analyses performed" value={c.analyses_performed} />
+        <Count label="inferences" value={c.inferences} />
+        <Count label="tunings" value={c.tunings} />
       </Grid>
-      {c.goal ? <p className="text-[11px]"><span className="text-muted-foreground">Goal: </span>{c.goal}</p> : null}
-      {c.active_tools.length > 0 && (
-        <p className="text-[11px] break-words">
-          <span className="text-muted-foreground">Active tools: </span>
-          {c.active_tools.join(", ")}
-        </p>
+      {profileKeys.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">No profile values have been tuned yet.</p>
+      ) : (
+        <div className="space-y-1">
+          {profileKeys.map((key) => (
+            <p key={key} className="text-[11px] break-words">
+              <span className="text-muted-foreground">{key}: </span>
+              <span className="font-mono">
+                {typeof c.profile[key] === "string"
+                  ? (c.profile[key] as string)
+                  : JSON.stringify(c.profile[key])}
+              </span>
+            </p>
+          ))}
+        </div>
       )}
-      {c.last_analysis ? (
-        <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
-          <summary className="cursor-pointer text-[11px] font-medium">Last goal analysis</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
-            {JSON.stringify(c.last_analysis, null, 2)}
-          </pre>
-        </details>
-      ) : null}
     </Panel>
   );
 }
@@ -1836,40 +1890,77 @@ function MetaCompilerPanel(props: { section: InspectorSection<MetaLineage> }) {
   return (
     <Panel title="Agent meta-compiler" icon={<GitBranch className="size-3.5 text-primary" />}>
       <Grid cols={2}>
-        <Field2 label="active head" value={m.blueprint_id || null} mono />
-        <Field2 label="name" value={m.name || null} />
-        <Field2 label="architecture tag" value={m.architecture_tag || null} />
-        <Field2 label="specialization" value={m.specialization || null} />
-        <Field2 label="reasoning strategy" value={m.reasoning_strategy || null} />
-        <Field2 label="memory layout" value={m.memory_layout || null} />
+        <Field2
+          label="active revision"
+          value={m.active_revision === null ? null : String(m.active_revision)}
+          mono
+        />
+        <Field2 label="project id" value={m.project_id} mono />
       </Grid>
       <Grid>
-        <Count label="generation" value={m.generation} />
-        <Count label="total generations" value={m.total_generations} />
-        <Count label="blueprints" value={m.blueprints_count} />
-        <Count label="pareto frontier" value={m.pareto_size} />
+        <Count label="revisions" value={m.revisions.length} />
+        <Count label="benchmarks" value={m.benchmarks.length} />
+        <Count label="hotswaps" value={m.hotswaps.length} />
       </Grid>
-      {m.composite_score !== null && (
-        <p className="text-[11px]">
-          <span className="text-muted-foreground">Active scorecard: </span>
-          composite {m.composite_score}
-          {/* An absent regression flag is unknown, not "passed". */}
-          {m.passed_regression_suite === null ? (
-            <span className="text-muted-foreground"> · regression suite not reported</span>
-          ) : (
-            <span className={m.passed_regression_suite ? "text-agent-status-online" : "text-agent-status-attention"}>
-              {m.passed_regression_suite ? " · regression suite passed" : " · regression suite failed"}
-            </span>
-          )}
-        </p>
+      {m.revisions.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">No revisions have been compiled yet.</p>
+      ) : (
+        <div className="space-y-1">
+          {m.revisions.map((r, index) => (
+            <div key={`${r.revision ?? "rev"}-${index}`} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge tone={r.revision !== null && r.revision === m.active_revision ? "green" : "gray"}>
+                  revision {r.revision ?? "not reported"}
+                </Badge>
+                {r.state ? <span className="text-[11px] text-muted-foreground">{r.state}</span> : null}
+                {r.label ? <span className="text-[11px]">{r.label}</span> : null}
+              </div>
+              {r.compiled_at ? (
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  <When value={r.compiled_at} prefix="compiled" />
+                </p>
+              ) : null}
+            </div>
+          ))}
+        </div>
       )}
-      {m.tool_bindings.length > 0 && (
-        <p className="text-[11px] break-words">
-          <span className="text-muted-foreground">Tool bindings: </span>
-          {m.tool_bindings.join(", ")}
-        </p>
-      )}
-      {m.mutation_notes ? <p className="text-[11px] text-muted-foreground">Mutation notes: {m.mutation_notes}</p> : null}
+      {m.benchmarks.length > 0 ? (
+        <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+          <summary className="cursor-pointer text-[11px] font-medium">Benchmarks ({m.benchmarks.length})</summary>
+          <ul className="mt-1 space-y-0.5">
+            {m.benchmarks.map((b, index) => (
+              <li key={index} className="text-[11px] text-muted-foreground">
+                revision {b.revision ?? "not reported"} · score {b.score ?? "not reported"}
+                {b.at ? (
+                  <>
+                    {" · "}
+                    <When value={b.at} />
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {m.hotswaps.length > 0 ? (
+        <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+          <summary className="cursor-pointer text-[11px] font-medium">Hotswaps ({m.hotswaps.length})</summary>
+          <ul className="mt-1 space-y-0.5">
+            {m.hotswaps.map((h, index) => (
+              <li key={index} className="text-[11px] text-muted-foreground">
+                revision {h.revision ?? "not reported"}
+                {h.rollback ? " · rollback" : ""}
+                {h.at ? (
+                  <>
+                    {" · "}
+                    <When value={h.at} />
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </Panel>
   );
 }

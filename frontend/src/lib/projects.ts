@@ -451,6 +451,49 @@ export interface CrewMember {
 }
 
 /**
+ * One lock the crew holds, as the crew route reports it.
+ *
+ * The route flattens each held lock to a display string, `"resource (by
+ * holder)"`. Parsing it once here keeps every consumer from re-reading the
+ * same string, and a structured row from another envelope is accepted too.
+ */
+export interface CrewLock {
+  resource: string;
+  holder: string | null;
+}
+
+function toCrewLock(value: unknown): CrewLock | null {
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) return null;
+    const match = /^(.*?)\s*\(by\s+(.+)\)$/.exec(text);
+    if (!match) return { resource: text, holder: null };
+    const resource = match[1] ?? "";
+    const holder = match[2] ?? "";
+    if (!resource) return { resource: text, holder: null };
+    return { resource, holder: holder.trim() };
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const resource =
+      typeof record.resource === "string" && record.resource
+        ? record.resource
+        : typeof record.scope === "string"
+          ? record.scope
+          : "";
+    if (!resource) return null;
+    const holder =
+      typeof record.holder === "string" && record.holder
+        ? record.holder
+        : typeof record.owner_bot === "string" && record.owner_bot
+          ? record.owner_bot
+          : null;
+    return { resource, holder };
+  }
+  return null;
+}
+
+/**
  * The project's group room. `null` is a real state, not a failure: no room is
  * bound to the project yet (a crew of fewer than two agents never gets one).
  * The room service is the authority on which room a project owns; `getCrew`
@@ -501,7 +544,7 @@ export interface CrewView {
   collaboration: CollaborationSettings;
   shared_memory: Record<string, unknown>;
   state: Record<string, unknown>;
-  active_locks: Array<Record<string, unknown>>;
+  active_locks: CrewLock[];
   recent_events: Array<Record<string, unknown>>;
   updated_at: string;
 }
@@ -653,7 +696,9 @@ function toCrewView(value: unknown, fallbackProjectId?: string): CrewView {
         : {},
     state: record.state && typeof record.state === "object" ? (record.state as Record<string, unknown>) : {},
     active_locks: Array.isArray(record.active_locks)
-      ? (record.active_locks as Array<Record<string, unknown>>)
+      ? record.active_locks
+          .map(toCrewLock)
+          .filter((lock): lock is CrewLock => lock !== null)
       : [],
     recent_events: Array.isArray(record.recent_events)
       ? (record.recent_events as Array<Record<string, unknown>>)
@@ -718,9 +763,20 @@ export async function getCrew(projectId: string): Promise<CrewView> {
   return withProjectRoom(toCrewView(data, projectId));
 }
 
+/** Does this body carry actual crew member rows? */
+function hasCrewRows(record: Record<string, unknown>): boolean {
+  return Array.isArray(record.members) || Array.isArray(record.data) || Array.isArray(record.crew);
+}
+
 /**
  * Apply a collaboration-settings patch. Returns the reconciled crew so the UI
  * renders what the server actually stored rather than the values it hoped for.
+ *
+ * The route acknowledges a successful save with
+ * `{updated: true, crew: <count>, collaboration: <settings>}` (or without the
+ * count when members were sent) instead of returning the crew, so that shape is
+ * recognized and the crew is re-read. `crew` there is a number, not the member
+ * list, and rendering it as one would be a fabricated roster.
  *
  * An empty patch is never sent: the route rejects it with a 422, and silently
  * shipping one would look like a successful save.
@@ -740,6 +796,18 @@ export async function updateCollaboration(
     "PATCH",
     clean,
   );
+  const record =
+    data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  if (record && record.updated === true && !hasCrewRows(record)) {
+    // The acknowledged settings are the server's reconciled answer; the roster
+    // itself only comes back from a read.
+    const view = await getCrew(projectId);
+    return record.collaboration === undefined
+      ? view
+      : { ...view, collaboration: toCollaboration(record.collaboration) };
+  }
   return withProjectRoom(toCrewView(data));
 }
 

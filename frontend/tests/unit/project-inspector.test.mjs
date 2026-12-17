@@ -51,21 +51,23 @@ function loadInspector(handler) {
 function payloads(overrides = {}) {
   const base = {
     "/projects/p1": { id: "p1", name: "Launch", instructions: "ship it", presentation: { theme: "dark" }, status: "active", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-02-01T00:00:00Z" },
-    "/projects/p1/state": { project_id: "p1", goal: "ship", phase: "build", active_tasks: 2, blocked_tasks: 0, completed_tasks: 5, failed_tasks: 1, active_agents: 3, arch_version: "v3", open_conflicts: 0, open_risks: ["slow CI"], last_verified: null, latest_decision: "d1", updated_at: "2026-02-01T00:00:00Z" },
-    "/projects/p1/crew": { project_id: "p1", members: [{ bot_name: "alice", role_in_project: "lead", status: "active", current_task_id: null, blocked_reason: null, last_activity: "2026-02-01T00:00:00Z" }], room: null, collaboration: { orchestration_mode: "moderated", moderator: "alice", max_concurrent_speakers: 3, mention_policy: "strict", auto_handoff: true, conflict_policy: "moderator", lock_policy: "advisory", require_evidence: true, memory_budget_chars: 6000, transcript_digest_n: 40, standup_interval_turns: 10 }, shared_memory: {}, state: {}, active_locks: [], recent_events: [], updated_at: "2026-02-01T00:00:00Z" },
+    // The fields the Rust /state route actually sends.
+    "/projects/p1/state": { id: "p1", phase: "build", state: "active", goals: 3, open_conflicts: 0, pending_approvals: 1 },
+    "/projects/p1/crew": { project_id: "p1", phase: "build", members: [{ bot_name: "alice", agent: "alice", role_in_project: "lead", role: "lead", status: "active", state: "active", current_task_id: null, blocked_reason: null, last_activity: "2026-02-01T00:00:00Z", joined_at: "2026-02-01T00:00:00Z" }], room: null, collaboration: { orchestration_mode: "moderated", moderator: "alice", max_concurrent_speakers: 3, mention_policy: "strict", auto_handoff: true, conflict_policy: "moderator", lock_policy: "advisory", require_evidence: true, memory_budget_chars: 6000, transcript_digest_n: 40, standup_interval_turns: 10 }, shared_memory: {}, state: { phase: "build", state: "active" }, active_locks: ["src/a.rs (by alice)"], recent_events: [], updated_at: "2026-02-01T00:00:00Z", data: [] },
     "/projects/p1/threads?limit=500&offset=0": [{ thread_id: "t1", display_name: "Kickoff", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z", metadata: {} }],
     "/projects/p1/memory": { project_id: "p1", goal: "ship", phase: "build", recent_decisions: [], active_locks: [], constitution_hash: "none", transcript_digest: null, open_questions: [], member_briefs: { alice: "shipping" }, pending_mentions: {}, updated_at: "2026-02-01T00:00:00Z" },
-    "/projects/p1/constitution": { project_id: "p1", present: false, template: "# Constitution" },
+    "/projects/p1/constitution": { project_id: "p1", constitution: { markdown: "# Constitution" } },
     "/projects/p1/context?bot_role=worker": { project_id: "p1", bot_role: "worker", sections: { overview: "Goal: ship" }, constitution_hash: null },
-    "/projects/p1/decisions": { project_id: "p1", decisions: [], count: 0 },
-    "/projects/p1/events?after_seq=0&limit=1000": { project_id: "p1", events: [] },
-    "/projects/p1/locks": { project_id: "p1", locks: [], pending_requests: [] },
-    "/projects/p1/handoffs": { project_id: "p1", handoffs: [] },
-    "/projects/p1/approvals": { project_id: "p1", approvals: [] },
-    "/projects/p1/checkpoints": { project_id: "p1", checkpoints: [] },
+    "/projects/p1/decisions": { data: [{ id: "d1", title: "Use Postgres", detail: "operated already", options: ["postgres"], state: "proposed", author: "coder", created_at: "2026-02-01T00:00:00Z", decided_at: null }] },
+    "/projects/p1/events?after_seq=0&limit=1000": { data: [{ id: "e1", seq: 1, kind: "project.created", actor: "sys", message: "project created", payload: {}, created_at: "2026-02-01T00:00:00Z" }] },
+    "/projects/p1/locks": { data: [{ id: "l1", resource: "src/a.rs", holder: "alice", state: "held", detail: "refactor", created_at: "2026-02-01T00:00:00Z", released_at: null }] },
+    "/projects/p1/lock-requests": { data: [{ id: "r1", resource: "src/b.rs", requester: "bob", state: "pending", reason: "review", created_at: "2026-02-01T00:00:00Z", resolved_at: null }] },
+    "/projects/p1/handoffs": { data: [] },
+    "/projects/p1/approvals": { data: [] },
+    "/projects/p1/checkpoints": { data: [] },
     "/projects/p1/war-room": { project_id: "p1", status: "active", state: { goal: "ship" }, contracts: [], living_spec: null, cost_summary: null, standup: null, checkpoints: [], leaderboard: [], canary_history: [], visual_qa: [], avo_lineage: null, epistemic_claims: [], rsi_status: null, trajectories: [], handoffs: [], decisions: [], events: [], kill_switch: { active: false, reason: "", paused_bots: {} } },
-    "/projects/p1/self-config/status": { project_id: "p1", active_profile: {}, analyses_performed: 0, last_analysis: null },
-    "/projects/p1/meta-compiler/lineage": { project_id: "p1", active_head: {}, active_scorecard: {}, total_generations: 0, blueprints_count: 0, pareto_frontier: [], history: [] },
+    "/projects/p1/self-config/status": { project_id: "p1", state: "observed", version: 1, profile: {}, tune_version: 0, inferences: 0, tunings: 0 },
+    "/projects/p1/meta-compiler/lineage": { project_id: "p1", active_revision: null, revisions: [], benchmarks: [], hotswaps: [] },
     "/projects/p1/perpetual/status": { project_id: "p1", telemetry: {}, active_goal: null, all_goals: [], tasks: [], stagnation_incidents: [], latest_consolidation: null },
   };
   return { ...base, ...overrides };
@@ -85,6 +87,7 @@ test("every read uses a real project route, and the id is encoded", async () => 
     "/projects/project%2F1/decisions",
     "/projects/project%2F1/events?after_seq=0&limit=1000",
     "/projects/project%2F1/locks",
+    "/projects/project%2F1/lock-requests",
     "/projects/project%2F1/handoffs",
     "/projects/project%2F1/approvals",
     "/projects/project%2F1/checkpoints",
@@ -391,20 +394,144 @@ test("an enum this build does not know is carried through, never coerced", async
   assert.equal(approval.status, "awaiting_review");
 });
 
-test("epoch and ISO timestamps both survive the mapping", async () => {
+test("lock and request rows keep the server's own fields", async () => {
   const good = payloads();
   good["/projects/p1/locks"] = {
-    project_id: "p1",
-    locks: [{ lock_id: "l1", scope: "file", path: "src/a.py", owner_bot: "alice", created_at: 1_770_000_000.5, expires_at: 1_770_003_600.0 }],
-    pending_requests: [],
+    data: [
+      {
+        id: "l1",
+        resource: "src/a.rs",
+        holder: "alice",
+        state: "held",
+        detail: "refactor",
+        created_at: "2026-02-01T00:00:00Z",
+        released_at: null,
+      },
+    ],
+  };
+  good["/projects/p1/lock-requests"] = {
+    data: [
+      {
+        id: "r1",
+        resource: "src/b.rs",
+        requester: "bob",
+        state: "pending",
+        reason: "review",
+        created_at: "2026-02-01T00:00:00Z",
+        resolved_at: null,
+      },
+    ],
   };
   const { inspector } = loadInspector((path) => good[path]);
-  const lock = (await inspector.inspectProject("p1")).locks.data.locks[0];
-  assert.equal(lock.created_at, 1_770_000_000.5);
-  assert.equal(lock.expires_at, 1_770_003_600);
-  // A lock with no expiry is null, not 0 — an epoch-0 expiry is a real expiry.
-  const noExpiry = payloads();
-  noExpiry["/projects/p1/locks"] = { project_id: "p1", locks: [{ lock_id: "l1", scope: "file", path: "a", owner_bot: "alice" }], pending_requests: [] };
-  const second = loadInspector((path) => noExpiry[path]);
-  assert.equal((await second.inspector.inspectProject("p1")).locks.data.locks[0].expires_at, null);
+  const { locks, pending_requests } = (await inspector.inspectProject("p1")).locks.data;
+  assert.equal(locks[0].lock_id, "l1");
+  assert.equal(locks[0].resource, "src/a.rs");
+  assert.equal(locks[0].holder, "alice");
+  assert.equal(locks[0].state, "held");
+  assert.equal(locks[0].released_at, null, "an unreleased lock is null, not an epoch");
+  assert.equal(pending_requests[0].request_id, "r1");
+  assert.equal(pending_requests[0].requester, "bob");
+  assert.equal(pending_requests[0].reason, "review");
+});
+
+test("decision and event rows are read from the routes' own fields", async () => {
+  const good = payloads();
+  good["/projects/p1/decisions"] = {
+    data: [
+      {
+        id: "d1",
+        title: "Use Postgres",
+        detail: "operated already",
+        options: ["postgres", "sqlite"],
+        state: "accepted",
+        author: "architect",
+        created_at: "2026-02-01T00:00:00Z",
+        decided_at: "2026-02-02T00:00:00Z",
+      },
+    ],
+  };
+  good["/projects/p1/events?after_seq=0&limit=1000"] = {
+    data: [
+      {
+        id: "e1",
+        seq: 7,
+        kind: "decision.accepted",
+        actor: "architect",
+        message: "d1 accepted",
+        payload: { decision_id: "d1" },
+        created_at: "2026-02-02T00:00:00Z",
+      },
+    ],
+  };
+  const { inspector } = loadInspector((path) => good[path]);
+  const inspection = await inspector.inspectProject("p1");
+  const [decision] = inspection.decisions.data;
+  assert.equal(decision.id, "d1");
+  assert.equal(decision.body, "operated already");
+  assert.equal(decision.made_by, "architect");
+  assert.deepEqual(decision.options, ["postgres", "sqlite"]);
+  assert.equal(decision.state, "accepted");
+  assert.equal(decision.decided_at, "2026-02-02T00:00:00Z");
+  const [event] = inspection.events.data;
+  assert.equal(event.type, "decision.accepted");
+  assert.equal(event.message, "d1 accepted");
+  assert.equal(event.seq, 7);
+  assert.deepEqual(event.payload, { decision_id: "d1" });
+});
+
+test("the constitution route's stored value renders as the constitution", async () => {
+  const good = payloads();
+  const { inspector } = loadInspector((path) => good[path]);
+  const constitution = (await inspector.inspectProject("p1")).constitution.data;
+  assert.equal(constitution.present, true);
+  assert.equal(constitution.markdown, "# Constitution");
+
+  const plain = payloads({ "/projects/p1/constitution": { project_id: "p1", constitution: "# Plain" } });
+  const plainResult = loadInspector((path) => plain[path]);
+  const plainData = (await plainResult.inspector.inspectProject("p1")).constitution.data;
+  assert.equal(plainData.present, true);
+  assert.equal(plainData.markdown, "# Plain");
+
+  const none = payloads({ "/projects/p1/constitution": { project_id: "p1", constitution: null } });
+  const noneResult = loadInspector((path) => none[path]);
+  const noneData = (await noneResult.inspector.inspectProject("p1")).constitution.data;
+  assert.equal(noneData.present, false);
+  assert.equal(noneData.markdown, null);
+});
+
+test("self-config and meta-compiler read the fields their routes emit", async () => {
+  const good = payloads();
+  good["/projects/p1/self-config/status"] = {
+    project_id: "p1",
+    state: "tuned",
+    version: 4,
+    profile: { max_turns: 12, reasoning: "high" },
+    tune_version: 2,
+    inferences: 3,
+    tunings: 2,
+  };
+  good["/projects/p1/meta-compiler/lineage"] = {
+    project_id: "p1",
+    active_revision: 2,
+    revisions: [
+      { revision: 1, label: "first", state: "compiled", compiled_at: "2026-02-01T00:00:00Z" },
+      { revision: 2, label: null, state: "compiled", compiled_at: "2026-02-02T00:00:00Z" },
+    ],
+    benchmarks: [{ revision: 2, score: 0.9, at: "2026-02-03T00:00:00Z" }],
+    hotswaps: [{ revision: 2, rollback: false, at: "2026-02-03T00:00:00Z" }],
+  };
+  const { inspector } = loadInspector((path) => good[path]);
+  const inspection = await inspector.inspectProject("p1");
+  const self = inspection.selfConfig.data;
+  assert.equal(self.state, "tuned");
+  assert.equal(self.tune_version, 2);
+  assert.equal(self.inferences, 3);
+  assert.equal(self.tunings, 2);
+  assert.deepEqual(self.profile, { max_turns: 12, reasoning: "high" });
+  const meta = inspection.metaCompiler.data;
+  assert.equal(meta.active_revision, 2);
+  assert.equal(meta.revisions.length, 2);
+  assert.equal(meta.revisions[1].revision, 2);
+  assert.equal(meta.benchmarks[0].score, 0.9);
+  assert.equal(meta.hotswaps[0].rollback, false);
 });

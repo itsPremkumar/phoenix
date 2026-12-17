@@ -71,29 +71,81 @@ async function loadClient(routes) {
 }
 
 const FULL_ROUTES = {
+  // The Rust /state route answers exactly these fields.
   "/projects/p/state": {
-    project_id: "p",
-    goal: "Ship the thing",
+    id: "p",
     phase: "build",
-    active_agents: 2,
-    active_tasks: 1,
-    blocked_tasks: 0,
-    completed_tasks: 3,
-    failed_tasks: 0,
+    state: "active",
+    goals: 4,
     open_conflicts: 0,
-    open_risks: ["slow provider"],
-    last_verified: null,
-    latest_decision: null,
-    arch_version: "v0.2",
-    updated_at: "2026-09-28T00:00:00+00:00",
+    pending_approvals: 2,
   },
-  "/projects/p/decisions": { project_id: "p", decisions: [], count: 0 },
-  "/projects/p/events": { project_id: "p", events: [] },
-  "/projects/p/locks": { project_id: "p", locks: [], pending_requests: [] },
-  "/projects/p/approvals": { project_id: "p", approvals: [] },
-  "/projects/p/checkpoints": { project_id: "p", checkpoints: [] },
-  "/projects/p/handoffs": { project_id: "p", handoffs: [] },
-  "/projects/p/constitution": { project_id: "p", present: true, template: "# C" },
+  "/projects/p/decisions": {
+    data: [
+      {
+        id: "d1",
+        title: "Use Postgres",
+        detail: "it is already operated",
+        options: ["postgres", "sqlite"],
+        state: "proposed",
+        author: "coder",
+        created_at: "2026-09-28T00:00:00+00:00",
+        decided_at: null,
+      },
+    ],
+  },
+  "/projects/p/events": {
+    data: [
+      {
+        id: "e1",
+        seq: 9,
+        kind: "decided",
+        actor: "coder",
+        message: "decision d1 accepted",
+        payload: { k: 1 },
+        created_at: "2026-09-01T00:00:00+00:00",
+      },
+    ],
+  },
+  "/projects/p/locks": {
+    data: [
+      {
+        id: "l1",
+        resource: "src/a.py",
+        holder: "alice",
+        state: "held",
+        detail: "refactor",
+        created_at: "2026-09-01T00:00:00+00:00",
+        released_at: null,
+      },
+    ],
+  },
+  "/projects/p/lock-requests": {
+    data: [
+      {
+        id: "r1",
+        resource: "src/b.py",
+        requester: "bob",
+        state: "pending",
+        reason: "review",
+        created_at: "2026-09-01T00:00:00+00:00",
+        resolved_at: null,
+      },
+      {
+        id: "r2",
+        resource: "src/c.py",
+        requester: "carol",
+        state: "pending",
+        reason: null,
+        created_at: "2026-09-01T00:00:00+00:00",
+        resolved_at: null,
+      },
+    ],
+  },
+  "/projects/p/approvals": { data: [] },
+  "/projects/p/checkpoints": { data: [] },
+  "/projects/p/handoffs": { data: [] },
+  "/projects/p/constitution": { project_id: "p", constitution: { markdown: "# C" } },
 };
 
 test("every path is a real read-only project route, with the id as one segment", async () => {
@@ -121,6 +173,7 @@ test("every path is a real read-only project route, with the id as one segment",
     "/decisions",
     "/events",
     "/locks",
+    "/lock-requests",
     "/approvals",
     "/checkpoints",
     "/handoffs",
@@ -144,7 +197,7 @@ test("a failing section carries the server reason and the rest still answer", as
   assert.equal(detail.events.status, "error");
   assert.equal(detail.events.error, "502 upstream is down", "the server's own reason must survive");
   assert.equal(detail.state.status, "ok", "one failure must not blank the sections that answered");
-  assert.equal(detail.state.data.goal, "Ship the thing");
+  assert.equal(detail.state.data.phase, "build");
   assert.equal(detail.decisions.status, "ok");
   assert.equal(detail.constitution.status, "ok");
   assert.equal(detail.partial, true, "the panel must be able to say up front that it is partial");
@@ -159,6 +212,31 @@ test("a completely unreadable section set is all-errors, not an empty project", 
   assert.equal(detail.partial, true);
   assert.match(detail.state.error, /No stub route/, "the reason is a real one, not an empty state");
   assert.ok(client.calls.length >= 8);
+});
+
+test("the state digest reads the fields the state route sends", async () => {
+  const client = await loadClient({
+    "/projects/p/state": {
+      id: "p",
+      phase: "build",
+      state: "active",
+      goals: 4,
+      open_conflicts: 1,
+      pending_approvals: 2,
+    },
+  });
+  const { data } = await client.fetchProjectStateDigest("p");
+  assert.equal(data.project_id, "p", "the route echoes the project as `id`");
+  assert.equal(data.phase, "build");
+  assert.equal(data.state, "active");
+  assert.equal(data.goals, 4);
+  assert.equal(data.open_conflicts, 1);
+  assert.equal(data.pending_approvals, 2);
+  assert.equal(
+    data.last_verified,
+    undefined,
+    "an unreported verification is not the same claim as 'never verified'",
+  );
 });
 
 test("a count the server did not send is null, not zero", async () => {
@@ -206,22 +284,21 @@ test("open risks keep the server's text and drop the entries with none", async (
   assert.deepEqual(data.open_risks, ["slow provider", "", "plain string"]);
 });
 
-test("decisions keep the server's fields, and an absent approver stays null", async () => {
+test("decisions keep the route's fields, and an undecided row stays null", async () => {
   const client = await loadClient({
     "/projects/p/decisions": {
-      project_id: "p",
-      count: 2,
-      decisions: [
+      data: [
         {
-          decision_id: "d1",
+          id: "d1",
           title: "Use Postgres",
-          body: "b",
-          reason: "r",
-          made_by: "coder",
-          approved_by: "architect",
+          detail: "it is already operated",
+          options: ["postgres", "sqlite"],
+          state: "proposed",
+          author: "coder",
           created_at: "t",
+          decided_at: null,
         },
-        { decision_id: "d2", title: "Skip cache" },
+        { id: "d2", title: "Skip cache" },
       ],
     },
   });
@@ -230,31 +307,33 @@ test("decisions keep the server's fields, and an absent approver stays null", as
   assert.deepEqual(data[0], {
     id: "d1",
     title: "Use Postgres",
-    body: "b",
-    reason: "r",
+    body: "it is already operated",
+    state: "proposed",
+    options: ["postgres", "sqlite"],
     made_by: "coder",
-    approved_by: "architect",
     created_at: "t",
+    decided_at: null,
   });
-  assert.equal(data[1].approved_by, null, "an unapproved decision is not an approved one");
+  assert.equal(data[1].decided_at, null, "an undecided decision is not a decided one");
   assert.equal(data[1].body, "", "an absent body is empty text, not a fabricated summary");
+  assert.deepEqual(data[1].options, [], "absent options are none, not an invented list");
 });
 
-test("events sort newest first and an undated row cannot displace a real one", async () => {
+test("events read the route's kind/message rows and sort newest first", async () => {
   const client = await loadClient({
     "/projects/p/events": {
-      project_id: "p",
-      events: [
-        { event_id: "e-old", type: "created", actor: "sys", created_at: "2026-01-01T00:00:00+00:00", seq: 1 },
+      data: [
+        { id: "e-old", kind: "created", actor: "sys", created_at: "2026-01-01T00:00:00+00:00", seq: 1 },
         {
-          event_id: "e-new",
-          type: "decided",
+          id: "e-new",
+          kind: "decided",
           actor: "coder",
+          message: "d1 accepted",
           created_at: "2026-09-01T00:00:00+00:00",
           seq: 9,
           payload: { k: 1 },
         },
-        { event_id: "e-undated", type: "ping", actor: "sys" },
+        { id: "e-undated", kind: "ping", actor: "sys" },
       ],
     },
   });
@@ -265,16 +344,19 @@ test("events sort newest first and an undated row cannot displace a real one", a
   );
   assert.deepEqual(data[0].payload, { k: 1 });
   assert.equal(data[0].seq, 9);
+  assert.equal(data[0].type, "decided", "the route's `kind` is the event type");
+  assert.equal(data[0].message, "d1 accepted");
   assert.equal(data[2].seq, null, "an absent sequence is unknown");
   assert.equal(data[2].created_at, "");
 });
 
 test("pending work counts what the server reported, per collection", async () => {
   const client = await loadClient({
-    "/projects/p/locks": { project_id: "p", locks: [{ id: "l1" }], pending_requests: [{ id: "r1" }, { id: "r2" }] },
-    "/projects/p/approvals": { project_id: "p", approvals: [] },
-    "/projects/p/checkpoints": { project_id: "p", checkpoints: [{ id: "c1" }, { id: "c2" }, { id: "c3" }] },
-    "/projects/p/handoffs": { project_id: "p", handoffs: [{ id: "h1" }] },
+    "/projects/p/locks": { data: [{ id: "l1" }] },
+    "/projects/p/lock-requests": { data: [{ id: "r1" }, { id: "r2" }] },
+    "/projects/p/approvals": { data: [] },
+    "/projects/p/checkpoints": { data: [{ id: "c1" }, { id: "c2" }, { id: "c3" }] },
+    "/projects/p/handoffs": { data: [{ id: "h1" }] },
   });
   const { data } = await client.fetchProjectPendingWork("p");
   assert.deepEqual(data, {
@@ -304,10 +386,11 @@ test("the decision count is read once, from the decisions route the panel alread
 
 test("one failed count route fails the whole pending section with the server's reason", async () => {
   const client = await loadClient({
-    "/projects/p/locks": { project_id: "p", locks: [{ id: "l1" }], pending_requests: [] },
+    "/projects/p/locks": { data: [{ id: "l1" }] },
+    "/projects/p/lock-requests": { data: [] },
     "/projects/p/approvals": new Error("403 admin only"),
-    "/projects/p/checkpoints": { project_id: "p", checkpoints: [] },
-    "/projects/p/handoffs": { project_id: "p", handoffs: [] },
+    "/projects/p/checkpoints": { data: [] },
+    "/projects/p/handoffs": { data: [] },
   });
   const { status, error } = await client.fetchProjectPendingWork("p");
   assert.equal(status, "error");
@@ -317,6 +400,7 @@ test("one failed count route fails the whole pending section with the server's r
 test("an absent collection is an empty list, not a failed read", async () => {
   const client = await loadClient({
     "/projects/p/locks": { project_id: "p" },
+    "/projects/p/lock-requests": { project_id: "p" },
     "/projects/p/approvals": { project_id: "p" },
     "/projects/p/checkpoints": { project_id: "p" },
     "/projects/p/handoffs": { project_id: "p" },
@@ -324,14 +408,31 @@ test("an absent collection is an empty list, not a failed read", async () => {
   const { status, data } = await client.fetchProjectPendingWork("p");
   assert.equal(status, "ok");
   assert.equal(data.locks, 0);
+  assert.equal(data.lock_requests, 0);
   assert.equal(data.checkpoints, 0);
 });
 
-test("constitution presence is the server's claim; absent is not 'false'", async () => {
-  const client = await loadClient({ "/projects/p/constitution": { project_id: "p", template: "# T" } });
-  const { data } = await client.fetchProjectConstitution("p");
-  assert.equal(data.present, false, "no `present` key must not be reported as an explicit false");
-  assert.equal(data.template, "# T");
+test("the constitution route's stored value is the constitution", async () => {
+  const structured = await loadClient({
+    "/projects/p/constitution": { project_id: "p", constitution: { markdown: "# T" } },
+  });
+  const structuredData = (await structured.fetchProjectConstitution("p")).data;
+  assert.equal(structuredData.present, true);
+  assert.equal(structuredData.markdown, "# T");
+
+  const plain = await loadClient({
+    "/projects/p/constitution": { project_id: "p", constitution: "# Plain" },
+  });
+  const plainData = (await plain.fetchProjectConstitution("p")).data;
+  assert.equal(plainData.present, true, "a plain string constitution is still a constitution");
+  assert.equal(plainData.markdown, "# Plain");
+
+  const none = await loadClient({
+    "/projects/p/constitution": { project_id: "p", constitution: null },
+  });
+  const noneData = (await none.fetchProjectConstitution("p")).data;
+  assert.equal(noneData.present, false, "an explicit null is the server saying there is none");
+  assert.equal(noneData.markdown, null);
 });
 
 test("a non-object body is a read failure, not a blank project", async () => {

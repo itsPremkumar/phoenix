@@ -57,6 +57,19 @@ const bool = (record: Record<string, unknown>, key: string): boolean | null => {
 const rows = (value: unknown): Array<Record<string, unknown>> =>
   Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
 
+/**
+ * A server collection.
+ *
+ * The Rust project routes answer `{data:[...]}`; older envelopes named the
+ * rows. `data` wins when both exist because that is what the routes serving
+ * this client emit.
+ */
+const collection = (
+  record: Record<string, unknown>,
+  legacyKey: string,
+): Array<Record<string, unknown>> =>
+  Array.isArray(record.data) ? rows(record.data) : rows(record[legacyKey]);
+
 /** A list of strings; non-strings are dropped rather than stringified. */
 const texts = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
@@ -145,17 +158,27 @@ export interface ProjectStateDigest {
   project_id?: string | null;
   goal: string;
   phase: string;
+  /** The project's lifecycle word (`active`, `planning`, ...) from the state row. */
+  state: string;
   arch_version: string;
   active_agents: number | null;
   active_tasks: number | null;
   blocked_tasks: number | null;
   completed_tasks: number | null;
   failed_tasks: number | null;
+  /** Goals the server counted in this project. */
+  goals: number | null;
   open_conflicts: number | null;
+  /** Approvals still waiting for a decision. */
+  pending_approvals: number | null;
   open_risks: string[];
-  /** `null` is "never verified" — not the same claim as "not verified yet". */
-  last_verified: string | null;
-  latest_decision: string | null;
+  /**
+   * `null` is an explicit "never verified"; `undefined` is "the server did not
+   * report this field at all". Collapsing the two would let a field the route
+   * never sends read as a measured "never".
+   */
+  last_verified?: string | null | undefined;
+  latest_decision?: string | null | undefined;
   updated_at: string;
 }
 
@@ -166,23 +189,27 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
   // A risk arrives as a bare string on some paths and as an object on others;
   // both shapes are read, because a risk rendered as a blank bullet hides it.
   return {
-    project_id: str(record, "project_id"),
+    project_id: str(record, "project_id") ?? str(record, "id"),
     goal: str(record, "goal") ?? "",
     phase: str(record, "phase") ?? "",
+    state: str(record, "state") ?? "",
     arch_version: str(record, "arch_version") ?? "",
     active_agents: num(record, "active_agents"),
     active_tasks: num(record, "active_tasks"),
     blocked_tasks: num(record, "blocked_tasks"),
     completed_tasks: num(record, "completed_tasks"),
     failed_tasks: num(record, "failed_tasks"),
+    goals: num(record, "goals"),
     open_conflicts: num(record, "open_conflicts"),
+    pending_approvals: num(record, "pending_approvals"),
     open_risks: (Array.isArray(record.open_risks) ? record.open_risks : []).map((risk) =>
       typeof risk === "string"
         ? risk
         : String(asRecord(risk)?.description ?? asRecord(risk)?.title ?? asRecord(risk)?.risk ?? ""),
     ),
-    last_verified: str(record, "last_verified"),
-    latest_decision: str(record, "latest_decision"),
+    // An absent key is "not reported"; an explicit null is "never verified".
+    last_verified: "last_verified" in record ? str(record, "last_verified") : undefined,
+    latest_decision: "latest_decision" in record ? str(record, "latest_decision") : undefined,
     updated_at: str(record, "updated_at") ?? "",
   };
 }
@@ -456,14 +483,34 @@ export interface ProjectConstitution {
   template?: string | null;
 }
 
+/**
+ * The text of a stored constitution.
+ *
+ * `GET /projects/{id}/constitution` answers the stored value verbatim: a
+ * string for a plain constitution, an object (usually with a `markdown` key)
+ * for the structured one, and `null` when the project has none. Anything else
+ * is rendered as its JSON rather than dropped.
+ */
+function constitutionText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  const record = asRecord(value);
+  if (record && typeof record.markdown === "string") return record.markdown;
+  if (record && typeof record.text === "string") return record.text;
+  return JSON.stringify(value, null, 2);
+}
+
 async function fetchConstitution(projectId: string): Promise<ProjectConstitution> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/constitution`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable constitution.");
+  const stored = record.constitution;
+  const markdown = constitutionText(stored);
   return {
-    // `present` is the server's claim. Absent means we do not know, not false.
-    present: bool(record, "present"),
-    markdown: str(record, "markdown"),
+    // The route answers with the stored constitution itself; an explicit
+    // `present` flag is only read from an older envelope that had no value.
+    present: stored === undefined ? bool(record, "present") : markdown !== null && markdown.length > 0,
+    markdown,
     sha16: str(record, "sha16"),
     updated_at: str(record, "updated_at") ?? "",
     template: str(record, "template"),
@@ -497,40 +544,42 @@ async function fetchContext(projectId: string, botRole: string): Promise<Project
 export interface ProjectDecision {
   id: string;
   title: string;
+  /** The decision text (the server's `detail`). */
   body: string;
-  reason: string;
+  /** The server's lifecycle word: proposed, accepted, rejected, ... */
+  state: string;
+  /** The alternatives the decision weighed, when recorded. */
+  options: string[];
   made_by: string;
-  /**
-   * The architecture version the decision was made under, when the route
-   * reports it. Optional because the compact `project-detail` digest does not
-   * read it from the same decisions list.
-   */
-  arch_version?: string;
-  approved_by: string | null;
   created_at: string;
+  decided_at: string | null;
 }
 
 async function fetchDecisions(projectId: string): Promise<ProjectDecision[]> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/decisions`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable decisions list.");
-  return rows(record.decisions).map((row, index) => ({
-    id: str(row, "decision_id") ?? str(row, "id") ?? `decision-${index}`,
+  return collection(record, "decisions").map((row, index) => ({
+    id: str(row, "id") ?? str(row, "decision_id") ?? `decision-${index}`,
     title: str(row, "title") ?? "",
-    body: str(row, "body") ?? "",
-    reason: str(row, "reason") ?? "",
-    made_by: str(row, "made_by") ?? "",
-    arch_version: str(row, "arch_version") ?? "",
-    approved_by: str(row, "approved_by"),
+    // The row carries the text as `detail`; `body` is the older envelope's name.
+    body: str(row, "detail") ?? str(row, "body") ?? "",
+    state: str(row, "state") ?? "",
+    options: texts(row.options),
+    made_by: str(row, "author") ?? str(row, "made_by") ?? "",
     created_at: str(row, "created_at") ?? "",
+    decided_at: str(row, "decided_at"),
   }));
 }
 
 export interface ProjectEvent {
   id: string;
   seq: number | null;
+  /** The server's event kind (`event_json.kind`). */
   type: string;
   actor: string;
+  /** The event's one-line description, when it carries one. */
+  message: string | null;
   created_at: string;
   payload: Record<string, unknown> | null;
 }
@@ -540,12 +589,14 @@ async function fetchEvents(projectId: string): Promise<ProjectEvent[]> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/events?after_seq=0&limit=1000`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable event feed.");
-  return rows(record.events)
+  return collection(record, "events")
     .map((row, index) => ({
-      id: str(row, "event_id") ?? str(row, "id") ?? `event-${index}`,
+      id: str(row, "id") ?? str(row, "event_id") ?? `event-${index}`,
       seq: num(row, "seq"),
-      type: str(row, "type") ?? "",
+      // The row calls it `kind`; `type` is the older envelope's name.
+      type: str(row, "kind") ?? str(row, "type") ?? "",
       actor: str(row, "actor") ?? "",
+      message: str(row, "message"),
       created_at: str(row, "created_at") ?? "",
       payload: asRecord(row.payload),
     }))
@@ -561,23 +612,26 @@ async function fetchEvents(projectId: string): Promise<ProjectEvent[]> {
 
 export interface ResourceLock {
   lock_id: string;
-  scope: string;
-  path: string;
-  owner_bot: string;
-  reason: string;
-  created_at: number | null;
-  expires_at: number | null;
+  /** The locked resource, as the server names it. */
+  resource: string;
+  /** The agent holding the lock. */
+  holder: string;
+  /** The server's lock lifecycle word: held, released, ... */
+  state: string;
+  detail: string | null;
+  created_at: string | null;
+  released_at: string | null;
 }
 
 export interface LockAccessRequest {
   request_id: string;
-  lock_id: string;
-  requester_bot: string;
-  scope: string;
-  path: string;
-  mode: string;
-  status: string;
-  created_at: number | null;
+  resource: string;
+  requester: string;
+  /** The server's request lifecycle word: pending, granted, denied, ... */
+  state: string;
+  reason: string | null;
+  created_at: string | null;
+  resolved_at: string | null;
 }
 
 export interface LocksView {
@@ -586,28 +640,34 @@ export interface LocksView {
 }
 
 async function fetchLocks(projectId: string): Promise<LocksView> {
-  const body = await get<unknown>(`/projects/${enc(projectId)}/locks`);
-  const record = asRecord(body);
-  if (!record) throw new Error("The server returned an unreadable lock list.");
+  // Held locks and access requests are two routes: `/locks` carries only the
+  // locks, and the queue lives at `/lock-requests`.
+  const [locksBody, requestsBody] = await Promise.all([
+    get<unknown>(`/projects/${enc(projectId)}/locks`),
+    get<unknown>(`/projects/${enc(projectId)}/lock-requests`),
+  ]);
+  const locksRecord = asRecord(locksBody);
+  if (!locksRecord) throw new Error("The server returned an unreadable lock list.");
+  const requestsRecord = asRecord(requestsBody);
+  if (!requestsRecord) throw new Error("The server returned an unreadable lock request list.");
   return {
-    locks: rows(record.locks).map((row, index) => ({
-      lock_id: str(row, "lock_id") ?? `lock-${index}`,
-      scope: str(row, "scope") ?? "",
-      path: str(row, "path") ?? "",
-      owner_bot: str(row, "owner_bot") ?? "",
-      reason: str(row, "reason") ?? "",
-      created_at: num(row, "created_at"),
-      expires_at: num(row, "expires_at"),
+    locks: collection(locksRecord, "locks").map((row, index) => ({
+      lock_id: str(row, "id") ?? str(row, "lock_id") ?? `lock-${index}`,
+      resource: str(row, "resource") ?? "",
+      holder: str(row, "holder") ?? "",
+      state: str(row, "state") ?? "",
+      detail: str(row, "detail"),
+      created_at: str(row, "created_at"),
+      released_at: str(row, "released_at"),
     })),
-    pending_requests: rows(record.pending_requests).map((row, index) => ({
-      request_id: str(row, "request_id") ?? `request-${index}`,
-      lock_id: str(row, "lock_id") ?? "",
-      requester_bot: str(row, "requester_bot") ?? "",
-      scope: str(row, "scope") ?? "",
-      path: str(row, "path") ?? "",
-      mode: str(row, "mode") ?? "",
-      status: str(row, "status") ?? "",
-      created_at: num(row, "created_at"),
+    pending_requests: collection(requestsRecord, "pending_requests").map((row, index) => ({
+      request_id: str(row, "id") ?? str(row, "request_id") ?? `request-${index}`,
+      resource: str(row, "resource") ?? "",
+      requester: str(row, "requester") ?? "",
+      state: str(row, "state") ?? "",
+      reason: str(row, "reason"),
+      created_at: str(row, "created_at"),
+      resolved_at: str(row, "resolved_at"),
     })),
   };
 }
@@ -908,18 +968,21 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
     project_id: str(state, "project_id"),
     goal: str(state, "goal") ?? "",
     phase: str(state, "phase") ?? "",
+    state: str(state, "state") ?? "",
     arch_version: str(state, "arch_version") ?? "",
     active_agents: num(state, "active_agents"),
     active_tasks: num(state, "active_tasks"),
     blocked_tasks: num(state, "blocked_tasks"),
     completed_tasks: num(state, "completed_tasks"),
     failed_tasks: num(state, "failed_tasks"),
+    goals: num(state, "goals"),
     open_conflicts: num(state, "open_conflicts"),
+    pending_approvals: num(state, "pending_approvals"),
     open_risks: (Array.isArray(state.open_risks) ? state.open_risks : []).map((risk) =>
       typeof risk === "string" ? risk : String(asRecord(risk)?.description ?? ""),
     ),
-    last_verified: str(state, "last_verified"),
-    latest_decision: str(state, "latest_decision"),
+    last_verified: "last_verified" in state ? str(state, "last_verified") : undefined,
+    latest_decision: "latest_decision" in state ? str(state, "latest_decision") : undefined,
     updated_at: str(state, "updated_at") ?? "",
   };
 
@@ -1067,87 +1130,90 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
 // ---------------------------------------------------------------------------
 
 export interface SelfConfigStatus {
-  profile_id: string;
-  goal: string;
-  operating_mode: string;
-  model_tier: string;
-  primary_model: string;
-  fallback_model: string;
-  topology: string;
-  active_tools: string[];
-  reasoning_budget_tokens: number | null;
-  max_turns: number | null;
-  context_compaction_threshold: number | null;
-  thought_depth: string;
-  analyses_performed: number | null;
-  last_analysis: Record<string, unknown> | null;
-  updated_at: string;
+  project_id: string;
+  /** The ledger state word (`observed` / `tuned`). */
+  state: string;
+  /** The ledger record version. */
+  version: number | null;
+  /** How many profile tunings have been applied. */
+  tune_version: number | null;
+  /** Inferences recorded so far. */
+  inferences: number | null;
+  /** Tunings recorded so far. */
+  tunings: number | null;
+  /** The live profile keys, verbatim: each was set through `self-config/tune`. */
+  profile: Record<string, unknown>;
 }
 
 async function fetchSelfConfig(projectId: string): Promise<SelfConfigStatus> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/self-config/status`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable self-configuration status.");
-  const profile = asRecord(record.active_profile) ?? {};
   return {
-    profile_id: str(profile, "profile_id") ?? "",
-    goal: str(profile, "goal") ?? "",
-    operating_mode: str(profile, "operating_mode") ?? "",
-    model_tier: str(profile, "model_tier") ?? "",
-    primary_model: str(profile, "primary_model") ?? "",
-    fallback_model: str(profile, "fallback_model") ?? "",
-    topology: str(profile, "topology") ?? "",
-    active_tools: texts(profile.active_tools),
-    reasoning_budget_tokens: num(profile, "reasoning_budget_tokens"),
-    max_turns: num(profile, "max_turns"),
-    context_compaction_threshold: num(profile, "context_compaction_threshold"),
-    thought_depth: str(profile, "thought_depth") ?? "",
-    analyses_performed: num(record, "analyses_performed"),
-    last_analysis: asRecord(record.last_analysis),
-    updated_at: str(profile, "updated_at") ?? "",
+    project_id: str(record, "project_id") ?? projectId,
+    state: str(record, "state") ?? "",
+    version: num(record, "version"),
+    tune_version: num(record, "tune_version"),
+    inferences: num(record, "inferences"),
+    tunings: num(record, "tunings"),
+    // The route sends the profile as an object of arbitrary keys; a missing
+    // one is an empty profile, never a fabricated default.
+    profile: asRecord(record.profile) ?? {},
   };
 }
 
+export interface MetaRevision {
+  revision: number | null;
+  label: string | null;
+  state: string;
+  compiled_at: string | null;
+}
+
+export interface MetaBenchmark {
+  revision: number | null;
+  score: number | null;
+  at: string | null;
+}
+
+export interface MetaHotswap {
+  revision: number | null;
+  /** True for a rollback entry. */
+  rollback: boolean | null;
+  at: string | null;
+}
+
 export interface MetaLineage {
-  blueprint_id: string;
-  generation: number | null;
-  name: string;
-  architecture_tag: string;
-  reasoning_strategy: string;
-  memory_layout: string;
-  tool_bindings: string[];
-  specialization: string;
-  mutation_notes: string;
-  composite_score: number | null;
-  passed_regression_suite: boolean | null;
-  total_generations: number | null;
-  blueprints_count: number | null;
-  pareto_size: number | null;
-  history: Array<Record<string, unknown>>;
+  project_id: string;
+  /** The revision currently deployed, or null when none was promoted. */
+  active_revision: number | null;
+  revisions: MetaRevision[];
+  benchmarks: MetaBenchmark[];
+  hotswaps: MetaHotswap[];
 }
 
 async function fetchMetaLineage(projectId: string): Promise<MetaLineage> {
   const body = await get<unknown>(`/projects/${enc(projectId)}/meta-compiler/lineage`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable meta-compiler lineage.");
-  const head = asRecord(record.active_head) ?? {};
-  const scorecard = asRecord(record.active_scorecard) ?? {};
   return {
-    blueprint_id: str(head, "blueprint_id") ?? "",
-    generation: num(head, "generation"),
-    name: str(head, "name") ?? "",
-    architecture_tag: str(head, "architecture_tag") ?? "",
-    reasoning_strategy: str(head, "reasoning_strategy") ?? "",
-    memory_layout: str(head, "memory_layout") ?? "",
-    tool_bindings: texts(head.tool_bindings),
-    specialization: str(head, "specialization") ?? "",
-    mutation_notes: str(head, "mutation_notes") ?? "",
-    composite_score: num(scorecard, "composite_score"),
-    passed_regression_suite: bool(scorecard, "passed_regression_suite"),
-    total_generations: num(record, "total_generations"),
-    blueprints_count: num(record, "blueprints_count"),
-    pareto_size: Array.isArray(record.pareto_frontier) ? record.pareto_frontier.length : null,
-    history: rows(record.history),
+    project_id: str(record, "project_id") ?? projectId,
+    active_revision: num(record, "active_revision"),
+    revisions: collection(record, "revisions").map((row) => ({
+      revision: num(row, "revision"),
+      label: str(row, "label"),
+      state: str(row, "state") ?? "",
+      compiled_at: str(row, "compiled_at"),
+    })),
+    benchmarks: collection(record, "benchmarks").map((row) => ({
+      revision: num(row, "revision"),
+      score: num(row, "score"),
+      at: str(row, "at"),
+    })),
+    hotswaps: collection(record, "hotswaps").map((row) => ({
+      revision: num(row, "revision"),
+      rollback: bool(row, "rollback"),
+      at: str(row, "at"),
+    })),
   };
 }
 

@@ -129,16 +129,24 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        <Counter label="goals" value={s.goals} />
+        <Counter label="open conflicts" value={s.open_conflicts} />
+        <Counter label="pending approvals" value={s.pending_approvals} />
         <Counter label="active tasks" value={s.active_tasks} />
         <Counter label="blocked" value={s.blocked_tasks} />
         <Counter label="completed" value={s.completed_tasks} />
         <Counter label="failed" value={s.failed_tasks} />
         <Counter label="active agents" value={s.active_agents} />
-        <Counter label="open conflicts" value={s.open_conflicts} />
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <p className="text-[11px] text-muted-foreground">phase</p>
           <p className="text-sm font-semibold truncate" title={s.phase || "The server reported no phase."}>
             {s.phase || <span className="text-muted-foreground font-normal">not reported</span>}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+          <p className="text-[11px] text-muted-foreground">state</p>
+          <p className="text-sm font-semibold truncate" title={s.state || "The server reported no state word."}>
+            {s.state || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
@@ -155,7 +163,11 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
         </p>
         <p>
           <span className="text-muted-foreground">Last verified: </span>
-          {s.last_verified ? (
+          {s.last_verified === undefined ? (
+            // The route did not send this field; "never verified" would be a
+            // measurement this read never made.
+            <span className="text-muted-foreground">not reported</span>
+          ) : s.last_verified ? (
             // The server sent a timestamp, so the project has been verified. It
             // is NOT "verified" merely because this panel rendered.
             <span className="text-agent-status-online">
@@ -167,7 +179,11 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
         </p>
         <p>
           <span className="text-muted-foreground">Latest decision: </span>
-          {s.latest_decision || <span className="text-muted-foreground">none recorded</span>}
+          {s.latest_decision === undefined ? (
+            <span className="text-muted-foreground">not reported</span>
+          ) : (
+            s.latest_decision || <span className="text-muted-foreground">none recorded</span>
+          )}
         </p>
         {s.updated_at ? (
           <p className="text-muted-foreground">
@@ -199,22 +215,34 @@ function ConstitutionBlock(props: { section: DetailSection<ProjectConstitution> 
   const c = section.data;
   return (
     <div className="text-[11px] space-y-1">
-      {c.present ? (
+      {c.present === true ? (
         <p className="text-agent-status-online">A constitution is in place for this project.</p>
-      ) : (
+      ) : c.present === false ? (
         <p className="text-muted-foreground">
           No constitution yet.{" "}
           {c.template ? "The Gateway has a template it can seed one from." : ""}
         </p>
+      ) : (
+        <p className="text-muted-foreground">
+          The server did not report whether a constitution exists.
+        </p>
       )}
-      {c.template && (
+      {c.markdown ? (
+        <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
+          <summary className="cursor-pointer text-[11px] font-medium">Show the constitution</summary>
+          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
+            {c.markdown}
+          </pre>
+        </details>
+      ) : null}
+      {!c.markdown && c.template ? (
         <details className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <summary className="cursor-pointer text-[11px] font-medium">Show the template</summary>
           <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted-foreground">
             {c.template}
           </pre>
         </details>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -278,17 +306,21 @@ function DecisionsBlock(props: { section: DetailSection<ProjectDecision[]> }) {
         <li key={d.id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             <p className="text-[11px] font-semibold">{d.title || <span className="text-muted-foreground">untitled decision</span>}</p>
-            {d.approved_by ? (
-              <Badge tone="green">approved by {d.approved_by}</Badge>
-            ) : (
-              <Badge tone="gray">not approved</Badge>
-            )}
+            {d.state ? <Badge tone={d.state === "accepted" || d.state === "approved" ? "green" : d.state === "rejected" ? "red" : "gray"}>{d.state}</Badge> : <Badge tone="gray">state not reported</Badge>}
           </div>
           {d.body ? <p className="text-[11px] text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.body}</p> : null}
-          {d.reason ? <p className="text-[11px] text-muted-foreground mt-0.5">Why: {d.reason}</p> : null}
+          {d.options.length > 0 ? (
+            <p className="text-[11px] text-muted-foreground mt-0.5">Options: {d.options.join(" · ")}</p>
+          ) : null}
           <p className="text-[11px] text-muted-foreground mt-0.5">
             {d.made_by ? `by ${d.made_by} · ` : ""}
             <When value={d.created_at} />
+            {d.decided_at ? (
+              <>
+                {" · decided "}
+                <When value={d.decided_at} />
+              </>
+            ) : null}
           </p>
         </li>
       ))}
@@ -305,16 +337,21 @@ function EventsBlock(props: { section: DetailSection<ProjectEvent[]> }) {
   return (
     <ol className="space-y-1">
       {section.data.map((e) => (
-        <li key={e.id} className="flex items-baseline gap-2 text-[11px]">
-          <span className="text-muted-foreground shrink-0 font-mono text-[11px]">
-            <When value={e.created_at} />
-          </span>
-          <span className="font-medium shrink-0">{e.type || <span className="text-muted-foreground italic">untyped</span>}</span>
-          {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
-          {e.payload ? (
-            <span className="text-muted-foreground truncate min-w-0 font-mono text-[11px]" title={JSON.stringify(e.payload, null, 2)}>
-              {JSON.stringify(e.payload)}
+        <li key={e.id} className="text-[11px]">
+          <div className="flex items-baseline gap-2">
+            <span className="text-muted-foreground shrink-0 font-mono text-[11px]">
+              <When value={e.created_at} />
             </span>
+            <span className="font-medium shrink-0">{e.type || <span className="text-muted-foreground italic">untyped</span>}</span>
+            {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
+            {e.payload ? (
+              <span className="text-muted-foreground truncate min-w-0 font-mono text-[11px]" title={JSON.stringify(e.payload, null, 2)}>
+                {JSON.stringify(e.payload)}
+              </span>
+            ) : null}
+          </div>
+          {e.message ? (
+            <p className="text-[11px] text-muted-foreground mt-0.5 whitespace-pre-wrap break-words">{e.message}</p>
           ) : null}
         </li>
       ))}

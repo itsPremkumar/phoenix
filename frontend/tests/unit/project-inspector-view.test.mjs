@@ -34,6 +34,7 @@ const chatView = [
   .join("\n");
 const projectsSection = read("../../src/components/sections/ProjectsSection.tsx");
 const inspector = read("../../src/components/sections/ProjectInspectorSection.tsx");
+const inspectorLib = read("../../src/lib/project-inspector.ts");
 
 /**
  * Wave 7.1: WORKSPACE_TABS derives from VIEW_REGISTRY in
@@ -404,5 +405,9 @@ test("an absent member brief or verdict is never fabricated", () => {
   // The two places a plausible-looking default would invent a fact about the
   // project's agents or its evidence.
   assert.match(inspector, /The server reported no verified flag/);
-  assert.match(inspector, /regression suite not reported/);
+  // The meta-compiler panel reads the lineage route's own fields. A regression
+  // verdict is not one of them, so the panel must not claim one either way.
+  assert.match(inspectorLib, /active_revision/);
+  assert.match(inspectorLib, /revisions: collection\(record, "revisions"\)/);
+  assert.doesNotMatch(inspectorLib, /passed_regression_suite/);
 });

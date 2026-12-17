@@ -282,6 +282,52 @@ test("a settings save returns the reconciled crew, so the form renders stored st
   assert.equal(view.room.mode, "quorum");
 });
 
+test("a save acknowledgement re-reads the crew instead of throwing on its count", async () => {
+  // The PATCH answers {updated, crew:<count>, collaboration} - `crew` is a
+  // number, not the member list, so it must never be mapped as one.
+  const { projects, calls } = loadProjects({
+    send: async () => ({
+      updated: true,
+      crew: 2,
+      collaboration: { ...COLLABORATION, orchestration_mode: "quorum" },
+    }),
+    get: async () =>
+      crew({ collaboration: { ...COLLABORATION, orchestration_mode: "quorum" } }),
+  });
+  const view = await projects.updateCollaboration("project/1", { orchestration_mode: "quorum" });
+  assert.equal(view.collaboration.orchestration_mode, "quorum");
+  assert.equal(view.members.length, 1, "the roster comes from the read, not from the count");
+  assert.deepEqual(
+    calls.map(({ path, method }) => [path, method]),
+    [
+      ["/projects/project%2F1/collaboration", "PATCH"],
+      ["/projects/project%2F1/crew", "GET"],
+    ],
+  );
+});
+
+test("crew lock strings are parsed into their resource and holder", async () => {
+  const { projects } = loadProjects({
+    get: async () => crew({ active_locks: ["src/a.ts (by alice)", "mystery"] }),
+  });
+  const view = await projects.getCrew("project/1");
+  assert.deepEqual(view.active_locks, [
+    { resource: "src/a.ts", holder: "alice" },
+    { resource: "mystery", holder: null },
+  ]);
+});
+
+test("structured lock rows from another envelope are kept too", async () => {
+  const { projects } = loadProjects({
+    get: async () => crew({ active_locks: [{ resource: "db/schema", holder: "bob" }, { scope: "file", owner_bot: "carol" }] }),
+  });
+  const view = await projects.getCrew("project/1");
+  assert.deepEqual(view.active_locks, [
+    { resource: "db/schema", holder: "bob" },
+    { resource: "file", holder: "carol" },
+  ]);
+});
+
 test("an unchanged settings form sends nothing instead of a 422-shaped empty patch", async () => {
   const { projects, calls } = loadProjects({ send: async () => crew() });
   await assert.rejects(
