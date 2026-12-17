@@ -322,6 +322,80 @@ Re-run at least: (a) the original prompt, (b) a changed prompt that exercises th
 same path differently, (c) the reload/restart persistence of the result, and (d) the
 matching automated test (frontend unit or Rust crate test). Record all four.
 
+## Tier 9 - Round 2 bug-hunt plan (analysis-driven)
+
+### State analysis (evidence from this session)
+Strong and verified: chat + streaming + stop + persistence, markdown, memory across chats, filesystem
+tools, project CRUD + crew + room, real-time room messaging, kanban card CRUD + live sync,
+cron scheduling end-to-end, bot forge/update, tray self-healing, all 42 views render.
+
+Weak or open: room bot dispatch (D-17, being implemented), the second cause of the delegation
+internal error (D-11), the agent step budget (operator config `max_steps = 6` vs code default 60),
+provider-lane instability, the 64-tool provider cap (22 dropped, `tool_search` off), the entangled
+middleware half of D-6, and the small honesty notes (I-14 bot attribution in transcript, I-15 bot
+attribution in run records, D-29 timezone dropped, the residual Phoenix Link console entry).
+
+Not yet verified live on the latest binary: D-26 project binding, D-28 interval schedules, D-25
+routine tools.
+
+### Rounds (each round = cases -> fix lanes -> gate -> live verify -> commit)
+
+**Round A - bot and room completion** (after the D-17 slice lands)
+- A1 mention in a room -> one run and one reply per targeted bot (D-17)
+- A2 duplicate mention/reconnect -> still exactly one reply
+- A3 paused bot takes no work; its inbox holds
+- A4 one bot in two rooms answers each independently
+- A5 ACK and the real reply coexist; admission namespaces stay separate (D-19)
+- A6 `/bot:delete` retires the bot's thread, rooms and routines
+
+**Round B - runtime and budget**
+- B1 interval schedule fires live (D-28)
+- B2 `routine_list` / `routine_create` from chat (D-25)
+- B3 step budget after the operator config decision; a long task completes
+- B4 budget cap -> typed budget error, visible
+- B5 `tool_search` reachability when the catalogue exceeds 64
+
+**Round C - errors and logs**
+- C1 every failed run shows a typed reason in the UI
+- C2 internal errors are logged with a resolvable correlation id (D-12)
+- C3 delegation internal error second cause (D-11)
+
+**Round D - projects and threads**
+- D1 conversation moved into a project is durable (D-26)
+- D2 project Conversations lists it across pages
+- D3 folder-less project refuses clearly
+- D4 project delete leaves no orphan threads or rooms
+
+**Round E - messages and realtime**
+- E1 cross-tab matrix for rooms, board, crew
+- E2 reconnect after a backend restart without duplicates
+- E3 member add/remove agreement
+- E4 polls, files, details tabs
+
+**Round F - kanban**
+- F1 stage move through the edit combobox
+- F2 card delete
+- F3 project board tab filters correctly
+- F4 recurring cards
+
+**Round G - UI/UX polish**
+- G1 bot profile: canonical thread shown, model picker size
+- G2 transcript bot attribution (I-14); run record bot attribution (I-15)
+- G3 timezone honoured (D-29)
+- G4 Phoenix Link disabled payload so the last console entry disappears
+- G5 board "Connecting" handshake state (I-11)
+
+**Round H - production readiness**
+- H1 restart persistence for every round's facts
+- H2 isolated-DB integration suite for touched repositories
+- H3 workspace gates once settled: check, rustc -D warnings, clippy, doc
+- H4 log hygiene: no ERROR lines during the full sweep
+- H5 operator config review: `max_steps`, `tool_search`, model choice
+
+### Exit criteria per round
+All S1/S2 closed, every FAIL re-run and passed, UI + API + DB + logs agreeing on the happy path,
+and the round's cases appended to the ledger with exact evidence.
+
 ## Live register (updated as the loop runs)
 
 ### Defects
