@@ -9502,6 +9502,7 @@ dependencies = [
  "sha2 0.10.9",
  "surrealdb",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

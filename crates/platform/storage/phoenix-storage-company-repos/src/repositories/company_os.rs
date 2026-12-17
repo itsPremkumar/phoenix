@@ -83,6 +83,70 @@ impl SurrealCompanyOsRepository {
             .map_err(Self::storage)?;
         Ok(rows.into_iter().next())
     }
+
+    /// Persist a scope repair for a legacy payload.
+    ///
+    /// The read result is already correct, so a failed write is logged and
+    /// does not fail the read; the next read retries the repair.
+    async fn persist_scope_repair(&self, record: &CompanyDocumentRecord, document: &CompanyDoc) {
+        let Ok(payload) = serde_json::to_string(document) else {
+            tracing::warn!(
+                company = %record.company_id,
+                "the repaired company document could not be serialized"
+            );
+            return;
+        };
+        match self
+            .engine
+            .execute_with(
+                "UPDATE $id SET payload = $payload;",
+                vec![
+                    ("id", crate::engine::value(record.id.clone())),
+                    ("payload", crate::engine::value(payload)),
+                ],
+            )
+            .await
+        {
+            Ok(()) => tracing::warn!(
+                company = %record.company_id,
+                owner = %record.owner_id,
+                "repaired a company document whose payload predates its indexed scope"
+            ),
+            Err(error) => tracing::warn!(
+                company = %record.company_id,
+                %error,
+                "the company document scope repair could not be persisted"
+            ),
+        }
+    }
+}
+
+/// Adopt the indexed scope for a document field the payload never declared.
+///
+/// Rows written before `owner_id`/`company_id` existed in the stored JSON
+/// payload deserialize those fields from sentinel defaults, and the boot-time
+/// owner-scope repair rewrites only the indexed columns. The row index is the
+/// authoritative scope: the query filtered on it and table permissions
+/// enforce it. A field the payload did declare differently is a real
+/// disagreement between the document and its index and remains an error.
+fn adopt_indexed_scope(
+    declared: &serde_json::Value,
+    field: &str,
+    stored: &mut String,
+    indexed: &str,
+) -> Result<bool> {
+    if stored == indexed {
+        return Ok(false);
+    }
+    if declared.get(field).is_some() {
+        return Err(PhoenixError::Storage(format!(
+            "Company OS document scope does not match its indexed owner and id: \
+             the payload declares {field} '{}' but the row is indexed as '{indexed}'",
+            stored.as_str()
+        )));
+    }
+    *stored = indexed.to_owned();
+    Ok(true)
 }
 
 #[async_trait]
@@ -100,11 +164,24 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 "Company OS record index does not match its requested owner and id".into(),
             ));
         }
-        let document: CompanyDoc = serde_json::from_str(&record.payload).map_err(Self::storage)?;
-        if document.owner_id != owner_id || document.company_id != company_id {
-            return Err(PhoenixError::Storage(
-                "Company OS document scope does not match its indexed owner and id".into(),
-            ));
+        let mut document: CompanyDoc =
+            serde_json::from_str(&record.payload).map_err(Self::storage)?;
+        let declared: serde_json::Value =
+            serde_json::from_str(&record.payload).map_err(Self::storage)?;
+        let owner_repaired = adopt_indexed_scope(
+            &declared,
+            "owner_id",
+            &mut document.owner_id,
+            &record.owner_id,
+        )?;
+        let company_repaired = adopt_indexed_scope(
+            &declared,
+            "company_id",
+            &mut document.company_id,
+            &record.company_id,
+        )?;
+        if owner_repaired || company_repaired {
+            self.persist_scope_repair(&record, &document).await;
         }
         if document.revision > crate::company_os::COMPANY_STORE_SCHEMA_VERSION {
             return Err(PhoenixError::Storage(format!(
@@ -364,5 +441,86 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                 Ok(figure)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // These tests need a real SurrealDB service. The embedded engine is
+    // deliberately unavailable (see root AGENTS.md), so they open one
+    // isolated database on the external test store that
+    // powershell/tests/Run-IsolatedDbTests.ps1 starts. Missing config is a
+    // hard failure, never a skip or a weakened assertion.
+    async fn repository_on_isolated_store() -> (SurrealEngine, SurrealCompanyOsRepository) {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("the isolated SurrealDB test store is configured");
+        let repository = SurrealCompanyOsRepository::new(engine.clone());
+        (engine, repository)
+    }
+
+    #[tokio::test]
+    async fn a_legacy_payload_without_scope_fields_is_read_and_repaired() {
+        let (engine, repository) = repository_on_isolated_store().await;
+        // The seeded starter company: the row is indexed under the local owner
+        // while the payload predates `owner_id` in the stored JSON.
+        let legacy = r#"{"company_id":"co-phoenix-labs","name":"Phoenix Autonomous Systems","employments":[{"employment_id":"emp-coder","bot_name":"coder","hired_at":"2026-01-01T00:00:00Z"}]}"#;
+        engine
+            .execute_with(
+                "UPSERT phoenix_company_document:legacy CONTENT { owner_id: 'local-user', company_id: 'co-phoenix-labs', revision: 1, updated_at: 'r1', payload: $payload };",
+                vec![("payload", crate::engine::value(legacy.to_owned()))],
+            )
+            .await
+            .expect("the legacy row is written");
+
+        let document = repository
+            .get_company_doc("local-user", "co-phoenix-labs")
+            .await
+            .expect("a payload that predates the scope fields is readable")
+            .expect("the row exists");
+        assert_eq!(document.owner_id, "local-user");
+        assert_eq!(document.company_id, "co-phoenix-labs");
+
+        let rows: Vec<serde_json::Value> = engine
+            .query("SELECT payload FROM phoenix_company_document:legacy;")
+            .await
+            .expect("the stored row is readable");
+        let repaired: CompanyDoc = serde_json::from_str(
+            rows[0]["payload"]
+                .as_str()
+                .expect("the payload column is a string"),
+        )
+        .expect("the repaired payload parses");
+        assert_eq!(
+            repaired.owner_id, "local-user",
+            "the repair is persisted, not only returned"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_explicitly_mismatched_payload_scope_is_still_refused() {
+        let (engine, repository) = repository_on_isolated_store().await;
+        let conflicting =
+            r#"{"company_id":"co-phoenix-labs","owner_id":"another-owner","name":"Foreign"}"#;
+        engine
+            .execute_with(
+                "UPSERT phoenix_company_document:conflict CONTENT { owner_id: 'local-user', company_id: 'co-phoenix-labs', revision: 1, updated_at: 'r1', payload: $payload };",
+                vec![("payload", crate::engine::value(conflicting.to_owned()))],
+            )
+            .await
+            .expect("the conflicting row is written");
+
+        let error = repository
+            .get_company_doc("local-user", "co-phoenix-labs")
+            .await
+            .expect_err("an explicitly foreign payload is not tolerated");
+        assert!(
+            error
+                .to_string()
+                .contains("does not match its indexed owner and id"),
+            "{error}"
+        );
     }
 }
