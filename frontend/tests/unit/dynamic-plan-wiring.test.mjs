@@ -1,20 +1,15 @@
-// dynamic-plan-wiring.test.mjs — the preview panel must keep using the honest
-// derivation, and must not go back to printing a bare tool list.
+// dynamic-plan-wiring.test.mjs — the dynamic panel must consume exactly what
+// the Rust perceive route returns ({observed, proposal}) and must not fabricate
+// a perception/goal/resources decomposition.
 //
 // ## Why these are source pins
 //
-// No test harness in this repo loads `WorkflowsSection.tsx`: it is a 2400-line
-// component with a deep import graph, and `dynamic-plan-view.test.mjs` drives the
-// pure module directly. So the pure module can be perfectly correct while the
-// panel ignores it — which is EXACTLY the defect this feature is about. The
-// module was written because the panel printed:
-//
-//     Tools: {resources.tools.join(", ") || "alpha.tools"}
-//
-// while the same payload carried `metadata.unavailable_tools` listing most of
-// those names. A unit test of a derivation nothing calls passes either way.
-//
-// Each pin names the specific string a refactor would drop.
+// No test harness in this repo loads `WorkflowsSection.tsx`: it is a large
+// component with a deep import graph, and `dynamic-plan-view.test.mjs` drives
+// the pure module directly. So the pure module can be perfectly correct while
+// the panel ignores it. These pins now guard the opposite direction: the
+// perceive route sends no resources, so the panel must not render a resource
+// derivation from fields that do not exist.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -24,15 +19,26 @@ const section = read("../../src/components/sections/WorkflowsSection.tsx");
 const view = read("../../src/lib/dynamic-plan-view.ts");
 
 // ---------------------------------------------------------------------------
-// The derivation is used
+// The fabricated decomposition is gone
 // ---------------------------------------------------------------------------
 
-test("the section imports the resource view module", () => {
-  assert.match(section, /import \{ planResourceView \} from "@\/lib\/dynamic-plan-view"/);
+test("the section no longer reads a decomposition the perceive route does not send", () => {
+  assert.doesNotMatch(section, /planResourceView/);
+  assert.doesNotMatch(section, /dynamicPreview\.resources/);
+  assert.doesNotMatch(section, /dynamicPreview\.perception/);
+  assert.doesNotMatch(section, /dynamicPreview\.goal/);
 });
 
-test("the preview derives its resource sentences from the module", () => {
-  assert.match(section, /planResourceView\(dynamicPreview\.resources\)/);
+test("the preview renders the observed count and the echoed proposal", () => {
+  assert.match(section, /dynamicPreview\.observed/);
+  assert.match(section, /dynamicPreview\.proposal/);
+});
+
+test("the panel says the route returns no intent, goal or resource assembly", () => {
+  assert.match(
+    section,
+    /no intent classification,\s+goal\s+decomposition or resource assembly/,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -51,48 +57,15 @@ test("the bare tool list with its placeholder fallback is gone", () => {
   assert.doesNotMatch(flat, /"alpha\.tools"/, "no fabricated module-path fallback");
 });
 
-test("the panel never prints the raw selected tool list as if it were available", () => {
-  const flat = section.replace(/\s+/g, " ");
-  assert.doesNotMatch(
-    flat,
-    /resources\.tools\.join\(/,
-    "print the blocked/available split instead of the union of both",
-  );
-});
-
 test("the 'Assembled' heading is not hardcoded", () => {
   // Measured live: all three prompts return `provisioned: false`, so a
-  // hardcoded "Assembled" contradicts the payload every single time.
+  // hardcoded "Assembled" contradicts the payload every single time. The panel
+  // now renders no provisioning section at all.
   assert.doesNotMatch(
     section,
     /Assembled Bot Specialists/,
     "the heading must follow metadata.provisioned, not assert assembly unconditionally",
   );
-  assert.match(section, /\{planResources\.heading\}/, "the heading comes from the module");
-});
-
-// ---------------------------------------------------------------------------
-// Every absence the module can name is actually rendered
-// ---------------------------------------------------------------------------
-
-test("the tool shortfall sentence is rendered", () => {
-  assert.match(section, /\{planResources\.tools\.sentence\}/);
-});
-
-test("the provisioning sentence is rendered", () => {
-  assert.match(section, /\{planResources\.provisioning\.sentence\}/);
-});
-
-test("the skills and MCP sentences are rendered", () => {
-  assert.match(section, /\{planResources\.provisioning\.skillSentence\}/);
-  assert.match(section, /\{planResources\.provisioning\.mcpSentence\}/);
-});
-
-test("the blocked tools are named, not merely counted", () => {
-  // A count with no list is a claim with no evidence attached: an operator
-  // cannot tell whether the missing tool matters to this plan.
-  assert.match(section, /planResources\.tools\.blocked\.join\(", "\)/);
-  assert.match(section, /planResources\.tools\.available\.join\(", "\)/);
 });
 
 // ---------------------------------------------------------------------------

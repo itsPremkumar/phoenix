@@ -69,25 +69,70 @@ test("absent waiting fields stay null — never invented strings", async () => {
   assert.deepEqual(run.waiting_nodes, []);
 });
 
-test("replay report: false stays false, 0 emissions stays 0, mismatches untouched", async () => {
+test("replay report maps the Rust route envelope {id, replayable, events, history}", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/workflows/runs/run_abc/replay");
     assert.equal(method, "POST");
     return {
-      run_id: "run_abc",
-      events_folded: 7,
-      events_emitted_during_replay: 0,
-      covered_fields: ["status", "state"],
-      matches_live: false,
-      mismatches: [{ field: "status", live: "failed", replayed: "running" }],
-      replayed: { status: "running" },
+      id: "run_abc",
+      replayable: true,
+      events: 2,
+      history: [
+        { id: "wre_1", seq: 1, kind: "run.started", node: null, message: null, payload: {}, created_at: "t1" },
+        { id: "wre_2", seq: 2, kind: "node.completed", node: "n1", message: "done", payload: {}, created_at: "t2" },
+      ],
     };
   });
   const report = await wf.replayWorkflowRun("run_abc");
-  assert.equal(report.matches_live, false);
-  assert.equal(report.events_emitted_during_replay, 0);
-  assert.equal(report.events_folded, 7);
-  assert.deepEqual(report.mismatches, [{ field: "status", live: "failed", replayed: "running" }]);
+  assert.equal(report.run_id, "run_abc");
+  assert.equal(report.replayable, true);
+  assert.equal(report.events, 2);
+  assert.deepEqual(report.history[0], {
+    seq: 1,
+    event_id: "wre_1",
+    event_type: "run.started",
+    node_id: null,
+    message: null,
+    created_at: "t1",
+  });
+  assert.equal(report.history[1].node_id, "n1");
+  // The route returns no folded-vs-live comparison; the client must not invent one.
+  assert.equal("matches_live" in report, false);
+  assert.equal("mismatches" in report, false);
+});
+
+test("getRunEvents unwraps the {data} envelope and maps event_json", async () => {
+  setHttpHandler((path, method) => {
+    assert.equal(path, "/workflows/runs/run_abc/events");
+    assert.equal(method, "GET");
+    return {
+      data: [
+        { id: "wre_1", seq: 1, kind: "node.completed", node: "n1", message: null, payload: { ok: true }, created_at: "t1" },
+      ],
+    };
+  });
+  const events = await wf.getRunEvents("run_abc");
+  assert.equal(events.run_id, "run_abc");
+  assert.equal(events.count, 1);
+  assert.deepEqual(events.events[0], {
+    event_id: "wre_1",
+    workflow_run_id: "run_abc",
+    event_type: "node.completed",
+    timestamp: "t1",
+    payload: { ok: true },
+  });
+});
+
+test("patchWorkflowRun posts the results map and maps {id, results}", async () => {
+  setHttpHandler((path, method, payload) => {
+    assert.equal(path, "/workflows/runs/run_abc/patch");
+    assert.equal(method, "POST");
+    assert.deepEqual(payload, { n1: { ok: true } });
+    return { id: "run_abc", results: { n1: { ok: true }, old: 1 } };
+  });
+  const result = await wf.patchWorkflowRun("run_abc", { n1: { ok: true } });
+  assert.equal(result.run_id, "run_abc");
+  assert.deepEqual(result.results, { n1: { ok: true }, old: 1 });
 });
 
 test("durability status: writable:false and write_failures pass through honestly", async () => {
@@ -107,43 +152,32 @@ test("durability status: writable:false and write_failures pass through honestly
   assert.deepEqual(d.store.persisted_runs, ["run_1"]);
 });
 
-test("hydrate report keeps a degraded status and names corrupt runs", async () => {
-  setHttpHandler((path, method) => {
+test("hydrate requires a workflow_id body and maps {id, plans, runs, hydrated}", async () => {
+  setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/hydrate");
     assert.equal(method, "POST");
-    return {
-      status: "degraded",
-      store_dir: "C:/ws/workflow_store",
-      hydrated_runs: ["run_1"],
-      skipped_existing: [],
-      corrupt_runs: [{ run_id: "run_2", error: "projection failed validation" }],
-      stale_projections: [],
-      missing_graphs: [],
-      missing_definitions: [],
-      disclosures: ["run 3: no graph"],
-    };
+    // The Rust route extracts Json(body) and reads workflow_id; posting no body is a 400.
+    assert.deepEqual(payload, { workflow_id: "wf-1" });
+    return { id: "wf-1", plans: 2, runs: 5, hydrated: true };
   });
-  const report = await wf.hydrateWorkflowEngine();
-  assert.equal(report.status, "degraded");
-  assert.deepEqual(report.corrupt_runs, [{ run_id: "run_2", error: "projection failed validation" }]);
-  assert.deepEqual(report.disclosures, ["run 3: no graph"]);
+  const report = await wf.hydrateWorkflowEngine("wf-1");
+  assert.equal(report.workflow_id, "wf-1");
+  assert.equal(report.plans, 2);
+  assert.equal(report.runs, 5);
+  assert.equal(report.hydrated, true);
 });
 
-test("turn outcome: failed status, real failed_nodes and reason survive", async () => {
-  setHttpHandler((path, method) => {
+test("turn posts the required run_id and maps {id, turns}", async () => {
+  setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/turns");
     assert.equal(method, "POST");
-    return {
-      run_id: "run_x", workflow_id: "wf_x", mode: "normal", paradigm: "direct_agent",
-      status: "failed", waves: 2, failed_nodes: ["n1"], reason: "fail-closed: 1 node(s) failed", handoff: null,
-    };
+    // /workflows/turns reads run_id from the body and 404s without it.
+    assert.deepEqual(payload, { run_id: "run_x" });
+    return { id: "run_x", turns: 4 };
   });
-  const outcome = await wf.runWorkflowTurn({ prompt: "do the thing" });
-  assert.equal(outcome.status, "failed");
-  assert.deepEqual(outcome.failed_nodes, ["n1"]);
-  assert.equal(outcome.reason, "fail-closed: 1 node(s) failed");
-  assert.equal(outcome.handoff, null);
-  assert.equal(outcome.waves, 2);
+  const outcome = await wf.runWorkflowTurn({ run_id: "run_x" });
+  assert.equal(outcome.run_id, "run_x");
+  assert.equal(outcome.turns, 4);
 });
 
 test("a failed step rejects instead of returning a fake run", async () => {
@@ -261,77 +295,56 @@ test("listWorkflowRuns maps runs envelope and preserves statuses honestly", asyn
   assert.deepEqual(runs[0].completed_nodes, ["task_01"]);
 });
 
-test("perceiveDynamicWorkflow calls /dynamic/perceive and maps intent & goal", async () => {
+test("perceiveDynamicWorkflow maps the Rust route's {observed, proposal}", async () => {
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/dynamic/perceive");
     assert.equal(method, "POST");
     assert.equal(payload.prompt, "boost feature implementation");
-    return {
-      perception: {
-        raw_prompt: "boost feature implementation",
-        intent_type: "boost",
-        primary_domain: "engineering",
-        secondary_domains: [],
-        complexity_score: 0.85,
-        execution_tier: "multiagent_swarm",
-        detected_slash_command: null,
-        suggested_slash_command: "/swarm",
-        extracted_goals: ["Build feature"],
-      },
-      goal: {
-        goal_id: "goal_123",
-        title: "Dynamic Goal",
-        description: "Decomposed tasks",
-        tasks: [{ task_id: "t1", title: "Task 1", category: "coding", assigned_role: "coder", depends_on: [], node_type: "agent" }],
-        execution_waves: [["t1"]],
-        acceptance_criteria: ["Pass"],
-        saga_compensations: [],
-      },
-      resources: {
-        goal_id: "goal_123",
-        bots: {},
-        skills: [],
-        tools: ["read_file"],
-        mcp_servers: [],
-        model_tier: "deep_reasoning",
-      },
-    };
+    // The Rust route reports how many workflows it observed and echoes a graph
+    // proposal; it sends no perception/goal/resources decomposition.
+    return { observed: 12, proposal: { nodes: { n1: { id: "n1" } }, edges: [] } };
   });
   const res = await wf.perceiveDynamicWorkflow("boost feature implementation");
-  assert.equal(res.perception.intent_type, "boost");
-  assert.equal(res.perception.execution_tier, "multiagent_swarm");
-  assert.equal(res.goal.tasks.length, 1);
+  assert.equal(res.observed, 12);
+  assert.deepEqual(res.proposal, { nodes: { n1: { id: "n1" } }, edges: [] });
+  assert.equal("perception" in res, false);
+  assert.equal("goal" in res, false);
+  assert.equal("resources" in res, false);
 });
 
-test("executeDynamicWorkflow calls /dynamic/execute and maps full telemetry", async () => {
+test("perceiveDynamicWorkflow keeps a null proposal null", async () => {
+  setHttpHandler(() => ({ observed: 0, proposal: null }));
+  const res = await wf.perceiveDynamicWorkflow("anything");
+  assert.equal(res.observed, 0);
+  assert.equal(res.proposal, null);
+});
+
+test("executeDynamicWorkflow maps the persisted workflow the route returns", async () => {
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/dynamic/execute");
     assert.equal(method, "POST");
-    assert.equal(payload.auto_execute, true);
+    assert.equal(payload.name, "build system");
     return {
-      run_id: "run_exec_1",
-      workflow_id: "wf_exec_1",
-      status: "completed",
-      perception: { intent_type: "build" },
-      goal: { goal_id: "g1" },
-      resources: { tools: ["run_command"] },
-      total_steps: 5,
-      completed_nodes: ["t1", "t2"],
-      failed_nodes: [],
-      compensated_nodes: [],
-      node_outputs: { t1: "ok" },
-      replans_count: 0,
-      duration_ms: 120.5,
-      error_summary: null,
-      metadata: { acceptance_passed: true },
+      id: "wfl_exec_1",
+      name: "build system-abc123",
+      description: "assembled at run time",
+      graph: { nodes: {}, edges: [] },
+      executor: "dynamic",
+      state: "draft",
+      owner_id: null,
+      created_at: "2026-12-17T00:00:00Z",
+      updated_at: null,
     };
   });
-  const res = await wf.executeDynamicWorkflow({ prompt: "build system", auto_execute: true });
-  assert.equal(res.run_id, "run_exec_1");
-  assert.equal(res.status, "completed");
-  assert.equal(res.total_steps, 5);
-  assert.deepEqual(res.completed_nodes, ["t1", "t2"]);
-  assert.equal(res.duration_ms, 120.5);
+  const res = await wf.executeDynamicWorkflow({ prompt: "build system" });
+  assert.equal(res.workflow_id, "wfl_exec_1");
+  assert.equal(res.name, "build system-abc123");
+  assert.equal(res.executor, "dynamic");
+  assert.equal(res.state, "draft");
+  assert.equal(res.updated_at, null);
+  // The route persists a definition; it returns no run or execution telemetry.
+  assert.equal("run_id" in res, false);
+  assert.equal("metadata" in res, false);
 });
 
 test("replanWorkflowRun and compensateWorkflowRun map responses cleanly", async () => {
@@ -342,7 +355,8 @@ test("replanWorkflowRun and compensateWorkflowRun map responses cleanly", async 
     }
     if (path.includes("/compensate")) {
       assert.equal(method, "POST");
-      return { run_id: "r1", status: "compensated", compensated_nodes: ["comp_t1"], count: 1 };
+      // The Rust route records a run.compensated event and returns {id, compensated, nodes}.
+      return { id: "r1", compensated: 2, nodes: ["comp_t1", "comp_t2"] };
     }
     throw new Error(`unexpected path: ${path}`);
   });
@@ -352,7 +366,9 @@ test("replanWorkflowRun and compensateWorkflowRun map responses cleanly", async 
   assert.deepEqual(replan.patch_operations, ["add_node"]);
 
   const comp = await wf.compensateWorkflowRun("r1");
-  assert.equal(comp.status, "compensated");
-  assert.deepEqual(comp.compensated_nodes, ["comp_t1"]);
-  assert.equal(comp.count, 1);
+  assert.equal(comp.run_id, "r1");
+  assert.equal(comp.compensated, 2);
+  assert.deepEqual(comp.nodes, ["comp_t1", "comp_t2"]);
+  // No executed/status field exists on this route's response.
+  assert.equal("executed" in comp, false);
 });

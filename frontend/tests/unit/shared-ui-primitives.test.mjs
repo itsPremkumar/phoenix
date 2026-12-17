@@ -42,6 +42,7 @@ test("components/ui.tsx is the one owner of SubTabs and Panel", () => {
 test("the consolidated sections import the shared primitives and keep no local copy", () => {
   const expectations = [
     ["components/sections/ForgeSection.tsx", "SubTabs"],
+    ["components/sections/WorkflowsSection.tsx", "SubTabs"],
     ["components/sections/RunInspectorSection.tsx", "Panel"],
     ["components/sections/RunInspectorTimeline.tsx", "Panel"],
   ];
@@ -79,9 +80,6 @@ test("ProtocolsSection navigates with the shared PageTabs pattern", () => {
 });
 
 test("divergent same-name locals stay local until their contracts are reconciled", () => {
-  // WorkflowsSection's SubTabs adds `min-h-6` (comfortable-click floor); the
-  // canonical copy must not silently drop that until the variant is adopted.
-  assert.match(source("components/sections/WorkflowsSection.tsx"), /function SubTabs\(/);
   // These Panels are different components, not the inspector chrome:
   // ProjectInspectorSection takes `note?: string`; WorkforceSection takes
   // `hint?`/`actions?` and renders no icon.

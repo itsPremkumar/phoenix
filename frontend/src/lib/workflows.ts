@@ -1,13 +1,11 @@
-// lib/workflows.ts — real-API client for the Dynamic Workflow Engine
-// (backend/app/gateway/routers/workflows.py, 17 routes) plus the checkpoints
-// (checkpoints.py) and jobs (jobs.py) routers that share the Workflows
-// section's execution surface. Every field name mirrors the router response
-// models exactly (WorkflowRun/WorkflowDefinition/WorkflowEvent in
-// alpha/workflow/models.py + events.py, HydrationReport in schemas.py,
-// CodeCheckpoint in code_agentic_core.py, JobResult in alpha/jobs/models.py).
+// lib/workflows.ts — real-API client for the workflow routes served by
+// phoenix-api-execution (crates/hosts/phoenix-api-execution/src/execution/
+// workflows.rs) plus the checkpoints and jobs routes that share the Workflows
+// section's execution surface. Every mapping mirrors the JSON the Rust
+// handlers actually emit (run_json, workflow_json, event_json, …).
 // Nothing is synthesized when the server omits a value: absent booleans stay
-// null/false as sent, absent lists stay empty, and failures reject instead of
-// returning fabricated data.
+// false, absent lists stay empty, and a capability the route does not provide
+// is never rendered as a result.
 import { get, send, asList, pick } from "./http";
 
 /* ── Workflow definitions ────────────────────────────────────────────── */
@@ -306,225 +304,50 @@ export async function getRunHistory(runId: string): Promise<RunHistory> {
   };
 }
 
-export interface NodeTiming {
-  node_id: string;
-  started_at: string;
-  ended_at: string | null;
-  duration_seconds: number;
-  status: string;
-  tokens_consumed: number;
-  timed_out: boolean;
-}
-
-export interface WaveMetric {
-  wave_index: number | null;
-  nodes: string[];
-  node_count: number;
-  concurrency: number | null;
-  elapsed_seconds: number | null;
-  peak_in_flight: number | null;
-}
-
-export interface CriticalPath {
-  path: string[];
-  total_seconds: number;
-  measured_nodes: number;
-  complete: boolean;
-  reason: string;
-}
-
-export interface RunObservability {
-  run_id: string;
-  status: string;
-  terminal: boolean;
-  nodes_total: number;
-  nodes_completed: number;
-  nodes_failed: number;
-  nodes_waiting: number;
-  waves_dispatched: number;
-  wave_metrics: WaveMetric[];
-  timed_executions: number;
-  measured_executions: number;
-  /** "event_log" when measurements were projected from real events, else "unavailable". */
-  timeline_source: string;
-  timeline_complete: boolean;
-  total_measured_seconds: number;
-  slowest_nodes: { node_id: string; duration_seconds: number; status: string; tokens_consumed: number }[];
-  timed_out_nodes: string[];
-  critical_path: CriticalPath;
-  timeline: NodeTiming[];
-}
-
-export interface RunProvenance {
-  owner_id: string | null;
-  graph_version: number | null;
-  budget_limit: number | null;
-  execution_mode: string | null;
-}
-
-export interface RunDurability {
-  attached: boolean;
-  write_failures: number;
-  last_error: string | null;
-}
-
 export interface RunReport {
   run_id: string;
   workflow_id: string;
-  status: string;
-  history_depth: number;
-  first_event: RunHistoryEntry | null;
-  last_event: RunHistoryEntry | null;
-  status_transitions: { from: string | null; to: string | null; timestamp: string | null; reason: string | null }[];
-  applied_patches: number;
-  observability: RunObservability;
-  durability: RunDurability;
-  provenance: RunProvenance;
+  state: string;
+  nodes_completed: number;
+  results: Record<string, unknown>;
+  error: string | null;
 }
 
 /**
- * GET /workflows/runs/{run_id}/report → measured execution report.
+ * GET /workflows/runs/{run_id}/report → {id, workflow_id, state,
+ * nodes_completed, results, error} (phoenix-api-execution workflows.rs).
  *
- * Reports EXECUTION only. There is deliberately no acceptance/verified field in
- * this type: whether the run's work was verified is the executor evidence
- * contract, and a completed run is never presented here as verified.
+ * The route reports the persisted run only: it sends no timing, wave,
+ * durability or provenance envelope, so none is invented here. Whether the
+ * run's work was verified is never claimed by this type.
  */
 export async function getRunReport(runId: string): Promise<RunReport> {
   const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/report`);
-  const obs = (d["observability"] ?? {}) as Record<string, unknown>;
-  const critical = (obs["critical_path"] ?? {}) as Record<string, unknown>;
-  const dur = (d["durability"] ?? {}) as Record<string, unknown>;
-  const prov = (d["provenance"] ?? {}) as Record<string, unknown>;
-  const asNumber = (v: unknown, fallback = 0): number => (typeof v === "number" ? v : fallback);
-  const asNumOrNull = (v: unknown): number | null => (typeof v === "number" ? v : null);
-  const asStrOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  const nodes = Number(pick(d, ["nodes_completed"], 0));
   return {
-    run_id: String(pick(d, ["run_id"], runId)),
+    run_id: String(pick(d, ["id", "run_id"], runId)),
     workflow_id: String(pick(d, ["workflow_id"], "")),
-    status: String(pick(d, ["status"], "")),
-    history_depth: asNumber(d["history_depth"]),
-    first_event: (d["first_event"] ?? null) as RunHistoryEntry | null,
-    last_event: (d["last_event"] ?? null) as RunHistoryEntry | null,
-    status_transitions: (asList(d, ["status_transitions"]) as Record<string, unknown>[]).map((t) => ({
-      from: asStrOrNull(t["from"]),
-      to: asStrOrNull(t["to"]),
-      timestamp: asStrOrNull(t["timestamp"]),
-      reason: asStrOrNull(t["reason"]),
-    })),
-    applied_patches: asNumber(d["applied_patches"]),
-    observability: {
-      run_id: String(pick(obs, ["run_id"], runId)),
-      status: String(pick(obs, ["status"], "")),
-      terminal: obs["terminal"] === true,
-      nodes_total: asNumber(obs["nodes_total"]),
-      // Rust run_report emits top-level nodes_completed, not an observability envelope.
-    nodes_completed: asNumber(pick(obs, ["nodes_completed"], d["nodes_completed"])),
-      nodes_failed: asNumber(obs["nodes_failed"]),
-      nodes_waiting: asNumber(obs["nodes_waiting"]),
-      waves_dispatched: asNumber(obs["waves_dispatched"]),
-      wave_metrics: asList(obs, ["wave_metrics"]).map((raw) => {
-        const w = raw as Record<string, unknown>;
-        return {
-          wave_index: asNumOrNull(w["wave_index"]),
-          nodes: asList(w, ["nodes"]).map(String),
-          node_count: asNumber(w["node_count"]),
-          concurrency: asNumOrNull(w["concurrency"]),
-          elapsed_seconds: asNumOrNull(w["elapsed_seconds"]),
-          peak_in_flight: asNumOrNull(w["peak_in_flight"]),
-        };
-      }),
-      timed_executions: asNumber(obs["timed_executions"]),
-      measured_executions: asNumber(obs["measured_executions"]),
-      timeline_source: String(pick(obs, ["timeline_source"], "unavailable")),
-      timeline_complete: obs["timeline_complete"] === true,
-      total_measured_seconds: asNumber(obs["total_measured_seconds"]),
-      slowest_nodes: asList(obs, ["slowest_nodes"]).map((raw) => {
-        const s = raw as Record<string, unknown>;
-        return {
-          node_id: String(pick(s, ["node_id"], "")),
-          duration_seconds: asNumber(s["duration_seconds"]),
-          status: String(pick(s, ["status"], "")),
-          tokens_consumed: asNumber(s["tokens_consumed"]),
-        };
-      }),
-      timed_out_nodes: asList(obs, ["timed_out_nodes"]).map(String),
-      critical_path: {
-        path: asList(critical, ["path"]).map(String),
-        total_seconds: asNumber(critical["total_seconds"]),
-        measured_nodes: asNumber(critical["measured_nodes"]),
-        complete: critical["complete"] === true,
-        reason: String(pick(critical, ["reason"], "")),
-      },
-      timeline: asList(obs, ["timeline"]).map((raw) => {
-        const t = raw as Record<string, unknown>;
-        return {
-          node_id: String(pick(t, ["node_id"], "")),
-          started_at: String(pick(t, ["started_at"], "")),
-          ended_at: t["ended_at"] == null ? null : String(t["ended_at"]),
-          duration_seconds: asNumber(t["duration_seconds"]),
-          status: String(pick(t, ["status"], "")),
-          tokens_consumed: asNumber(t["tokens_consumed"]),
-          timed_out: t["timed_out"] === true,
-        };
-      }),
-    },
-    durability: {
-      attached: dur["attached"] === true,
-      write_failures: asNumber(dur["write_failures"]),
-      last_error: asStrOrNull(dur["last_error"]),
-    },
-    provenance: {
-      owner_id: asStrOrNull(prov["owner_id"]),
-      graph_version: asNumOrNull(prov["graph_version"]),
-      budget_limit: asNumOrNull(prov["budget_limit"]),
-      execution_mode: asStrOrNull(prov["execution_mode"]),
-    },
+    state: String(pick(d, ["state", "status"], "")),
+    nodes_completed: Number.isFinite(nodes) ? nodes : 0,
+    results:
+      d.results && typeof d.results === "object" && !Array.isArray(d.results)
+        ? (d.results as Record<string, unknown>)
+        : {},
+    error: typeof d.error === "string" ? d.error : null,
   };
 }
 
-export interface ForkResult {
-  run_id: string;
-  workflow_id: string;
-  status: string;
-  source_run_id: string;
-  forked_at_event_id: string;
-  forked_at_index: number;
-  graph_version: number;
-  inherited_completed_nodes: string[];
-  inherited_state_keys: string[];
-  replayed_events: number;
-  notes: string[];
-}
-
-export interface ForkRequest {
-  at_event_id?: string;
-  at_index?: number;
-  new_run_id?: string;
-  /** Re-runs work the source already did. Disclosed as dangerous in `notes`. */
-  reset_completed_nodes?: boolean;
-}
-
-/** POST /workflows/runs/{run_id}/fork → a NEW run branched from this run's history. */
-export async function forkWorkflowRun(runId: string, req: ForkRequest = {}): Promise<ForkResult> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/fork`, "POST", {
-    ...(req.at_event_id ? { at_event_id: req.at_event_id } : {}),
-    ...(req.at_index ? { at_index: req.at_index } : {}),
-    ...(req.new_run_id ? { new_run_id: req.new_run_id } : {}),
-    ...(req.reset_completed_nodes ? { reset_completed_nodes: true } : {}),
-  });
-  return {
-    run_id: String(pick(d, ["run_id"], "")),
-    workflow_id: String(pick(d, ["workflow_id"], "")),
-    status: String(pick(d, ["status"], "")),
-    source_run_id: String(pick(d, ["source_run_id"], runId)),
-    forked_at_event_id: String(pick(d, ["forked_at_event_id"], "")),
-    forked_at_index: Number(pick(d, ["forked_at_index"], 0)),
-    graph_version: Number(pick(d, ["graph_version"], 0)),
-    inherited_completed_nodes: asList(d, ["inherited_completed_nodes"]).map(String),
-    inherited_state_keys: asList(d, ["inherited_state_keys"]).map(String),
-    replayed_events: Number(pick(d, ["replayed_events"], 0)),
-    notes: asList(d, ["notes"]).map(String),
-  };
+/**
+ * POST /workflows/runs/{run_id}/fork → the newly created run (run_json).
+ *
+ * The route ignores the request body: it creates a fresh run of the same
+ * workflow graph with no inherited results, and fork-point options are not
+ * supported. The new run is keyed `id` in the response, not `run_id`.
+ */
+export async function forkWorkflowRun(runId: string): Promise<WorkflowRun> {
+  // The handler extracts Json(body), so an empty JSON object is required.
+  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/fork`, "POST", {});
+  return toRun(d);
 }
 
 export interface SimulationResult {
@@ -582,15 +405,18 @@ export async function resumeWorkflowRun(runId: string, reason = ""): Promise<Wor
 }
 
 export interface SignalResult {
-  run: WorkflowRun;
-  event: string;
-  matched_nodes: string[];
-  released_nodes: string[];
-  /** True when nothing was waiting on this event; no node state changed. */
-  unmatched: boolean;
+  run_id: string;
+  /** Total signal payloads recorded on the run after this delivery. */
+  signals: number;
 }
 
-/** POST /workflows/runs/{run_id}/signals → deliver a named external event. */
+/**
+ * POST /workflows/runs/{run_id}/signals → {id, signals} (workflows.rs).
+ *
+ * The route appends the posted body to the run's signal list and returns the
+ * run id and the new total. It returns no run object and no match verdict, so
+ * nothing here claims a node was released.
+ */
 export async function signalWorkflowRun(
   runId: string,
   event: string,
@@ -600,12 +426,10 @@ export async function signalWorkflowRun(
     event,
     payload: payload ?? null,
   });
+  const signals = Number(pick(d, ["signals"], 0));
   return {
-    run: toRun(d["run"] as Record<string, unknown>),
-    event: String(pick(d, ["event"], event)),
-    matched_nodes: asList(d, ["matched_nodes"]).map(String),
-    released_nodes: asList(d, ["released_nodes"]).map(String),
-    unmatched: d["unmatched"] === true,
+    run_id: String(pick(d, ["id", "run_id"], runId)),
+    signals: Number.isFinite(signals) ? signals : 0,
   };
 }
 
@@ -721,68 +545,44 @@ export async function replanWorkflowRun(
   };
 }
 
-/** POST /workflows/runs/{run_id}/compensate → transactional saga rollback of completed tasks */
-export async function compensateWorkflowRun(
-  runId: string,
-): Promise<{ run_id: string; status: string; executed: boolean; compensated_nodes: string[]; count: number; reason?: string | null }> {
+export interface CompensationResult {
+  run_id: string;
+  /** How many node results the route recorded as compensated. */
+  compensated: number;
+  /** The node ids whose results were recorded. */
+  nodes: string[];
+}
+
+/**
+ * POST /workflows/runs/{run_id}/compensate → {id, compensated, nodes}.
+ *
+ * The route appends a `run.compensated` event naming the run's recorded result
+ * nodes. It returns no executed/verified flag, so none is claimed here.
+ */
+export async function compensateWorkflowRun(runId: string): Promise<CompensationResult> {
   const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/compensate`, "POST");
+  const compensated = Number(pick(d, ["compensated"], 0));
   return {
-    run_id: String(pick(d, ["run_id"], runId)),
-    status: String(pick(d, ["status"], "unknown")),
-    executed: Boolean(d.executed),
-    compensated_nodes: toStringArray(d.compensated_nodes),
-    count: Number(pick(d, ["count"], 0)),
-    reason: typeof d.reason === "string" ? d.reason : null,
+    run_id: String(pick(d, ["id", "run_id"], runId)),
+    compensated: Number.isFinite(compensated) ? compensated : 0,
+    nodes: toStringArray(d.nodes),
   };
 }
 
 export interface DynamicPerceiveResult {
-  perception: {
-    raw_prompt: string;
-    intent_type: string;
-    primary_domain: string;
-    secondary_domains: string[];
-    complexity_score: number;
-    execution_tier: string;
-    detected_slash_command: string | null;
-    suggested_slash_command: string | null;
-    extracted_goals: string[];
-  };
-  goal: {
-    goal_id: string;
-    title: string;
-    description: string;
-    tasks: Array<{
-      task_id: string;
-      title: string;
-      description: string;
-      category: string;
-      assigned_role: string;
-      depends_on: string[];
-      verification_cmd?: string;
-      verification_criteria?: string[];
-      node_type: string;
-    }>;
-    execution_waves: string[][];
-    acceptance_criteria: string[];
-    saga_compensations: Array<{
-      action_id: string;
-      target_task_id: string;
-      action_type: string;
-      description: string;
-    }>;
-  };
-  resources: {
-    goal_id: string;
-    bots: Record<string, Record<string, unknown>>;
-    skills: Array<Record<string, unknown>>;
-    tools: string[];
-    mcp_servers: string[];
-    model_tier: string;
-  };
+  /** Number of registered workflows the route observed. */
+  observed: number;
+  /** The `graph` echoed from the request body, or null when none was sent. */
+  proposal: unknown;
 }
 
-/** POST /workflows/dynamic/perceive → dynamic intent, DAG decomposition & resource preview */
+/**
+ * POST /workflows/dynamic/perceive → {observed, proposal} (workflows.rs).
+ *
+ * This route does not classify intent or assemble resources: it counts the
+ * registered workflows and echoes back a graph proposal. Consumers must not
+ * read perception/goal/resources from it.
+ */
 export async function perceiveDynamicWorkflow(
   prompt: string,
   context?: Record<string, unknown>,
@@ -791,112 +591,79 @@ export async function perceiveDynamicWorkflow(
     prompt,
     context: context ?? {},
   });
-  return d as unknown as DynamicPerceiveResult;
+  const observed = Number(pick(d, ["observed"], 0));
+  return {
+    observed: Number.isFinite(observed) ? observed : 0,
+    proposal: d.proposal ?? null,
+  };
 }
 
 export interface DynamicExecuteResult {
-  run_id: string | null;
   workflow_id: string;
-  status: string;
-  perception: Record<string, unknown>;
-  goal: Record<string, unknown>;
-  resources: Record<string, unknown>;
-  total_steps: number;
-  task_count: number;
-  completed_count: number;
-  waves: string[][];
-  completed_nodes: string[];
-  failed_nodes: string[];
-  compensated_nodes: string[];
-  node_outputs: Record<string, unknown>;
-  replans_count: number;
-  duration_ms: number;
-  error_summary: string | null;
-  metadata: Record<string, unknown>;
+  name: string;
+  description: string | null;
+  graph: unknown;
+  executor: string;
+  state: string;
+  owner_id: string | null;
+  created_at: string;
+  updated_at: string | null;
 }
 
-/** POST /workflows/dynamic/execute → autonomous end-to-end execution of a dynamic workflow */
+/**
+ * POST /workflows/dynamic/execute → the persisted workflow (workflow_json).
+ *
+ * Despite the name, this route stores a workflow definition and returns it. It
+ * does not start or execute a run, so there is no run id, execution status or
+ * acceptance to read from the response.
+ */
 export async function executeDynamicWorkflow(opts: {
   prompt: string;
-  context?: Record<string, unknown>;
-  initial_state?: Record<string, unknown>;
-  mode?: string;
-  auto_execute?: boolean;
-  max_steps?: number;
+  graph?: Record<string, unknown>;
 }): Promise<DynamicExecuteResult> {
   const d = await send<Record<string, unknown>>("/workflows/dynamic/execute", "POST", {
-    prompt: opts.prompt,
-    context: opts.context ?? {},
-    initial_state: opts.initial_state ?? {},
-    mode: opts.mode ?? "normal",
-    auto_execute: opts.auto_execute ?? true,
-    max_steps: opts.max_steps ?? 40,
+    name: opts.prompt,
+    ...(opts.graph !== undefined ? { graph: opts.graph } : {}),
   });
   return {
-    run_id: d.run_id === null || d.run_id === undefined ? null : String(d.run_id),
-    workflow_id: String(pick(d, ["workflow_id"], "")),
-    status: String(pick(d, ["status"], "unknown")),
-    perception: (d.perception && typeof d.perception === "object" ? d.perception : {}) as Record<string, unknown>,
-    goal: (d.goal && typeof d.goal === "object" ? d.goal : {}) as Record<string, unknown>,
-    resources: (d.resources && typeof d.resources === "object" ? d.resources : {}) as Record<string, unknown>,
-    total_steps: Number(pick(d, ["total_steps"], 0)),
-    task_count: Number(pick(d, ["task_count"], 0)),
-    completed_count: Number(pick(d, ["completed_count"], 0)),
-    waves: Array.isArray(d.waves) ? (d.waves as string[][]) : [],
-    completed_nodes: toStringArray(d.completed_nodes),
-    failed_nodes: toStringArray(d.failed_nodes),
-    compensated_nodes: toStringArray(d.compensated_nodes),
-    node_outputs: (d.node_outputs && typeof d.node_outputs === "object" ? d.node_outputs : {}) as Record<string, unknown>,
-    replans_count: Number(pick(d, ["replans_count"], 0)),
-    duration_ms: Number(pick(d, ["duration_ms"], 0)),
-    error_summary: typeof d.error_summary === "string" ? d.error_summary : null,
-    metadata: (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>,
+    workflow_id: String(pick(d, ["id", "workflow_id"], "")),
+    name: String(pick(d, ["name"], "")),
+    description: typeof d.description === "string" ? d.description : null,
+    graph: d.graph ?? null,
+    executor: String(pick(d, ["executor"], "")),
+    state: String(pick(d, ["state", "status"], "")),
+    owner_id: typeof d.owner_id === "string" ? d.owner_id : null,
+    created_at: String(pick(d, ["created_at"], "")),
+    updated_at: typeof d.updated_at === "string" ? d.updated_at : null,
   };
 }
 
 export interface TurnOutcome {
   run_id: string;
-  workflow_id: string;
-  mode: string;
-  paradigm: string;
-  status: string;
-  waves: number;
-  failed_nodes: string[];
-  reason: string | null;
-  handoff: Record<string, unknown> | null;
+  /** Count of `node.completed` events in the run's event log. */
+  turns: number;
 }
 
 export interface TurnRequest {
-  prompt: string;
-  mode?: string;
-  paradigm?: string;
-  initial_state?: Record<string, unknown>;
-  max_waves?: number;
-  handoff_to?: string;
-  dynamic?: boolean;
+  /** Required by the route; a missing run id is a 404 "run not found". */
+  run_id: string;
 }
 
-/** POST /workflows/turns → kernel TurnOutcome verbatim (workflows.py:223) */
+/**
+ * POST /workflows/turns → {id, turns} (workflows.rs).
+ *
+ * The route reads only `run_id` from the body and counts the run's completed
+ * node turns. It does not plan or execute a prompt, so no turn metadata is
+ * invented here.
+ */
 export async function runWorkflowTurn(req: TurnRequest): Promise<TurnOutcome> {
-  const body: Record<string, unknown> = { prompt: req.prompt };
-  if (req.mode !== undefined) body.mode = req.mode;
-  if (req.paradigm !== undefined) body.paradigm = req.paradigm;
-  if (req.initial_state !== undefined) body.initial_state = req.initial_state;
-  if (req.max_waves !== undefined) body.max_waves = req.max_waves;
-  if (req.handoff_to !== undefined && req.handoff_to !== "") body.handoff_to = req.handoff_to;
-  if (req.dynamic !== undefined) body.dynamic = req.dynamic;
-  const d = await send<Record<string, unknown>>("/workflows/turns", "POST", body);
-  const waves = Number(pick(d, ["waves"], 0));
+  const d = await send<Record<string, unknown>>("/workflows/turns", "POST", {
+    run_id: req.run_id,
+  });
+  const turns = Number(pick(d, ["turns"], 0));
   return {
-    run_id: String(pick(d, ["run_id"], "")),
-    workflow_id: String(pick(d, ["workflow_id"], "")),
-    mode: String(pick(d, ["mode"], "")),
-    paradigm: String(pick(d, ["paradigm"], "")),
-    status: String(pick(d, ["status"], "unknown")),
-    waves: Number.isFinite(waves) ? waves : 0,
-    failed_nodes: toStringArray(d.failed_nodes),
-    reason: typeof d.reason === "string" ? d.reason : null,
-    handoff: d.handoff && typeof d.handoff === "object" ? (d.handoff as Record<string, unknown>) : null,
+    run_id: String(pick(d, ["id", "run_id"], req.run_id)),
+    turns: Number.isFinite(turns) ? turns : 0,
   };
 }
 
@@ -910,12 +677,14 @@ export interface WorkflowEvent {
   payload: Record<string, unknown>;
 }
 
-function toEvent(e: Record<string, unknown>): WorkflowEvent {
+function toEvent(e: Record<string, unknown>, runId: string): WorkflowEvent {
+  // Rust event_json uses id/kind/node/message/created_at; the legacy names are
+  // still accepted so an older Gateway response keeps working.
   return {
-    event_id: String(pick(e, ["event_id"], "")),
-    workflow_run_id: String(pick(e, ["workflow_run_id"], "")),
-    event_type: String(pick(e, ["event_type"], "unknown")),
-    timestamp: String(pick(e, ["timestamp"], "")),
+    event_id: String(pick(e, ["event_id", "id"], "")),
+    workflow_run_id: String(pick(e, ["workflow_run_id"], runId)),
+    event_type: String(pick(e, ["event_type", "kind"], "")),
+    timestamp: String(pick(e, ["timestamp", "created_at"], "")),
     payload: e.payload && typeof e.payload === "object" ? (e.payload as Record<string, unknown>) : {},
   };
 }
@@ -926,15 +695,14 @@ export interface RunEvents {
   count: number;
 }
 
-/** GET /workflows/runs/{run_id}/events → { run_id, events, count } (workflows.py:215) */
+/** GET /workflows/runs/{run_id}/events → {data: [event_json]} (workflows.rs) */
 export async function getRunEvents(runId: string): Promise<RunEvents> {
   const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/events`);
-  const events = Array.isArray(d.events) ? (d.events as Array<Record<string, unknown>>).map(toEvent) : [];
-  const count = Number(pick(d, ["count"], events.length));
+  const events = asList(d, ["data", "events"]).map((e) => toEvent(e, runId));
   return {
     run_id: String(pick(d, ["run_id"], runId)),
     events,
-    count: Number.isFinite(count) ? count : events.length,
+    count: events.length,
   };
 }
 
@@ -958,43 +726,48 @@ export async function getDurableRunEvents(runId: string): Promise<DurableRunEven
   };
 }
 
-export interface ReplayMismatch {
-  field: string;
-  live: unknown;
-  replayed: unknown;
+export interface ReplayEvent {
+  seq: number;
+  event_id: string;
+  event_type: string;
+  node_id: string | null;
+  message: string | null;
+  created_at: string;
 }
 
 export interface ReplayReport {
   run_id: string;
-  events_folded: number;
-  events_emitted_during_replay: number;
-  covered_fields: string[];
-  matches_live: boolean;
-  mismatches: ReplayMismatch[];
-  replayed: Record<string, unknown>;
+  /** Whether the route considers the run's event log replayable. */
+  replayable: boolean;
+  /** Number of events in the run's log as counted by the route. */
+  events: number;
+  history: ReplayEvent[];
 }
 
-/** POST /workflows/runs/{run_id}/replay → fold-vs-live comparison (workflows.py:274) */
+function toReplayEvent(e: Record<string, unknown>): ReplayEvent {
+  return {
+    seq: Number(pick(e, ["seq"], 0)),
+    event_id: String(pick(e, ["event_id", "id"], "")),
+    event_type: String(pick(e, ["event_type", "kind"], "")),
+    node_id: e.node == null ? null : String(e.node),
+    message: e.message == null ? null : String(e.message),
+    created_at: String(pick(e, ["created_at", "timestamp"], "")),
+  };
+}
+
+/**
+ * POST /workflows/runs/{run_id}/replay → {id, replayable, events, history}
+ * (workflows.rs). The route reports replayability and lists the event log; it
+ * performs no folded-vs-live comparison, so no match/mismatch verdict exists.
+ */
 export async function replayWorkflowRun(runId: string): Promise<ReplayReport> {
   const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/replay`, "POST");
-  const folded = Number(pick(d, ["events_folded"], 0));
-  const emitted = Number(pick(d, ["events_emitted_during_replay"], 0));
+  const events = Number(pick(d, ["events"], 0));
   return {
-    run_id: String(pick(d, ["run_id"], runId)),
-    events_folded: Number.isFinite(folded) ? folded : 0,
-    // 0 must survive as 0 — replay reading the shared log must never be shown
-    // as "something was emitted".
-    events_emitted_during_replay: Number.isFinite(emitted) ? emitted : 0,
-    covered_fields: toStringArray(d.covered_fields),
-    matches_live: d.matches_live === true,
-    mismatches: Array.isArray(d.mismatches)
-      ? (d.mismatches as Array<Record<string, unknown>>).map((m) => ({
-          field: String(pick(m, ["field"], "")),
-          live: m.live,
-          replayed: m.replayed,
-        }))
-      : [],
-    replayed: d.replayed && typeof d.replayed === "object" ? (d.replayed as Record<string, unknown>) : {},
+    run_id: String(pick(d, ["id", "run_id"], runId)),
+    replayable: d.replayable === true,
+    events: Number.isFinite(events) ? events : 0,
+    history: asList(d, ["history"]).map(toReplayEvent),
   };
 }
 
@@ -1034,40 +807,30 @@ export async function getDurabilityStatus(): Promise<DurabilityStatus> {
 }
 
 export interface HydrationReport {
-  status: string;
-  store_dir: string;
-  hydrated_runs: string[];
-  skipped_existing: string[];
-  corrupt_runs: Array<{ run_id: string; error: string }>;
-  stale_projections: Array<{ run_id: string; detail: string }>;
-  missing_graphs: string[];
-  missing_definitions: string[];
-  disclosures: string[];
+  workflow_id: string;
+  /** Number of the workflow's persisted plans the route found. */
+  plans: number;
+  /** Number of the workflow's persisted runs the route found. */
+  runs: number;
+  hydrated: boolean;
 }
 
-/** POST /workflows/hydrate → honest HydrationReport (workflows.py:410, schemas.py:96) */
-export async function hydrateWorkflowEngine(): Promise<HydrationReport> {
-  const d = await send<Record<string, unknown>>("/workflows/hydrate", "POST");
+/**
+ * POST /workflows/hydrate → {id, plans, runs, hydrated} (workflows.rs).
+ *
+ * The route requires a JSON body with `workflow_id`; posting no body is a 400.
+ */
+export async function hydrateWorkflowEngine(workflowId: string): Promise<HydrationReport> {
+  const d = await send<Record<string, unknown>>("/workflows/hydrate", "POST", {
+    workflow_id: workflowId,
+  });
+  const plans = Number(pick(d, ["plans"], 0));
+  const runs = Number(pick(d, ["runs"], 0));
   return {
-    status: String(pick(d, ["status"], "unknown")),
-    store_dir: String(pick(d, ["store_dir"], "")),
-    hydrated_runs: toStringArray(d.hydrated_runs),
-    skipped_existing: toStringArray(d.skipped_existing),
-    corrupt_runs: Array.isArray(d.corrupt_runs)
-      ? (d.corrupt_runs as Array<Record<string, unknown>>).map((c) => ({
-          run_id: String(pick(c, ["run_id"], "")),
-          error: String(pick(c, ["error"], "")),
-        }))
-      : [],
-    stale_projections: Array.isArray(d.stale_projections)
-      ? (d.stale_projections as Array<Record<string, unknown>>).map((c) => ({
-          run_id: String(pick(c, ["run_id"], "")),
-          detail: String(pick(c, ["detail"], "")),
-        }))
-      : [],
-    missing_graphs: toStringArray(d.missing_graphs),
-    missing_definitions: toStringArray(d.missing_definitions),
-    disclosures: toStringArray(d.disclosures),
+    workflow_id: String(pick(d, ["id", "workflow_id"], workflowId)),
+    plans: Number.isFinite(plans) ? plans : 0,
+    runs: Number.isFinite(runs) ? runs : 0,
+    hydrated: d.hydrated === true,
   };
 }
 
@@ -1145,23 +908,30 @@ export async function recordWorkflowPlan(
 /* ── Run patching ────────────────────────────────────────────────────── */
 
 export interface PatchResult {
-  status: string;
-  new_graph_version: number;
+  run_id: string;
+  /** The run's full results map after the patch was merged. */
+  results: Record<string, unknown>;
 }
 
 /**
- * POST /workflows/runs/{run_id}/patch → { status: "committed", new_graph_version }
- * (workflows.py:186). The body is a WorkflowPatch exactly as the server model
- * defines it (workflow_run_id, base_graph_version, reason, operations…); the
- * server validates and rejects bad patches with its real reason.
+ * POST /workflows/runs/{run_id}/patch → {id, results} (workflows.rs).
+ *
+ * The route merges the posted JSON object into the run's results map and
+ * returns the merged map. There is no graph-version bump or patch status: the
+ * graph is not edited by this route.
  */
 export async function patchWorkflowRun(
   runId: string,
-  patch: Record<string, unknown>,
+  resultsPatch: Record<string, unknown>,
 ): Promise<PatchResult> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/patch`, "POST", patch);
-  const v = Number(pick(d, ["new_graph_version"], 0));
-  return { status: String(pick(d, ["status"], "unknown")), new_graph_version: Number.isFinite(v) ? v : 0 };
+  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/patch`, "POST", resultsPatch);
+  return {
+    run_id: String(pick(d, ["id", "run_id"], runId)),
+    results:
+      d.results && typeof d.results === "object" && !Array.isArray(d.results)
+        ? (d.results as Record<string, unknown>)
+        : {},
+  };
 }
 
 /* ── Checkpoints (checkpoints.py) ────────────────────────────────────── */

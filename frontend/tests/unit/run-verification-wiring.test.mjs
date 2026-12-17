@@ -1,17 +1,12 @@
-// run-verification-wiring.test.mjs — the panel must keep reading the run's real
-// verification posture.
+// run-verification-wiring.test.mjs — the dynamic panel must not derive an
+// acceptance posture from fields the Rust execute route does not send.
 //
 // ## Why these are source pins
 //
-// No test harness in this repo loads `WorkflowsSection.tsx` (2400 lines, deep
-// import graph), so `run-verification-view.test.mjs` drives the pure module
-// directly. A pure module can be perfectly correct while the panel ignores it —
-// which is precisely the defect this feature is about. Measured before the fix:
-// `node_verification`, `acceptance_reason`, `registered_verifiers`,
-// `executor_bound` and `declared_nodes` each had ZERO occurrences in the entire
-// frontend, while the server sent all five.
-//
-// Each pin names the specific string a refactor would drop.
+// No test harness in this repo loads `WorkflowsSection.tsx`, so
+// `run-verification-view.test.mjs` drives the pure module directly. These pins
+// guard the panel: `/workflows/dynamic/execute` persists a workflow definition
+// and returns it; it sends no metadata block, run id, waves or acceptance.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -22,25 +17,17 @@ const view = read("../../src/lib/run-verification-view.ts");
 const flat = (s) => s.replace(/\s+/g, " ");
 
 // ---------------------------------------------------------------------------
-// The derivation is used
+// The fabricated verification reading is gone
 // ---------------------------------------------------------------------------
 
-test("the section imports the verification view module", () => {
-  assert.match(section, /import \{ runVerificationView \} from "@\/lib\/run-verification-view"/);
+test("the section no longer derives a verification reading from an absent metadata block", () => {
+  assert.doesNotMatch(section, /runVerificationView/);
+  assert.doesNotMatch(flat(section), /dynamicResult\.metadata/);
 });
 
-test("the result panel derives its verification reading from the module", () => {
-  assert.match(section, /runVerificationView\(/);
-  assert.match(flat(section), /dynamicResult\.metadata/);
-});
-
-test("the events come from the already-fetched run log, not a second request", () => {
-  // `loadRun` fetches the events; a second `getRunEvents` call in the render path
-  // would re-request the same log on every render.
-  const idx = section.indexOf("runVerificationView(");
-  const window = section.slice(idx, idx + 420);
-  assert.match(flat(window), /events\?\.events/);
-  assert.doesNotMatch(window, /getRunEvents\(/);
+test("the persisted-workflow panel claims no execution and no acceptance", () => {
+  assert.match(flat(section), /started no run/);
+  assert.doesNotMatch(flat(section), /domain acceptance verified/);
 });
 
 // ---------------------------------------------------------------------------
@@ -59,12 +46,12 @@ test("the two-branch acceptance ternary is gone", () => {
 });
 
 test("the panel does not decide the posture from the boolean alone", () => {
-  const idx = section.indexOf("Dynamic Execution Result");
+  const idx = section.indexOf("Persisted workflow");
   const window = section.slice(idx, idx + 4200);
   assert.doesNotMatch(
     flat(window),
     /metadata\.acceptance_passed === true \?/,
-    "the posture must come from runVerificationView, which quotes the server's reason",
+    "the route sends no metadata, so no posture may be derived from it",
   );
 });
 
@@ -72,39 +59,6 @@ test("the hardcoded 'Graph mechanics completed only' sentence is gone", () => {
   // True, and it named none of: which nodes declared a check, that the named
   // check was NOT RUN, or why the posture exists.
   assert.doesNotMatch(section, /Graph mechanics completed only; the default digest executor/);
-});
-
-// ---------------------------------------------------------------------------
-// Each absence the module can name is rendered
-// ---------------------------------------------------------------------------
-
-test("the acceptance sentence and executor label are rendered", () => {
-  assert.match(section, /\{verification\.acceptance\.sentence\}/);
-  assert.match(section, /\{verification\.acceptance\.executionLabel\}/);
-});
-
-test("the verification posture sentence and declared nodes are rendered", () => {
-  assert.match(section, /\{verification\.posture\.sentence\}/);
-  assert.match(section, /verification\.posture\.declaredNodes\.join\(", "\)/);
-});
-
-test("the no-declaration note is rendered, so silence is not read as success", () => {
-  assert.match(section, /\{verification\.declaredNote\}/);
-});
-
-test("the per-node verification rows render their own sentence and command", () => {
-  assert.match(section, /verification\.nodes\.map\(/);
-  assert.match(section, /\{n\.sentence\}/);
-  assert.match(section, /\{n\.command\}/);
-});
-
-test("the per-node tone drives the colour rather than a single style", () => {
-  // One style for every row would render an unrun check and a real failure
-  // identically, which is the distinction the module exists to preserve.
-  const idx = section.indexOf("verification.nodes.map(");
-  const window = flat(section.slice(idx, idx + 900));
-  assert.match(window, /n\.tone === "red"/);
-  assert.match(window, /n\.tone === "amber"/);
 });
 
 // ---------------------------------------------------------------------------

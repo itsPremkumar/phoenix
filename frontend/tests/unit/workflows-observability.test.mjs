@@ -70,149 +70,83 @@ test("getRunHistory rejects with the server's reason", async () => {
   await assert.rejects(() => wf.getRunHistory("run-1"), /not found/);
 });
 
-test("getRunReport maps measured observability from the event log", async () => {
+test("getRunReport maps the Rust route {id, workflow_id, state, nodes_completed, results, error}", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/workflows/runs/run-1/report");
     assert.equal(method, "GET");
     return {
-      run_id: "run-1",
+      id: "run-1",
       workflow_id: "wf-1",
-      status: "completed",
-      history_depth: 9,
-      first_event: { index: 1, event_id: "e1", event_type: "workflow_started", timestamp: "t", idempotency_key: null, node_id: null, reason: null },
-      last_event: { index: 9, event_id: "e9", event_type: "workflow_completed", timestamp: "t", idempotency_key: null, node_id: null, reason: null },
-      status_transitions: [{ from: "running", to: "completed" }],
-      applied_patches: 0,
-      durability: { attached: true, write_failures: 0, last_error: null },
-      provenance: { graph_version: 2, owner_id: "u1" },
-      observability: {
-        run_id: "run-1",
-        status: "completed",
-        terminal: true,
-        nodes_total: 2,
-        nodes_completed: 2,
-        nodes_failed: 0,
-        nodes_waiting: 0,
-        waves_dispatched: 1,
-        wave_metrics: [{ wave_index: 1, nodes: ["a", "b"], node_count: 2, concurrency: 2, elapsed_seconds: 0.5 }],
-        timed_executions: 2,
-        measured_executions: 2,
-        timeline_source: "event_log",
-        timeline_complete: true,
-        total_measured_seconds: 0.5,
-        slowest_nodes: [{ node_id: "a", duration_seconds: 0.4, status: "succeeded", tokens_consumed: 3 }],
-        timed_out_nodes: [],
-        critical_path: { path: ["a", "b"], total_seconds: 0.5, measured_nodes: 2, complete: true, reason: "" },
-        timeline: [
-          { node_id: "a", started_at: "t", ended_at: "t", duration_seconds: 0.4, status: "succeeded", tokens_consumed: 3, timed_out: false },
-        ],
-      },
+      state: "completed",
+      nodes_completed: 2,
+      results: { a: { ok: true }, b: { ok: false } },
+      error: null,
     };
   });
   const report = await wf.getRunReport("run-1");
-  assert.equal(report.observability.timeline_source, "event_log");
-  assert.equal(report.observability.measured_executions, 2);
-  assert.equal(report.observability.critical_path.complete, true);
-  assert.deepEqual(report.observability.critical_path.path, ["a", "b"]);
-  assert.equal(report.observability.wave_metrics[0].concurrency, 2);
-  assert.equal(report.history_depth, 9);
+  assert.equal(report.run_id, "run-1");
+  assert.equal(report.workflow_id, "wf-1");
+  assert.equal(report.state, "completed");
+  assert.equal(report.nodes_completed, 2);
+  assert.deepEqual(report.results, { a: { ok: true }, b: { ok: false } });
+  assert.equal(report.error, null);
 });
 
-test("getRunReport keeps an unavailable timeline unavailable, not empty-but-valid", async () => {
+test("getRunReport invents no observability, durability, provenance or timeline", async () => {
+  setHttpHandler(() => ({ id: "run-1", workflow_id: "wf-1", state: "running", nodes_completed: 0, results: {}, error: null }));
+  const report = await wf.getRunReport("run-1");
+  // The Rust report route sends none of these; they must not appear as empty-but-valid data.
+  assert.equal("observability" in report, false);
+  assert.equal("durability" in report, false);
+  assert.equal("provenance" in report, false);
+  assert.equal("history_depth" in report, false);
+  assert.equal("timeline" in report, false);
+});
+
+test("getRunReport keeps the server's error string and never claims acceptance", async () => {
   setHttpHandler(() => ({
-    run_id: "run-1",
+    id: "run-1",
     workflow_id: "wf-1",
-    status: "running",
-    history_depth: 1,
-    first_event: null,
-    last_event: null,
-    status_transitions: [],
-    applied_patches: 0,
-    durability: {},
-    provenance: {},
-    observability: { timeline_source: "unavailable" },
+    state: "failed",
+    nodes_completed: 1,
+    results: { a: {} },
+    error: "node a failed: exit 2",
+    acceptance_passed: true,
   }));
   const report = await wf.getRunReport("run-1");
-  assert.equal(report.observability.timeline_source, "unavailable");
-  assert.equal(report.observability.measured_executions, 0);
-  assert.deepEqual(report.observability.timeline, []);
-  assert.equal(report.observability.critical_path.complete, false);
-  assert.equal(report.observability.critical_path.path.length, 0);
-});
-
-test("getRunReport exposes no acceptance or verified field", async () => {
-  setHttpHandler(() => ({
-    run_id: "run-1",
-    status: "completed",
-    observability: { timeline_source: "event_log", status: "completed" },
-  }));
-  const report = await wf.getRunReport("run-1");
+  assert.equal(report.error, "node a failed: exit 2");
   assert.equal("acceptance_passed" in report, false, "a completed run is not an accepted run");
   assert.equal("verified" in report, false);
-  assert.equal("acceptance_passed" in report.observability, false);
-  assert.equal("verified" in report.observability, false);
 });
 
-test("getRunReport fails loudly when the server sends an acceptance field", async () => {
-  // Guards the invariant above against a future server adding the claim: the
-  // client must not silently start surfacing it as if it were meaningful.
-  setHttpHandler(() => ({
-    run_id: "run-1",
-    status: "completed",
-    observability: { timeline_source: "event_log", status: "completed", acceptance_passed: true },
-  }));
-  const report = await wf.getRunReport("run-1");
-  assert.equal(
-    "acceptance_passed" in report.observability,
-    false,
-    "the client maps only the measured execution fields, so a server-side acceptance claim cannot leak in",
-  );
-});
-
-test("forkWorkflowRun posts the fork point and returns the new run id", async () => {
+test("forkWorkflowRun posts an empty body and maps the new run keyed `id`", async () => {
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/runs/run-1/fork");
     assert.equal(method, "POST");
-    assert.equal(payload.at_event_id, "e5");
-    assert.equal("reset_completed_nodes" in payload, false, "an unset opt-in must not be sent as false");
+    // The route extracts Json(body) but ignores it; the client sends no fork options.
+    assert.deepEqual(payload, {});
     return {
-      run_id: "fork_abc",
-      workflow_id: "wf-1@fork:fork_abc",
-      status: "running",
-      source_run_id: "run-1",
-      forked_at_event_id: "e5",
-      forked_at_index: 5,
-      graph_version: 1,
-      inherited_completed_nodes: ["a"],
-      inherited_state_keys: ["objective"],
-      replayed_events: 5,
-      notes: [],
+      id: "fork_abc",
+      workflow_id: "wf-1",
+      plan_version: 1,
+      project_id: null,
+      state: "created",
+      current_node: null,
+      results: {},
+      signals: [],
+      drift: {},
+      error: null,
+      created_at: "t",
+      updated_at: null,
+      started_at: null,
+      ended_at: null,
     };
   });
-  const forked = await wf.forkWorkflowRun("run-1", { at_event_id: "e5" });
+  const forked = await wf.forkWorkflowRun("run-1");
   assert.equal(forked.run_id, "fork_abc");
   assert.notEqual(forked.run_id, "run-1");
-  assert.equal(forked.source_run_id, "run-1");
-  assert.deepEqual(forked.inherited_completed_nodes, ["a"]);
-});
-
-test("forkWorkflowRun surfaces the danger note when resetting completed nodes", async () => {
-  setHttpHandler((_p, _m, payload) => {
-    assert.equal(payload.reset_completed_nodes, true, "the dangerous opt-in must be sent explicitly");
-    return {
-      run_id: "fork_x",
-      source_run_id: "run-1",
-      forked_at_event_id: "e9",
-      forked_at_index: 9,
-      inherited_completed_nodes: [],
-      inherited_state_keys: [],
-      replayed_events: 9,
-      notes: ["completed nodes were RESET: this fork will repeat their side effects"],
-    };
-  });
-  const forked = await wf.forkWorkflowRun("run-1", { reset_completed_nodes: true });
-  assert.equal(forked.inherited_completed_nodes.length, 0);
-  assert.ok(forked.notes[0].includes("repeat their side effects"));
+  assert.equal(forked.workflow_id, "wf-1");
+  assert.equal(forked.status, "created");
 });
 
 test("simulateWorkflow posts to /workflows/simulate and keeps the dry-run label", async () => {
@@ -262,31 +196,22 @@ test("suspend omits the reason query entirely when none is given", async () => {
   await wf.suspendWorkflowRun("run-1");
 });
 
-test("signalWorkflowRun keeps unmatched true so a typo cannot look delivered", async () => {
+test("signalWorkflowRun maps {id, signals} and never fabricates a run", async () => {
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/runs/run-1/signals");
     assert.equal(method, "POST");
     assert.equal(payload.event, "typo.event");
     assert.equal(payload.payload, null, "an absent payload is sent as null, not omitted or invented");
-    return { run: RUN, event: "typo.event", matched_nodes: [], released_nodes: [], unmatched: true };
+    // The Rust route appends the signal and returns the run id plus the total count.
+    return { id: "run-1", signals: 3 };
   });
   const result = await wf.signalWorkflowRun("run-1", "typo.event");
-  assert.equal(result.unmatched, true);
-  assert.deepEqual(result.matched_nodes, []);
-  assert.deepEqual(result.released_nodes, []);
-});
-
-test("signalWorkflowRun reports a matched release", async () => {
-  setHttpHandler(() => ({
-    run: RUN,
-    event: "deploy.ok",
-    matched_nodes: ["waiter"],
-    released_nodes: ["waiter"],
-    unmatched: false,
-  }));
-  const result = await wf.signalWorkflowRun("run-1", "deploy.ok", { approver: "prem" });
-  assert.equal(result.unmatched, false);
-  assert.deepEqual(result.released_nodes, ["waiter"]);
+  assert.equal(result.run_id, "run-1");
+  assert.equal(result.signals, 3);
+  // No run object is returned, so none may appear (an empty one collapsed the runs map).
+  assert.equal("run" in result, false);
+  assert.equal("unmatched" in result, false);
+  assert.equal("released_nodes" in result, false);
 });
 
 test("sweepWorkflowWaits posts to the sweep path", async () => {
