@@ -197,13 +197,27 @@ fn cards(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) ->
         .unwrap_or_default()
 }
 
+/// Read a company record without creating it.
+///
+/// A GET must never initialize durable state. The previous `load_or_create`
+/// made every dashboard read a write: opening the company page created the
+/// board and attendance rows. An absent record now reads as `None` and the
+/// caller renders an honest empty projection instead.
+async fn read_company_record(
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+) -> Result<Option<phoenix_storage_surrealdb::capability_ledger::LedgerRecord>, Response> {
+    ledger.get(collection, id).await.map_err(map_error)
+}
+
 async fn company_status(State(state): State<AppState>, principal: Principal) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
-    let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    let board = match read_company_record(&ledger, BOARD, BOARD_ID).await {
         Ok(board) => board,
         Err(response) => return response,
     };
-    let cards = cards(&board);
+    let cards = board.as_ref().map(cards).unwrap_or_default();
     let mut by_column: BTreeMap<String, usize> = BTreeMap::new();
     for column in COLUMNS {
         by_column.insert(column.to_owned(), 0);
@@ -213,38 +227,34 @@ async fn company_status(State(state): State<AppState>, principal: Principal) -> 
             *by_column.entry(column.to_owned()).or_default() += 1;
         }
     }
-    let attendance = match load_or_create(
-        &ledger,
-        ATTENDANCE,
-        ATTENDANCE_ID,
-        "active",
-        json!({"present": [], "records": []}),
-    )
-    .await
-    {
+    let attendance = match read_company_record(&ledger, ATTENDANCE, ATTENDANCE_ID).await {
         Ok(attendance) => attendance,
         Err(response) => return response,
     };
     ok(json!({
+        "configured": board.is_some(),
         "board": {
             "columns": COLUMNS,
             "cards": cards.len(),
             "by_column": by_column,
         },
         "attendance": {
-            "present": attendance.body.get("present").cloned().unwrap_or_else(|| json!([])),
+            "present": attendance
+                .as_ref()
+                .and_then(|record| record.body.get("present").cloned())
+                .unwrap_or_else(|| json!([])),
         },
-        "version": board.version,
+        "version": board.as_ref().map(|record| record.version),
     }))
 }
 
 async fn company_kpis(State(state): State<AppState>, principal: Principal) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
-    let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    let board = match read_company_record(&ledger, BOARD, BOARD_ID).await {
         Ok(board) => board,
         Err(response) => return response,
     };
-    let cards = cards(&board);
+    let cards = board.as_ref().map(cards).unwrap_or_default();
     let done = cards
         .iter()
         .filter(|card| card.get("column").and_then(Value::as_str) == Some("done"))
@@ -260,6 +270,7 @@ async fn company_kpis(State(state): State<AppState>, principal: Principal) -> Re
         done as f64 / total as f64
     };
     ok(json!({
+        "configured": board.is_some(),
         "cards_total": total,
         "cards_done": done,
         "cards_blocked": blocked,
@@ -270,36 +281,29 @@ async fn company_kpis(State(state): State<AppState>, principal: Principal) -> Re
 
 async fn attendance_status(State(state): State<AppState>, principal: Principal) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
-    match load_or_create(
-        &ledger,
-        ATTENDANCE,
-        ATTENDANCE_ID,
-        "active",
-        json!({"present": [], "records": []}),
-    )
-    .await
-    {
-        Ok(record) => ok(json!({
-            "present": record.body.get("present").cloned().unwrap_or_else(|| json!([])),
-            "records": record.body.get("records").cloned().unwrap_or_else(|| json!([])),
-            "version": record.version,
-        })),
-        Err(response) => response,
-    }
-}
-
-async fn list_cards(
-    State(state): State<AppState>,
-    principal: Principal,
-    Query(params): Query<BTreeMap<String, String>>,
-) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
-        Ok(board) => board,
+    let attendance = match read_company_record(&ledger, ATTENDANCE, ATTENDANCE_ID).await {
+        Ok(attendance) => attendance,
         Err(response) => return response,
     };
-    let filter = params.get("column").map(String::as_str);
-    let rows: Vec<Value> = cards(&board)
+    let body = attendance.as_ref().map(|record| &record.body);
+    ok(json!({
+        "configured": attendance.is_some(),
+        "present": body.and_then(|body| body.get("present").cloned()).unwrap_or_else(|| json!([])),
+        "records": body.and_then(|body| body.get("records").cloned()).unwrap_or_else(|| json!([])),
+        "version": attendance.as_ref().map(|record| record.version),
+    }))
+}
+
+/// Project stored board cards for the list endpoint.
+///
+/// Each card's `column`/`status` pair is normalized (legacy rows may carry only
+/// one of them), then the rows are filtered by an already-canonical stage and
+/// truncated to `limit`. Filtering compares the canonical form of the stored
+/// stage, so `?column=doing` matches a card stored as `in_progress` and a card
+/// stored as `Doing` matches `?column=in_progress`. A stage the board does not
+/// model never matches a filter; the handler refuses such a filter with 422.
+fn listed_cards(cards: Vec<Value>, filter: Option<&str>, limit: usize) -> Vec<Value> {
+    cards
         .into_iter()
         .map(|mut card| {
             let col = card
@@ -319,14 +323,49 @@ async fn list_cards(
             card
         })
         .filter(|card| match filter {
-            Some(column) => {
-                card.get("column").and_then(Value::as_str) == Some(column)
-                    || card.get("status").and_then(Value::as_str) == Some(column)
-            }
+            Some(column) => card
+                .get("column")
+                .and_then(Value::as_str)
+                .and_then(canonical_column)
+                == Some(column),
             None => true,
         })
-        .collect();
-    ok(json!({"tasks": rows, "count": rows.len(), "columns": COLUMNS}))
+        .take(limit)
+        .collect()
+}
+
+async fn list_cards(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(params): Query<BTreeMap<String, String>>,
+) -> Response {
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let filter = match params.get("column") {
+        Some(raw) => match canonical_column(raw) {
+            Some(column) => Some(column),
+            None => return unsupported_column(raw),
+        },
+        None => None,
+    };
+    let limit = phoenix_storage_surrealdb::capability_ledger::clamp_limit(
+        params.get("limit").and_then(|raw| raw.parse::<usize>().ok()),
+    );
+    let board = match read_company_record(&ledger, BOARD, BOARD_ID).await {
+        Ok(board) => board,
+        Err(response) => return response,
+    };
+    let rows = listed_cards(
+        board.as_ref().map(cards).unwrap_or_default(),
+        filter,
+        limit,
+    );
+    let count = rows.len();
+    ok(json!({
+        "configured": board.is_some(),
+        "tasks": rows,
+        "count": count,
+        "columns": COLUMNS,
+    }))
 }
 
 async fn create_card(
@@ -484,12 +523,16 @@ async fn update_card(
 
 async fn board_events(State(state): State<AppState>, principal: Principal) -> Response {
     crate::routes::require_ledger!(ledger, &state, &principal);
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
-    {
-        return response;
+    let board = match read_company_record(&ledger, BOARD, BOARD_ID).await {
+        Ok(board) => board,
+        Err(response) => return response,
+    };
+    if board.is_none() {
+        return ok(json!({"configured": false, "events": [], "count": 0}));
     }
     match ledger.events(BOARD, BOARD_ID, 0, 200).await {
         Ok(events) => ok(json!({
+            "configured": true,
             "events": events.iter().map(super::event_json).collect::<Vec<_>>(),
             "count": events.len(),
         })),
@@ -499,7 +542,13 @@ async fn board_events(State(state): State<AppState>, principal: Principal) -> Re
 
 #[cfg(test)]
 mod kanban_contract_tests {
-    use super::canonical_column;
+    use super::{canonical_column, listed_cards, read_company_record};
+    use async_trait::async_trait;
+    use phoenix_storage_surrealdb::capability_ledger::{
+        CapabilityLedger, LedgerEvent, LedgerRecord,
+    };
+    use serde_json::{json, Value};
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn the_company_board_refuses_stages_it_does_not_model() {
@@ -512,6 +561,128 @@ mod kanban_contract_tests {
                 canonical_column(unmodelled),
                 None,
                 "'{unmodelled}' must be refused, not coerced"
+            );
+        }
+    }
+
+    #[test]
+    fn kanban_list_filter_uses_the_stage_parser_and_honours_limit() {
+        let cards = vec![
+            json!({"id": "a", "column": "in_progress"}),
+            json!({"id": "b", "status": "Doing"}),
+            json!({"id": "c", "column": "done"}),
+            json!({"id": "d", "column": "blocked"}),
+        ];
+        for query in ["doing", " Doing ", "in-progress", "IN_PROGRESS"] {
+            let filter = canonical_column(query).expect("the query stage is modelled");
+            let rows = listed_cards(cards.clone(), Some(filter), 100);
+            assert_eq!(
+                rows.len(),
+                2,
+                "'{query}' must match both stored spellings, not compare exact strings"
+            );
+        }
+        assert_eq!(listed_cards(cards.clone(), Some("done"), 100).len(), 1);
+        // An unmodelled stored stage stays visible unfiltered but matches nothing.
+        assert_eq!(listed_cards(cards.clone(), None, 100).len(), 4);
+        // `limit` truncates after filtering.
+        assert_eq!(listed_cards(cards.clone(), Some("in_progress"), 1).len(), 1);
+        assert_eq!(listed_cards(cards, None, 2).len(), 2);
+    }
+
+    #[test]
+    fn listed_cards_keep_the_detail_and_description_pair_in_sync() {
+        let rows = listed_cards(
+            vec![json!({"column": "done", "description": "why"})],
+            None,
+            100,
+        );
+        assert_eq!(rows[0]["detail"], json!("why"));
+        assert_eq!(rows[0]["column"], json!("done"));
+        assert_eq!(rows[0]["status"], json!("done"));
+    }
+
+    /// Ledger that can be read but fails the test if a read path writes.
+    #[derive(Default)]
+    struct ReadOnlyLedger {
+        records: Mutex<std::collections::HashMap<(String, String), LedgerRecord>>,
+    }
+
+    #[async_trait]
+    impl CapabilityLedger for ReadOnlyLedger {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CapabilityLedger> {
+            panic!("a GET must not re-scope the ledger")
+        }
+
+        async fn put(
+            &self,
+            collection: &str,
+            record_id: &str,
+            _state: &str,
+            _body: Value,
+            _expected_version: Option<u64>,
+        ) -> phoenix_core::Result<LedgerRecord> {
+            panic!("a GET must not write: put({collection}/{record_id})")
+        }
+
+        async fn get(
+            &self,
+            collection: &str,
+            record_id: &str,
+        ) -> phoenix_core::Result<Option<LedgerRecord>> {
+            Ok(self
+                .records
+                .lock()
+                .unwrap()
+                .get(&(collection.to_owned(), record_id.to_owned()))
+                .cloned())
+        }
+
+        async fn list(
+            &self,
+            _collection: &str,
+            _state: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<LedgerRecord>> {
+            panic!("a GET must not list through this fake")
+        }
+
+        async fn delete(&self, collection: &str, record_id: &str) -> phoenix_core::Result<bool> {
+            panic!("a GET must not delete: delete({collection}/{record_id})")
+        }
+
+        async fn append_event(
+            &self,
+            collection: &str,
+            record_id: &str,
+            _kind: &str,
+            _body: Value,
+        ) -> phoenix_core::Result<LedgerEvent> {
+            panic!("a GET must not append an event: {collection}/{record_id}")
+        }
+
+        async fn events(
+            &self,
+            _collection: &str,
+            _record_id: &str,
+            _after_seq: u64,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<LedgerEvent>> {
+            panic!("a GET must not read events through this fake")
+        }
+    }
+
+    #[tokio::test]
+    async fn a_company_get_never_creates_the_records_it_reads() {
+        let ledger: Arc<dyn CapabilityLedger> = Arc::new(ReadOnlyLedger::default());
+        for (collection, id) in [
+            ("company_board", "board"),
+            ("company_attendance", "attendance"),
+        ] {
+            let record = read_company_record(&ledger, collection, id).await;
+            assert!(
+                matches!(record, Ok(None)),
+                "a missing {collection} must read as absent, not be created"
             );
         }
     }

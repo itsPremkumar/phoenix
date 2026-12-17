@@ -476,6 +476,22 @@ async fn browser_navigate(
         .into_response()
 }
 
+/// Resolve the thread a threadless run request names.
+///
+/// A client-supplied id used to be persisted verbatim, so
+/// `{"thread_id": "anything"}` produced a request row pointing at a thread
+/// that could never exist. The id must now parse as a [`ThreadId`]; omitting it
+/// mints a fresh valid one, matching `/api/runs/wait`.
+fn requested_thread_id(body: &Value) -> Result<ThreadId, Response> {
+    match body.get("thread_id") {
+        None | Some(Value::Null) => Ok(ThreadId::new()),
+        Some(Value::String(raw)) => {
+            ThreadId::from_str(raw).map_err(|_| bad("`thread_id` must be a valid thread id"))
+        }
+        Some(_) => Err(bad("`thread_id` must be a string")),
+    }
+}
+
 async fn threadless_stream(
     State(state): State<AppState>,
     principal: Principal,
@@ -486,11 +502,29 @@ async fn threadless_stream(
         Ok(input) => input,
         Err(response) => return response,
     };
-    let thread_id = body
-        .get("thread_id")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| new_id("thread"));
+    let supplied_thread = body.get("thread_id").and_then(Value::as_str).is_some();
+    let thread_id = match requested_thread_id(&body) {
+        Ok(thread_id) => thread_id,
+        Err(response) => return response,
+    };
+    if supplied_thread {
+        match state
+            .ownership_repository
+            .check_ownership(OwnedResource::Threads, &thread_id.to_string(), &principal)
+            .await
+        {
+            Ok(Ownership::Owned) => {}
+            Ok(Ownership::Foreign) => {
+                return crate::api_error(
+                    axum::http::StatusCode::FORBIDDEN,
+                    "this thread belongs to another account",
+                );
+            }
+            Ok(Ownership::Missing) => return not_found(format!("thread `{thread_id}`")),
+            Err(error) => return crate::phoenix_error(error),
+        }
+    }
+    let thread_id = thread_id.to_string();
     let id = new_id("runreq");
     let record = json!({
         "thread_id": thread_id,
@@ -1152,4 +1186,47 @@ async fn swarm_task_detail(
         }
     }
     not_found(format!("task `{task_id}` in swarm `{swarm_id}`"))
+}
+
+#[cfg(test)]
+mod threadless_contract_tests {
+    use super::requested_thread_id;
+    use axum::http::StatusCode;
+    use phoenix_core::ThreadId;
+    use serde_json::json;
+
+    #[test]
+    fn threadless_stream_refuses_thread_ids_that_cannot_exist() {
+        for bogus in [
+            json!("not-a-thread"),
+            json!("thread_whatever"),
+            json!(""),
+            json!(7),
+            json!({"id": "thr_00000000-0000-0000-0000-000000000000"}),
+        ] {
+            let response = requested_thread_id(&json!({"thread_id": bogus.clone()}))
+                .expect_err("a thread id that cannot exist must be refused");
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "thread_id {bogus} must be refused before a request row is persisted"
+            );
+        }
+    }
+
+    #[test]
+    fn threadless_stream_accepts_real_thread_ids_and_mints_when_absent() {
+        let supplied = ThreadId::new();
+        let resolved = requested_thread_id(&json!({"thread_id": supplied.to_string()}))
+            .expect("a real thread id is accepted");
+        assert_eq!(resolved, supplied);
+        for absent in [json!({}), json!({"thread_id": null})] {
+            let minted = requested_thread_id(&absent).expect("an absent id mints a fresh one");
+            assert_eq!(
+                minted.to_string().parse::<ThreadId>().expect("the minted id is a ThreadId"),
+                minted,
+                "a minted id must itself be a valid thread id"
+            );
+        }
+    }
 }

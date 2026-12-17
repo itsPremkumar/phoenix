@@ -70,6 +70,19 @@ export function apiUrl(path: string, base = GATEWAY_BASE): string {
   return `${root}${suffix}`;
 }
 
+/**
+ * Reads the `csrf_token` cookie for the `X-CSRF-Token` request header.
+ *
+ * This is NOT what protects the Rust gateway from cross-site requests: the
+ * backend never reads the header. Its browser-request defence is Origin
+ * verification (`origin_allowed` in
+ * `crates/hosts/phoenix-api-kernel/src/http_security.rs`), which rejects a
+ * state-changing request whose Origin is not the served origin, a configured
+ * CORS origin, or the public URL. The header is retained as harmless
+ * defence-in-depth for a future double-submit check and because the shared
+ * transport contract (and its tests) already send it; do not cite it as the
+ * active CSRF protection.
+ */
 export function csrfToken(cookie: string): string | undefined {
   const value = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("csrf_token="))?.slice(11);
   if (!value) return undefined;
@@ -180,6 +193,8 @@ export function createApiClient(options: ClientOptions = {}) {
     const headers = new Headers(init.headers);
     const method = (init.method || "GET").toUpperCase();
     if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("X-CSRF-Token")) {
+      // The Rust gateway does not validate this header; its cross-site defence
+      // is Origin verification. Kept for wire compatibility (see `csrfToken`).
       const cookie = options.getCookie ? options.getCookie() : typeof document === "undefined" ? "" : document.cookie;
       const token = csrfToken(cookie);
       if (token) headers.set("X-CSRF-Token", token);
