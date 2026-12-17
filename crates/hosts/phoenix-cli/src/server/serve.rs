@@ -545,6 +545,9 @@ async fn run_startup(
         host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::disabled()));
     }
     let messages_repo = Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
+    // The group bot-turn worker admits replies through the same canonical
+    // exactly-once admission as the mention handler, so it keeps its own handle.
+    let messages_repo_for_turns = messages_repo.clone();
     let msg_repo_for_events = messages_repo.clone();
     let broadcaster: Arc<dyn Fn(&str, &str, &str) + Send + Sync> =
         Arc::new(move |room, sender, content| {
@@ -1713,6 +1716,13 @@ async fn run_startup(
             ledger,
             autonomous_agent,
             repos.conversations(),
+            repos.group_graph(),
+            repos.bots(),
+            phoenix_messages::MessagesPluginRepository::scoped_to(
+                messages_repo_for_turns.as_ref(),
+                phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+            ),
+            mention_timeout,
             cancellation.clone(),
         );
     }
@@ -2655,14 +2665,30 @@ fn spawn_capability_ledger_worker(
     ledger: Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     agent: phoenix_agent::AgentRunner,
     conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
+    groups: Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
+    bots: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
+    replies: Arc<dyn phoenix_messages::MessagesPluginRepository>,
+    turn_timeout: Duration,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     spawn_supervised("capability-ledger-worker", shutdown.clone(), move || {
         let ledger = ledger.scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let agent = agent.clone();
         let conversations = conversations.clone();
+        let groups = groups.clone();
+        let bots = bots.clone();
+        let replies = replies.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
+            let turn_deps = GroupTurnDeps {
+                owner: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string(),
+                groups,
+                bots,
+                replies,
+                agent: agent.clone(),
+                conversations: conversations.clone(),
+                timeout: turn_timeout,
+            };
             let collections = [
                 "background_job",
                 "mission",
@@ -2684,6 +2710,15 @@ fn spawn_capability_ledger_worker(
                                 continue;
                             };
                             for record in queued {
+                                // Group bot turns are plugin work: the plugin
+                                // decides, this runner executes and settles
+                                // the record. A malformed turn is settled as
+                                // failed and never executed as generic work.
+                                if *collection == phoenix_groupchat::GROUP_RUN_COLLECTION
+                                    && handle_group_bot_turn(&turn_deps, &ledger, &record).await
+                                {
+                                    continue;
+                                }
                                 let title = record
                                     .body
                                     .get("title")
@@ -2788,6 +2823,562 @@ fn spawn_capability_ledger_worker(
             }
         })
     });
+}
+
+/// Concrete dependencies one queued group bot turn needs. The decision rules
+/// themselves live in `phoenix_groupchat::bot_turns`.
+struct GroupTurnDeps {
+    owner: String,
+    groups: Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
+    bots: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
+    replies: Arc<dyn phoenix_messages::MessagesPluginRepository>,
+    agent: phoenix_agent::AgentRunner,
+    conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
+    timeout: Duration,
+}
+
+/// Execute a queued group bot turn.
+///
+/// Returns true when the record belonged to the bot-turn path and was settled
+/// here; false leaves an ordinary `group_run` to the generic runner.
+async fn handle_group_bot_turn(
+    deps: &GroupTurnDeps,
+    ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+) -> bool {
+    let turn = match phoenix_groupchat::BotTurn::from_body(&record.body) {
+        Ok(Some(turn)) => turn,
+        Ok(None) => return false,
+        Err(error) => {
+            reject_group_bot_turn(ledger, record, &error).await;
+            return true;
+        }
+    };
+    execute_group_bot_turn(deps, ledger, record, &turn).await;
+    true
+}
+
+/// Settle a malformed bot-turn record as failed instead of letting the generic
+/// runner execute a half-written payload.
+async fn reject_group_bot_turn(
+    ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    error: &str,
+) {
+    let mut body = record.body.clone();
+    if let Some(object) = body.as_object_mut() {
+        object.insert("rejected".into(), serde_json::json!(error));
+    }
+    if let Err(put_error) = ledger
+        .put_and_append_event(
+            phoenix_groupchat::GROUP_RUN_COLLECTION,
+            &record.record_id,
+            "failed",
+            body,
+            Some(record.version),
+            "group_bot_turn_rejected",
+            serde_json::json!({ "error": error }),
+        )
+        .await
+    {
+        tracing::warn!(%put_error, record = %record.record_id, "could not settle a malformed group bot turn");
+    }
+}
+
+async fn execute_group_bot_turn(
+    deps: &GroupTurnDeps,
+    ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    turn: &phoenix_groupchat::BotTurn,
+) {
+    let canonical =
+        phoenix_messages::BotReplyAdmission::new(&turn.group_id, &turn.message_id, &turn.bot);
+    if let Err(error) = turn.validate_admission_key(&canonical.ledger_key()) {
+        settle_group_bot_turn(
+            ledger,
+            record,
+            phoenix_groupchat::BotTurnOutcome::Failed { reason: error },
+        )
+        .await;
+        return;
+    }
+    let claimed = match ledger
+        .put(
+            phoenix_groupchat::GROUP_RUN_COLLECTION,
+            &record.record_id,
+            "running",
+            record.body.clone(),
+            Some(record.version),
+        )
+        .await
+    {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            tracing::debug!(%error, record = %record.record_id, "another worker already claimed the group bot turn");
+            return;
+        }
+    };
+    let room = match deps
+        .groups
+        .get_group_by_name_for_owner(&turn.group_name, &deps.owner)
+        .await
+    {
+        Ok(Some(room)) if room.id == turn.group_id => room,
+        Ok(Some(_)) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                &claimed,
+                None,
+                None,
+                &turn.bot,
+                "the room id does not match the queued turn".into(),
+            )
+            .await;
+            return;
+        }
+        Ok(None) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                &claimed,
+                None,
+                None,
+                &turn.bot,
+                "the room no longer exists".into(),
+            )
+            .await;
+            return;
+        }
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                &claimed,
+                None,
+                None,
+                &turn.bot,
+                format!("could not read the room: {error}"),
+            )
+            .await;
+            return;
+        }
+    };
+    let source = match deps
+        .groups
+        .get_group_message_for_owner(&turn.message_id, &deps.owner, None)
+        .await
+    {
+        Ok(Some(message)) if message.group_id == room.id => message,
+        Ok(Some(_)) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                &claimed,
+                Some(&room),
+                None,
+                &turn.bot,
+                "the source message belongs to another room".into(),
+            )
+            .await;
+            return;
+        }
+        Ok(None) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                &claimed,
+                Some(&room),
+                None,
+                &turn.bot,
+                "the source message no longer exists".into(),
+            )
+            .await;
+            return;
+        }
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                &claimed,
+                Some(&room),
+                None,
+                &turn.bot,
+                format!("could not read the source message: {error}"),
+            )
+            .await;
+            return;
+        }
+    };
+    run_claimed_group_bot_turn(deps, ledger, &claimed, &room, &source, turn).await;
+}
+
+async fn run_claimed_group_bot_turn(
+    deps: &GroupTurnDeps,
+    ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    claimed: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    room: &phoenix_storage_surrealdb::GroupRow,
+    source: &phoenix_storage_surrealdb::GroupMessageRow,
+    turn: &phoenix_groupchat::BotTurn,
+) {
+    let members = match deps.groups.list_group_members(&room.id).await {
+        Ok(members) => members,
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                format!("could not read the room members: {error}"),
+            )
+            .await;
+            return;
+        }
+    };
+    let active = members
+        .iter()
+        .filter(|member| member.state == "active")
+        .map(|member| member.bot_name.clone())
+        .collect::<Vec<_>>();
+    let plan =
+        phoenix_groupchat::plan_bot_turns(&room.policy, &source.from_bot, &source.content, &active);
+    if !plan
+        .targets
+        .iter()
+        .any(|target| target.eq_ignore_ascii_case(&turn.bot))
+    {
+        settle_group_bot_turn(
+            ledger,
+            claimed,
+            phoenix_groupchat::BotTurnOutcome::Skipped {
+                reason: plan.skip_reason(&turn.bot),
+            },
+        )
+        .await;
+        return;
+    }
+    let bot = match deps.bots.get_bot_by_name(&turn.bot).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                "the bot is not registered".into(),
+            )
+            .await;
+            return;
+        }
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                format!("could not read the bot profile: {error}"),
+            )
+            .await;
+            return;
+        }
+    };
+    if let phoenix_groupchat::BotTurnEligibility::Skipped { reason } =
+        phoenix_groupchat::bot_turn_eligibility(
+            &bot.state,
+            bot.paused_reason.as_deref(),
+            bot.archived_at.as_deref(),
+        )
+    {
+        settle_group_bot_turn(
+            ledger,
+            claimed,
+            phoenix_groupchat::BotTurnOutcome::Skipped { reason },
+        )
+        .await;
+        return;
+    }
+    let runner = match deps.agent.specialize_for_bot(&bot) {
+        Ok(runner) => runner,
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                format!("the bot runner could not be prepared: {error}"),
+            )
+            .await;
+            return;
+        }
+    };
+    let thread_id = deterministic_worker_thread_id(&format!("group-room:{}:{}", room.id, turn.bot));
+    match deps.conversations.get_thread(thread_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            if let Err(error) = deps
+                .conversations
+                .create_thread(
+                    thread_id,
+                    Some(&format!("#{}: @{}", room.name, turn.bot)),
+                    None,
+                )
+                .await
+            {
+                fail_group_bot_turn(
+                    deps,
+                    ledger,
+                    claimed,
+                    Some(room),
+                    Some(source),
+                    &turn.bot,
+                    format!("could not create the bot room thread: {error}"),
+                )
+                .await;
+                return;
+            }
+        }
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                format!("could not read the bot room thread: {error}"),
+            )
+            .await;
+            return;
+        }
+    }
+    let prompt = phoenix_groupchat::bot_turn_prompt(
+        &room.name,
+        &turn.bot,
+        &source.from_bot,
+        &source.content,
+    );
+    let executed =
+        match tokio::time::timeout(deps.timeout, runner.execute_turn(thread_id, &prompt)).await {
+            Ok(Ok(row)) => {
+                let text = assistant_text(&row);
+                match row.run_id.filter(|run_id| !run_id.trim().is_empty()) {
+                    Some(run_id) if !text.trim().is_empty() => Ok((run_id, text)),
+                    Some(_) => Err("the agent turn produced no textual result".to_string()),
+                    None => Err("the agent turn completed without a durable run id".to_string()),
+                }
+            }
+            Ok(Err(error)) => Err(format!("the agent turn failed: {error}")),
+            Err(_) => Err(format!(
+                "the agent turn timed out after {} seconds",
+                deps.timeout.as_secs()
+            )),
+        };
+    let (run_id, text) = match executed {
+        Ok(answer) => answer,
+        Err(reason) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                reason,
+            )
+            .await;
+            return;
+        }
+    };
+    let reply = phoenix_messages::ChatMessage::new("pending", &turn.bot, &text, "bot_reply")
+        .in_room(&room.name)
+        .with_reply_to(&turn.message_id);
+    match deps
+        .replies
+        .admit_room_bot_reply(&room.name, &turn.message_id, &turn.bot, reply)
+        .await
+    {
+        Ok(Some(reply)) => {
+            tracing::info!(
+                room = %room.name,
+                bot = %turn.bot,
+                run_id = %run_id,
+                reply = %reply.id,
+                "group bot turn answered the room"
+            );
+            settle_group_bot_turn(
+                ledger,
+                claimed,
+                phoenix_groupchat::BotTurnOutcome::Completed {
+                    reply_id: Some(reply.id),
+                    run_id: Some(run_id),
+                    summary: bounded_text(&text, 2_000),
+                },
+            )
+            .await;
+        }
+        Ok(None) => {
+            tracing::info!(
+                room = %room.name,
+                bot = %turn.bot,
+                run_id = %run_id,
+                "group bot turn reply was already admitted"
+            );
+            settle_group_bot_turn(
+                ledger,
+                claimed,
+                phoenix_groupchat::BotTurnOutcome::Completed {
+                    reply_id: None,
+                    run_id: Some(run_id),
+                    summary: "a reply for this mention was already admitted".into(),
+                },
+            )
+            .await;
+        }
+        Err(error) => {
+            fail_group_bot_turn(
+                deps,
+                ledger,
+                claimed,
+                Some(room),
+                Some(source),
+                &turn.bot,
+                format!("could not persist the reply: {error}"),
+            )
+            .await;
+        }
+    }
+}
+
+/// Record a terminal failure on the turn and show it in the room. The notice
+/// id is derived from the reply admission, so a replayed notice upserts the
+/// same row instead of stacking duplicates.
+async fn fail_group_bot_turn(
+    deps: &GroupTurnDeps,
+    ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    claimed: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    room: Option<&phoenix_storage_surrealdb::GroupRow>,
+    source: Option<&phoenix_storage_surrealdb::GroupMessageRow>,
+    bot: &str,
+    reason: String,
+) {
+    tracing::warn!(room = ?room.map(|room| room.id.as_str()), bot, reason = %reason, "group bot turn failed");
+    if let Some(room) = room {
+        post_group_turn_notice(deps, room, source, bot, &reason).await;
+    }
+    settle_group_bot_turn(
+        ledger,
+        claimed,
+        phoenix_groupchat::BotTurnOutcome::Failed { reason },
+    )
+    .await;
+}
+
+async fn post_group_turn_notice(
+    deps: &GroupTurnDeps,
+    room: &phoenix_storage_surrealdb::GroupRow,
+    source: Option<&phoenix_storage_surrealdb::GroupMessageRow>,
+    bot: &str,
+    reason: &str,
+) {
+    let source_id = source.map(|message| message.id.as_str()).unwrap_or("unknown");
+    let admission = phoenix_messages::BotReplyAdmission::new(&room.id, source_id, bot);
+    let reason = bounded_text(reason, 1_000);
+    let notice = phoenix_storage_surrealdb::GroupMessageRow {
+        id: format!("bot-turn-failed-{}", admission.reply_id()),
+        group_id: room.id.clone(),
+        from_bot: "system".into(),
+        to_bot: source.map(|message| message.from_bot.clone()),
+        kind: "bot_turn_failed".into(),
+        content: format!("@{bot} could not answer: {reason}"),
+        payload: serde_json::json!({ "bot": bot, "reason": reason }).to_string(),
+        correlation_id: source.and_then(|message| message.correlation_id.clone()),
+        reply_to: source.map(|message| message.id.clone()),
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = deps.groups.insert_group_message(&notice).await {
+        tracing::warn!(%error, room = %room.id, bot, "could not post the group bot turn failure");
+        return;
+    }
+    if let Err(error) = deps
+        .groups
+        .append_group_event(&phoenix_storage_surrealdb::GroupEventRow {
+            id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
+            group_id: room.id.clone(),
+            seq: 0,
+            kind: "bot_turn.failed".into(),
+            actor: Some("system".into()),
+            message: Some(reason),
+            payload: serde_json::json!({
+                "bot": bot,
+                "reply_to": source.map(|message| message.id.clone()),
+            })
+            .to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+    {
+        tracing::warn!(%error, room = %room.id, "could not append the group bot turn failure event");
+    }
+}
+
+/// Terminal ledger write. The record is claimed, so `record.version` is the
+/// version this worker owns; a failed write is logged, never retried here.
+async fn settle_group_bot_turn(
+    ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    outcome: phoenix_groupchat::BotTurnOutcome,
+) {
+    let state = outcome.state();
+    let outcome_json = outcome.as_json();
+    let mut body = record.body.clone();
+    if let Some(object) = body.as_object_mut() {
+        object.insert("outcome".into(), outcome_json.clone());
+        object.insert(
+            "finished_at".into(),
+            serde_json::json!(chrono::Utc::now().to_rfc3339()),
+        );
+    }
+    if let Err(error) = ledger
+        .put_and_append_event(
+            phoenix_groupchat::GROUP_RUN_COLLECTION,
+            &record.record_id,
+            state,
+            body,
+            Some(record.version),
+            "group_bot_turn_finished",
+            outcome_json,
+        )
+        .await
+    {
+        tracing::warn!(%error, record = %record.record_id, "could not record the group bot turn outcome");
+    }
+}
+
+/// The textual answer of an agent turn, falling back to the raw parts payload.
+fn assistant_text(row: &phoenix_storage_surrealdb::MessageRow) -> String {
+    serde_json::from_str::<serde_json::Value>(&row.parts)
+        .ok()
+        .and_then(|value| {
+            value
+                .as_array()
+                .and_then(|parts| parts.first())
+                .and_then(|part| part.get("text"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| row.parts.clone())
 }
 
 fn spawn_memory_maintenance(

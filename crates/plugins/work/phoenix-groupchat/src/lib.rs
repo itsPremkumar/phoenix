@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
+pub mod bot_turns;
 pub mod group_chat;
+pub use bot_turns::*;
 pub use group_chat::*;
 
 use std::sync::Arc;

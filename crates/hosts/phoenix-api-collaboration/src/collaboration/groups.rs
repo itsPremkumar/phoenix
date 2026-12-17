@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
+use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
     GroupPresenceRow, GroupRow, GroupRuleRow,
@@ -942,6 +943,15 @@ async fn post_message(
             }
         }
     }
+    // One member read serves both the routing fallback and the turn dispatch.
+    // A failed read must not silently look like an empty room.
+    let members = match state.groups().list_group_members(&group.id).await {
+        Ok(members) => members,
+        Err(error) => {
+            tracing::warn!(%error, group = %group.id, "could not list group members for mention routing");
+            Vec::new()
+        }
+    };
     if next_speakers.is_empty() {
         let policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
         let routing = policy
@@ -949,40 +959,33 @@ async fn post_message(
             .and_then(Value::as_str)
             .unwrap_or("auto")
             .to_string();
-        if let Ok(members) = state.groups().list_group_members(&group.id).await {
-            let candidates: Vec<String> = members
-                .iter()
-                .filter(|m| m.bot_name != message.from_bot)
-                .map(|m| m.bot_name.clone())
-                .collect();
-            match routing.as_str() {
-                "lead" => {
-                    if let Some(lead) = candidates
-                        .iter()
-                        .find(|name| {
-                            members
-                                .iter()
-                                .any(|m| {
-                                    &m.bot_name == *name
-                                        && m.role
-                                            .as_deref()
-                                            .map(|role| matches!(role, "lead" | "admin" | "operator" | "owner"))
-                                            .unwrap_or(false)
-                                })
-                        })
-                    {
-                        next_speakers.push(lead.clone());
-                    }
+        let candidates: Vec<String> = members
+            .iter()
+            .filter(|m| m.bot_name != message.from_bot)
+            .map(|m| m.bot_name.clone())
+            .collect();
+        match routing.as_str() {
+            "lead" => {
+                if let Some(lead) = candidates.iter().find(|name| {
+                    members.iter().any(|m| {
+                        &m.bot_name == *name
+                            && m.role
+                                .as_deref()
+                                .map(|role| matches!(role, "lead" | "admin" | "operator" | "owner"))
+                                .unwrap_or(false)
+                    })
+                }) {
+                    next_speakers.push(lead.clone());
                 }
-                "everyone" => {
-                    for name in candidates.iter().take(6) {
-                        next_speakers.push(name.clone());
-                    }
+            }
+            "everyone" => {
+                for name in candidates.iter().take(6) {
+                    next_speakers.push(name.clone());
                 }
-                _ => {
-                    if let Some(first) = candidates.first() {
-                        next_speakers.push(first.clone());
-                    }
+            }
+            _ => {
+                if let Some(first) = candidates.first() {
+                    next_speakers.push(first.clone());
                 }
             }
         }
@@ -1012,6 +1015,10 @@ async fn post_message(
             }
             release_admission(&ack_key);
         }
+        // An explicit mention is real work: queue one durable turn per active
+        // member. Messages without a mention keep the acknowledgement-only
+        // behavior and never spend tokens.
+        enqueue_group_bot_turns(&state, &group, &message, &members, &owner).await;
     }
 
     crate::collaboration::live::publish_group_event(
@@ -1197,6 +1204,95 @@ async fn admit_system_ack(
         json!({ "id": reply.id, "content": reply.content, "kind": reply.kind, "reply_to": reply.reply_to }),
     );
     Ok(())
+}
+
+/// Queue one durable bot turn per mentioned active member.
+///
+/// The record id is deterministic (`{message id}:{bot}`), so a duplicate
+/// mention or a replayed request cannot queue a second turn. The reply itself
+/// is admitted exactly once under the real reply namespace by the managed
+/// runner; this function never spends tokens.
+async fn enqueue_group_bot_turns(
+    state: &AppState,
+    group: &GroupRow,
+    message: &GroupMessageRow,
+    members: &[GroupMemberRow],
+    owner: &str,
+) {
+    let Some(ledger) = state.capability_ledger.as_ref() else {
+        return;
+    };
+    let ledger = ledger.scoped_to(owner);
+    let active = members
+        .iter()
+        .filter(|member| member.state == "active")
+        .map(|member| member.bot_name.as_str())
+        .collect::<Vec<_>>();
+    let mut targets: Vec<String> = Vec::new();
+    for word in message.content.split_whitespace() {
+        let Some(candidate) = word.strip_prefix('@') else {
+            continue;
+        };
+        let clean = candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+        if clean.is_empty() {
+            continue;
+        }
+        let Some(member) = active
+            .iter()
+            .find(|member| member.eq_ignore_ascii_case(clean))
+        else {
+            continue;
+        };
+        if targets
+            .iter()
+            .any(|target| target.eq_ignore_ascii_case(member))
+        {
+            continue;
+        }
+        // The bot identity is the normalized lowercase name used by the bot
+        // repository; the room member row may keep another casing.
+        targets.push(member.to_ascii_lowercase());
+    }
+    for (rank, bot) in targets.into_iter().enumerate() {
+        let admission_key = bot_reply_admission_key(&group.id, &message.id, &bot);
+        let record_id = format!("{}:{}", message.id, bot);
+        // Schema consumed by `phoenix_groupchat::bot_turns::BotTurn::from_body`;
+        // keep the two crates in sync (the plugin cannot be a dependency of
+        // this host route crate).
+        let body = json!({
+            "kind": "bot_turn",
+            "run_id": record_id,
+            "objective": format!("@{bot} answers @{} in #{}", message.from_bot, group.name),
+            "group_id": group.id.clone(),
+            "group": group.name.clone(),
+            "message_id": message.id.clone(),
+            "bot": bot.clone(),
+            "admission_key": admission_key,
+            "rank": rank,
+            "created_at": chrono::Utc::now().to_rfc3339(),
+        });
+        match ledger
+            .put("group_run", &record_id, "queued", body, Some(0))
+            .await
+        {
+            Ok(_) => tracing::info!(
+                group = %group.id,
+                message = %message.id,
+                bot = %bot,
+                rank,
+                "queued a durable group bot turn"
+            ),
+            // The deterministic record already exists: a duplicate mention or
+            // an enqueue replay is a no-op, not an error.
+            Err(PhoenixError::Conflict(_)) => {}
+            Err(error) => tracing::warn!(
+                %error,
+                group = %group.id,
+                bot = %bot,
+                "could not queue the group bot turn"
+            ),
+        }
+    }
 }
 
 async fn edit_message(

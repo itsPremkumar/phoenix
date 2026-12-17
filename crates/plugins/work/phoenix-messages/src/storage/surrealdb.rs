@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use super::repository::MessagesPluginRepository;
 use crate::domain::{
-    BotReplyAdmission, ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity, RoomMode,
-    RoomStatus,
+    admit_reply_once, BotReplyAdmission, ChatMessage, DmThread, GroupRoom, MemberPresence,
+    ReplyAdmissionLedger, RoomActivity, RoomMode, RoomStatus,
 };
 
 pub struct SurrealMessagesStore {
@@ -372,64 +372,21 @@ impl SurrealMessagesStore {
             migration_lock: self.migration_lock.clone(),
         }
     }
+}
 
-    /// Writes the one reply admitted for `admission`, if the ledger has not
-    /// already admitted it. The caller holds the in-process claim for
-    /// `ledger_key`.
-    async fn admit_claimed_reply(
-        &self,
-        store: &Store,
-        admission: &BotReplyAdmission,
-        ledger_key: &str,
-        message: &mut ChatMessage,
-    ) -> Result<Option<ChatMessage>> {
-        if store.kv_get(ledger_key).await?.is_some() {
-            return Ok(None);
-        }
-        message.id = admission.reply_id();
-        // Persist the key before the reply, as the brief requires. A crash
-        // between the two steps leaves the admission claimed but unanswered:
-        // the retry is refused instead of duplicating the reply, and the
-        // deterministic reply id means a manual replay writes the same row.
-        store.kv_set(ledger_key, &message.id).await?;
-        if let Err(error) = self.write_message_in(store, message).await {
-            // Only the claim holder can have written this key; delete it only
-            // while it still holds this reply's id.
-            if store.kv_get(ledger_key).await?.as_deref() == Some(message.id.as_str()) {
-                store.kv_del(ledger_key).await?;
-            }
-            return Err(error);
-        }
-        Ok(Some(message.clone()))
+#[async_trait]
+impl ReplyAdmissionLedger for Store {
+    async fn admission_get(&self, key: &str) -> Result<Option<String>> {
+        self.kv_get(key).await
     }
-}
 
-/// In-process claims for reply admissions.
-///
-/// The durable ledger is read and then written, so two concurrent admissions
-/// could both pass the read. This exclusive claim closes that race inside the
-/// server process - the only process that runs the reply paths. The durable
-/// ledger plus the deterministic reply id then make replays idempotent across
-/// restarts.
-fn admission_claims() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static CLAIMS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-        std::sync::OnceLock::new();
-    CLAIMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
-}
+    async fn admission_set(&self, key: &str, value: &str) -> Result<()> {
+        self.kv_set(key, value).await
+    }
 
-/// Claims `key`. False when another task in this process already holds it.
-fn claim_admission(key: &str) -> bool {
-    let mut claims = admission_claims()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    claims.insert(key.to_owned())
-}
-
-fn release_admission(key: &str) {
-    let mut claims = admission_claims()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    claims.remove(key);
+    async fn admission_delete(&self, key: &str) -> Result<()> {
+        self.kv_del(key).await.map(|_| ())
+    }
 }
 
 #[async_trait]
@@ -515,22 +472,22 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         room: &str,
         source_message_id: &str,
         bot_target: &str,
-        mut message: ChatMessage,
+        message: ChatMessage,
     ) -> Result<Option<ChatMessage>> {
         self.migrate_once().await?;
         let (group_id, store) = self.room_scope(room).await?;
         let admission = BotReplyAdmission::new(group_id, source_message_id, bot_target);
-        let ledger_key = admission.ledger_key();
-        // The ledger read in `admit_claimed_reply` is not atomic, so the
-        // in-process claim is what makes check-and-write exclusive.
-        if !claim_admission(&ledger_key) {
-            return Ok(None);
-        }
-        let admitted = self
-            .admit_claimed_reply(&store, &admission, &ledger_key, &mut message)
-            .await;
-        release_admission(&ledger_key);
-        admitted
+        let reply_store = store.clone();
+        admit_reply_once(&store, &admission, move |reply_id| {
+            let store = reply_store.clone();
+            async move {
+                let mut message = message;
+                message.id = reply_id;
+                self.write_message_in(&store, &message).await?;
+                Ok(message)
+            }
+        })
+        .await
     }
 
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool> {
