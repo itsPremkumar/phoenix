@@ -72,7 +72,7 @@ export function GroupTreeSidebar(props: {
           active={props.activeRoom === entry.node.name}
           collapsed={props.collapsed.has(entry.node.room_id)}
           error={props.errorsByRoom[entry.node.name] ?? null}
-          unread={props.unreadByRoom?.[entry.node.name] ?? 0}
+          unread={props.unreadByRoom?.[entry.node.name] ?? null}
           onToggle={props.onToggle}
           onOpen={props.onOpen}
           onNewSubgroup={props.onNewSubgroup}
@@ -88,8 +88,13 @@ function TreeRow(props: {
   active: boolean;
   collapsed: boolean;
   error: string | null;
-  /** Measured unread count; 0 renders nothing at all. */
-  unread: number;
+  /**
+   * Measured unread count. `null` means the room's history was never read and
+   * renders no badge at all; `0` is a measured zero and also renders nothing.
+   * Only a positive number is a badge - the two no-badge states are carried
+   * apart so a caller can never mistake one for the other.
+   */
+  unread: number | null;
   onToggle: (roomId: string) => void;
   onOpen: (name: string) => void;
   onNewSubgroup: (name: string) => void;
@@ -156,8 +161,10 @@ function TreeRow(props: {
             />
           )}
           {/* Measured unread only: a room whose history was never read carries
-              no badge, never a measured-looking zero. */}
-          {props.unread > 0 && (
+              no badge, never a measured-looking zero. `null` (not measured) and
+              `0` (measured none) both render nothing; only a positive count is
+              a badge. */}
+          {props.unread !== null && props.unread > 0 && (
             <span
               className="text-[9px] font-bold bg-primary text-primary-foreground rounded-full min-w-4 h-4 px-1 inline-flex items-center justify-center shrink-0 tabular-nums"
               title={`${props.unread} unread message${props.unread === 1 ? "" : "s"} in ${node.name}`}

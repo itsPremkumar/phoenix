@@ -473,10 +473,132 @@ export function heartbeatWords(row: BotHealthRow): string {
   return "no heartbeat recorded";
 }
 
+/**
+ * The liveness word a row's own measurement supports.
+ *
+ * `healthy` is a claim that a heartbeat proved the worker reachable, so it is
+ * only read when a heartbeat was actually measured. A row can carry the word
+ * while `seconds_since_heartbeat` is null - the pre-fix engine said healthy
+ * whenever there was no age to compare - and rendering that as healthy is the
+ * exact claim this seeks to end. With no age the bot is `idle` (nothing has
+ * ever answered for it), or `unknown` when its timestamp existed but was
+ * unreadable. Every other word travels verbatim.
+ */
+export function measuredLiveness(row: BotHealthRow): string | null {
+  if (row.liveness === "healthy" && row.seconds_since_heartbeat == null) {
+    return row.heartbeat_parse_error ? "unknown" : "idle";
+  }
+  return row.liveness;
+}
+
+/**
+ * The fleet counters, counted out from the rows themselves.
+ *
+ * Extends the wire summary with the states that have no summary field of their
+ * own (`idle`, `paused`) and one bucket for a word this build cannot classify.
+ * Counted through `measuredLiveness`, so a `healthy` row with a null heartbeat
+ * lands in `idle` and never in `healthy`.
+ */
+export interface RowHealthCounts {
+  total: number;
+  healthy: number;
+  stale: number;
+  stalled: number;
+  dead: number;
+  sleeping: number;
+  suspended: number;
+  archived: number;
+  /** Alive with no measured heartbeat: the engine's `idle`. */
+  idle: number;
+  /** Stopped by an operator; the kill-switch read carries the reason. */
+  paused: number;
+  /** A liveness word this build does not classify (or none at all). */
+  unclassified: number;
+}
+
+export function healthCountsFromRows(
+  rows: readonly BotHealthRow[],
+): RowHealthCounts {
+  const counts: RowHealthCounts = {
+    total: rows.length,
+    healthy: 0,
+    stale: 0,
+    stalled: 0,
+    dead: 0,
+    sleeping: 0,
+    suspended: 0,
+    archived: 0,
+    idle: 0,
+    paused: 0,
+    unclassified: 0,
+  };
+  for (const row of rows) {
+    switch (measuredLiveness(row)) {
+      case "healthy":
+        counts.healthy += 1;
+        break;
+      case "stale":
+        counts.stale += 1;
+        break;
+      case "stalled":
+        counts.stalled += 1;
+        break;
+      case "dead":
+        counts.dead += 1;
+        break;
+      case "sleeping":
+        counts.sleeping += 1;
+        break;
+      case "suspended":
+        counts.suspended += 1;
+        break;
+      case "archived":
+        counts.archived += 1;
+        break;
+      case "idle":
+        counts.idle += 1;
+        break;
+      case "paused":
+        counts.paused += 1;
+        break;
+      default:
+        counts.unclassified += 1;
+    }
+  }
+  return counts;
+}
+
+/**
+ * The fleet health score the rows support, or null when nothing was
+ * measurable.
+ *
+ * A score is the share of the fleet a fresh heartbeat proves healthy. When no
+ * row carries a heartbeat age there is no measurement to take a share of, and
+ * any number - especially the 1.00 the pre-fix fleet reported - would claim
+ * the heartbeat side was read when it was not. The strip renders the null as
+ * "not measurable", never as a perfect score.
+ */
+export function measuredFleetHealthScore(
+  rows: readonly BotHealthRow[],
+): number | null {
+  if (rows.length === 0) return null;
+  if (!rows.some((row) => row.seconds_since_heartbeat != null)) return null;
+  const counts = healthCountsFromRows(rows);
+  return counts.healthy / counts.total;
+}
+
 /** Responsiveness, with `null` staying a word rather than an assumed boolean. */
 function responsiveWords(row: BotHealthRow): string {
   if (row.is_responsive === null) return "responsiveness not reported";
-  return row.is_responsive ? "responsive" : "not responding";
+  if (!row.is_responsive) return "not responding";
+  // A true flag is only an answer when a heartbeat was measured. The pre-fix
+  // engine called a null heartbeat responsive because there was no age to
+  // compare, and the card repeated "responsive" for a bot that had never
+  // answered. No heartbeat means not measured, whatever the boolean says.
+  if (row.seconds_since_heartbeat == null) {
+    return "responsiveness not measured (no heartbeat)";
+  }
+  return "responsive";
 }
 
 /**
@@ -560,8 +682,9 @@ export function workingStatusFor(
     const hb = heartbeatWords(row);
     const responsive = responsiveWords(row);
     const task = row.active_task_id;
+    const liveness = measuredLiveness(row);
 
-    switch (row.liveness) {
+    switch (liveness) {
       case "healthy":
         return task
           ? {
@@ -576,6 +699,27 @@ export function workingStatusFor(
               key: "idle",
               label: "Idle",
               detail: `${responsive} (${hb}) · no task reported.`,
+              tone: "muted",
+              working: false,
+              evidence: "health",
+            };
+      case "idle":
+        // No heartbeat was ever measured (or the word said healthy with no
+        // age behind it). Nothing has answered for this bot, so it cannot be
+        // shown as working - a task in hand is stated, not read as progress.
+        return task
+          ? {
+              key: "idle",
+              label: "Idle · no heartbeat",
+              detail: `Task ${task} is recorded, but ${hb} · ${responsive} · it cannot be shown as working.`,
+              tone: "muted",
+              working: false,
+              evidence: "health",
+            }
+          : {
+              key: "idle",
+              label: "Idle",
+              detail: `${hb} · ${responsive} · no task reported.`,
               tone: "muted",
               working: false,
               evidence: "health",
@@ -670,8 +814,8 @@ export function workingStatusFor(
         // read.
         return {
           key: "unclassified",
-          label: row.liveness,
-          detail: `The Gateway reported liveness "${row.liveness}", which this build does not classify — shown verbatim · ${hb}.`,
+          label: liveness,
+          detail: `The Gateway reported liveness "${liveness}", which this build does not classify — shown verbatim · ${hb}.`,
           tone: "muted",
           working: null,
           evidence: "health",

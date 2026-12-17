@@ -218,27 +218,50 @@ export function KanbanSection(props: {
   const filtersHeadingId = useId();
   const cardsHeadingId = useId();
 
+  /**
+   * The newest load owns the board.
+   *
+   * Three triggers overlap - the 12s poll, live board events and a workspace
+   * refresh - and each read is several awaits long. Without a generation the
+   * slower, older read lands last and overwrites the newer cards with what the
+   * board looked like before the last move. Every state write below is gated
+   * on its generation still being current, so only the newest load applies.
+   */
+  const loadGeneration = useRef(0);
+
   const load = async (scopeOverride?: string, opts?: { refresh?: boolean }) => {
+    const generation = loadGeneration.current + 1;
+    loadGeneration.current = generation;
+    const isCurrent = () => loadGeneration.current === generation;
     const activeScope = scopeOverride ?? boardScope;
     // Background refresh must not unmount the board into a skeleton (that
-    // cancels an in-flight drag/move) — update cards in place instead.
-    if (!opts?.refresh) setLoading(true);
-    setError(null);
-    setProjectsError(null);
-    setServerBoardError(null);
-    setServerBoardNotConfigured(null);
+    // cancels an in-flight drag/move) - update cards in place instead.
+    if (!opts?.refresh) {
+      setLoading(true);
+      // A foreground load is an explicit retry: it may clear the banners whose
+      // reads it is about to repeat. A background refresh may not - it would
+      // erase an unresolved failure before re-reading anything, leaving the
+      // operator with no banner and no new evidence.
+      setError(null);
+      setProjectsError(null);
+      setServerBoardError(null);
+      setServerBoardNotConfigured(null);
+    }
     try {
       // One row per durable card even before the server half is merged: the
       // stored board can carry two mirrors of the same card. A failed
       // preference read is reported here - the board keeps whatever it had,
       // but "nothing could be read" must not render as "you have no cards".
       const local = dedupeCardsByIdentity(
-        await hydrateKanbanCards((reason) =>
-          setError(`Your saved board could not be read: ${reason}`),
-        ),
+        await hydrateKanbanCards((reason) => {
+          if (isCurrent()) {
+            setError(`Your saved board could not be read: ${reason}`);
+          }
+        }),
       );
       listProjects()
         .then((p) => {
+          if (!isCurrent()) return;
           // Keep only what the board needs, but carry the company link so
           // the scope dropdowns can enforce "project implies company".
           setProjects(
@@ -251,17 +274,21 @@ export function KanbanSection(props: {
           setProjectsError(null);
         })
         .catch((e) => {
+          if (!isCurrent()) return;
           // Keep whatever we had, but flag the failure — an empty <select>
           // plus this banner is "unavailable", not "no projects exist".
           setProjectsError(errMsg(e));
         });
       listCompanies()
-        .then((c) => setCompanies(c))
+        .then((c) => {
+          if (isCurrent()) setCompanies(c);
+        })
         .catch(() => {
           /* optional company list for board scope picker */
         });
       try {
         const server = await listPluginKanbanCards(activeScope);
+        if (!isCurrent()) return;
         // One source of truth per card: a stored mirror and its plugin row can
         // name the same durable card with different ids, and duplicate keys
         // would also make React remount rows on every live sync. Distinct
@@ -275,15 +302,29 @@ export function KanbanSection(props: {
             server,
           ),
         );
+        // This read answered, so a banner from an older board read is now
+        // resolved - cleared here, not up front, so a refresh that fails keeps
+        // the old reason until it has a new one.
+        setServerBoardError(null);
+        setServerBoardNotConfigured(null);
         // WIP limits and flow history ride the same scope; their absence is
         // an empty board annotation, not an error banner.
         getBoardWip(activeScope)
-          .then((limits) => setWip(limits))
-          .catch(() => setWip({}));
+          .then((limits) => {
+            if (isCurrent()) setWip(limits);
+          })
+          .catch(() => {
+            if (isCurrent()) setWip({});
+          });
         boardMetricsHistory(activeScope, 200)
-          .then((history) => setFlowHistory(history))
-          .catch(() => setFlowHistory([]));
+          .then((history) => {
+            if (isCurrent()) setFlowHistory(history);
+          })
+          .catch(() => {
+            if (isCurrent()) setFlowHistory([]);
+          });
       } catch (e) {
+        if (!isCurrent()) return;
         setCards(local);
         // Keep the API client's status and Gateway detail visible. `errMsg`
         // intentionally turns some common HTTP statuses into generic copy,
@@ -302,9 +343,12 @@ export function KanbanSection(props: {
         }
       }
     } catch (e) {
-      setError(errMsg(e));
+      if (isCurrent()) setError(errMsg(e));
     } finally {
-      if (!opts?.refresh) setLoading(false);
+      // The newest read ends the loading state whatever kind it was: a
+      // background refresh that superseded a slow first read must not leave
+      // the skeleton up forever.
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -1146,17 +1190,17 @@ export function KanbanSection(props: {
           }
         />
 
-        {error && <ErrorBox message={error} onRetry={load} />}
+        {error && <ErrorBox message={error} onRetry={() => void load()} />}
         {projectsError && (
           <ErrorBox
             message={`Project list unavailable — project filter options below may be incomplete; this is a load failure, not an empty project list. (${projectsError})`}
-            onRetry={load}
+            onRetry={() => void load()}
           />
         )}
         {serverBoardError && (
           <ErrorBox
             message={`Server board unavailable — showing local cards only. Server-synced tasks may be missing. ${serverBoardError}`}
-            onRetry={load}
+            onRetry={() => void load()}
           />
         )}
         {serverBoardNotConfigured && (

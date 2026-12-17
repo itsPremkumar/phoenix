@@ -5,13 +5,19 @@ import {
   Activity,
   AlertTriangle,
   Bot,
+  Circle,
   Gauge,
   Moon,
   TimerOff,
   TriangleAlert,
 } from "lucide-react";
 import { ErrorBox } from "@/components/ui";
-import type { FleetHealthSummary } from "@/lib/bot-working-status";
+import {
+  healthCountsFromRows,
+  measuredFleetHealthScore,
+  type BotHealthRow,
+  type FleetHealthSummary,
+} from "@/lib/bot-working-status";
 
 /**
  * The fleet liveness strip: the server's own verdict about each bot, summed.
@@ -27,6 +33,13 @@ import type { FleetHealthSummary } from "@/lib/bot-working-status";
  * loading → an `aria-busy` skeleton with no number in it; failed → the server's
  * own reason with a retry; ok → the counters, each `—` with a labelled reason
  * when the server sent none. A count the server did not report is never `0`.
+ *
+ * When the overview carries its per-bot rows, the counters and the score are
+ * counted from those rows instead of the summary block: the two travel as
+ * separate fields, and a summary can arrive stale (a proxy, a cached envelope,
+ * an older Gateway) beside fresh rows. The rows are the measurements, so the
+ * strip can never print "Healthy 13" above thirteen bots whose heartbeat is
+ * null. A score is shown only when at least one row carries a heartbeat.
  */
 
 export interface BotLivenessStripProps {
@@ -39,6 +52,11 @@ export interface BotLivenessStripProps {
       bot_name: string | null;
       active_task_id: string | null;
     }> | null;
+    /**
+     * The per-bot rows the summary is supposed to be counted from. When
+     * present and non-empty they are the strip's source of truth.
+     */
+    bots?: readonly BotHealthRow[] | null;
   } | null;
   reason?: string | undefined;
   onRetry?: () => void;
@@ -95,11 +113,11 @@ export function BotLivenessStrip({
   if (state === "loading") {
     return (
       <div
-        className="grid grid-cols-2 sm:grid-cols-6 gap-2"
+        className="grid grid-cols-2 sm:grid-cols-7 gap-2"
         aria-busy="true"
         aria-label="Fleet liveness report loading"
       >
-        {Array.from({ length: 6 }).map((_, i) => (
+        {Array.from({ length: 7 }).map((_, i) => (
           <div
             key={i}
             className="rounded-xl border border-border/60 bg-card px-3 py-2.5 animate-pulse"
@@ -121,18 +139,38 @@ export function BotLivenessStrip({
     );
   }
 
-  const s = overview.summary;
+  // The rows are the measurements; the summary is a pre-counted field that can
+  // travel stale beside them. Whenever rows are present they win, so the strip
+  // cannot print a counter its own rows contradict.
+  const rows = overview.bots ?? [];
+  const rowCounts = rows.length > 0 ? healthCountsFromRows(rows) : null;
+  const s: FleetHealthSummary & { idle: number | null } = rowCounts ?? {
+    ...overview.summary,
+    idle: null,
+  };
+  // A score is only meaningful over measured heartbeats. With none in the
+  // rows, the number the Gateway may still send (1.00 in the reported case) is
+  // not shown at all - it would claim the heartbeat side was read.
+  const score = rowCounts
+    ? measuredFleetHealthScore(rows)
+    : overview.fleet_health_score;
   const stalledNames = overview.stalled_workers?.map((w) => w.bot_name)
     .filter((n): n is string => typeof n === "string" && n.length > 0);
 
   return (
     <div className="space-y-2" data-liveness-strip="">
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
         <Count
           label="Healthy"
           value={s.healthy}
           icon={<Activity className="size-4" />}
-          tone="bg-agent-status-online/10 text-agent-status-online"
+          // Green is a claim of health, so it is only painted when the count is
+          // a measured positive: a green "0" would still read as an all-clear.
+          tone={
+            s.healthy !== null && s.healthy > 0
+              ? "bg-agent-status-online/10 text-agent-status-online"
+              : "bg-muted text-muted-foreground"
+          }
         />
         <Count
           label="Stale"
@@ -159,6 +197,12 @@ export function BotLivenessStrip({
           tone="bg-muted text-muted-foreground"
         />
         <Count
+          label="Idle"
+          value={s.idle}
+          icon={<Circle className="size-4" />}
+          tone="bg-muted text-muted-foreground"
+        />
+        <Count
           label="Bots seen"
           value={s.total}
           icon={<Bot className="size-4" />}
@@ -169,9 +213,13 @@ export function BotLivenessStrip({
         <span className="inline-flex items-center gap-1.5">
           <Gauge className="size-3.5 opacity-60" />
           Fleet health score{" "}
-          {overview.fleet_health_score !== null ? (
+          {score !== null ? (
             <span className="font-semibold text-foreground">
-              {overview.fleet_health_score.toFixed(2)}
+              {score.toFixed(2)}
+            </span>
+          ) : rowCounts ? (
+            <span title="No bot in this fleet reported a heartbeat, so a health score cannot be measured">
+              not measurable
             </span>
           ) : (
             <span title="The Gateway did not report a fleet health score">
