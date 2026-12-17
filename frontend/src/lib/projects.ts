@@ -137,6 +137,24 @@ export async function updateProject(
   return toProject(d);
 }
 
+/**
+ * Give a project the default workspace it was missing.
+ *
+ * A project owns its conversations through its folder (the thread's
+ * `workspace`, which is also the agent's filesystem jail), so a folder-less
+ * project is a dead end: the chat chip refuses it and no thread can be bound
+ * (D-26/D-30). The server derives the folder from the configured
+ * `[security] workspace_roots` (`<first root>/projects/<project id>`), creates
+ * it and stores it - never a hardcoded absolute path. A project that already
+ * has a folder keeps it, so this is safe to call before every bind.
+ */
+export async function ensureProjectFolder(id: string): Promise<Project> {
+  const d = await send<Record<string, unknown>>(`/projects/${encodeURIComponent(id)}`, "PATCH", {
+    use_default_folder: true,
+  });
+  return toProject(d);
+}
+
 export async function archiveProject(id: string): Promise<void> {
   await send(`/projects/${encodeURIComponent(id)}/archive`, "POST", {});
 }

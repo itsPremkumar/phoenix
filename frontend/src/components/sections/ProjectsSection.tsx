@@ -4,12 +4,13 @@ import { useNoticeTimer } from "@/lib/use-notice";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { FolderPicker } from "./FolderPicker";
-import { listWorkspaceDir } from "@/lib/workspace-fs";
+import { createWorkspaceDir, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import {
   listProjects,
   createProject,
   updateProject,
+  ensureProjectFolder,
   archiveProject,
   restoreProject,
   deleteProject,
@@ -25,7 +26,10 @@ import {
   ProjectAgentInput,
   ProjectMember,
   ProjectThread,
+  projectWorkspaceFolder,
 } from "@/lib/projects";
+import { createThread } from "@/lib/api";
+import { postToRoom } from "@/lib/comm";
 import { moveThread } from "@/lib/threads-ext";
 import { listCompanies, type CompanySummary } from "@/lib/company";
 import { Thread } from "@/types/chat";
@@ -73,6 +77,8 @@ import {
   Folder,
   FileText,
   ArrowLeft,
+  Share2,
+  MessageSquarePlus,
 } from "lucide-react";
 import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
 import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
@@ -295,7 +301,13 @@ export function ProjectsSection(props: {
   const [draftInstructions, setDraftInstructions] = useState("");
   const [draftFolder, setDraftFolder] = useState("");
   /** The folder picker dialog, and which field it is choosing for. */
-  const [folderPickerFor, setFolderPickerFor] = useState<"create" | "edit" | null>(null);
+  const [folderPickerFor, setFolderPickerFor] = useState<"create" | "edit" | "inline" | null>(null);
+  /** Folder text typed for a project that has none yet; keyed by project id. */
+  const [folderDraft, setFolderDraft] = useState<Record<string, string>>({});
+  /** The project whose folder is being written, or null. */
+  const [folderSaving, setFolderSaving] = useState<string | null>(null);
+  /** The project a direct conversation is being started for, or null. */
+  const [startingConversation, setStartingConversation] = useState<string | null>(null);
   /** Files of the expanded project's bound folder, kept per project. */
   const [filesFor, setFilesFor] = useState<string | null>(null);
   const [filesByProject, setFilesByProject] = useState<Record<string, Array<{ name: string; kind: string }>>>({});
@@ -842,6 +854,130 @@ export function ProjectsSection(props: {
     await Promise.allSettled([load(), refreshThreads(projectId), refreshRooms(projectId)]);
   };
 
+  /**
+   * A project's conversation, announced in its crew room.
+   *
+   * The room is the shared surface the project crew reads, so a one-line
+   * summary plus the thread id is how every bot on the project can find a
+   * conversation. The post carries no @mention: the room route queues bot
+   * turns only for explicit mentions, so sharing never spends model tokens.
+   * Returns what happened, for the caller's notice.
+   */
+  const shareConversationWithCrew = async (
+    project: Project,
+    title: string,
+    threadId: string,
+  ): Promise<string> => {
+    const room = roomsByProject[project.id]?.rooms[0];
+    if (!room) return "no shared room is bound, so its crew was not notified";
+    try {
+      await postToRoom(
+        room.name,
+        "operator",
+        `New project conversation “${title}” (thread ${threadId.slice(0, 8)}). Open it from ${project.name} → Work.`,
+      );
+      return `shared with the crew in ${room.name}`;
+    } catch (error) {
+      return `not shared (${errMsg(error)})`;
+    }
+  };
+
+  /**
+   * Start a conversation already bound to this project and open it.
+   *
+   * The thread is created with the project folder as its workspace - the
+   * durable association - so it never passes through a chip-menu draft that
+   * can flip back to "Standalone Chat". Its id is announced in the project
+   * room afterwards (without an @mention, so no bot turn is queued).
+   */
+  const startProjectConversation = async (project: Project) => {
+    const folder = projectWorkspaceFolder(project);
+    if (!folder) {
+      setDetailTab("overview");
+      flash(
+        `“${project.name}” has no project folder yet. Set one in its Overview, then start the conversation.`,
+      );
+      return;
+    }
+    if (startingConversation) return;
+    setStartingConversation(project.id);
+    try {
+      const title = `Conversation in ${project.name}`;
+      const threadId = await createThread(title, {
+        botName: membersByProject[project.id]?.[0]?.bot_name ?? null,
+        projectId: project.id,
+        workspace: folder,
+      });
+      const shared = await shareConversationWithCrew(project, title, threadId);
+      flash(`Started “${title}” - ${shared}.`);
+      props.onThreadsChanged?.();
+      props.onOpenThread(threadId);
+    } catch (error) {
+      setError(errMsg(error));
+    } finally {
+      setStartingConversation(null);
+    }
+  };
+
+  /** Announce an existing conversation in the project room (explicit action). */
+  const shareExistingThread = async (project: Project, thread: Thread) => {
+    const title = thread.title || thread.thread_id;
+    const outcome = await shareConversationWithCrew(project, title, thread.thread_id);
+    flash(`“${title}”: ${outcome}.`);
+  };
+
+  /**
+   * Set a project folder from the inline field.
+   *
+   * The folder is the agent's jail, so it is validated before it is stored: a
+   * path outside the configured workspace roots would be saved but never
+   * usable. A missing folder inside the roots is created first.
+   */
+  const saveProjectFolder = async (project: Project) => {
+    const folder = (folderDraft[project.id] ?? "").trim();
+    if (!folder || folderSaving) return;
+    setFolderSaving(project.id);
+    try {
+      const check = await validateWorkspacePath(folder);
+      if (!check.inside_root) {
+        throw new Error("That folder is outside the configured workspace roots.");
+      }
+      if (!check.exists) {
+        if (!check.writable) throw new Error("That folder does not exist and cannot be created here.");
+        await createWorkspaceDir(folder);
+      } else if (!check.readable) {
+        throw new Error("That folder exists but is not readable.");
+      }
+      await updateProject(project.id, { folder });
+      setFolderDraft((previous) => {
+        const next = { ...previous };
+        delete next[project.id];
+        return next;
+      });
+      flash("Project folder set.");
+      await load();
+    } catch (error) {
+      setError(errMsg(error));
+    } finally {
+      setFolderSaving(null);
+    }
+  };
+
+  /** One-click repair: let the server assign the project's default workspace. */
+  const useDefaultProjectFolder = async (project: Project) => {
+    if (folderSaving) return;
+    setFolderSaving(project.id);
+    try {
+      const updated = await ensureProjectFolder(project.id);
+      flash(`Default folder set: ${updated.folder ?? "not reported"}.`);
+      await load();
+    } catch (error) {
+      setError(errMsg(error));
+    } finally {
+      setFolderSaving(null);
+    }
+  };
+
   const selectedProject = projects.find((project) => project.id === open) ?? null;
 
   const listUnread = Boolean(error) && projects.length === 0;
@@ -1039,7 +1175,7 @@ export function ProjectsSection(props: {
                     </Field>
 
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <Field label="Project folder" hint="Optional local directory for project files. Browse picks one inside your allowed workspace roots.">
+                      <Field label="Project folder" hint="Optional local directory for project files. Left empty, the project gets a default folder under your workspace root; a folder is what lets the project hold conversations. Browse picks one inside your allowed workspace roots.">
                         <div className="flex gap-2">
                           <input
                             value={draftFolder}
@@ -1614,6 +1750,15 @@ export function ProjectsSection(props: {
                               </Btn>
                               <Btn
                                 variant="ghost"
+                                onClick={() => void startProjectConversation(p)}
+                                disabled={startingConversation === p.id}
+                                title="Create a new conversation already bound to this project and open it"
+                              >
+                                <MessageSquarePlus className="size-3.5" />{" "}
+                                {startingConversation === p.id ? "Starting…" : "Start conversation"}
+                              </Btn>
+                              <Btn
+                                variant="ghost"
                                 onClick={() => props.onOpenProjectBoard?.(p.id)}
                                 disabled={!props.onOpenProjectBoard}
                                 title="Open this project's board in the Kanban view"
@@ -1749,6 +1894,55 @@ export function ProjectsSection(props: {
                                   <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{total} chat{total === 1 ? "" : "s"}</dd>
                                 </div>
                               </dl>
+                              {!p.folder && (
+                                <div className="space-y-2 rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 p-2.5">
+                                  <p className="text-xs font-semibold text-agent-status-attention">No project folder</p>
+                                  <p className="text-xs text-agent-ink-secondary">
+                                    A conversation is bound to a project through its folder: the folder is the
+                                    project workspace and the agent&apos;s filesystem jail. Without one, chats cannot
+                                    be scoped to this project.
+                                  </p>
+                                  <div className="flex flex-wrap gap-2">
+                                    <input
+                                      value={folderDraft[p.id] ?? ""}
+                                      onChange={(event) =>
+                                        setFolderDraft((previous) => ({ ...previous, [p.id]: event.target.value }))
+                                      }
+                                      placeholder="Path inside your workspace roots…"
+                                      className={`${inputCls} min-w-52 flex-1`}
+                                      aria-label={`Project folder for ${p.name}`}
+                                    />
+                                    <Btn variant="ghost" onClick={() => setFolderPickerFor("inline")}>
+                                      Browse…
+                                    </Btn>
+                                    <Btn
+                                      onClick={() => void saveProjectFolder(p)}
+                                      disabled={!(folderDraft[p.id] ?? "").trim() || folderSaving === p.id}
+                                    >
+                                      {folderSaving === p.id ? "Saving…" : "Set folder"}
+                                    </Btn>
+                                    <Btn
+                                      variant="ghost"
+                                      onClick={() => void useDefaultProjectFolder(p)}
+                                      disabled={folderSaving === p.id}
+                                      title="Create the default folder under your workspace root"
+                                    >
+                                      Use default
+                                    </Btn>
+                                  </div>
+                                  {folderPickerFor === "inline" && (
+                                    <FolderPicker
+                                      open
+                                      startPath={(folderDraft[p.id] ?? "").trim() || null}
+                                      onClose={() => setFolderPickerFor(null)}
+                                      onPick={(path) => {
+                                        setFolderDraft((previous) => ({ ...previous, [p.id]: path }));
+                                        setFolderPickerFor(null);
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                              )}
                               <div className="space-y-1">
                                 <p className="text-xs font-semibold text-agent-ink-secondary">Instructions</p>
                                 <p className="whitespace-pre-wrap text-xs text-agent-ink-primary">{p.instructions || "No instructions yet."}</p>
@@ -2104,7 +2298,7 @@ export function ProjectsSection(props: {
                                   {groups.length === 0 ? (
                                     <p className="text-xs text-agent-ink-secondary">
                                       {(threads[p.id] || []).length === 0
-                                        ? "Empty — move a chat here from the sidebar menu."
+                                        ? "Empty — Start conversation above, or move a chat here from the sidebar menu."
                                         : "None of the workspace's loaded conversations are in this project, but the project's own record lists some below."}
                                     </p>
                                   ) : (
@@ -2129,6 +2323,14 @@ export function ProjectsSection(props: {
                                                 <span className="shrink-0 text-xs text-agent-ink-tertiary">
                                                   {relTime(t.updated_at) ?? "no date"}
                                                 </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => void shareExistingThread(p, t)}
+                                                  className="inline-flex items-center gap-0.5 text-xs text-agent-ink-tertiary hover:text-agent-ink-primary"
+                                                  title="Announce this conversation in the project room (no @mention, so no bot turn is queued)"
+                                                >
+                                                  <Share2 className="size-3" /> Share
+                                                </button>
                                                 <button
                                                   type="button"
                                                   onClick={() => {

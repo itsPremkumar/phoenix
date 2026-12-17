@@ -51,6 +51,34 @@ fn thread_in_project(folder: &str, workspace: Option<&str>) -> bool {
     workspace.map(str::trim) == Some(folder.trim())
 }
 
+/// The default workspace for a project that has no folder of its own.
+///
+/// Derived from the configured `[security] workspace_roots` - never a
+/// hardcoded absolute path - as `<first root>/projects/<project id>`. That
+/// keeps the folder inside the same jail the workspace file routes use, and
+/// the project id keeps it unique. `None` when no workspace root is
+/// configured: there is no honest default then, and the operator must pick a
+/// folder explicitly.
+fn default_project_folder(roots: &[std::path::PathBuf], project_id: &str) -> Option<String> {
+    let root = roots.first()?;
+    // Anchor a relative configured root (e.g. ".") to the server's working
+    // directory: the stored folder is the thread's workspace and the agent's
+    // jail, so it must not change meaning if a later process starts elsewhere.
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
+    Some(root.join("projects").join(project_id).display().to_string())
+}
+
+/// Create a project folder on disk so it is immediately a real workspace.
+///
+/// The folder doubles as the agent's filesystem jail, so a path that does not
+/// exist is not usable even though it can be stored. Only the derived default
+/// is created here; an operator-chosen folder is used as typed (the picker
+/// already validates it).
+fn create_project_folder(folder: &str) -> Result<(), String> {
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("the project folder {folder} could not be created: {error}"))
+}
+
 async fn list_project_rows<T: DeserializeOwned>(
     state: &AppState,
     principal: &Principal,
@@ -392,8 +420,30 @@ async fn create_project(
         );
     }
     let desc = body.description.or(body.instructions);
+    let project_id = format!("prj_{}", uuid::Uuid::now_v7().simple());
+    // A project owns its conversations through its folder, so a project
+    // created without one is repaired here instead of being left unable to
+    // hold a chat (D-30). An explicit folder wins; otherwise the default under
+    // the first configured workspace root is derived and created on disk.
+    let folder = match body
+        .folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+    {
+        Some(folder) => Some(folder.to_string()),
+        None => match default_project_folder(&state.config.security.workspace_roots, &project_id) {
+            Some(folder) => {
+                if let Err(error) = create_project_folder(&folder) {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
+                }
+                Some(folder)
+            }
+            None => None,
+        },
+    };
     let project = ProjectRow {
-        id: format!("prj_{}", uuid::Uuid::now_v7().simple()),
+        id: project_id,
         name: name.to_string(),
         description: desc.clone(),
         constitution: body
@@ -408,7 +458,7 @@ async fn create_project(
         updated_at: None,
         archived_at: None,
         company_id: body.company_id.clone(),
-        folder: body.folder.clone(),
+        folder,
         presentation: body.presentation.as_ref().map(|value| value.to_string()),
     };
     if let Err(error) = project_repository(&state, &principal)
@@ -487,7 +537,16 @@ async fn update_project(
     let state_value = body.get("state").and_then(Value::as_str);
     let has_company_id = body.get("company_id").is_some();
     let has_folder = body.get("folder").is_some();
-    if has_company_id || has_folder {
+    // An explicit "give this project its default workspace" request. This is
+    // the one-click repair for a project created before folders were derived
+    // (D-30): the folder is `<first workspace root>/projects/<project id>`,
+    // never a hardcoded absolute path. A project that already has a folder
+    // keeps it, so the request is idempotent.
+    let wants_default_folder = body
+        .get("use_default_folder")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if has_company_id || has_folder || wants_default_folder {
         if let Some(n) = name {
             project.name = n.to_string();
         }
@@ -511,7 +570,20 @@ async fn update_project(
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
         }
-        if has_folder {
+        if wants_default_folder && !has_folder && project_folder(&project).is_none() {
+            let Some(folder) =
+                default_project_folder(&state.config.security.workspace_roots, &project.id)
+            else {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    "no [security] workspace_roots are configured, so a default project folder cannot be derived; set a folder explicitly",
+                );
+            };
+            if let Err(error) = create_project_folder(&folder) {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
+            }
+            project.folder = Some(folder);
+        } else if has_folder {
             project.folder = body
                 .get("folder")
                 .and_then(Value::as_str)
@@ -3224,6 +3296,46 @@ mod project_conversation_tests {
         assert!(!thread_in_project("C:/work/demo", Some("C:/work/other")));
         assert!(!thread_in_project("C:/work/demo", Some("")));
         assert!(!thread_in_project("C:/work/demo", None));
+    }
+
+    #[test]
+    fn the_default_project_folder_sits_under_the_first_workspace_root() {
+        let roots = vec![
+            std::path::PathBuf::from("C:/allowed/one"),
+            std::path::PathBuf::from("C:/allowed/two"),
+        ];
+        let folder = default_project_folder(&roots, "prj_1");
+        assert!(folder.is_some(), "a configured root yields a default folder");
+        if let Some(folder) = folder {
+            let path = std::path::PathBuf::from(&folder);
+            assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("prj_1"));
+            assert_eq!(
+                path.parent()
+                    .and_then(|parent| parent.file_name())
+                    .and_then(|name| name.to_str()),
+                Some("projects")
+            );
+            // The second root is not silently mixed in: one project, one folder.
+            assert!(!folder.contains("two"));
+        }
+    }
+
+    #[test]
+    fn no_workspace_root_means_no_default_project_folder() {
+        // Without a configured root there is no honest default, so the project
+        // stays folder-less until the operator picks one - never a hardcoded path.
+        assert_eq!(default_project_folder(&[], "prj_1"), None);
+    }
+
+    #[test]
+    fn a_relative_configured_root_is_anchored_to_an_absolute_folder() {
+        let roots = vec![std::path::PathBuf::from(".")];
+        let folder = default_project_folder(&roots, "prj_1");
+        assert!(folder.is_some(), "a relative root is still a usable root");
+        if let Some(folder) = folder {
+            assert!(std::path::Path::new(&folder).is_absolute());
+            assert!(folder.replace('\\', "/").ends_with("projects/prj_1"));
+        }
     }
 }
 

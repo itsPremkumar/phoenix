@@ -131,7 +131,7 @@ import {
   moveThread,
   deleteThread,
 } from "@/lib/threads-ext";
-import { listProjects, projectWorkspaceFolder, Project } from "@/lib/projects";
+import { ensureProjectFolder, listProjects, projectWorkspaceFolder, Project } from "@/lib/projects";
 import type {
   CompanyWorkspaceDestination,
   CompanyWorkspaceOpenRequest,
@@ -1428,13 +1428,41 @@ export default function ChatView({
    *
    * Project ownership is durable only through the project folder: the thread's
    * `workspace` carries it on the server, and it doubles as the agent's
-   * filesystem jail. A project without a folder therefore cannot own a
-   * conversation, and the chat surfaces must not claim one.
+   * filesystem jail.
    */
   const projectWorkspace = (projectId: string | null): string | null =>
     projectId
       ? projectWorkspaceFolder(projects.find((project) => project.id === projectId))
       : null;
+
+  /**
+   * Give a folder-less project a usable workspace instead of refusing.
+   *
+   * D-26 keeps a project without a folder from owning a conversation, because
+   * the thread's workspace (the project folder) is the durable association and
+   * the agent's jail. Rather than dead-ending the operator, ask the server for
+   * the project's default folder under the configured workspace root (one
+   * PATCH), keep the loaded project list in step, and return the usable folder.
+   * `null` means the repair failed; the reason is flashed, never swallowed.
+   */
+  const ensureProjectWorkspace = async (projectId: string): Promise<string | null> => {
+    const project = projects.find((row) => row.id === projectId);
+    const existing = projectWorkspaceFolder(project);
+    if (existing) return existing;
+    try {
+      const updated = await ensureProjectFolder(projectId);
+      setProjects((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
+      const folder = projectWorkspaceFolder(updated);
+      if (!folder) throw new Error("The server answered without a project folder.");
+      flash(`“${updated.name}” had no project folder, so its default workspace was set to ${folder}.`);
+      return folder;
+    } catch (error) {
+      flash(
+        `“${project?.name ?? projectId}” has no project folder and no default workspace could be created. ${errMsg(error)}`,
+      );
+      return null;
+    }
+  };
 
   /**
    * The project scope a new conversation is admitted with.
@@ -1450,23 +1478,8 @@ export default function ChatView({
     return { projectId: workspace ? projectId : null, workspace };
   };
 
-  /**
-   * Scope an unsent draft to a project, or refuse it in the open.
-   *
-   * Returns the project id only when the project can actually back the claim
-   * (it has a folder). The previous behavior kept the id in memory, painted
-   * "1 chats" and silently dropped it on reload.
-   */
-  const scopeDraftProject = (projectId: string | null): string | null => {
-    if (!projectId) return null;
-    const scope = draftProjectScope(projectId);
-    if (scope.projectId) return scope.projectId;
-    const name = projects.find((project) => project.id === projectId)?.name ?? projectId;
-    flash(
-      `“${name}” has no project folder, so a new chat cannot be scoped to it. Set a folder in the project settings first.`,
-    );
-    return null;
-  };
+  /** Generation of the current blank draft: a late folder repair must not scope a later one. */
+  const draftScopeGenerationRef = useRef(0);
 
   // The thread the network-bubble timeline is read for. `local-*` ids are
   // browser-only archive rows, and the outage timeline is a server-side durable
@@ -1493,17 +1506,31 @@ export default function ChatView({
     [threads, activeProjectId],
   );
 
-  /** Scope an unsent draft now, or move the current persisted thread. */
+  /**
+   * Scope an unsent draft now, or move the current persisted thread.
+   *
+   * A project without a folder is repaired first - its default workspace is
+   * created under the configured workspace root - instead of the chip flipping
+   * back to "Standalone Chat • No project".
+   */
   const handlePickProject = async (projectId: string | null) => {
+    const generation = ++draftScopeGenerationRef.current;
     if (!activeThreadId || activeThreadId.startsWith("local-")) {
-      const scoped = scopeDraftProject(projectId);
-      setPendingProjectId(scoped);
-      if (scoped) flash("This new conversation will open in the selected project.");
-      else if (!projectId) flash("Project scope cleared.");
-      // A refused project already explained itself in scopeDraftProject.
+      if (!projectId) {
+        setPendingProjectId(null);
+        flash("Project scope cleared.");
+        return;
+      }
+      const workspace = await ensureProjectWorkspace(projectId);
+      // The operator may have picked another project while the repair ran.
+      if (draftScopeGenerationRef.current !== generation) return;
+      setPendingProjectId(workspace ? projectId : null);
+      if (workspace) flash("This new conversation will open in the selected project.");
       return;
     }
     try {
+      // The move route refuses a project with no folder, so repair it first.
+      if (projectId && !(await ensureProjectWorkspace(projectId))) return;
       // The server persists the association (the project folder on the thread);
       // only a confirmed move may update the chip, or "1 chats" is a lie.
       await moveThread(activeThreadId, projectId);
@@ -2369,13 +2396,13 @@ export default function ChatView({
     // Invalidate old history immediately, including when this explicit new
     // draft is already null and React has no thread-change effect to run.
     historyLoadGenerationRef.current += 1;
+    const generation = ++draftScopeGenerationRef.current;
     // A blank composer is an unsent draft, not history. Do not create a local
     // or server thread until the first real message/file/command exists.
     // Keep its selected project on the draft itself; calling handlePickProject
     // here would still see the previous render's activeThreadId and move the
-    // old conversation instead of scoping this new one. A project without a
-    // folder cannot own the draft, so it is refused instead of claimed.
-    setPendingProjectId(scopeDraftProject(projectId));
+    // old conversation instead of scoping this new one.
+    setPendingProjectId(null);
     setActiveThreadId(null);
     setMessages([]);
     setGoalText(null);
@@ -2385,6 +2412,30 @@ export default function ChatView({
     setSuggestions([]);
     setRequestError(null);
     setView("chat");
+    if (!projectId) return;
+    const project = projects.find((row) => row.id === projectId);
+    const workspace = projectWorkspaceFolder(project);
+    if (workspace) {
+      setPendingProjectId(projectId);
+      return;
+    }
+    // A folder-less project is repaired instead of refused: the server sets
+    // its default workspace, then this still-blank draft is scoped to it. A
+    // late answer is dropped when the operator has moved on (sent the draft,
+    // opened another chat, picked another project).
+    void ensureProjectFolder(projectId)
+      .then((updated) => {
+        setProjects((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
+        if (draftScopeGenerationRef.current !== generation || activeThreadIdRef.current !== null) return;
+        if (!projectWorkspaceFolder(updated)) return;
+        setPendingProjectId(updated.id);
+        flash(`“${updated.name}” got its default project folder, so this conversation is scoped to it.`);
+      })
+      .catch((error) => {
+        flash(
+          `“${project?.name ?? projectId}” has no project folder and no default workspace could be created. ${errMsg(error)}`,
+        );
+      });
   };
 
   /**
