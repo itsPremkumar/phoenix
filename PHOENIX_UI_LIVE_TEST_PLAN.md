@@ -488,6 +488,9 @@ with zero console errors and agreeing UI/API/DB values; the ledger records exact
 | D-25 | Bot setup | S2 | A multi-step bot-configuration prompt hit the tool-step limit and changed nothing (role/soul/room/routine all unchanged) | subagent investigating |
 | D-26 | M-06 | S2 | Moving an existing conversation into a project was client-side only ("1 chats" chip) and vanished on reload; the project Conversations list stayed 0 | subagent fixing |
 | D-27 | Bot profile | S3 | Settings tab rendered the 8,629-option model picker unconditionally (269,129 chars) | fixed `128983b6` (2,633 chars live) |
+| D-28 | Scheduler | S2 | "Every X seconds" saved as the default cron `0 7 * * *`; the backend interval path also lacked its required anchor | fixed `b9edf011` + `7447118d`; interval live-check pending the rebuild |
+| D-30 | Projects | S2 | Folder-less projects could not own a conversation (chip flipped back to Standalone) and no action started a project conversation | fixed `d08faa1f` (default workspace derived, inline setter, Start conversation, crew share) |
+| D-31 | Rooms | S3 | Share-all re-plans from room membership, so a project-crew bot that is not a room member is settled as skipped | open - mirror crew into room membership or plan from the crew roster |
 
 ### Improvements
 
