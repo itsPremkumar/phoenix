@@ -33,6 +33,9 @@ import {
   createRecurringCard,
   deleteRecurringCard,
   instantiateRecurringCard,
+  cardIdentity,
+  dedupeCardsByIdentity,
+  describeBoardStream,
   type KanbanMetricsSnapshot,
   type RecurringCardDef,
 } from "@/lib/kanban";
@@ -177,11 +180,18 @@ export function KanbanSection(props: {
   /** Column WIP limits for the active board, when the operator set any. */
   const [wip, setWip] = useState<Record<string, number>>({});
   /** Live-stream state: only "online" means the SSE channel is confirmed open. */
-  const [live, setLive] = useState(false);
   const [streamStatus, setStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
+  /** When the current live-stream attempt began (null before the first one). */
+  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
+  /** Once-a-second clock so the pill can state how long it has been trying. */
+  const [streamClock, setStreamClock] = useState(0);
+  /** Bumped by the pill's Retry control to start a fresh subscription. */
+  const [streamRetry, setStreamRetry] = useState(0);
+  /** Previous stream status: a drop after "online" starts a new measurement. */
+  const streamStatusRef = useRef<"connecting" | "online" | "offline">("offline");
   /** Swimlane grouping: none | assignee | project. */
   const [groupBy, setGroupBy] = useState<"none" | "assignee" | "project">("none");
-  /** Bulk selection (card ids) for multi-move. */
+  /** Bulk selection (stable card identities) for multi-move. */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   /** Flow history for the active board (latest last). */
   const [flowHistory, setFlowHistory] = useState<KanbanMetricsSnapshot[]>([]);
@@ -220,7 +230,9 @@ export function KanbanSection(props: {
     setServerBoardError(null);
     setServerBoardNotConfigured(null);
     try {
-      const local = await hydrateKanbanCards();
+      // One row per durable card even before the server half is merged: the
+      // stored board can carry two mirrors of the same card.
+      const local = dedupeCardsByIdentity(await hydrateKanbanCards());
       listProjects()
         .then((p) => {
           // Keep only what the board needs, but carry the company link so
@@ -246,7 +258,11 @@ export function KanbanSection(props: {
         });
       try {
         const server = await listPluginKanbanCards(activeScope);
-        setCards(mergeServerCards(local, server));
+        // One source of truth per card: a stored mirror and its plugin row can
+        // name the same durable card with different ids, and duplicate keys
+        // would also make React remount rows on every live sync. Distinct
+        // cards from either half are all kept.
+        setCards(dedupeCardsByIdentity(mergeServerCards(local, server)));
         // WIP limits and flow history ride the same scope; their absence is
         // an empty board annotation, not an error banner.
         getBoardWip(activeScope)
@@ -316,17 +332,36 @@ export function KanbanSection(props: {
         }
       }, wait);
     };
+    // Measure this attempt from its start: the pill counts from here until
+    // the channel opens, and the Retry control (a dep) starts a fresh one.
+    setStreamStartedAt(Date.now());
+    setStreamClock(Date.now());
+    streamStatusRef.current = "offline";
     const close = subscribeBoardEvents(boardScope, reloadSoon, (status) => {
+      // A confirmed stream that drops starts a new attempt; the first
+      // connect must keep counting across the helper's own retry backoff.
+      if (status === "connecting" && streamStatusRef.current === "online") {
+        setStreamStartedAt(Date.now());
+        setStreamClock(Date.now());
+      }
+      streamStatusRef.current = status;
       setStreamStatus(status);
-      setLive(status === "online");
     }, reloadSoon);
     return () => {
       close();
-      setLive(false);
+      streamStatusRef.current = "offline";
       setStreamStatus("offline");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardScope]);
+  }, [boardScope, streamRetry]);
+
+  // Keep the handshake measurement moving while the stream is not open. The
+  // board itself never waits on this: it renders and polls regardless.
+  useEffect(() => {
+    if (streamStatus === "online" || streamStartedAt === null) return;
+    const timer = window.setInterval(() => setStreamClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [streamStatus, streamStartedAt]);
 
   /**
    * Apply a board request from another surface, then acknowledge it.
@@ -483,6 +518,62 @@ export function KanbanSection(props: {
   }, [boardChips.length, boardScope]);
 
   /**
+   * Write one local card and apply it to the board in place.
+   *
+   * `saveCard` returns the locally persisted list, and using that as the next
+   * board state dropped every server card that had no local mirror until the
+   * next poll re-added it - the whole list churned on every move. The local
+   * write still goes to the store; the board keeps its other rows.
+   */
+  const applyLocalCard = (card: Card, note?: string) => {
+    saveCard(card, note);
+    setCards((current) => {
+      const identity = cardIdentity(card);
+      const at = current.findIndex((c) => cardIdentity(c) === identity);
+      if (at < 0) return [card, ...current];
+      return current.map((c, index) => (index === at ? card : c));
+    });
+  };
+
+  /** Keep a moved card's compare-and-set version current after the server move. */
+  const applyServerVersion = (card: Card, version: string) => {
+    setCards((current) =>
+      current.map((c) =>
+        cardIdentity(c) === cardIdentity(card) ? { ...c, serverVersion: version } : c,
+      ),
+    );
+  };
+
+  /**
+   * Move a server-backed card's stage through the owner of its board.
+   *
+   * A company-work mirror is moved on the company aggregate, which is keyed by
+   * company and durable task id; the Kanban plugin board is moved on its own
+   * card route with the board and version the row was read with. Sending a
+   * company mirror to the plugin route used its `<company>::<task>` spelling as
+   * a plugin card id the plugin does not have, so the move failed and the stage
+   * snapped back.
+   */
+  const moveOnServer = async (
+    card: Card,
+    to: CardStatus,
+    note: string,
+  ): Promise<string | null> => {
+    if (!card.serverId) return null;
+    if (card.serverCompanyId) {
+      await pushStatus(card, to);
+      return null;
+    }
+    return movePluginKanbanCard(
+      card.serverId,
+      to,
+      note,
+      card.serverBoardId ?? boardScope,
+      card.serverVersion ?? null,
+    );
+  };
+
+  /**
    * One card move, locked for the round trip.
    *
    * `move` was unguarded and async, so two presses inside the request window
@@ -509,25 +600,23 @@ export function KanbanSection(props: {
     const prev = card.status;
     const next = { ...card, status: to };
     interactionRef.current = true;
-    setBusyCard(card.id);
-    setCards((cs) => saveCard(next, `${labelOf(prev)} → ${labelOf(to)}`));
+    setBusyCard(cardIdentity(card));
+    applyLocalCard(next, `${labelOf(prev)} → ${labelOf(to)}`);
     if (next.serverId) {
       try {
-        await movePluginKanbanCard(
-          next.serverId,
+        const version = await moveOnServer(
+          next,
           to,
           `${labelOf(prev)} → ${labelOf(to)}`,
-          boardScope,
         );
+        if (version) applyServerVersion(card, version);
       } catch (e) {
         // Only undo our own move: a newer move must not be clobbered.
         const current = loadCards().find((c) => c.id === card.id);
         if (current && current.status === to) {
-          setCards((cs) =>
-            saveCard(
-              { ...current, status: prev },
-              `Server rejected move, reverted to ${labelOf(prev)}`,
-            ),
+          applyLocalCard(
+            { ...current, status: prev },
+            `Server rejected move, reverted to ${labelOf(prev)}`,
           );
         }
         setError(`Server board rejected "${to}": ${errMsg(e)}`);
@@ -546,7 +635,9 @@ export function KanbanSection(props: {
   };
 
   const applyBulkScope = async () => {
-    const targets = cards.filter((c) => selectedIds.includes(c.id) && c.serverId);
+    const targets = cards.filter(
+      (c) => selectedIds.includes(cardIdentity(c)) && c.serverId,
+    );
     if (!targets.length) {
       setError("Select at least one server card first.");
       return;
@@ -645,7 +736,9 @@ export function KanbanSection(props: {
       setError("A blocked task needs a reason.");
       return;
     }
-    const existing = cards.find((item) => item.id === card.id);
+    // Identity, not the raw id: a live re-read may have re-keyed the row while
+    // the editor held a snapshot, and an id miss would create a second card.
+    const existing = cards.find((item) => cardIdentity(item) === cardIdentity(card));
     let next = { ...card, title };
     if (!existing) {
       try {
@@ -682,28 +775,21 @@ export function KanbanSection(props: {
         return;
       }
     }
-    setCards(
-      saveCard(next, existing ? "Task details updated." : "Task created."),
-    );
+    applyLocalCard(next, existing ? "Task details updated." : "Task created.");
     setCommentDraft("");
     setError(null);
 
     if (existing?.serverId && existing.status !== next.status) {
       try {
-        await movePluginKanbanCard(
-          existing.serverId,
+        const version = await moveOnServer(
+          existing,
           next.status,
           `${labelOf(existing.status)} → ${labelOf(next.status)}`,
-          boardScope,
         );
+        if (version) applyServerVersion(existing, version);
       } catch (e) {
         const restored = { ...next, status: existing.status };
-        setCards(
-          saveCard(
-            restored,
-            "Server rejected stage change; prior stage restored.",
-          ),
-        );
+        applyLocalCard(restored, "Server rejected stage change; prior stage restored.");
         setEditing(restored);
         setError(errMsg(e));
         return;
@@ -721,7 +807,12 @@ export function KanbanSection(props: {
         return;
       }
     }
-    setCards(deleteCard(card.id));
+    deleteCard(card.id);
+    // Drop the one card, not the board: `deleteCard` returns only the locally
+    // persisted rows, which would also unmount every server card.
+    setCards((current) =>
+      current.filter((c) => cardIdentity(c) !== cardIdentity(card)),
+    );
     setEditing(null);
   };
 
@@ -738,7 +829,7 @@ export function KanbanSection(props: {
             }
           : prev,
       );
-      void load(boardScope);
+      void load(boardScope, { refresh: true });
     } catch (e) {
       setError(`Could not start the timer: ${errMsg(e)}`);
     }
@@ -757,7 +848,7 @@ export function KanbanSection(props: {
             }
           : prev,
       );
-      void load(boardScope);
+      void load(boardScope, { refresh: true });
     } catch (e) {
       setError(`Could not stop the timer: ${errMsg(e)}`);
     }
@@ -784,7 +875,7 @@ export function KanbanSection(props: {
           : prev,
       );
       setLogMinutes("30");
-      void load(boardScope);
+      void load(boardScope, { refresh: true });
     } catch (e) {
       setError(`Could not log time: ${errMsg(e)}`);
     }
@@ -805,7 +896,7 @@ export function KanbanSection(props: {
     try {
       await setCardDependencies(card.serverId ?? card.id, deps, boardScope);
       setEditing((prev) => (prev && prev.id === card.id ? { ...prev, dependencies: deps } : prev));
-      void load(boardScope);
+      void load(boardScope, { refresh: true });
     } catch (e) {
       setError(`Could not set dependencies: ${errMsg(e)}`);
     }
@@ -819,6 +910,20 @@ export function KanbanSection(props: {
       ? new Date(c.deadline).getTime() < Date.now()
       : false;
 
+  /**
+   * The live-stream handshake as measured, not assumed: what it is connecting
+   * to and how long this attempt has run. Past the documented window the pill
+   * says the stream is not connected (and offers a retry) instead of claiming
+   * "Connecting" forever. The board content never waits on this.
+   */
+  const streamElapsedMs =
+    streamStartedAt === null ? null : Math.max(0, streamClock - streamStartedAt);
+  const streamReadout = describeBoardStream(
+    streamStatus,
+    streamElapsedMs,
+    `the ${activeBoardLabel} board's live stream`,
+  );
+
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
@@ -830,20 +935,30 @@ export function KanbanSection(props: {
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
                 streamStatus === "online"
                   ? "border-agent-status-online/40 text-agent-status-online"
-                  : streamStatus === "connecting"
+                  : streamReadout.overdue
                     ? "border-agent-status-attention/40 text-agent-status-attention"
                     : "border-agent-line-subtle text-agent-ink-secondary"
               }`}
-              title={
-                streamStatus === "online"
-                  ? "Live board stream connected — changes appear instantly"
-                  : streamStatus === "connecting"
-                    ? "Connecting to the live stream — polling until confirmed"
-                    : "Live stream offline — the board falls back to polling"
-              }
+              title={streamReadout.detail}
+              data-stream-status={streamStatus}
             >
               <RadioTower className="size-3" aria-hidden="true" />
-              {streamStatus === "online" ? "Live" : streamStatus === "connecting" ? "Connecting" : "Polling"}
+              {/*
+                Not a live region: the elapsed counter changes every second,
+                and announcing each tick would interrupt a screen reader.
+                The pill is readable on demand; the title carries the detail.
+              */}
+              <span>{streamReadout.label}</span>
+              {streamReadout.retry && (
+                <button
+                  type="button"
+                  onClick={() => setStreamRetry((attempt) => attempt + 1)}
+                  className="ml-1 rounded px-1 py-0.5 text-xs font-semibold underline underline-offset-2 hover:bg-agent-surface-raised cursor-pointer"
+                  aria-label="Retry the live board stream"
+                >
+                  Retry
+                </button>
+              )}
             </span>
           }
           actions={
@@ -1141,7 +1256,9 @@ export function KanbanSection(props: {
                   onChange={(e) => {
                     const to = e.target.value as CardStatus;
                     if (!to) return;
-                    const targets = cards.filter((c) => selectedIds.includes(c.id));
+                    const targets = cards.filter((c) =>
+                      selectedIds.includes(cardIdentity(c)),
+                    );
                     void (async () => {
                       const failed: string[] = [];
                       for (const card of targets) {
@@ -1267,9 +1384,10 @@ export function KanbanSection(props: {
               <div
                 key={col.id}
                 onDragOver={(e) => e.preventDefault()}
+                data-column-id={col.id}
                 onDrop={() => {
                   if (dragId) {
-                    const card = cards.find((c) => c.id === dragId);
+                    const card = cards.find((c) => cardIdentity(c) === dragId);
                     if (card) move(card, col.id);
                     setDragId(null);
                   }
@@ -1295,32 +1413,38 @@ export function KanbanSection(props: {
                   const showLane =
                     laneKey !== null &&
                     (previousCard === undefined || laneKeyOf(previousCard) !== laneKey);
+                  // One stable reference per durable card: a live re-read may
+                  // replace the row object (or its raw id) without changing
+                  // which card this is, and the key must not change with it.
+                  const identity = cardIdentity(c);
                   return (
-                  <React.Fragment key={c.id}>
+                  <React.Fragment key={identity}>
                   {showLane && (
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/80 px-1 pt-1 truncate">
                       {laneLabel(c)}
                     </p>
                   )}
                   <article
-                    key={c.id}
+                    key={identity}
+                    data-card-id={c.id}
+                    data-card-key={identity}
                     draggable
-                    onDragStart={() => { interactionRef.current = true; setDragId(c.id); }}
+                    onDragStart={() => { interactionRef.current = true; setDragId(identity); }}
                     onDragEnd={() => { setDragId(null); interactionRef.current = false; }}
                     onClick={() => setEditing({ ...c })}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) =>
-                      handleKanbanCardKeyDown(e, c.id, spacePress, () =>
+                      handleKanbanCardKeyDown(e, identity, spacePress, () =>
                         setEditing({ ...c }),
                       )
                     }
                     onKeyUp={(e) =>
-                      handleKanbanCardKeyUp(e, c.id, spacePress, () =>
+                      handleKanbanCardKeyUp(e, identity, spacePress, () =>
                         setEditing({ ...c }),
                       )
                     }
-                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${dragId === c.id ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(c.id) ? "ring-2 ring-primary/60" : ""}`}
+                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
                   >
                     {(
                       <button
@@ -1328,16 +1452,18 @@ export function KanbanSection(props: {
                         onClick={(event) => {
                           event.stopPropagation();
                           setSelectedIds((prev) =>
-                            prev.includes(c.id) ? prev.filter((id) => id !== c.id) : [...prev, c.id],
+                            prev.includes(identity)
+                              ? prev.filter((id) => id !== identity)
+                              : [...prev, identity],
                           );
                         }}
                         onKeyDown={(event) => event.stopPropagation()}
                         onKeyUp={(event) => event.stopPropagation()}
                         className="absolute top-2 right-2 z-10 rounded border border-border/60 bg-card p-0.5 text-xs hover:bg-muted cursor-pointer"
-                        title={selectedIds.includes(c.id) ? "Remove from selection" : "Select for bulk move"}
-                        aria-label={selectedIds.includes(c.id) ? "Deselect card" : "Select card"}
+                        title={selectedIds.includes(identity) ? "Remove from selection" : "Select for bulk move"}
+                        aria-label={selectedIds.includes(identity) ? "Deselect card" : "Select card"}
                       >
-                        {selectedIds.includes(c.id) ? "☑" : "☐"}
+                        {selectedIds.includes(identity) ? "☑" : "☐"}
                       </button>
                     )}
                     <p className="text-xs font-semibold leading-snug">
@@ -1483,7 +1609,7 @@ export function KanbanSection(props: {
                         type="button"
                         aria-label={`Move "${c.title || c.id}" back`}
                         title={`Move "${c.title || c.id}" back`}
-                        disabled={busyCard === c.id}
+                        disabled={busyCard === identity}
                         onClick={(e) => {
                           e.stopPropagation();
                           const i = COLUMNS.findIndex((x) => x.id === c.status);
@@ -1498,7 +1624,7 @@ export function KanbanSection(props: {
                         type="button"
                         aria-label={`Move "${c.title || c.id}" forward`}
                         title={`Move "${c.title || c.id}" forward`}
-                        disabled={busyCard === c.id}
+                        disabled={busyCard === identity}
                         onClick={(e) => {
                           e.stopPropagation();
                           const i = COLUMNS.findIndex((x) => x.id === c.status);
@@ -1510,7 +1636,7 @@ export function KanbanSection(props: {
                       >
                         <ChevronRight className="size-3.5" aria-hidden="true" />
                       </button>
-                      {busyCard === c.id && (
+                      {busyCard === identity && (
                         <span className="text-xs text-muted-foreground">
                           saving…
                         </span>
@@ -1590,7 +1716,16 @@ export function KanbanSection(props: {
             </Field>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <Field label="Stage">
+                {/*
+                  A native select: Tab reaches it, arrow keys change it, and
+                  the browser owns the popup. The options are limited to the
+                  stages the card's board owner can actually hold, so a choice
+                  that cannot persist is not offered in the first place.
+                */}
                 <select
+                  id="card-stage"
+                  name="stage"
+                  aria-label="Stage"
                   value={editing?.status ?? ""}
                   onChange={(e) =>
                     setEditing((prev) =>
@@ -1601,7 +1736,7 @@ export function KanbanSection(props: {
                   }
                   className={inputCls}
                 >
-                  {COLUMNS.map((col) => (
+                  {stageOptionsFor(editing).map((col) => (
                     <option key={col.id} value={col.id}>
                       {col.label}
                     </option>
@@ -2120,6 +2255,29 @@ export function KanbanSection(props: {
       )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Stage options the owner of a card's board can actually hold.
+ *
+ * The company aggregate accepts its six TaskStatus columns; the Kanban plugin
+ * accepts every column this board renders. The card's current stage is always
+ * kept so the control shows the real value even when it is not otherwise
+ * offered (an old mirror can sit in a local-only stage).
+ */
+function stageOptionsFor(card: Card | null): typeof COLUMNS {
+  if (!card?.serverCompanyId) return COLUMNS;
+  const companyStages: CardStatus[] = [
+    "backlog",
+    "todo",
+    "in_progress",
+    "blocked",
+    "review",
+    "done",
+  ];
+  return COLUMNS.filter(
+    (column) => companyStages.includes(column.id) || column.id === card.status,
   );
 }
 

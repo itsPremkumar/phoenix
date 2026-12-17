@@ -167,7 +167,9 @@ test("the kanban board stores and renders real characters, not mojibake", () => 
   // into localStorage, so the corruption is persisted, not just displayed.
   const src = readFileSync(join(SRC, "components", "sections", "KanbanSection.tsx"), "utf8");
 
-  const history = src.match(/saveCard\(next, `\$\{labelOf\(prev\)\}(.+?)\$\{labelOf\(to\)\}`\)/);
+  // The move still writes its history note through the local card store;
+  // `applyLocalCard` is the wrapper that also keeps the rest of the board.
+  const history = src.match(/applyLocalCard\(next, `\$\{labelOf\(prev\)\}(.+?)\$\{labelOf\(to\)\}`\)/);
   assert.ok(history, "the status-move history note must still be written");
   assert.equal(
     history[1].trim(),

@@ -1321,7 +1321,11 @@ test("KanbanSection locks a card move and reverts only its own move", () => {
     /if \(busyCard\) return;/,
     "two presses in one request window interleaved through saveCard's read-modify-write",
   );
-  assert.match(code, /setBusyCard\(card\.id\)/);
+  assert.match(
+    code,
+    /setBusyCard\(cardIdentity\(card\)\)/,
+    "the lock is keyed by the stable card identity, so a live re-key cannot unlock a card mid-request",
+  );
   assert.match(
     code,
     /const current = loadCards\(\)\.find\(\(c\) => c\.id === card\.id\)/,

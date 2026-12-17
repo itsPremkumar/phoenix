@@ -248,23 +248,127 @@ export async function listPluginKanbanCards(boardId = "default"): Promise<Kanban
 }
 
 /**
- * One row per durable card.
+ * The durable id behind one of the board's spellings.
+ *
+ * The same card can be named several ways: the plugin store uses its own
+ * `<task>` id, the transitional company aggregate prefixes it as
+ * `<company>::<task>` (and the board editor mirrors it locally as
+ * `srv-<task>`). The segment after the last `::` is the durable card id in
+ * every one of those spellings, so it is the identity used for de-duplication
+ * and for stable keys.
+ */
+export function durableCardId(id: string): string {
+  const trimmed = id.trim();
+  const marker = trimmed.lastIndexOf("::");
+  return marker >= 0 ? trimmed.slice(marker + 2).trim() : trimmed;
+}
+
+/**
+ * The identity a board card keeps across live re-reads.
+ *
+ * A server-backed card is identified by its durable server id, so a local
+ * mirror (`m`) and the plugin row (`srv-x`) for the same card share one
+ * identity even while their raw ids differ. A local-only card has no server
+ * half, so its own id is the identity. The prefix keeps the two spaces apart:
+ * a local card literally named like a server id is still a different card.
+ */
+export function cardIdentity(card: { id: string; serverId?: string | null }): string {
+  const serverId = card.serverId?.trim();
+  return serverId ? `server:${durableCardId(serverId)}` : `local:${card.id.trim()}`;
+}
+
+/**
+ * Collapse rows that name the same durable card, keeping every distinct card.
+ *
+ * Order follows the first appearance; the first row for an identity is kept.
+ * Rows with no id at all are kept as they came - there is nothing to
+ * de-duplicate them against, and dropping them would hide a card one source
+ * did send.
+ */
+export function dedupeCardsByIdentity<T extends { id: string; serverId?: string | null }>(
+  cards: T[],
+): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const card of cards) {
+    if (!card.id.trim() && !card.serverId?.trim()) {
+      out.push(card);
+      continue;
+    }
+    const identity = cardIdentity(card);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    out.push(card);
+  }
+  return out;
+}
+
+/**
+ * One row per durable card, carrying every fact either row reported.
  *
  * The transitional aggregate can name the same task twice - once as a company
  * work item (`company::task`) and once as a parity-board row, or under two
- * companies that both carry a stale link. Keying on the durable id keeps the
- * first row and drops the duplicates, so no view renders one card twice.
+ * companies that both carry a stale link. Keying on the durable id keeps one
+ * row per card, and the duplicate's fields fill the gaps of the kept row
+ * instead of being thrown away with it (the canonical `kanban` row wins the
+ * shared fields when one is present).
  */
-function oneRowPerCard(rows: KanbanTask[]): KanbanTask[] {
-  const seen = new Set<string>();
+export function oneRowPerCard(rows: KanbanTask[]): KanbanTask[] {
   const out: KanbanTask[] = [];
+  const indexByCard = new Map<string, number>();
   for (const row of rows) {
-    const key = (row.cardId ?? row.id).trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(row);
+    const durable = durableCardId(row.cardId?.trim() || row.id);
+    if (!durable) {
+      // Nothing to address or de-duplicate this row by: keep it rather than
+      // silently deleting a row a source did send.
+      out.push(row);
+      continue;
+    }
+    const at = indexByCard.get(durable);
+    if (at === undefined) {
+      indexByCard.set(durable, out.length);
+      out.push(row);
+      continue;
+    }
+    const kept = out[at];
+    if (kept !== undefined) out[at] = mergeCardRows(kept, row);
   }
   return out;
+}
+
+/** Two spellings of one durable card: one row, with the gaps of each filled. */
+function mergeCardRows(a: KanbanTask, b: KanbanTask): KanbanTask {
+  // The canonical card-store row wins the fields both rows claim; the other
+  // row only fills what it leaves empty.
+  const [primary, secondary] =
+    a.source === "kanban" || b.source !== "kanban" ? [a, b] : [b, a];
+  return {
+    ...secondary,
+    ...primary,
+    title: primary.title || secondary.title,
+    description: primary.description || secondary.description,
+    assignee: primary.assignee || secondary.assignee,
+    status: primary.status || secondary.status,
+    priority: primary.priority ?? secondary.priority,
+    result: primary.result ?? secondary.result,
+    createdAt: primary.createdAt ?? secondary.createdAt,
+    updatedAt: primary.updatedAt ?? secondary.updatedAt,
+    companyId: primary.companyId ?? secondary.companyId ?? null,
+    projectId: primary.projectId ?? secondary.projectId ?? null,
+    projectName: primary.projectName || secondary.projectName || null,
+    estimateHours: primary.estimateHours ?? secondary.estimateHours,
+    timeSpentSeconds: primary.timeSpentSeconds || secondary.timeSpentSeconds,
+    openSessionFor: primary.openSessionFor ?? secondary.openSessionFor,
+    dependencies: primary.dependencies.length
+      ? primary.dependencies
+      : secondary.dependencies,
+    history: primary.history.length ? primary.history : secondary.history,
+    deadline: primary.deadline ?? secondary.deadline ?? null,
+    acceptance: primary.acceptance ?? secondary.acceptance ?? null,
+    boardId: primary.boardId ?? secondary.boardId ?? null,
+    version: primary.version ?? secondary.version ?? null,
+    cardId: primary.cardId ?? secondary.cardId ?? null,
+  };
 }
 
 /** Board ids the fleet projection reads: the shared board plus one per active company. */
@@ -544,24 +648,39 @@ export function serverStatusFor(status: KanbanStatus): ServerKanbanStatus {
   return status;
 }
 
+/**
+ * Move one card on the Kanban board.
+ *
+ * Returns the card's new server version (`updated_at`) when the board sent
+ * one, so the caller can keep its local mirror current: a second move made
+ * with the version from before the first would otherwise be refused as a
+ * conflict. `null` means the response carried no version (older board), and
+ * the caller keeps what it had.
+ */
 export async function movePluginKanbanCard(
   taskId: string,
   status: KanbanStatus | string,
   note = "",
   boardId = "default",
   expectedVersion: string | null = null,
-): Promise<void> {
+): Promise<string | null> {
   const version = expectedVersion?.trim();
-  await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(taskId)}/move`, "POST", {
-    new_status: status,
-    bot_name: "ui",
-    log_message: note,
-    board_id: boardId || "default",
-    // Only a version the caller actually read enables the compare-and-set.
-    // Omitting it keeps the historical last-write-wins move for callers that
-    // have no version (the aggregate fallback, older rows).
-    ...(version ? { expected_updated_at: version } : {}),
-  });
+  const data = await send<Record<string, unknown>>(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(taskId)}/move`,
+    "POST",
+    {
+      new_status: status,
+      bot_name: "ui",
+      log_message: note,
+      board_id: boardId || "default",
+      // Only a version the caller actually read enables the compare-and-set.
+      // Omitting it keeps the historical last-write-wins move for callers that
+      // have no version (the aggregate fallback, older rows).
+      ...(version ? { expected_updated_at: version } : {}),
+    },
+  );
+  const updated = data.updated_at;
+  return typeof updated === "string" && updated.trim() ? updated : null;
 }
 
 /** How a board row reaches its owning write command. */
@@ -587,24 +706,24 @@ export async function moveKanbanTask(
   status: KanbanStatus,
   note = "",
   options: KanbanMoveOptions = {},
-): Promise<void> {
+): Promise<string | null> {
   const cardId = options.cardId?.trim() || taskId;
   const boardId = options.boardId?.trim();
   if (boardId) {
-    await movePluginKanbanCard(
+    return movePluginKanbanCard(
       cardId,
       status,
       note,
       boardId,
       options.expectedVersion ?? null,
     );
-    return;
   }
   await send(`/company/kanban/tasks/${encodeURIComponent(cardId)}/update`, "POST", {
     new_status: serverStatusFor(status),
     bot_name: "ui",
     log_message: note,
   });
+  return null;
 }
 
 /**
@@ -756,4 +875,79 @@ export function subscribeBoardEvents(
     // The stream does not replay frames emitted while it was disconnected.
     onReopen: onReopen ?? onEvent,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Live-stream handshake readout
+// ---------------------------------------------------------------------------
+
+/**
+ * How long the board waits for the live stream before it reports the
+ * handshake as not completed.
+ *
+ * Fifteen seconds is the measured first-open delay on the Board view, which
+ * is why the pill used to read an unexplained "Connecting" for that long.
+ * This is a reporting window, not a connection timeout: the stream keeps
+ * retrying (and the board keeps polling) after it passes - only the claim the
+ * pill makes changes.
+ */
+export const LIVE_CONNECT_WINDOW_MS = 15_000;
+
+/** What the board's live-stream pill should say, measured rather than assumed. */
+export interface BoardStreamReadout {
+  /** Short text for the status pill. */
+  label: string;
+  /** Full sentence for the pill's title, naming what it connects to. */
+  detail: string;
+  /** True once {@link LIVE_CONNECT_WINDOW_MS} has passed with no connection. */
+  overdue: boolean;
+  /** Whether to offer a manual retry control. */
+  retry: boolean;
+}
+
+/**
+ * Measure one live-stream attempt for the board pill.
+ *
+ * `elapsedMs` is time since the current attempt started, or `null` before an
+ * attempt exists. The board is never blocked on this: content renders from the
+ * loaded cards whether the stream is live, connecting or down, and polling
+ * keeps it fresh; the pill only states which of those is true and for how long.
+ */
+export function describeBoardStream(
+  status: SseChannelStatus,
+  elapsedMs: number | null,
+  target = "the live board stream",
+): BoardStreamReadout {
+  if (status === "online") {
+    return {
+      label: "Live",
+      detail: `Connected to ${target} - changes appear instantly.`,
+      overdue: false,
+      retry: false,
+    };
+  }
+  if (elapsedMs === null) {
+    return {
+      label: "Polling",
+      detail: `The live stream to ${target} has not been attempted yet; the board refreshes by polling.`,
+      overdue: false,
+      retry: false,
+    };
+  }
+  const waited = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
+  const seconds = Math.floor(waited / 1000);
+  if (waited >= LIVE_CONNECT_WINDOW_MS) {
+    return {
+      label: `No live stream (${seconds}s)`,
+      detail: `No connection to ${target} after ${seconds}s. The board still works and refreshes by polling; retry the live stream for instant updates.`,
+      overdue: true,
+      retry: true,
+    };
+  }
+  return {
+    label: `Connecting to board stream… ${seconds}s`,
+    detail: `Trying ${target} for ${seconds}s (no connection yet). The board is usable and polls for changes while this waits.`,
+    overdue: false,
+    retry: false,
+  };
 }
