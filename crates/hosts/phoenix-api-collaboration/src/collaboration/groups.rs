@@ -358,29 +358,9 @@ async fn list_groups(
         .collect();
     let mut list = Vec::new();
     for group in &groups {
-        let mut obj = group_json(group);
-        let members = state
-            .groups()
-            .list_group_members(&group.id)
-            .await
-            .unwrap_or_default();
-        let member_names = members
-            .iter()
-            .map(|m| m.bot_name.clone())
-            .collect::<Vec<_>>();
-        if let Value::Object(ref mut map) = obj {
-            map.insert("members".into(), json!(member_names));
-            map.insert("status".into(), json!(group.state));
-        }
-        list.push(obj);
+        list.push(group_list_row(&state, group).await);
     }
-    Json(json!({
-        "rooms": list.clone(),
-        "groups": list.clone(),
-        "data": list,
-        "count": list.len(),
-    }))
-    .into_response()
+    Json(group_list_envelope(list)).into_response()
 }
 
 async fn create_group(
@@ -512,10 +492,55 @@ async fn list_by_project(
 ) -> Response {
     match state.groups().list_groups_by_project(&project_id).await {
         Ok(groups) => {
-            Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
+            let mut list = Vec::new();
+            for group in &groups {
+                list.push(group_list_row(&state, group).await);
+            }
+            Json(group_list_envelope(list)).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
+}
+
+/// One room row as every collection endpoint publishes it: the stored group
+/// plus the member names and lifecycle status the room panels read.
+///
+/// `GET /api/groups` and `GET /api/groups/by-project/{project_id}` answer the
+/// same question at different scopes, so they must publish the same row shape.
+/// A second mapping for the project-scoped list is how the Messages tab ended
+/// up asking for `rooms` from an endpoint that only ever sent bare `data`.
+async fn group_list_row(state: &AppState, group: &GroupRow) -> Value {
+    let mut obj = group_json(group);
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .unwrap_or_default();
+    let member_names = members
+        .iter()
+        .map(|m| m.bot_name.clone())
+        .collect::<Vec<_>>();
+    if let Value::Object(ref mut map) = obj {
+        map.insert("members".into(), json!(member_names));
+        map.insert("status".into(), json!(group.state));
+    }
+    obj
+}
+
+/// The room-list envelope shared by `GET /api/groups` and
+/// `GET /api/groups/by-project/{project_id}`.
+///
+/// `rooms` is the canonical key; `groups` and `data` stay as aliases for
+/// clients that read those names. `count` always matches the array, including
+/// zero, so an empty list is an answer and never "unreadable".
+fn group_list_envelope(rows: Vec<Value>) -> Value {
+    let count = rows.len();
+    json!({
+        "rooms": rows.clone(),
+        "groups": rows.clone(),
+        "data": rows,
+        "count": count,
+    })
 }
 
 async fn update_lifecycle(
@@ -3355,5 +3380,35 @@ mod reply_admission_tests {
             bot_reply_message_id(&key),
             "reply_b2b2d7313e0853d3a64f632a25f44dc5"
         );
+    }
+}
+
+#[cfg(test)]
+mod room_list_envelope_tests {
+    use super::group_list_envelope;
+    use serde_json::json;
+
+    /// The Messages tab reads `rooms`, older clients read `groups`/`data`, and
+    /// an empty project is a real answer: every alias carries the list and the
+    /// count is present, including zero.
+    #[test]
+    fn an_empty_room_list_is_an_answer_on_every_alias() {
+        let body = group_list_envelope(Vec::new());
+        assert_eq!(body["rooms"], json!([]));
+        assert_eq!(body["groups"], json!([]));
+        assert_eq!(body["data"], json!([]));
+        assert_eq!(body["count"], json!(0));
+    }
+
+    #[test]
+    fn every_alias_carries_the_same_rows_and_count_matches() {
+        let rows = vec![
+            json!({"name": "project-p1"}),
+            json!({"name": "project-p1-specs"}),
+        ];
+        let body = group_list_envelope(rows);
+        assert_eq!(body["rooms"], body["data"]);
+        assert_eq!(body["groups"], body["data"]);
+        assert_eq!(body["count"], json!(2));
     }
 }
