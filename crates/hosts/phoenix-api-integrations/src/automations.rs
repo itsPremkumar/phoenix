@@ -53,6 +53,10 @@ pub struct CreateBody {
     pub keep_after_run: Option<bool>,
     #[serde(default)]
     pub spec: Option<phoenix_scheduler::automations::ExecutionSpec>,
+    /// The IANA zone the caller chose. `Schedule::next_after` evaluates every
+    /// expression in UTC, so only UTC can be honoured; see [`check_timezone`].
+    #[serde(default)]
+    pub timezone: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,6 +132,26 @@ fn parse_delivery(value: Option<&str>) -> Result<DeliveryMode, String> {
     }
 }
 
+/// The zone a create request may be armed in.
+///
+/// `Schedule::next_after` evaluates every expression in UTC, so a non-UTC
+/// zone cannot be honoured. It is refused with the canonical IANA parser's
+/// own reason instead of being dropped, which used to run the job at UTC
+/// while the operator believed it ran in the chosen zone.
+fn check_timezone(value: Option<&str>) -> Result<(), String> {
+    let Some(raw) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+    let timezone =
+        phoenix_scheduler::cron::parse_timezone(raw).map_err(|error| error.to_string())?;
+    if timezone.to_string() != "UTC" {
+        return Err(format!(
+            "the timezone `{raw}` cannot be honoured: automation schedules run in UTC"
+        ));
+    }
+    Ok(())
+}
+
 fn list_owner(principal: &Principal) -> Option<String> {
     if principal.can_own_resources() {
         Some(principal.id.to_string())
@@ -176,6 +200,9 @@ async fn create(
         Ok(value) => value,
         Err(message) => return api_error(StatusCode::BAD_REQUEST, &message),
     };
+    if let Err(message) = check_timezone(body.timezone.as_deref()) {
+        return api_error(StatusCode::BAD_REQUEST, &message);
+    }
     let owner = crate::resolve_owner(&state, &principal).await;
     let request = CreateAutomation {
         name: body.name.clone(),
@@ -386,5 +413,21 @@ mod tests {
             parse_schedule(&json!({"kind": "cron", "expr": "*/1 * * * *"})),
             Ok(Schedule::cron("*/1 * * * *"))
         );
+    }
+
+    #[test]
+    fn a_requested_timezone_is_validated_and_only_utc_is_accepted() {
+        assert_eq!(check_timezone(None), Ok(()));
+        assert_eq!(check_timezone(Some("  ")), Ok(()));
+        assert_eq!(check_timezone(Some("UTC")), Ok(()));
+        assert_eq!(check_timezone(Some("utc")), Ok(()));
+
+        let unknown = check_timezone(Some("Mars/Olympus")).expect_err("an unknown zone is refused");
+        assert!(unknown.contains("not a known IANA timezone"), "{unknown}");
+
+        let elsewhere =
+            check_timezone(Some("America/New_York")).expect_err("a non-UTC zone is refused");
+        assert!(elsewhere.contains("America/New_York"), "{elsewhere}");
+        assert!(elsewhere.contains("UTC"), "{elsewhere}");
     }
 }

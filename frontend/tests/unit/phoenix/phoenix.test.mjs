@@ -269,6 +269,51 @@ test("a scheduled-task draft becomes the runtime's automation body", () => {
   assert.deepEqual(body.payload, { kind: "agent_message", message: "Summarize the day" });
 });
 
+test("the chosen timezone is carried into the runtime's create body", () => {
+  // The form's Timezone field was dropped here, so every cron job ran in UTC
+  // regardless of the operator's choice.
+  const body = transform.createScheduledTaskRequest({
+    title: "Morning briefing",
+    prompt: "Summarize",
+    schedule_type: "cron",
+    schedule_spec: { cron: "0 7 * * *" },
+    timezone: "  America/New_York  ",
+  });
+  assert.equal(body.timezone, "America/New_York");
+});
+
+test("a draft with no timezone sends none rather than a made-up UTC", () => {
+  const body = transform.createScheduledTaskRequest({
+    title: "Morning briefing",
+    prompt: "Summarize",
+    schedule_type: "cron",
+    schedule_spec: { cron: "0 7 * * *" },
+  });
+  assert.equal("timezone" in body, false);
+});
+
+test("a scheduled task reports the timezone the runtime stored", () => {
+  const task = transform.toScheduledTask({
+    id: "auto-1",
+    name: "Nightly digest",
+    enabled: true,
+    schedule: { kind: "cron", expr: "0 7 * * *", timezone: "Asia/Kolkata" },
+    state: {},
+  });
+  assert.equal(task.timezone, "Asia/Kolkata");
+});
+
+test("a row that reports no timezone does not claim UTC", () => {
+  const task = transform.toScheduledTask({
+    id: "auto-1",
+    name: "Nightly digest",
+    enabled: true,
+    schedule: { kind: "cron", expr: "0 7 * * *" },
+    state: {},
+  });
+  assert.equal("timezone" in task, false);
+});
+
 test("an interval draft stays an interval with its seconds through the runtime's shapes", () => {
   // The form's contract calls the mode "interval"; the runtime's schedule
   // kind is "every". Matching only one spelling silently saved the default

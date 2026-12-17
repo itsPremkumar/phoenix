@@ -358,13 +358,17 @@ export function toScheduledTask(row: unknown): Record<string, unknown> {
         ? "auto-disabled"
         : str(state.last_status) || "unknown";
   const nextRun = str(state.next_run_at) || str(source.next_run_at);
+  // The zone the runtime stored with the job, wherever it reports it. An
+  // absent zone stays absent: this bridge does not claim the job runs in UTC
+  // when the row never said so.
+  const timezone = str(source.timezone) || str(schedule.timezone);
   return {
     id: str(source.id),
     title: str(source.name),
     ...(prompt ? { prompt } : {}),
     schedule_type: str(schedule.kind) || "cron",
     schedule_spec: schedule,
-    timezone: "UTC",
+    ...(timezone ? { timezone } : {}),
     status,
     ...(nextRun ? { next_run_at: nextRun } : {}),
   };
@@ -388,7 +392,9 @@ export function scheduledTask(body: unknown): Record<string, unknown> {
  * The contract's draft names a title, a prompt, a schedule kind and a
  * timezone; the runtime names a job, a schedule and a payload. The prompt
  * becomes the payload of an agent message, and the schedule becomes the
- * runtime's own schedule document.
+ * runtime's own schedule document. The timezone is carried beside the
+ * schedule: dropping it here made every cron job run in UTC no matter what
+ * the operator picked.
  */
 export function createScheduledTaskRequest(body: unknown): Record<string, unknown> {
   const source = record(body);
@@ -396,6 +402,7 @@ export function createScheduledTaskRequest(body: unknown): Record<string, unknow
   const prompt = str(source.prompt);
   const cron = str(spec.cron);
   const every = typeof spec.every_seconds === "number" ? spec.every_seconds : null;
+  const timezone = (str(source.timezone) || str(spec.timezone)).trim();
   // The draft contract spells the interval mode "interval" (the runtime calls
   // the resulting schedule kind "every"). Matching only the runtime spelling
   // silently turned every interval draft into the default cron below. When the
@@ -410,6 +417,7 @@ export function createScheduledTaskRequest(body: unknown): Record<string, unknow
   return {
     name: str(source.title) || "Scheduled task",
     schedule,
+    ...(timezone ? { timezone } : {}),
     payload: prompt ? { kind: "agent_message", message: prompt } : { kind: "system_event", text: prompt },
     session_target: "isolated",
   };
