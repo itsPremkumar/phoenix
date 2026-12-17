@@ -432,3 +432,38 @@ test("the workspace registry carries the runtime-config view", () => {
     assert.match(registry, new RegExp(`id: "${id}"`));
   }
 });
+
+/* ── Unsaved text is named, and never discarded silently ────────────────── */
+
+test("invalid editor JSON is never labelled 'In sync with the Gateway'", () => {
+  // `dirty` is false when the text does not parse, so the old status line
+  // claimed the editor matched the Gateway while it held invalid JSON.
+  assert.match(section, /!parsed\.ok \? "Invalid JSON — this text is not saved"/);
+  assert.match(
+    section,
+    /!parsed\.ok \? "Invalid JSON[^"]*" : dirty \? "Unsaved changes" : "In sync with the Gateway"/,
+  );
+});
+
+test("reload from disk confirms before discarding unsaved editor text", () => {
+  // Each editor reports its own unsaved state to the page.
+  assert.match(
+    section,
+    /const onDirtyChange = useCallback\(\(id: string, unsaved: boolean\) => \{/,
+  );
+  assert.match(section, /const unsavedCount = Object\.values\(unsavedSections\)\.filter\(Boolean\)\.length;/);
+  // The header button only reloads directly when nothing would be lost.
+  assert.match(section, /if \(unsavedCount > 0\) setConfirmReload\(true\);/);
+  assert.match(section, /else void reloadFromDisk\(\);/);
+  assert.match(section, /title="Reload from disk and discard unsaved edits\?"/);
+  assert.match(section, /confirmLabel="Discard and reload"/);
+  // The editors report and clear their own entries.
+  assert.match(section, /onDirtyChange\?\.\(sectionId, unsaved\);/);
+  assert.match(section, /return \(\) => onDirtyChange\?\.\(sectionId, false\);/);
+  // Invalid JSON still counts as text a reload would discard.
+  assert.match(
+    section,
+    /const unsaved = entry\?\.hasValue === true && \(parsed\.ok \? !configValuesEqual\(parsed\.value, baseline\) : true\);/,
+  );
+});
+

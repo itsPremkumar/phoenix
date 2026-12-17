@@ -123,7 +123,7 @@ function tabLabel(id: CompletionTab): string {
 /**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
- * Inactive panels are hidden, not unmounted: the detail pane's reason,
+ * Inactive panels are hidden, not unmounted: the detail pane's reasons,
  * reviewer and verdict inputs survive a look at another tab.
  */
 function CompletionTabPanel(props: {
@@ -339,6 +339,8 @@ function GateRow(props: {
   onApprove?: (() => void) | undefined;
   onReview?: (() => void) | undefined;
   onRun?: (() => void) | undefined;
+  reviewDisabled?: boolean | undefined;
+  reviewDisabledReason?: string | undefined;
 }) {
   const gate = props.gate;
   // A gate that has never been checked is not a gate that failed. Both are
@@ -379,6 +381,8 @@ function GateRow(props: {
           {gate.kind === "manual_review" && props.onReview && (
             <Btn
               onClick={props.onReview}
+              disabled={props.reviewDisabled}
+              title={props.reviewDisabled ? props.reviewDisabledReason : undefined}
               ariaLabel="Review: record a human verdict, attributed to a named reviewer"
             >
               Review
@@ -395,6 +399,8 @@ function GateRow(props: {
           {props.onApprove && (
             <Btn
               onClick={props.onApprove}
+              disabled={props.reviewDisabled}
+              title={props.reviewDisabled ? props.reviewDisabledReason : undefined}
               ariaLabel="Approve: approve this gate's current definition - bound to its digest"
             >
               Approve
@@ -1178,12 +1184,20 @@ function DetailPane(props: {
   onClose: () => void;
 }) {
   const p = props;
-  const [reason, setReason] = useState("");
+  // One reason per verb: the cancel reason is not the block reason, and a gate
+  // decision has its own.
+  const [cancelReason, setCancelReason] = useState("");
+  const [blockReason, setBlockReason] = useState("");
+  const [reviewReason, setReviewReason] = useState("");
   const [reviewer, setReviewer] = useState("");
   const [verdict, setVerdict] = useState<"pass" | "fail">("pass");
 
   const summary = p.summary;
   const gates = p.gates;
+  // A review is evidence attributed to a person: with no name there is nobody
+  // to attribute it to, so the gate controls stay disabled rather than
+  // recording a placeholder.
+  const reviewerMissing = reviewer.trim() === "";
 
   return (
     <div
@@ -1285,14 +1299,12 @@ function DetailPane(props: {
             Recover
           </Btn>
           <label className="block space-y-1">
-            <span className="text-xs font-semibold">
-              Reason (cancel/block)
-            </span>
+            <span className="text-xs font-semibold">Cancel reason</span>
             <input
               className={`${inputCls} w-56`}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="why this stops"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="why this scope stops"
             />
           </label>
           <Btn
@@ -1300,7 +1312,7 @@ function DetailPane(props: {
             disabled={p.acting}
             onClick={() =>
               p.onAct("Cancelled the scope with the recorded reason.", () =>
-                cancelScope(p.scopeId, reason),
+                cancelScope(p.scopeId, cancelReason),
               )
             }
             ariaLabel="Cancel: cancel with a recorded reason - live tasks are abandoned, not verified"
@@ -1388,9 +1400,16 @@ function DetailPane(props: {
 
       {/* ── Tasks ───────────────────────────────────────────────────── */}
       <div className="rounded-xl border border-border/60">
-        <div className="px-3 py-2 border-b border-border/60 flex items-center justify-between gap-2">
+        <div className="px-3 py-2 border-b border-border/60 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold">Task DAG</span>
-          <span className="text-xs text-muted-foreground">
+          <input
+            className={`${inputCls} w-48`}
+            value={blockReason}
+            onChange={(e) => setBlockReason(e.target.value)}
+            placeholder="block reason (optional)"
+            aria-label="Block reason"
+          />
+          <span className="ml-auto text-xs text-muted-foreground">
             {p.tasks === null ? "not reported" : `${p.tasks.length} tasks`}
           </span>
         </div>
@@ -1429,7 +1448,7 @@ function DetailPane(props: {
                     blockTask(
                       p.scopeId,
                       task.task_id,
-                      reason || "blocked from the completion panel",
+                      blockReason.trim() || "blocked from the completion panel",
                     ),
                   )
                 }
@@ -1469,6 +1488,8 @@ function DetailPane(props: {
               <GateRow
                 key={gate.gate_id}
                 gate={gate}
+                reviewDisabled={reviewerMissing}
+                reviewDisabledReason="Enter a reviewer name in Review inputs first"
                 onRun={() =>
                   p.onAct(`Executed ${gate.gate_id}.`, () =>
                     runGate(p.scopeId, gate.gate_id),
@@ -1481,8 +1502,8 @@ function DetailPane(props: {
                       approveGate(
                         p.scopeId,
                         gate.gate_id,
-                        reviewer || "panel",
-                        reason,
+                        reviewer.trim(),
+                        reviewReason,
                       ),
                   )
                 }
@@ -1496,8 +1517,8 @@ function DetailPane(props: {
                               p.scopeId,
                               gate.gate_id,
                               verdict,
-                              reviewer || "panel",
-                              reason,
+                              reviewer.trim(),
+                              reviewReason,
                             ),
                         )
                     : undefined
@@ -1508,21 +1529,33 @@ function DetailPane(props: {
         )}
       </div>
 
-      {/* ── Review inputs (only when a manual-review gate exists) ───── */}
-      {gates !== null && gates.some((g) => g.kind === "manual_review") && (
+      {/* ── Review inputs (attribution for every gate decision) ─────── */}
+      {gates !== null && gates.length > 0 && (
         <SettingsCard
           title="Review inputs"
-          description="Shown because this scope has a manual-review gate."
+          description="Approve and Review are attributed to this reviewer; both stay disabled until a name is entered."
         >
           <SettingsRow
             label="Reviewer name"
-            description="A review lands as evidence attributed to this name — never as an automated pass."
+            description="A review lands as evidence attributed to this name — never as an automated pass. Required before a gate control enables."
           >
             <input
               className={`${inputCls} w-44`}
               value={reviewer}
               onChange={(e) => setReviewer(e.target.value)}
               placeholder="who is reviewing"
+              aria-required="true"
+            />
+          </SettingsRow>
+          <SettingsRow
+            label="Review reason"
+            description="Recorded with the gate approval or manual review; it is not the cancel or block reason."
+          >
+            <input
+              className={`${inputCls} w-56`}
+              value={reviewReason}
+              onChange={(e) => setReviewReason(e.target.value)}
+              placeholder="what was checked"
             />
           </SettingsRow>
           <SettingsRow

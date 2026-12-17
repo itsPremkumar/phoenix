@@ -135,3 +135,34 @@ test("the peers view is registered once in each of the three required places", (
   assert.match(chat, /SECTION_COMPONENTS\[view\]/);
   assert.match(chat, /<RegistrySection id=\{view\} \/>/);
 });
+
+// ---------------------------------------------------------------------------
+// A filtered-empty roster is not an empty one, and action errors are not reads.
+// ---------------------------------------------------------------------------
+
+test("a search with no matches is distinguished from an empty roster", () => {
+  // The empty state used to say "No peers reported" while the roster had
+  // peers that the filter simply excluded.
+  assert.match(section, /search\.trim\(\) !== "" && peers\.length > 0 \?/);
+  assert.match(section, /No peers match this search/);
+  assert.match(section, /Clear search/);
+  // The unfiltered empty state keeps its own caveat.
+  assert.match(section, /No peers reported/);
+  assert.match(section, /not proof that the Internet is unreachable/);
+});
+
+test("clipboard and mark-read failures do not land in the page error", () => {
+  // The page error box retries the whole network read, which is not the
+  // action that failed.
+  assert.match(section, /const \[actionError, setActionError\] = useState</);
+  const readFn = section.slice(section.indexOf("const runRead = async"), section.indexOf("const copyPairingCode"));
+  assert.ok(readFn.length > 0, "the mark-read handler is present");
+  assert.match(readFn, /setActionError\(\{/);
+  assert.doesNotMatch(readFn, /setError\(/);
+  const copyFn = section.slice(section.indexOf("const copyPairingCode"), section.indexOf("A count appears"));
+  assert.ok(copyFn.length > 0, "the clipboard handler is present");
+  assert.match(copyFn, /setActionError\(\{/);
+  assert.doesNotMatch(copyFn, /setError\(/);
+  // The page box still retries the network read only.
+  assert.match(section, /onRetry=\{\(\) => void refresh\(\)\}/);
+});

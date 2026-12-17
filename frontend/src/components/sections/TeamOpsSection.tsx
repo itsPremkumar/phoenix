@@ -1311,8 +1311,9 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
    * had. `POST /swarms/{id}/run-async` starts a background runner and
    * `POST /swarms/{id}/step` advances one scheduler tick, so a double-click
    * on "Run" started a second runner and on "Step" advanced the DAG twice —
-   * on the one surface whose job is running many agents at once. Guarded per
-   * swarm, so a second swarm is still operable.
+   * on the one surface whose job is running many agents at once. One request
+   * at a time: this names the acting swarm for its own label, and every
+   * swarm's verbs disable while it is set because the guard refuses them.
    */
   const [busySwarm, setBusySwarm] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Array<{ id: string; kind: string; status: string }>>([]);
@@ -1785,7 +1786,10 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
               // trip. `run-async` and `step` are the two that are not
               // idempotent: a second press inside the request window starts a
               // second background runner / advances the DAG a second tick.
+              // The guard allows one request at a time, so every swarm's verbs
+              // are locked while one is in flight; only the acting one says so.
               const busy = busySwarm === s.id;
+              const locked = busySwarm !== null;
               return (
               <div key={s.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1856,8 +1860,8 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                   {isRestartRecoverable(s) && (
                     <Btn
                       variant="ghost"
-                      disabled={busy}
-                      title={busy ? "A swarm request is still in flight" : "Cancel this recovered swarm; the reason is recorded on the plan"}
+                      disabled={locked}
+                      title={locked ? "A swarm request is still in flight" : "Cancel this recovered swarm; the reason is recorded on the plan"}
                       onClick={() => runSwarmAction(s.id, "cancel", { reason: "abandoned_after_restart" })}
                     >
                       Abandon
@@ -1867,8 +1871,14 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                     <Btn
                       key={a}
                       variant="ghost"
-                      disabled={busy}
-                      title={busy ? `A ${SWARM_ACTION_LABEL[a].toLowerCase()} request for this swarm is still in flight` : undefined}
+                      disabled={locked}
+                      title={
+                        busy
+                          ? `A ${SWARM_ACTION_LABEL[a].toLowerCase()} request for this swarm is still in flight`
+                          : locked
+                            ? "Another swarm's request is still in flight"
+                            : undefined
+                      }
                       onClick={() => runSwarmAction(s.id, a)}
                     >
                       {busy ? "Working…" : SWARM_ACTION_LABEL[a]}
@@ -2513,6 +2523,8 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
   const [notConfigured, setNotConfigured] = useState(false);
   /** Card id whose move is in flight — a double-click must not double-post. */
   const [busyCard, setBusyCard] = useState<string | null>(null);
+  /** Columns the operator asked to see in full; each otherwise renders 12 cards. */
+  const [expandedColumns, setExpandedColumns] = useState<Record<string, boolean>>({});
 
   const load = async () => {
     setLoading(true);
@@ -2616,7 +2628,7 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
             <div key={col.id} className="rounded-xl bg-muted/40 p-2 space-y-1.5">
               <p className="text-xs font-bold px-1">{col.label} ({col.items.length})</p>
               <p className="text-xs text-muted-foreground px-1 -mt-1">{col.hint}</p>
-              {col.items.slice(0, 12).map((t) => {
+              {col.items.slice(0, expandedColumns[col.id] ? col.items.length : 12).map((t) => {
                 const back = nextKanbanStatus(t.status, -1);
                 const fwd = nextKanbanStatus(t.status, 1);
                 const busy = busyCard === t.id;
@@ -2670,6 +2682,19 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                 );
               })}
               {col.items.length === 0 && <p className="text-xs text-muted-foreground px-1 py-2">No cards in this column</p>}
+              {col.items.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedColumns((current) => ({ ...current, [col.id]: !current[col.id] }))
+                  }
+                  className="w-full rounded bg-muted px-1 py-1 text-xs text-muted-foreground hover:bg-muted/70"
+                >
+                  {expandedColumns[col.id]
+                    ? "Show the first 12"
+                    : `Show all ${col.items.length} cards (12 shown)`}
+                </button>
+              )}
             </div>
         ))}
       </div>

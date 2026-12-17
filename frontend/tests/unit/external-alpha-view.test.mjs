@@ -168,9 +168,21 @@ test("the behaviour-trace empty state keeps the Gateway's caveat", () => {
   assert.match(section, /No behaviour traces recorded/);
 });
 
-test("an unavailable FTS5 build is stated, not silently degraded", () => {
-  assert.match(section, /no FTS5/);
+test("an unavailable full-text index is stated, not silently degraded", () => {
+  // The notice used to call this a "Python build" with "no FTS5": the runtime
+  // is the Rust Gateway and the store is SurrealDB, so the copy names neither.
+  assert.match(section, /no full-text index/);
   assert.match(section, /analytics\.fts_available/);
+  assert.doesNotMatch(section, /Python build|FTS5/);
+});
+
+test("the off-stream badge says what actually polls", () => {
+  // Only the conversation index re-reads every 10 s. Events and transcripts do
+  // not update without the live stream, so "Polling every 10s" claimed more
+  // than the code does.
+  assert.match(section, /Index polls every 10s/);
+  assert.match(section, /only the conversation index re-reads/);
+  assert.doesNotMatch(section, /Polling every 10s/);
 });
 
 test("analytics numbers are server-measured, not summed client-side", () => {

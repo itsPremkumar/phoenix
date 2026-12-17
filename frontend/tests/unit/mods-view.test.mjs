@@ -335,3 +335,11 @@ test("the client exposes every constant the section renders", () => {
     assert.ok(client.includes(`export const ${name}`), `${name} must be exported`);
   }
 });
+
+test("the acknowledgement describes a recorded decision, not a release", () => {
+  // The checkbox claimed approving released the parked action, while the same
+  // panel states a decision never starts, cancels or resumes a run.
+  assert.match(section, /Approving records an approval and rejecting records a/);
+  assert.match(section, /it does not start, cancel or\s+resume a run/);
+  assert.doesNotMatch(section, /Approving releases the action/);
+});

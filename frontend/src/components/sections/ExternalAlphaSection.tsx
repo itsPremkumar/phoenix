@@ -692,7 +692,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                         </Metric>
                       </div>
                       {!analytics.fts_available && (
-                        <Notice message="This Python build has no FTS5, so search falls back to a bounded substring scan. Search still works but is not ranked and matches whole words only." />
+                        <Notice message="The Gateway reported no full-text index, so search falls back to a bounded substring scan. Search still works but is not ranked and matches whole words only." />
                       )}
                     </div>
                   )}
@@ -918,14 +918,14 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
           <TabPanel id="timeline">
             <SettingsCard
               title="Live peer events"
-              description="The Gateway's peer-network stream as it arrives. Polling every 10 seconds is the fallback while the stream is off."
+              description="The Gateway's peer-network stream as it arrives. While the stream is off, only the conversation index re-reads (every 10 seconds) - events and transcripts stay as last read until you go live."
             >
               <div className="space-y-2 py-3">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Btn variant={live ? "primary" : "ghost"} onClick={() => setLive((previous) => !previous)}>
                     <CircleDot className="size-3.5" /> {live ? "Live — stop" : "Go live"}
                   </Btn>
-                  <Badge tone={live ? "green" : "gray"}>{live ? "Streaming" : "Polling every 10s"}</Badge>
+                  <Badge tone={live ? "green" : "gray"}>{live ? "Streaming" : "Index polls every 10s"}</Badge>
                   <Badge tone="gray">{events.length} events</Badge>
                 </div>
                 {gaps.map((gap, position) => (

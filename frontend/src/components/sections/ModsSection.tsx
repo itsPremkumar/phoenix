@@ -985,8 +985,9 @@ export function ModsSection() {
                                 onChange={(e) => setAcknowledged(e.target.checked)}
                               />
                               <span>
-                                I have read what this hold was parked for. Approving releases the action the holding mod refused to run on its own; rejecting
-                                keeps it refused. Either way the decision is recorded with my account as the operator.
+                                I have read what this hold was parked for. Approving records an approval and rejecting records a
+                                rejection; either way this only writes a decision to the hold store - it does not start, cancel or
+                                resume a run. The decision is recorded with my account as the operator.
                               </span>
                             </label>
                             <div className="flex items-center gap-2 flex-wrap">

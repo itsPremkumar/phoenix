@@ -115,6 +115,12 @@ export function PeerNetworkSection() {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * A failed operator action (clipboard, mark-read), kept apart from `error`:
+   * the page error's Retry re-reads the whole network, which is not the
+   * action that failed.
+   */
+  const [actionError, setActionError] = useState<{ message: string; retry: (() => void) | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showPairingCode, setShowPairingCode] = useState(false);
   const [search, setSearch] = useState("");
@@ -324,21 +330,26 @@ export function PeerNetworkSection() {
 
   const runRead = async (message: PeerMessage) => {
     if (message.direction !== "inbound" || message.read_at) return;
+    setActionError(null);
     try {
       const updated = await markPeerMessageRead(message.message_id);
       setMessages((current) => current.map((item) => (item.message_id === updated.message_id ? updated : item)));
     } catch (cause) {
-      setError(errMsg(cause));
+      setActionError({ message: `Could not mark the message read: ${errMsg(cause)}`, retry: () => void runRead(message) });
     }
   };
 
   const copyPairingCode = async () => {
     if (!status?.pairing_code) return;
+    setActionError(null);
     try {
       await navigator.clipboard.writeText(status.pairing_code);
       setNotice("Pairing code copied. Share it only through a channel you trust.");
     } catch {
-      setError("The browser did not allow clipboard access; reveal and copy the code manually.");
+      setActionError({
+        message: "The browser did not allow clipboard access; reveal and copy the code manually.",
+        retry: () => void copyPairingCode(),
+      });
     }
   };
 
@@ -388,6 +399,12 @@ export function PeerNetworkSection() {
         />
 
         {notice && <Notice message={notice} />}
+        {actionError && (
+          <ErrorBox
+            message={`Phoenix Network action: ${actionError.message}`}
+            onRetry={actionError.retry ?? undefined}
+          />
+        )}
         {error && <ErrorBox message={`Phoenix Network: ${error}`} onRetry={() => void refresh()} />}
 
         {/* ── Network ─────────────────────────────────────────────────── */}
@@ -481,7 +498,21 @@ export function PeerNetworkSection() {
               <StateBoundary
                 loading={loading && peers.length === 0}
                 empty={!loading && filteredPeers.length === 0}
-                emptyState={<EmptyState title="No peers reported" hint="Run LAN discovery or pair a manually addressed peer. An empty result is not proof that the Internet is unreachable." />}
+                emptyState={
+                  search.trim() !== "" && peers.length > 0 ? (
+                    <EmptyState
+                      title="No peers match this search"
+                      hint={`The roster has ${peers.length} peer${peers.length === 1 ? "" : "s"}; none match "${search.trim()}". This filters the roster — it is not a report that no peers exist.`}
+                      action={
+                        <Btn variant="ghost" onClick={() => setSearch("")}>
+                          Clear search
+                        </Btn>
+                      }
+                    />
+                  ) : (
+                    <EmptyState title="No peers reported" hint="Run LAN discovery or pair a manually addressed peer. An empty result is not proof that the Internet is unreachable." />
+                  )
+                }
                 skeleton={<SkeletonList rows={3} />}
               >
                 <div className="space-y-2">

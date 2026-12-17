@@ -129,7 +129,15 @@ export function RuntimeConfigSection() {
   const [reloadBusy, setReloadBusy] = useState(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
   const [reloadNotice, setReloadNotice] = useState<string | null>(null);
+  const [confirmReload, setConfirmReload] = useState(false);
+  /** Section id → the editor holds text that a reload would discard. */
+  const [unsavedSections, setUnsavedSections] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<RuntimeTab>("models");
+
+  const onDirtyChange = useCallback((id: string, unsaved: boolean) => {
+    setUnsavedSections((current) => (current[id] === unsaved ? current : { ...current, [id]: unsaved }));
+  }, []);
+  const unsavedCount = Object.values(unsavedSections).filter(Boolean).length;
 
   const onSaved = useCallback((entry: RuntimeConfigEntry) => {
     setSavedEntries((current) => ({ ...current, [entry.section]: entry }));
@@ -165,6 +173,7 @@ export function RuntimeConfigSection() {
         return;
       }
       setSavedEntries({});
+      setUnsavedSections({});
       reload();
       setReloadNotice(
         result.applied === true
@@ -193,6 +202,7 @@ export function RuntimeConfigSection() {
         label={row.label}
         entry={entry}
         onSaved={onSaved}
+        onDirtyChange={onDirtyChange}
       />
     );
   };
@@ -205,7 +215,14 @@ export function RuntimeConfigSection() {
           description="Edit the configuration the Gateway serves, rotate provider keys, or re-read the files on disk."
           leading={<SlidersHorizontal className="size-5 text-primary" />}
           actions={
-            <Btn variant="ghost" onClick={() => void reloadFromDisk()} disabled={reloadBusy}>
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                if (unsavedCount > 0) setConfirmReload(true);
+                else void reloadFromDisk();
+              }}
+              disabled={reloadBusy}
+            >
               {reloadBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
               Reload from disk
             </Btn>
@@ -251,6 +268,7 @@ export function RuntimeConfigSection() {
                 key={`ui:${workspaceEntry?.version ?? "none"}:${workspaceEntry?.updatedAt ?? "none"}`}
                 entry={workspaceEntry}
                 onSaved={onSaved}
+                onDirtyChange={onDirtyChange}
               />
             </TabPanel>
 
@@ -274,6 +292,19 @@ export function RuntimeConfigSection() {
             </TabPanel>
           </>
         )}
+
+        <ConfirmDialog
+          open={confirmReload}
+          onCancel={() => setConfirmReload(false)}
+          onConfirm={() => {
+            setConfirmReload(false);
+            void reloadFromDisk();
+          }}
+          title="Reload from disk and discard unsaved edits?"
+          description={`${unsavedCount} editor${unsavedCount === 1 ? "" : "s"} hold text that is not saved to the Gateway. Reloading re-reads every section from disk and discards that text.`}
+          confirmLabel="Discard and reload"
+          destructive
+        />
       </div>
     </div>
   );
@@ -286,11 +317,13 @@ function SectionEditor({
   label,
   entry,
   onSaved,
+  onDirtyChange,
 }: {
   sectionId: string;
   label: string;
   entry: RuntimeConfigEntry | null;
   onSaved: (entry: RuntimeConfigEntry) => void;
+  onDirtyChange?: ((sectionId: string, unsaved: boolean) => void) | undefined;
 }) {
   const [text, setText] = useState(() => (entry?.hasValue ? configEditorText(entry.value) : ""));
   const [baseline, setBaseline] = useState<unknown>(entry?.hasValue ? entry.value : undefined);
@@ -301,6 +334,14 @@ function SectionEditor({
 
   const parsed = useMemo(() => parseConfigEditorText(text), [text]);
   const dirty = parsed.ok && entry?.hasValue === true && !configValuesEqual(parsed.value, baseline);
+  // Invalid JSON is still text the operator wrote and a reload would discard.
+  const unsaved = entry?.hasValue === true && (parsed.ok ? !configValuesEqual(parsed.value, baseline) : true);
+
+  useEffect(() => {
+    onDirtyChange?.(sectionId, unsaved);
+    return () => onDirtyChange?.(sectionId, false);
+  }, [onDirtyChange, sectionId, unsaved]);
+
   const sanitized = parsed.ok ? sanitizeConfigValue(parsed.value) : undefined;
   const stripped = parsed.ok && !configValuesEqual(sanitized, parsed.value);
 
@@ -401,8 +442,8 @@ function SectionEditor({
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
               {saving ? "Saving" : "Save section"}
             </Btn>
-            <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
-              {dirty ? "Unsaved changes" : "In sync with the Gateway"}
+            <span className={`text-xs ${!parsed.ok ? "text-destructive" : dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
+              {!parsed.ok ? "Invalid JSON — this text is not saved" : dirty ? "Unsaved changes" : "In sync with the Gateway"}
             </span>
           </div>
 
@@ -436,9 +477,11 @@ function SectionEditor({
 function UiDefaultsCard({
   entry,
   onSaved,
+  onDirtyChange,
 }: {
   entry: RuntimeConfigEntry | null;
   onSaved: (entry: RuntimeConfigEntry) => void;
+  onDirtyChange?: ((sectionId: string, unsaved: boolean) => void) | undefined;
 }) {
   const defaults = useMemo(() => normalizeUiDefaults(entry?.value), [entry?.value]);
   const [overrides, setOverrides] = useState<UiOverrides>({});
@@ -507,6 +550,30 @@ function UiDefaultsCard({
   const problems = uiDefaultsProblems(edited);
   const effective = resolveUiDefaults(edited, overrides);
   const dirty = !configValuesEqual(uiDefaultsDocument(edited), uiDefaultsDocument(defaults));
+
+  // The card's fields compared as raw text: `dirty` round-trips through
+  // normalisation, so unparsable input that normalises to the default would
+  // otherwise look untouched even though a reload would discard it.
+  const fieldsChanged =
+    themeId !== (defaults.themeId ?? "") ||
+    locale !== (defaults.locale ?? "") ||
+    pageSize !== (defaults.pageSize === null ? "" : String(defaults.pageSize)) ||
+    defaultPageSize !==
+      (defaults.pagination.defaultPageSize === null ? "" : String(defaults.pagination.defaultPageSize)) ||
+    maxPageSize !==
+      (defaults.pagination.maxPageSize === null ? "" : String(defaults.pagination.maxPageSize)) ||
+    listRefreshMs !==
+      (defaults.refresh.listRefreshMs === null ? "" : String(defaults.refresh.listRefreshMs)) ||
+    backoffBaseMs !==
+      (defaults.refresh.pollBackoffBaseMs === null ? "" : String(defaults.refresh.pollBackoffBaseMs)) ||
+    backoffMaxMs !==
+      (defaults.refresh.pollBackoffMaxMs === null ? "" : String(defaults.refresh.pollBackoffMaxMs));
+  const unsaved = entry !== null && (fieldsChanged || dirty || problems.length > 0);
+
+  useEffect(() => {
+    onDirtyChange?.("ui-defaults", unsaved);
+    return () => onDirtyChange?.("ui-defaults", false);
+  }, [onDirtyChange, unsaved]);
 
   const save = async () => {
     if (entry === null || problems.length > 0 || saving || !dirty) return;

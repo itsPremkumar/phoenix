@@ -361,3 +361,26 @@ test("each tab renders a labelled tabpanel from the same label source", () => {
   // throw away the detail pane's reason/reviewer/verdict inputs.
   assert.match(section, /hidden=\{!props\.active\}/);
 });
+
+/* ── Attribution and per-verb reasons ───────────────────────────────────── */
+
+test("gate approvals and reviews require a named reviewer", () => {
+  // An empty name used to be recorded as the reviewer "panel" - an
+  // attribution to nobody.
+  assert.match(section, /const reviewerMissing = reviewer\.trim\(\) === "";/);
+  assert.match(section, /reviewDisabled=\{reviewerMissing\}/);
+  assert.match(section, /disabled=\{props\.reviewDisabled\}/);
+  assert.doesNotMatch(section, /reviewer \|\| "panel"/);
+});
+
+test("cancel, block and gate review each own their reason", () => {
+  // One field fed cancelScope, blockTask, approveGate and reviewGate.
+  assert.match(section, /const \[cancelReason, setCancelReason\] = useState\(""\);/);
+  assert.match(section, /const \[blockReason, setBlockReason\] = useState\(""\);/);
+  assert.match(section, /const \[reviewReason, setReviewReason\] = useState\(""\);/);
+  assert.match(section, /cancelScope\(p\.scopeId, cancelReason\)/);
+  assert.match(section, /blockReason\.trim\(\) \|\| "blocked from the completion panel"/);
+  assert.match(section, /approveGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/);
+  assert.match(section, /reviewGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*verdict,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/);
+  assert.doesNotMatch(section, /Reason \(cancel\/block\)/);
+});

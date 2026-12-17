@@ -18,7 +18,7 @@
 //   * Inbox reads default to mark_as_read=false so viewing never consumes messages.
 //   * Failures surface the gateway's detail (the shared API client carries it); an
 //     unavailable subsystem renders its real error, never an empty success.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   listA2ACards,
   registerA2ACard,
@@ -205,6 +205,7 @@ function A2APanel(props: { refreshKey: number }) {
   const [delegateForm, setDelegateForm] = useState({ target_agent_id: "", task_objective: "", context_data: "", deadline_seconds: "120" });
   const [delegation, setDelegation] = useState<A2ADelegation | null>(null);
   const [delegateError, setDelegateError] = useState<string | null>(null);
+  const [registerError, setRegisterError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -225,6 +226,7 @@ function A2APanel(props: { refreshKey: number }) {
 
   const registerCard = async () => {
     setBusy(true);
+    setRegisterError(null);
     try {
       const res = await registerA2ACard({
         agent_id: cardForm.agent_id.trim(),
@@ -238,7 +240,9 @@ function A2APanel(props: { refreshKey: number }) {
       setShowRegister(false);
       await load();
     } catch (e) {
-      setError(errMsg(e));
+      // A failed write is its own error: sharing the registry read's error box
+      // replaced a successfully-read card list with the registration failure.
+      setRegisterError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -313,6 +317,9 @@ function A2APanel(props: { refreshKey: number }) {
             <Btn disabled={busy || !cardForm.agent_id || !cardForm.name} onClick={registerCard}>
               Register
             </Btn>
+            {registerError && (
+              <ErrorBox message={`Registration failed: ${registerError}`} onRetry={() => void registerCard()} />
+            )}
           </div>
         )}
 
@@ -415,25 +422,40 @@ function MessagesPanel(props: { refreshKey: number }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  /** Bumped per roster read so a slow answer for an older thread id is dropped. */
+  const rosterReadRef = useRef(0);
+
   const loadRoster = useCallback(async () => {
-    if (!threadId.trim()) {
+    const id = threadId.trim();
+    const read = ++rosterReadRef.current;
+    if (!id) {
       setRoster(null);
       setRosterError(null);
+      setRosterLoading(false);
       return;
     }
     setRosterLoading(true);
     try {
-      setRoster(await listAgentRoster(threadId.trim()));
+      const next = await listAgentRoster(id);
+      if (read !== rosterReadRef.current) return; // a newer id is already being read
+      setRoster(next);
       setRosterError(null);
     } catch (e) {
+      if (read !== rosterReadRef.current) return;
       setRosterError(errMsg(e));
     } finally {
-      setRosterLoading(false);
+      if (read === rosterReadRef.current) setRosterLoading(false);
     }
   }, [threadId]);
 
+  // Typing an id is not a request to read it on every keystroke: wait for a
+  // pause, and drop any answer a later id superseded. The Load roster button
+  // still reads immediately.
   useEffect(() => {
-    void loadRoster();
+    const timer = window.setTimeout(() => {
+      void loadRoster();
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [loadRoster, props.refreshKey]);
 
   const register = async () => {
@@ -650,56 +672,67 @@ function DeliveriesPanel(props: { refreshKey: number }) {
     }
   }, []);
 
-  const loadDeliveries = useCallback(async () => {
-    if (!taskId.trim()) {
+  /** Bumped per task-scoped read so a slow answer for an older id is dropped. */
+  const taskReadRef = useRef(0);
+
+  /**
+   * Re-read the task-scoped plane (deliveries + incidents) as one generation.
+   * Both reads answer for the same task id, so a late pair from a previous id
+   * must not overwrite the current one.
+   */
+  const readTask = useCallback(async () => {
+    const id = taskId.trim();
+    const read = ++taskReadRef.current;
+    if (!id) {
       setDeliveries(null);
       setDeliveriesError(null);
+      setIncidents([]);
+      setIncidentsError(null);
+      setDeliveriesLoading(false);
+      setIncidentsLoading(false);
       return;
     }
     setDeliveriesLoading(true);
-    try {
-      setDeliveries(await listTaskDeliveries(taskId.trim()));
-      setDeliveriesError(null);
-    } catch (e) {
-      setDeliveriesError(errMsg(e));
-    } finally {
-      setDeliveriesLoading(false);
-    }
-  }, [taskId]);
-
-  const loadIncidents = useCallback(async () => {
-    if (!taskId.trim()) {
-      setIncidents([]);
-      setIncidentsError(null);
-      return;
-    }
     setIncidentsLoading(true);
-    try {
-      setIncidents((await listTaskIncidents(taskId.trim(), unresolvedOnly)).incidents);
-      setIncidentsError(null);
-    } catch (e) {
-      setIncidentsError(errMsg(e));
-    } finally {
-      setIncidentsLoading(false);
+    const [nextDeliveries, nextIncidents] = await Promise.allSettled([
+      listTaskDeliveries(id),
+      listTaskIncidents(id, unresolvedOnly),
+    ]);
+    if (read !== taskReadRef.current) return; // a newer id is already being read
+    if (nextDeliveries.status === "fulfilled") {
+      setDeliveries(nextDeliveries.value);
+      setDeliveriesError(null);
+    } else {
+      setDeliveriesError(errMsg(nextDeliveries.reason));
     }
+    if (nextIncidents.status === "fulfilled") {
+      setIncidents(nextIncidents.value.incidents);
+      setIncidentsError(null);
+    } else {
+      setIncidentsError(errMsg(nextIncidents.reason));
+    }
+    setDeliveriesLoading(false);
+    setIncidentsLoading(false);
   }, [taskId, unresolvedOnly]);
 
   useEffect(() => {
     void loadBlueprints();
   }, [loadBlueprints, props.refreshKey]);
 
+  // Typing a task id is not a request to read it on every keystroke: wait for
+  // a pause, and drop any answer a later id superseded. The Load button and
+  // the claim/mark actions still read immediately.
   useEffect(() => {
-    void loadDeliveries();
-  }, [loadDeliveries, props.refreshKey]);
-
-  useEffect(() => {
-    void loadIncidents();
-  }, [loadIncidents, props.refreshKey]);
+    const timer = window.setTimeout(() => {
+      void readTask();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [readTask, props.refreshKey]);
 
   /** Re-read every delivery-plane read, as the single baseline `load` did. */
   const reload = useCallback(async () => {
-    await Promise.all([loadBlueprints(), loadDeliveries(), loadIncidents()]);
-  }, [loadBlueprints, loadDeliveries, loadIncidents]);
+    await Promise.all([loadBlueprints(), readTask()]);
+  }, [loadBlueprints, readTask]);
 
   // The ledger header must not print a bare "0" for a state that was never
   // measured. An error is checked first: a failed read outranks the last good
@@ -829,7 +862,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
             empty={deliveries ? <EmptyState title="No delivery records for this task" hint="Claim an occurrence below to create the first record." /> : null}
             loading={deliveriesLoading}
             error={deliveriesError}
-            onRetry={() => void loadDeliveries()}
+            onRetry={() => void readTask()}
           />
         </div>
         <div className="grid gap-2 py-3 md:grid-cols-2">
@@ -915,7 +948,7 @@ function DeliveriesPanel(props: { refreshKey: number }) {
               />
             }
             skeleton={<SkeletonList rows={2} />}
-            onRetry={() => void loadIncidents()}
+            onRetry={() => void readTask()}
           >
             <ul className="space-y-1.5 text-xs">
               {incidents.map((inc, i) => (

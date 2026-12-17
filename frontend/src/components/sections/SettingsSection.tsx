@@ -96,7 +96,6 @@ import { errMsg } from "@/lib/http";
 import { branding } from "@/lib/branding";
 import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
 import { useAsyncRead } from "@/lib/use-async-read";
-import { readAutoplayEnabled, writeAutoplayEnabled } from "@/lib/voice";
 import {
   checkForEvolutionUpdate,
   getEvolutionUpdateState,
@@ -247,12 +246,7 @@ export function SettingsSection({
     }
   }, [currentModel]);
 
-  // Voice & Speakers: observed multimodal capabilities + local autoplay preference.
-  const [voiceAutoplay, setVoiceAutoplay] = useState(false);
-
-  useEffect(() => {
-    setVoiceAutoplay(readAutoplayEnabled());
-  }, []);
+  // Voice & Speakers: observed multimodal capabilities.
 
   // `toReason` preserves this read's original inline-ternary wording exactly
   // (the hook's `errMsg` default would change the non-Error text).
@@ -1490,7 +1484,7 @@ export function SettingsSection({
                 </div>
                 <div>
                   <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
-                    Base URL *
+                    Base URL
                   </label>
                   <input
                     type="text"
@@ -1499,6 +1493,9 @@ export function SettingsSection({
                     placeholder={ollamaBaseUrl()}
                     className="w-full text-xs bg-muted/50 border border-border/70 rounded-lg px-2.5 py-1.5 text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary"
                   />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Optional: blank uses the Ollama URL ({ollamaBaseUrl()}).
+                  </p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold uppercase text-muted-foreground block mb-1">
@@ -1685,13 +1682,14 @@ export function SettingsSection({
               <div className="flex items-center gap-2 flex-wrap py-3">
                 <Btn
                   variant="ghost"
+                  title="A normal page reload - it re-fetches the app, but does not bypass the browser cache"
                   onClick={() => {
                     if (typeof window !== "undefined") {
                       window.location.reload();
                     }
                   }}
                 >
-                  <RefreshCw className="size-3.5" /> Hard Reload Web App
+                  <RefreshCw className="size-3.5" /> Reload Web App
                 </Btn>
                 <Btn
                   variant="ghost"
@@ -1720,23 +1718,6 @@ export function SettingsSection({
                   <SkeletonList rows={3} />
                 ) : (
                   <div className="space-y-3">
-                    <label className="flex items-start gap-2 text-sm text-foreground cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={voiceAutoplay}
-                        onChange={(e) => {
-                          setVoiceAutoplay(e.target.checked);
-                          writeAutoplayEnabled(e.target.checked);
-                        }}
-                        className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary/40 cursor-pointer"
-                      />
-                      <span>
-                        Autoplay replies
-                        <span className="block text-xs text-muted-foreground">
-                          Saved in this browser; automatic playback of new replies is not wired in this build — use the speaker button on any answer.
-                        </span>
-                      </span>
-                    </label>
                     {voiceReport.voice.enabled ? (
                       <p className="text-xs text-muted-foreground">
                         {/* Wake word is configuration: an engine that was never

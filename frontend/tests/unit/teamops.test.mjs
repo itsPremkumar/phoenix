@@ -237,3 +237,43 @@ test("swarmAction forwards an explicit body (the abandon reason) and posts to th
     { path: "/swarms/swm-1/resume", method: "POST", payload: {} },
   ]);
 });
+
+// ── The rendered swarm list and work board ─────────────────────────────────
+
+const component = readFileSync(
+  new URL("../../src/components/sections/TeamOpsSection.tsx", import.meta.url),
+  "utf8",
+);
+
+test("every swarm verb is locked while one swarm request is in flight", () => {
+  // The guard refuses a second request (`if (busySwarm) return;`), so the
+  // buttons of every other swarm must be disabled too - they used to look
+  // enabled and do nothing.
+  assert.match(component, /if \(busySwarm\) return;/);
+  assert.match(component, /const locked = busySwarm !== null;/);
+  const verbs = component.slice(
+    component.indexOf("swarmActions(s.status).map"),
+    component.indexOf("{openSwarmBoard", component.indexOf("swarmActions(s.status).map")),
+  );
+  assert.ok(verbs.length > 0, "the swarm verb block is present");
+  assert.match(verbs, /disabled=\{locked\}/);
+  assert.doesNotMatch(verbs, /disabled=\{busy\}/);
+  // Only the acting swarm says it is working.
+  assert.match(verbs, /\{busy \? "Working…" : SWARM_ACTION_LABEL\[a\]\}/);
+});
+
+test("the work board discloses its 12-card cap and can show the rest", () => {
+  // The column header counted every card while only 12 were rendered and
+  // nothing said so.
+  assert.match(
+    component,
+    /const \[expandedColumns, setExpandedColumns\] = useState<Record<string, boolean>>\(\{\}\);/,
+  );
+  assert.match(
+    component,
+    /col\.items\.slice\(0, expandedColumns\[col\.id\] \? col\.items\.length : 12\)/,
+  );
+  assert.match(component, /Show all \$\{col\.items\.length\} cards \(12 shown\)/);
+  assert.match(component, /"Show the first 12"/);
+});
+

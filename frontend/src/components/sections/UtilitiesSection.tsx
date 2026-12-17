@@ -8,6 +8,7 @@ import {
   EmptyState,
   ErrorBox,
   Field,
+  NOT_REPORTED,
   Notice,
   SkeletonList,
   StatCard,
@@ -617,6 +618,11 @@ function SearchPanel() {
 
 /* ══ Learning ══════════════════════════════════════════════════════ */
 
+/** A count the server sent, or the shared marker when the field was omitted. */
+function countText(value: number | undefined): string {
+  return value === undefined ? NOT_REPORTED : String(value);
+}
+
 function LearningPanel() {
   const [graph, setGraph] = useState<LearningGraph | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -655,11 +661,11 @@ function LearningPanel() {
             onRetry={() => void load()}
           >
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-              <StatCard label="nodes" value={String(stats.nodes ?? 0)} />
-              <StatCard label="edges" value={String(stats.edges ?? 0)} />
-              <StatCard label="linked" value={String(stats.linked_nodes ?? 0)} />
-              <StatCard label="agent-created" value={String(stats.agent_created ?? 0)} />
-              <StatCard label="categories" value={String(stats.categories ?? 0)} />
+              <StatCard label="nodes" value={countText(stats.nodes)} />
+              <StatCard label="edges" value={countText(stats.edges)} />
+              <StatCard label="linked" value={countText(stats.linked_nodes)} />
+              <StatCard label="agent-created" value={countText(stats.agent_created)} />
+              <StatCard label="categories" value={countText(stats.categories)} />
             </div>
           </StateBoundary>
         </div>
