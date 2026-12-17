@@ -128,7 +128,19 @@ export interface AgentSummaryInput {
   performanceBasis: string | null;
   lastActive: string | null;
   unread: number | null;
-  unreadSource: string | null;
+}
+
+/**
+ * The route's own words for "nothing has run yet".
+ *
+ * The live route sends `no_runs`; older payloads said
+ * `no recorded runs - unverified`. Either sentence means there is no run
+ * history to compute a rate from, so a `0` beside it is arithmetic, not a
+ * measured failure rate.
+ */
+function isNoRunsBasis(basis: string | null): boolean {
+  if (!basis) return false;
+  return /^no[ _](?:recorded[ _])?runs?\b/i.test(basis.trim());
 }
 
 const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
@@ -160,10 +172,16 @@ export function buildAgentSummary(input: AgentSummaryInput): AgentSummaryItem[] 
   };
   if (input.lastActive) lastActiveItem.title = input.lastActive;
 
-  // A rate the server could not measure is "not measured", never `0%`:
-  // `no_runs` means nothing has run yet, and a 0% would read as a failing
-  // history the Gateway never reported.
-  const noRuns = input.performanceBasis?.trim().toLowerCase() === "no_runs";
+  // A rate the server could not measure is "no runs yet", never `0%`: the
+  // route answers `success_rate_percent: 0` when nothing has ever run, and a
+  // 0% would read as a failing history the Gateway never reported. A real 0%
+  // (runs exist, all failed) still renders as 0%.
+  const noRuns = isNoRunsBasis(input.performanceBasis);
+  const rateValue = noRuns
+    ? "no runs yet"
+    : input.successRatePercent === null
+      ? "not measured"
+      : `${input.successRatePercent}%`;
   return [
     {
       label: "Tasks",
@@ -171,18 +189,17 @@ export function buildAgentSummary(input: AgentSummaryInput): AgentSummaryItem[] 
       sub:
         input.tasks === null
           ? "the board count was not reported"
-          : input.boardTotal === null
-            ? "assigned on the board"
-            : `${input.boardTotal} on the board`,
+          : "assigned to this bot",
+      // The board's total is a different fact from this bot's share, so it
+      // never sits under the assigned count as if it were that count's
+      // remainder; it stays available on hover and in the Board tasks section.
+      ...(input.tasks !== null && input.boardTotal !== null
+        ? { title: `${input.boardTotal} task${input.boardTotal === 1 ? "" : "s"} on the board in total` }
+        : {}),
     },
     {
       label: "Success rate",
-      value:
-        input.successRatePercent === null
-          ? noRuns
-            ? "no runs yet"
-            : "not measured"
-          : `${input.successRatePercent}%`,
+      value: rateValue,
       sub: noRuns
         ? "nothing has run, so there is no rate to fail"
         : (input.performanceBasis ?? (input.successRatePercent === null ? "no measured value" : "measured runs")),
@@ -191,12 +208,7 @@ export function buildAgentSummary(input: AgentSummaryInput): AgentSummaryItem[] 
     {
       label: "Unread",
       value: input.unread === null ? "not reported" : String(input.unread),
-      sub:
-        input.unread === null
-          ? "no unread count reported"
-          : input.unreadSource
-            ? `from ${input.unreadSource}`
-            : "unread messages",
+      sub: input.unread === null ? "no unread count reported" : "unread messages",
     },
   ];
 }

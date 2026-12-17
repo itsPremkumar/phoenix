@@ -25,6 +25,7 @@ import {
   fetchBotSettings,
 } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
+import type { BotProfile } from "@/types/bots";
 
 import { ChatSettingsForm } from "./ChatSettingsForm";
 import { GeneralSettingsForm } from "./GeneralSettingsForm";
@@ -74,6 +75,14 @@ export interface BotSettingsPanelProps {
   registered?: Partial<Record<BotSettingsSlot, ReactNode>>;
   /** One more registered block, rendered under an "Extensions" entry. */
   children?: ReactNode;
+  /**
+   * The bot profile the page already read. The General form uses it as the
+   * known fallback for fields the settings store has not reported, so the
+   * same identity the header shows is never painted as blank here.
+   */
+  profile?: BotProfile | null;
+  /** Whether the profile read actually answered (separates "empty" from "unknown"). */
+  profileKnown?: boolean;
 }
 
 function NavButton(props: {
@@ -87,20 +96,20 @@ function NavButton(props: {
       type="button"
       onClick={props.onClick}
       aria-current={props.active ? "page" : undefined}
-      title={props.unreported ? "The Gateway has not reported this section yet." : undefined}
+      title={props.unreported ? "Nothing is stored for this section yet. Open it to set values." : undefined}
       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs ${
         props.active ? "bg-primary/10 font-semibold text-primary" : "text-muted-foreground hover:bg-muted/40"
       }`}
     >
       <span>{props.label}</span>
       {props.unreported && (
-        <span className="shrink-0 text-xs font-normal text-muted-foreground">not reported</span>
+        <span className="shrink-0 text-xs font-normal text-muted-foreground">not set</span>
       )}
     </button>
   );
 }
 
-export function BotSettingsPanel({ name, registered, children }: BotSettingsPanelProps) {
+export function BotSettingsPanel({ name, registered, children, profile, profileKnown }: BotSettingsPanelProps) {
   const [requested, setRequested] = useState<SettingsSectionId>("general");
 
   const overview = useAsyncRead({
@@ -121,7 +130,13 @@ export function BotSettingsPanel({ name, registered, children }: BotSettingsPane
   const active: SettingsSectionId = available.has(requested) ? requested : "general";
 
   const content: Record<SettingsSectionId, ReactNode> = {
-    general: <GeneralSettingsForm name={name} />,
+    general: (
+      <GeneralSettingsForm
+        name={name}
+        profile={profile ?? null}
+        profileKnown={profileKnown ?? false}
+      />
+    ),
     instructions: <InstructionsEditor name={name} />,
     chat: <ChatSettingsForm name={name} />,
     memory: <MemoryContextPanel name={name} />,
@@ -149,16 +164,16 @@ export function BotSettingsPanel({ name, registered, children }: BotSettingsPane
                 failure: say so once, neutrally, instead of echoing it as an
                 error from every panel that reads the index. */}
             {/not implemented|does not serve this route/i.test(overview.read.reason)
-              ? "This runtime does not implement the settings index yet."
-              : <>The settings index could not be read: <span className="font-mono">{overview.read.reason}</span>.</>}{" "}
-            Each panel below still reads its own section.
+              ? "This runtime does not implement per-bot settings yet."
+              : <>The settings list could not be read: <span className="font-mono">{overview.read.reason}</span>.</>}{" "}
+            Each panel below still loads its own settings.
           </p>
         )}
-        {overview.read.state === "ok" && (
+        {/* Nothing stored is the normal first-run state: the nav's "not set"
+            markers already say it, so there is no jargon line to print. */}
+        {overview.read.state === "ok" && overview.read.value.reportedSections.length > 0 && (
           <p className="mt-1 text-xs text-muted-foreground">
-            {overview.read.value.reportedSections.length
-              ? `Stored sections reported: ${overview.read.value.reportedSections.join(", ")}.`
-              : "The Gateway reported no stored sections; each panel below reads its own section."}
+            Stored sections reported: {overview.read.value.reportedSections.join(", ")}.
           </p>
         )}
       </header>

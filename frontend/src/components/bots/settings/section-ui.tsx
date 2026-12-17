@@ -62,6 +62,8 @@ export function TextField(props: {
   hint?: string;
   value: string | undefined;
   placeholder?: string;
+  /** Shown when the value is absent; defaults to the honest "not reported". */
+  emptyPlaceholder?: string;
   onChange: (value: string) => void;
 }) {
   return (
@@ -69,7 +71,9 @@ export function TextField(props: {
       <input
         className={inputCls}
         value={props.value ?? ""}
-        placeholder={props.value === undefined ? "not reported" : props.placeholder}
+        placeholder={
+          props.value === undefined ? (props.emptyPlaceholder ?? "not reported") : props.placeholder
+        }
         onChange={(event) => props.onChange(event.target.value)}
       />
     </Field>

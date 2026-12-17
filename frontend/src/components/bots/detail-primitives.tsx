@@ -170,10 +170,18 @@ export function BotStatusBadge({ status }: { status: string | null }) {
 export function SmokeBadge({ badge }: { badge: BotSmokeBadgeView }) {
   const tone: Tone =
     badge.state === "passed" ? "good" : badge.state === "failed" ? "bad" : badge.state === "timeout" ? "warn" : "neutral";
+  // "created · unverified" is a claim about what was never measured, so it
+  // needs a sentence: unverified means no probe has been recorded, not that
+  // the bot failed one. A recorded verdict keeps its own detail.
+  const title =
+    badge.detail ??
+    (badge.state === "unverified"
+      ? "No smoke probe has been recorded for this bot, so its runtime behavior is unverified. Run one from More → Run smoke."
+      : undefined);
   return (
     <span
       className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS[tone]}`}
-      title={badge.detail ?? undefined}
+      title={title}
     >
       {badge.label}
       {badge.runId && <span className="ml-1 font-mono opacity-80">{badge.runId}</span>}

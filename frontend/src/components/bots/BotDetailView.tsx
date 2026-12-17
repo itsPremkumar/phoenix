@@ -383,22 +383,15 @@ export function BotDetailView({ name }: { name: string }) {
   const successRatePercent = performance?.state === "ok" ? performance.value.success_rate_percent : null;
   const performanceBasis = performance?.state === "ok" ? performance.value.basis : null;
 
-  // Unread comes from the first read that actually reported it, and the tile
-  // says which one. Falling back across reads is honest only because the
-  // source is named; defaulting to 0 would not be.
+  // Unread comes from the first read that actually reported it. Each read
+  // measures the same thing (unread messages), so falling back across them is
+  // honest; defaulting to 0 would not be.
   const profileUnread = profile?.state === "ok" ? (profile.value.unread_count ?? null) : null;
-  let unreadCount: number | null = profileUnread;
-  let unreadSource: string | null = profileUnread === null ? null : "the bot profile";
   const chatRead = bundle?.chat;
-  if (unreadCount === null && chatRead?.state === "ok" && chatRead.value.unread_count !== null) {
-    unreadCount = chatRead.value.unread_count;
-    unreadSource = "chat history";
-  }
+  const chatUnread = chatRead?.state === "ok" ? chatRead.value.unread_count : null;
   const inboxRead = bundle?.inbox;
-  if (unreadCount === null && inboxRead?.state === "ok" && inboxRead.value.unread_count !== null) {
-    unreadCount = inboxRead.value.unread_count;
-    unreadSource = "the inbox";
-  }
+  const inboxUnread = inboxRead?.state === "ok" ? inboxRead.value.unread_count : null;
+  const unreadCount = profileUnread ?? chatUnread ?? inboxUnread;
 
   const summary = buildAgentSummary({
     tasks: assignedTasks?.length ?? null,
@@ -407,7 +400,6 @@ export function BotDetailView({ name }: { name: string }) {
     performanceBasis,
     lastActive: bot?.last_active ?? null,
     unread: unreadCount,
-    unreadSource,
   });
 
   // Badges are measurements: a tab gets one only when a real count exists.
@@ -1300,7 +1292,12 @@ export function BotDetailView({ name }: { name: string }) {
             read never blanks the others.
           </p>
 
-          <BotSettingsPanel name={name} registered={settingsSlots} />
+          <BotSettingsPanel
+            name={name}
+            registered={settingsSlots}
+            profile={bot}
+            profileKnown={profile?.state === "ok"}
+          />
 
           {/* Model configuration (its own read, its own failure state) */}
           <BotModelConfigPanel name={name} botModel={bot?.model ?? null} />

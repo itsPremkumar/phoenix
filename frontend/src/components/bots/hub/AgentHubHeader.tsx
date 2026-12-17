@@ -1,15 +1,22 @@
-import { Archive, ArrowUpRight, FlaskConical, MoreHorizontal, PencilLine, RefreshCw, Trash2 } from "lucide-react";
+import {
+  Archive,
+  ArrowLeft,
+  ArrowUpRight,
+  FlaskConical,
+  MoreHorizontal,
+  PencilLine,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import Link from "@/components/Link";
 import { Button } from "@/components/primitives/Button";
 import { botFaceDataUrl } from "@/lib/bot-face";
+import { workspaceViewUrl } from "@/lib/workspace-view";
 import { botDisplayName, type BotProfile } from "@/types/bots";
 
 import { BotStatusBadge } from "../detail-primitives";
-
-/** A quiet chip for facts that have no status vocabulary of their own. */
-const CHIP =
-  "inline-flex items-center rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs font-medium text-muted-foreground";
 
 /** One row in the overflow menu. Destructive rows wear the danger tone. */
 function MenuItem(props: {
@@ -60,8 +67,9 @@ export interface AgentHubHeaderProps {
 }
 
 /**
- * The Agent Hub header: the bot's face and the page's only h1, the handle, a
- * chip row of identity facts, and every action the page owns.
+ * The Agent Hub header: a breadcrumb back to the roster, the bot's face and the
+ * page's only h1, the handle, a row for lifecycle/verification state, a
+ * labelled line for role/department metadata, and every action the page owns.
  *
  * Hierarchy is deliberate: one primary action (Open chat), one secondary
  * (Edit), and everything else behind a More menu - archive and delete stay
@@ -114,126 +122,155 @@ export function AgentHubHeader({
   const close = () => setMenuOpen(false);
 
   return (
-    <header className="flex flex-wrap items-start gap-4">
-      <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border/60 bg-muted text-lg font-semibold text-muted-foreground">
-        {bot ? (
-          <img src={botFaceDataUrl(bot.name)} alt="" className="size-16 object-cover" />
-        ) : (
-          <span aria-hidden="true">?</span>
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <h1 className="text-3xl font-semibold tracking-tight">{displayName}</h1>
-        {handle ? <p className="mt-0.5 font-mono text-xs text-muted-foreground">{handle}</p> : null}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <BotStatusBadge status={bot?.status ?? null} />
-          {bot?.role ? <span className={CHIP}>{bot.role}</span> : null}
-          {bot?.department ? <span className={CHIP}>{bot.department}</span> : null}
-          {smokeBadge}
-        </div>
-      </div>
-
-      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-        <Button size="sm" onClick={onOpenChat}>
-          Open chat <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={onEdit}
-          disabled={!bot}
-          title={bot ? "Edit this bot's profile" : "The profile could not be read, so there is nothing to edit"}
+    <header className="space-y-3">
+      {/* The page is reachable from the roster, the @ palette, company and
+          project crew, so it must always offer the way back - the roster is
+          the index every one of those entry points belongs to. */}
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-xs">
+        <Link
+          href={workspaceViewUrl("bots")}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 font-medium text-muted-foreground hover:bg-muted/40 hover:text-foreground"
         >
-          <PencilLine className="size-3.5" aria-hidden="true" /> Edit
-        </Button>
+          <ArrowLeft className="size-3" aria-hidden="true" /> Bots
+        </Link>
+        <span className="truncate text-muted-foreground" aria-current="page">
+          {displayName}
+        </span>
+      </nav>
 
-        <div ref={menuRef} className="relative">
+      <div className="flex flex-wrap items-start gap-4">
+        <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border/60 bg-muted text-lg font-semibold text-muted-foreground">
+          {bot ? (
+            <img src={botFaceDataUrl(bot.name)} alt="" className="size-16 object-cover" />
+          ) : (
+            <span aria-hidden="true">?</span>
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <h1 className="text-3xl font-semibold tracking-tight">{displayName}</h1>
+          {handle ? <p className="mt-0.5 font-mono text-xs text-muted-foreground">{handle}</p> : null}
+          {/* Lifecycle and verification are state, so they share one row. */}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <BotStatusBadge status={bot?.status ?? null} />
+            {smokeBadge}
+          </div>
+          {/* Role and department are identity metadata, not a status: they get
+              their own labelled line instead of sitting in the state row as
+              if "general" and "qa" were verdicts about the bot. */}
+          {bot ? (
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span>
+                Role <span className="font-medium text-foreground">{bot.role || "not set"}</span>
+              </span>
+              <span>
+                Department <span className="font-medium text-foreground">{bot.department || "not set"}</span>
+              </span>
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+          <Button size="sm" onClick={onOpenChat}>
+            Open chat <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Button>
           <Button
             size="sm"
-            variant="ghost"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((open) => !open)}
-            title="More bot actions"
+            variant="secondary"
+            onClick={onEdit}
+            disabled={!bot}
+            title={bot ? "Edit this bot's profile" : "The profile could not be read, so there is nothing to edit"}
           >
-            <MoreHorizontal className="size-3.5" aria-hidden="true" /> More
+            <PencilLine className="size-3.5" aria-hidden="true" /> Edit
           </Button>
 
-          {menuOpen && (
-            <div
-              role="menu"
-              aria-label="More bot actions"
-              className="absolute right-0 top-full z-20 mt-1 w-64 space-y-0.5 rounded-xl border border-border/70 bg-popover p-1 elev-3"
+          <div ref={menuRef} className="relative">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+              title="More bot actions"
             >
-              <MenuItem
-                icon={<FlaskConical className="size-3.5" aria-hidden="true" />}
-                label={smokeBusy ? "Probing…" : "Run smoke"}
-                onClick={() => {
-                  onRunSmoke();
-                  close();
-                }}
-                disabled={!bot || smokeBusy}
-              />
-              <MenuItem
-                icon={<RefreshCw className="size-3.5" aria-hidden="true" />}
-                label="Refresh"
-                onClick={() => {
-                  onRefresh();
-                  close();
-                }}
-              />
+              <MoreHorizontal className="size-3.5" aria-hidden="true" /> More
+            </Button>
 
-              <div className="my-1 border-t border-border/60" role="separator" />
-
-              {confirmingArchive ? (
-                <div className="space-y-1 px-1 py-1">
-                  <p className="text-xs text-muted-foreground">
-                    Archive keeps the profile and history. Continue?
-                  </p>
-                  <div className="flex gap-1">
-                    <Button size="sm" variant="secondary" onClick={onConfirmArchive} loading={archiveBusy}>
-                      {archiveBusy ? "Archiving…" : "Confirm archive"}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
-                      Keep
-                    </Button>
-                  </div>
-                </div>
-              ) : (
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="More bot actions"
+                className="absolute right-0 top-full z-20 mt-1 w-64 space-y-0.5 rounded-xl border border-border/70 bg-popover p-1 elev-3"
+              >
                 <MenuItem
-                  icon={<Archive className="size-3.5" aria-hidden="true" />}
-                  label="Archive…"
-                  onClick={onRequestArchive}
-                  disabled={!bot || archiveBusy}
+                  icon={<FlaskConical className="size-3.5" aria-hidden="true" />}
+                  label={smokeBusy ? "Probing…" : "Run smoke"}
+                  onClick={() => {
+                    onRunSmoke();
+                    close();
+                  }}
+                  disabled={!bot || smokeBusy}
                 />
-              )}
-
-              {confirmingDelete ? (
-                <div className="space-y-1 px-1 py-1">
-                  <p className="text-xs text-destructive">
-                    Delete removes the bot, its model config and routines permanently.
-                  </p>
-                  <div className="flex gap-1">
-                    <Button size="sm" variant="danger" onClick={onConfirmDelete} loading={deleteBusy}>
-                      {deleteBusy ? "Deleting…" : "Confirm delete"}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={onCancelDelete} disabled={deleteBusy}>
-                      Keep
-                    </Button>
-                  </div>
-                </div>
-              ) : (
                 <MenuItem
-                  icon={<Trash2 className="size-3.5" aria-hidden="true" />}
-                  label="Delete…"
-                  onClick={onRequestDelete}
-                  disabled={!bot}
-                  destructive
+                  icon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+                  label="Refresh"
+                  onClick={() => {
+                    onRefresh();
+                    close();
+                  }}
                 />
-              )}
-            </div>
-          )}
+
+                <div className="my-1 border-t border-border/60" role="separator" />
+
+                {confirmingArchive ? (
+                  <div className="space-y-1 px-1 py-1">
+                    <p className="text-xs text-muted-foreground">
+                      Archive keeps the profile and history. Continue?
+                    </p>
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="secondary" onClick={onConfirmArchive} loading={archiveBusy}>
+                        {archiveBusy ? "Archiving…" : "Confirm archive"}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={onCancelArchive} disabled={archiveBusy}>
+                        Keep
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <MenuItem
+                    icon={<Archive className="size-3.5" aria-hidden="true" />}
+                    label="Archive…"
+                    onClick={onRequestArchive}
+                    disabled={!bot || archiveBusy}
+                  />
+                )}
+
+                {confirmingDelete ? (
+                  <div className="space-y-1 px-1 py-1">
+                    <p className="text-xs text-destructive">
+                      Delete removes the bot, its model config and routines permanently.
+                    </p>
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="danger" onClick={onConfirmDelete} loading={deleteBusy}>
+                        {deleteBusy ? "Deleting…" : "Confirm delete"}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={onCancelDelete} disabled={deleteBusy}>
+                        Keep
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <MenuItem
+                    icon={<Trash2 className="size-3.5" aria-hidden="true" />}
+                    label="Delete…"
+                    onClick={onRequestDelete}
+                    disabled={!bot}
+                    destructive
+                  />
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>

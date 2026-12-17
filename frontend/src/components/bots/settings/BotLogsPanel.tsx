@@ -99,61 +99,66 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
         </Btn>
       </header>
 
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="Level">
-          <select
-            className={inputCls}
-            value={level}
-            disabled={unavailable}
-            onChange={(event) => setLevel(event.target.value as BotLogLevelFilter)}
-          >
-            {BOT_LOG_LEVEL_FILTERS.map((choice) => (
-              <option key={choice} value={choice}>
-                {choice}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Component" hint="Exact name, case-insensitive.">
-          <input
-            className={inputCls}
-            value={component}
-            disabled={unavailable}
-            placeholder="All components"
-            onChange={(event) => setComponent(event.target.value)}
-          />
-        </Field>
-
-        <Field label="Search" hint="Matches the reported text.">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              className={`${inputCls} pl-8`}
-              value={search}
+      {/* Filters only exist for a viewer that can show lines. When the
+          endpoint is unavailable they are a disabled grid of controls that
+          do nothing, so the honest notice below is the whole panel. */}
+      {!unavailable && (
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Level">
+            <select
+              className={inputCls}
+              value={level}
               disabled={unavailable}
-              placeholder="Search lines…"
-              aria-label="Search log lines"
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-        </Field>
+              onChange={(event) => setLevel(event.target.value as BotLogLevelFilter)}
+            >
+              {BOT_LOG_LEVEL_FILTERS.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice}
+                </option>
+              ))}
+            </select>
+          </Field>
 
-        <Field label="Limit">
-          <select
-            className={inputCls}
-            value={limit}
-            disabled={unavailable}
-            onChange={(event) => setLimit(Number(event.target.value) as BotLogLimit)}
-          >
-            {BOT_LOG_LIMITS.map((choice) => (
-              <option key={choice} value={choice}>
-                {choice}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
+          <Field label="Component" hint="Exact name, case-insensitive.">
+            <input
+              className={inputCls}
+              value={component}
+              disabled={unavailable}
+              placeholder="All components"
+              onChange={(event) => setComponent(event.target.value)}
+            />
+          </Field>
+
+          <Field label="Search" hint="Matches the reported text.">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                className={`${inputCls} pl-8`}
+                value={search}
+                disabled={unavailable}
+                placeholder="Search lines…"
+                aria-label="Search log lines"
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+          </Field>
+
+          <Field label="Limit">
+            <select
+              className={inputCls}
+              value={limit}
+              disabled={unavailable}
+              onChange={(event) => setLimit(Number(event.target.value) as BotLogLimit)}
+            >
+              {BOT_LOG_LIMITS.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      )}
 
       {loading && (
         <p className="text-sm text-muted-foreground" role="status">

@@ -46,6 +46,13 @@ import {
   saveBotModelConfig,
 } from "@/lib/bot-model-config";
 
+import {
+  disclosureSummary,
+  initialDisclosure,
+  isExpanded,
+  toggleDisclosure,
+} from "./settings/settings-disclosure";
+
 type Phase =
   | { kind: "loading" }
   | { kind: "error"; reason: string }
@@ -231,6 +238,10 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
   const [preview, setPreview] = useState<ResolvedModelConfig | null>(null);
   const [busy, setBusy] = useState<"save" | "preview" | "clear" | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  // The editor is long (the model picker lists the whole declared catalogue),
+  // so it is folded unless this bot actually has overrides stored. An explicit
+  // toggle wins over that default; see `settings-disclosure.ts`.
+  const [disclosure, setDisclosure] = useState(initialDisclosure());
 
   const load = useCallback(async () => {
     setPhase({ kind: "loading" });
@@ -242,6 +253,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
       const view = await fetchBotModelConfig(name);
       const saved = configToDraft(view.config);
       setState({ draft: saved, saved, view });
+      setDisclosure(initialDisclosure(!draftsEqual(saved, emptyDraft())));
       setPhase({ kind: "ready" });
     } catch (err) {
       setState(null);
@@ -349,6 +361,7 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
 
   const { draft, view } = state;
   const plan = view.resolved.plan;
+  const expanded = isExpanded(disclosure);
 
   return (
     <section className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-5">
@@ -371,8 +384,17 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
                 : "border-border/60 bg-muted/30 text-muted-foreground"
             }`}
           >
-            {dirty ? "Unsaved changes" : "In sync with the Gateway"}
+            {dirty ? "Unsaved changes" : expanded ? "In sync with the Gateway" : disclosureSummary(disclosure)}
           </span>
+          <button
+            type="button"
+            onClick={() => setDisclosure(toggleDisclosure)}
+            aria-expanded={expanded}
+            aria-controls={expanded ? "bot-model-config-body" : undefined}
+            className="rounded-md border border-border/60 px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+          >
+            {expanded ? "Hide" : "Open"}
+          </button>
           <Btn variant="ghost" onClick={() => void load()} title="Re-read from the Gateway">
             <RefreshCw className="size-3" /> Refresh
           </Btn>
@@ -390,367 +412,380 @@ export function BotModelConfigPanel({ name, botModel }: { name: string; botModel
         </div>
       )}
 
-      {/* ---- Resolved plan (read-only, with provenance) ---- */}
-      <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Resolved plan (read-only)
+      {/* ---- Collapsed: one honest line instead of the whole editor ---- */}
+      {!expanded && (
+        <p className="text-xs text-muted-foreground">
+          {disclosure.configured
+            ? "A stored model configuration exists. Open to review the resolved plan and edit it."
+            : "No model overrides are stored, so this bot inherits the profile/global model. Open to review the resolved plan or set one."}
         </p>
-        <PlanRow label="Primary" value={plan.primary ?? "— not resolved —"} source={plan.primary_source} />
-        <PlanRow
-          label="Fallback chain"
-          value={plan.fallbacks.length ? plan.fallbacks.join(" → ") : "— none —"}
-          source={plan.fallbacks_source}
-        />
-        <PlanRow
-          label="Counselling"
-          value={
-            plan.counsel
-              ? `${plan.counsel.enabled ? "on" : "off"}${
-                  plan.counsel.members.length ? ` · ${plan.counsel.members.length} members` : ""
-                }${plan.counsel.effort ? ` · effort ${plan.counsel.effort}` : ""}`
-              : "— not configured —"
-          }
-          source={plan.counsel_source}
-        />
-        <PlanRow
-          label="Mixture"
-          value={
-            plan.mixture
-              ? `${plan.mixture.enabled ? "on" : "off"}${
-                  plan.mixture.references.length ? ` · ${plan.mixture.references.length} references` : ""
-                }${plan.mixture.aggregator ? ` · agg ${plan.mixture.aggregator}` : ""} · ${plan.mixture.strategy}`
-              : "— not configured —"
-          }
-          source={plan.mixture_source}
-        />
-        <PlanRow
-          label="Sampling"
-          value={
-            Object.keys(plan.sampling).length
-              ? Object.entries(plan.sampling)
-                  .map(([k, v]) => `${k}=${String(v)}`)
-                  .join(", ")
-              : "— inherited —"
-          }
-          source={plan.sampling_source}
-        />
+      )}
 
-        <div className="mt-3 border-t border-border/40 pt-2">
-          <p className="text-xs font-semibold text-muted-foreground">Precedence (strongest first)</p>
-          <p className="mt-1 font-mono text-xs text-muted-foreground">
-            {view.resolved.precedence.join(" > ")}
+      {expanded && (
+        <div id="bot-model-config-body" className="space-y-5">
+        {/* ---- Resolved plan (read-only, with provenance) ---- */}
+        <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Resolved plan (read-only)
           </p>
-        </div>
-        {limits && (
-          <div className="mt-2">
-            <p className="text-xs font-semibold text-muted-foreground">Server limits</p>
+          <PlanRow label="Primary" value={plan.primary ?? "— not resolved —"} source={plan.primary_source} />
+          <PlanRow
+            label="Fallback chain"
+            value={plan.fallbacks.length ? plan.fallbacks.join(" → ") : "— none —"}
+            source={plan.fallbacks_source}
+          />
+          <PlanRow
+            label="Counselling"
+            value={
+              plan.counsel
+                ? `${plan.counsel.enabled ? "on" : "off"}${
+                    plan.counsel.members.length ? ` · ${plan.counsel.members.length} members` : ""
+                  }${plan.counsel.effort ? ` · effort ${plan.counsel.effort}` : ""}`
+                : "— not configured —"
+            }
+            source={plan.counsel_source}
+          />
+          <PlanRow
+            label="Mixture"
+            value={
+              plan.mixture
+                ? `${plan.mixture.enabled ? "on" : "off"}${
+                    plan.mixture.references.length ? ` · ${plan.mixture.references.length} references` : ""
+                  }${plan.mixture.aggregator ? ` · agg ${plan.mixture.aggregator}` : ""} · ${plan.mixture.strategy}`
+                : "— not configured —"
+            }
+            source={plan.mixture_source}
+          />
+          <PlanRow
+            label="Sampling"
+            value={
+              Object.keys(plan.sampling).length
+                ? Object.entries(plan.sampling)
+                    .map(([k, v]) => `${k}=${String(v)}`)
+                    .join(", ")
+                : "— inherited —"
+            }
+            source={plan.sampling_source}
+          />
+
+          <div className="mt-3 border-t border-border/40 pt-2">
+            <p className="text-xs font-semibold text-muted-foreground">Precedence (strongest first)</p>
             <p className="mt-1 font-mono text-xs text-muted-foreground">
-              fallbacks ≤ {limits.max_fallbacks} · mixture refs ≤ {limits.max_mixture_references} · counsel
-              members ≤ {limits.max_counsel_members} · rounds ≤ {limits.max_counsel_rounds} · workers ≤{" "}
-              {limits.max_mixture_workers} · strategies {limits.mixture_strategies.join("/")}
+              {view.resolved.precedence.join(" > ")}
+            </p>
+          </div>
+          {limits && (
+            <div className="mt-2">
+              <p className="text-xs font-semibold text-muted-foreground">Server limits</p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
+                fallbacks ≤ {limits.max_fallbacks} · mixture refs ≤ {limits.max_mixture_references} · counsel
+                members ≤ {limits.max_counsel_members} · rounds ≤ {limits.max_counsel_rounds} · workers ≤{" "}
+                {limits.max_mixture_workers} · strategies {limits.mixture_strategies.join("/")}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* ---- Preview result ---- */}
+        {preview && (
+          <div className="rounded-lg border border-agent-status-busy/40 bg-agent-status-busy/10 p-3">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-agent-status-busy">
+              <Eye className="size-3.5" /> Preview — nothing has been saved
+            </p>
+            <p className="mt-1 font-mono text-xs text-agent-status-busy/90">
+              {preview.plan.primary ?? "— not resolved —"}
+              {preview.plan.fallbacks.length ? ` → ${preview.plan.fallbacks.join(" → ")}` : ""}
+            </p>
+            <p className="mt-1 text-xs text-agent-status-busy/80">
+              Primary from <code>{preview.plan.primary_source}</code>.
             </p>
           </div>
         )}
-      </div>
 
-      {/* ---- Preview result ---- */}
-      {preview && (
-        <div className="rounded-lg border border-agent-status-busy/40 bg-agent-status-busy/10 p-3">
-          <p className="flex items-center gap-1.5 text-xs font-medium text-agent-status-busy">
-            <Eye className="size-3.5" /> Preview — nothing has been saved
-          </p>
-          <p className="mt-1 font-mono text-xs text-agent-status-busy/90">
-            {preview.plan.primary ?? "— not resolved —"}
-            {preview.plan.fallbacks.length ? ` → ${preview.plan.fallbacks.join(" → ")}` : ""}
-          </p>
-          <p className="mt-1 text-xs text-agent-status-busy/80">
-            Primary from <code>{preview.plan.primary_source}</code>.
-          </p>
-        </div>
-      )}
-
-      {/* ---- Action errors / rejected-save issues ---- */}
-      {actionError && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
-          <p className="font-medium">{issues.length ? "The Gateway rejected this configuration." : actionError}</p>
-          <IssueList issues={issues} />
-        </div>
-      )}
-      {!actionError && issues.length > 0 && <IssueList issues={issues} />}
-
-      {/* ---- Editor ---- */}
-      <div className="space-y-4">
-        <Field
-          label="Primary model"
-          hint={
-            knownModels === null
-              ? "The Gateway did not report the declared model list; type a name and the validator will judge it."
-              : knownModels.length === 0
-                ? "No models are declared in config.yaml models[] — the validator will refuse every name."
-                : "Only names declared in config.yaml models[] are accepted."
-          }
-        >
-          {knownModels === null ? (
-            <input
-              className={inputCls}
-              value={draft.primary}
-              placeholder="model name"
-              onChange={(e) => setDraft((d) => ({ ...d, primary: e.target.value }))}
-            />
-          ) : (
-            <select
-              className={inputCls}
-              value={draft.primary}
-              onChange={(e) => setDraft((d) => ({ ...d, primary: e.target.value }))}
-            >
-              <option value="">— inherit (bot.model / global default) —</option>
-              {!knownModels.includes(draft.primary) && draft.primary && (
-                <option value={draft.primary}>{draft.primary} (not declared)</option>
-              )}
-              {knownModels.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          )}
-          {botModel && (
-            <span className="mt-1 block text-xs text-muted-foreground">
-              Plain profile field in use when this is empty: <code>{botModel}</code>
-            </span>
-          )}
-        </Field>
-
-        <Field
-          label="Fallback chain (ordered)"
-          hint={
-            limits
-              ? `Replaces the primary model's own chain. Server limit: ${limits.max_fallbacks}.`
-              : "Replaces the primary model's own chain."
-          }
-        >
-          <OrderedList
-            items={draft.fallbacks}
-            options={knownModels}
-            placeholder="model name"
-            addLabel="Add fallback"
-            max={limits?.max_fallbacks ?? 5}
-            onChange={(fallbacks) => setDraft((d) => ({ ...d, fallbacks }))}
-          />
-        </Field>
-
-        <Field label="Sampling overrides" hint="Scalars sent to the provider. Credential-shaped keys are refused.">
-          <div className="space-y-1.5">
-            {draft.sampling.map((row, i) => (
-              <div key={i} className="flex items-center gap-1.5">
-                <input
-                  className={inputCls}
-                  value={row.key}
-                  placeholder="key"
-                  onChange={(e) => {
-                    const sampling = [...draft.sampling];
-                    sampling[i] = { ...row, key: e.target.value };
-                    setDraft((d) => ({ ...d, sampling }));
-                  }}
-                />
-                <input
-                  className={inputCls}
-                  value={row.value}
-                  placeholder="value"
-                  onChange={(e) => {
-                    const sampling = [...draft.sampling];
-                    sampling[i] = { ...row, value: e.target.value };
-                    setDraft((d) => ({ ...d, sampling }));
-                  }}
-                />
-                <button
-                  type="button"
-                  className="rounded-lg border border-border/60 px-1.5 py-1.5 text-destructive hover:bg-destructive/10"
-                  onClick={() => setDraft((d) => ({ ...d, sampling: d.sampling.filter((_, k) => k !== i) }))}
-                  title="Remove"
-                  aria-label={`Remove sampling override ${i + 1}`}
-                >
-                  <Trash2 className="size-3" />
-                </button>
-              </div>
-            ))}
-            {!draft.sampling.length && <p className="text-xs text-muted-foreground">No overrides.</p>}
-            <Btn
-              variant="ghost"
-              onClick={() => setDraft((d) => ({ ...d, sampling: [...d.sampling, { key: "", value: "" }] }))}
-            >
-              <Plus className="size-3" /> Add override
-            </Btn>
+        {/* ---- Action errors / rejected-save issues ---- */}
+        {actionError && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
+            <p className="font-medium">{issues.length ? "The Gateway rejected this configuration." : actionError}</p>
+            <IssueList issues={issues} />
           </div>
-        </Field>
-
-        {/* ---- Counselling panel ---- */}
-        <div className="rounded-lg border border-border/60 p-3 space-y-3">
-          <label className="flex items-center gap-2 text-xs font-semibold">
-            <input
-              type="checkbox"
-              checked={draft.counsel.enabled}
-              onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, enabled: e.target.checked } }))}
-            />
-            Model counselling (consensus)
-            <span className="font-normal text-muted-foreground">— off by default, spends nothing while off.</span>
-          </label>
-          {draft.counsel.enabled && (
-            <>
-              <Field label="Panel members" hint={`Server limit: ${limits?.max_counsel_members ?? 5}.`}>
-                <OrderedList
-                  items={draft.counsel.members}
-                  options={knownModels}
-                  placeholder="model name"
-                  addLabel="Add member"
-                  max={limits?.max_counsel_members ?? 5}
-                  onChange={(members) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, members } }))}
-                />
-              </Field>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="Rounds" hint={`≤ ${limits?.max_counsel_rounds ?? 5}`}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={limits?.max_counsel_rounds ?? 5}
-                    className={inputCls}
-                    value={draft.counsel.rounds}
-                    onChange={(e) =>
-                      setDraft((d) => ({ ...d, counsel: { ...d.counsel, rounds: Number(e.target.value) } }))
-                    }
-                  />
-                </Field>
-                <Field label="Quorum" hint="0 = simple majority">
-                  <input
-                    type="number"
-                    min={0}
-                    className={inputCls}
-                    value={draft.counsel.quorum}
-                    onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, quorum: Number(e.target.value) } }))}
-                  />
-                </Field>
-                <Field label="Effort" hint="Optional reasoning effort for the panel.">
-                  <input
-                    className={inputCls}
-                    value={draft.counsel.effort}
-                    placeholder="e.g. high"
-                    onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, effort: e.target.value } }))}
-                  />
-                </Field>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* ---- Mixture panel ---- */}
-        <div className="rounded-lg border border-border/60 p-3 space-y-3">
-          <label className="flex items-center gap-2 text-xs font-semibold">
-            <input
-              type="checkbox"
-              checked={draft.mixture.enabled}
-              onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, enabled: e.target.checked } }))}
-            />
-            Mixture of agents (aggregator)
-            <span className="font-normal text-muted-foreground">— off by default, spends nothing while off.</span>
-          </label>
-          {draft.mixture.enabled && (
-            <>
-              <Field label="Reference models" hint={`Server limit: ${limits?.max_mixture_references ?? 8}.`}>
-                <OrderedList
-                  items={draft.mixture.references}
-                  options={knownModels}
-                  placeholder="model name"
-                  addLabel="Add reference"
-                  max={limits?.max_mixture_references ?? 8}
-                  onChange={(references) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, references } }))}
-                />
-              </Field>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="Aggregator">
-                  <select
-                    className={inputCls}
-                    value={draft.mixture.aggregator}
-                    onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, aggregator: e.target.value } }))}
-                  >
-                    <option value="">— none —</option>
-                    {knownModels === null && draft.mixture.aggregator && (
-                      <option value={draft.mixture.aggregator}>{draft.mixture.aggregator}</option>
-                    )}
-                    {(knownModels ?? []).map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Strategy">
-                  <select
-                    className={inputCls}
-                    value={draft.mixture.strategy}
-                    onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, strategy: e.target.value } }))}
-                  >
-                    {(limits?.mixture_strategies ?? ["parallel", "sequential"]).map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                    {limits && !limits.mixture_strategies.includes(draft.mixture.strategy) && (
-                      <option value={draft.mixture.strategy}>{draft.mixture.strategy}</option>
-                    )}
-                  </select>
-                </Field>
-                <Field label="Max workers" hint={`≤ ${limits?.max_mixture_workers ?? 8}.`}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={limits?.max_mixture_workers ?? 8}
-                    className={inputCls}
-                    value={draft.mixture.max_workers}
-                    onChange={(e) =>
-                      setDraft((d) => ({ ...d, mixture: { ...d.mixture, max_workers: Number(e.target.value) } }))
-                    }
-                  />
-                </Field>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* ---- Actions ---- */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-        <Btn onClick={doSave} disabled={!dirty || busy !== null} title={dirty ? undefined : "No changes to save."}>
-          {busy === "save" ? "Saving…" : <><Check className="size-3" /> Save</>}
-        </Btn>
-        <Btn variant="ghost" onClick={doPreview} disabled={busy !== null}>
-          {busy === "preview" ? "Previewing…" : <><Eye className="size-3" /> Preview (no save)</>}
-        </Btn>
-
-        <span className="flex-1" />
-
-        {!confirmClear ? (
-          <Btn variant="ghost" onClick={() => setConfirmClear(true)} disabled={busy !== null}>
-            <X className="size-3" /> Clear overrides
-          </Btn>
-        ) : (
-          <span className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              Remove this bot&apos;s block entirely? It inherits from the profile/global config.
-            </span>
-            <Btn variant="danger" onClick={doClear} disabled={busy !== null}>
-              {busy === "clear" ? "Clearing…" : "Confirm clear"}
-            </Btn>
-            <Btn variant="ghost" onClick={() => setConfirmClear(false)} disabled={busy !== null}>
-              Cancel
-            </Btn>
-          </span>
         )}
-      </div>
+        {!actionError && issues.length > 0 && <IssueList issues={issues} />}
 
-      <p className="text-xs text-muted-foreground">
-        Models may only be named from <code>config.yaml models[]</code>; the Gateway validates every write and
-        reports each problem at once.
-      </p>
+        {/* ---- Editor ---- */}
+        <div className="space-y-4">
+          <Field
+            label="Primary model"
+            hint={
+              knownModels === null
+                ? "The Gateway did not report the declared model list; type a name and the validator will judge it."
+                : knownModels.length === 0
+                  ? "No models are declared in config.yaml models[] — the validator will refuse every name."
+                  : "Only names declared in config.yaml models[] are accepted."
+            }
+          >
+            {knownModels === null ? (
+              <input
+                className={inputCls}
+                value={draft.primary}
+                placeholder="model name"
+                onChange={(e) => setDraft((d) => ({ ...d, primary: e.target.value }))}
+              />
+            ) : (
+              <select
+                className={inputCls}
+                value={draft.primary}
+                onChange={(e) => setDraft((d) => ({ ...d, primary: e.target.value }))}
+              >
+                <option value="">— inherit (bot.model / global default) —</option>
+                {!knownModels.includes(draft.primary) && draft.primary && (
+                  <option value={draft.primary}>{draft.primary} (not declared)</option>
+                )}
+                {knownModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            )}
+            {botModel && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                Plain profile field in use when this is empty: <code>{botModel}</code>
+              </span>
+            )}
+          </Field>
+
+          <Field
+            label="Fallback chain (ordered)"
+            hint={
+              limits
+                ? `Replaces the primary model's own chain. Server limit: ${limits.max_fallbacks}.`
+                : "Replaces the primary model's own chain."
+            }
+          >
+            <OrderedList
+              items={draft.fallbacks}
+              options={knownModels}
+              placeholder="model name"
+              addLabel="Add fallback"
+              max={limits?.max_fallbacks ?? 5}
+              onChange={(fallbacks) => setDraft((d) => ({ ...d, fallbacks }))}
+            />
+          </Field>
+
+          <Field label="Sampling overrides" hint="Scalars sent to the provider. Credential-shaped keys are refused.">
+            <div className="space-y-1.5">
+              {draft.sampling.map((row, i) => (
+                <div key={i} className="flex items-center gap-1.5">
+                  <input
+                    className={inputCls}
+                    value={row.key}
+                    placeholder="key"
+                    onChange={(e) => {
+                      const sampling = [...draft.sampling];
+                      sampling[i] = { ...row, key: e.target.value };
+                      setDraft((d) => ({ ...d, sampling }));
+                    }}
+                  />
+                  <input
+                    className={inputCls}
+                    value={row.value}
+                    placeholder="value"
+                    onChange={(e) => {
+                      const sampling = [...draft.sampling];
+                      sampling[i] = { ...row, value: e.target.value };
+                      setDraft((d) => ({ ...d, sampling }));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="rounded-lg border border-border/60 px-1.5 py-1.5 text-destructive hover:bg-destructive/10"
+                    onClick={() => setDraft((d) => ({ ...d, sampling: d.sampling.filter((_, k) => k !== i) }))}
+                    title="Remove"
+                    aria-label={`Remove sampling override ${i + 1}`}
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                </div>
+              ))}
+              {!draft.sampling.length && <p className="text-xs text-muted-foreground">No overrides.</p>}
+              <Btn
+                variant="ghost"
+                onClick={() => setDraft((d) => ({ ...d, sampling: [...d.sampling, { key: "", value: "" }] }))}
+              >
+                <Plus className="size-3" /> Add override
+              </Btn>
+            </div>
+          </Field>
+
+          {/* ---- Counselling panel ---- */}
+          <div className="rounded-lg border border-border/60 p-3 space-y-3">
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={draft.counsel.enabled}
+                onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, enabled: e.target.checked } }))}
+              />
+              Model counselling (consensus)
+              <span className="font-normal text-muted-foreground">— off by default, spends nothing while off.</span>
+            </label>
+            {draft.counsel.enabled && (
+              <>
+                <Field label="Panel members" hint={`Server limit: ${limits?.max_counsel_members ?? 5}.`}>
+                  <OrderedList
+                    items={draft.counsel.members}
+                    options={knownModels}
+                    placeholder="model name"
+                    addLabel="Add member"
+                    max={limits?.max_counsel_members ?? 5}
+                    onChange={(members) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, members } }))}
+                  />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Rounds" hint={`≤ ${limits?.max_counsel_rounds ?? 5}`}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={limits?.max_counsel_rounds ?? 5}
+                      className={inputCls}
+                      value={draft.counsel.rounds}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, counsel: { ...d.counsel, rounds: Number(e.target.value) } }))
+                      }
+                    />
+                  </Field>
+                  <Field label="Quorum" hint="0 = simple majority">
+                    <input
+                      type="number"
+                      min={0}
+                      className={inputCls}
+                      value={draft.counsel.quorum}
+                      onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, quorum: Number(e.target.value) } }))}
+                    />
+                  </Field>
+                  <Field label="Effort" hint="Optional reasoning effort for the panel.">
+                    <input
+                      className={inputCls}
+                      value={draft.counsel.effort}
+                      placeholder="e.g. high"
+                      onChange={(e) => setDraft((d) => ({ ...d, counsel: { ...d.counsel, effort: e.target.value } }))}
+                    />
+                  </Field>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* ---- Mixture panel ---- */}
+          <div className="rounded-lg border border-border/60 p-3 space-y-3">
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={draft.mixture.enabled}
+                onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, enabled: e.target.checked } }))}
+              />
+              Mixture of agents (aggregator)
+              <span className="font-normal text-muted-foreground">— off by default, spends nothing while off.</span>
+            </label>
+            {draft.mixture.enabled && (
+              <>
+                <Field label="Reference models" hint={`Server limit: ${limits?.max_mixture_references ?? 8}.`}>
+                  <OrderedList
+                    items={draft.mixture.references}
+                    options={knownModels}
+                    placeholder="model name"
+                    addLabel="Add reference"
+                    max={limits?.max_mixture_references ?? 8}
+                    onChange={(references) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, references } }))}
+                  />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Aggregator">
+                    <select
+                      className={inputCls}
+                      value={draft.mixture.aggregator}
+                      onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, aggregator: e.target.value } }))}
+                    >
+                      <option value="">— none —</option>
+                      {knownModels === null && draft.mixture.aggregator && (
+                        <option value={draft.mixture.aggregator}>{draft.mixture.aggregator}</option>
+                      )}
+                      {(knownModels ?? []).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Strategy">
+                    <select
+                      className={inputCls}
+                      value={draft.mixture.strategy}
+                      onChange={(e) => setDraft((d) => ({ ...d, mixture: { ...d.mixture, strategy: e.target.value } }))}
+                    >
+                      {(limits?.mixture_strategies ?? ["parallel", "sequential"]).map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                      {limits && !limits.mixture_strategies.includes(draft.mixture.strategy) && (
+                        <option value={draft.mixture.strategy}>{draft.mixture.strategy}</option>
+                      )}
+                    </select>
+                  </Field>
+                  <Field label="Max workers" hint={`≤ ${limits?.max_mixture_workers ?? 8}.`}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={limits?.max_mixture_workers ?? 8}
+                      className={inputCls}
+                      value={draft.mixture.max_workers}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, mixture: { ...d.mixture, max_workers: Number(e.target.value) } }))
+                      }
+                    />
+                  </Field>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* ---- Actions ---- */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+          <Btn onClick={doSave} disabled={!dirty || busy !== null} title={dirty ? undefined : "No changes to save."}>
+            {busy === "save" ? "Saving…" : <><Check className="size-3" /> Save</>}
+          </Btn>
+          <Btn variant="ghost" onClick={doPreview} disabled={busy !== null}>
+            {busy === "preview" ? "Previewing…" : <><Eye className="size-3" /> Preview (no save)</>}
+          </Btn>
+
+          <span className="flex-1" />
+
+          {!confirmClear ? (
+            <Btn variant="ghost" onClick={() => setConfirmClear(true)} disabled={busy !== null}>
+              <X className="size-3" /> Clear overrides
+            </Btn>
+          ) : (
+            <span className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                Remove this bot&apos;s block entirely? It inherits from the profile/global config.
+              </span>
+              <Btn variant="danger" onClick={doClear} disabled={busy !== null}>
+                {busy === "clear" ? "Clearing…" : "Confirm clear"}
+              </Btn>
+              <Btn variant="ghost" onClick={() => setConfirmClear(false)} disabled={busy !== null}>
+                Cancel
+              </Btn>
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          Models may only be named from <code>config.yaml models[]</code>; the Gateway validates every write and
+          reports each problem at once.
+        </p>
+        </div>
+      )}
     </section>
   );
 }
