@@ -25,3 +25,32 @@ test("the persisted operator name is not described as browser-only", () => {
 test("the name field says it belongs to this Phoenix installation", () => {
   assert.match(settings, /stored on this Phoenix installation/i);
 });
+
+test("the workspace profile describes the runtime Phoenix actually is", () => {
+  // The card claimed "LangGraph + FastAPI Super-Agent" - a stack this
+  // repository does not run. The host is Rust, the store is SurrealDB and the
+  // frontend is React.
+  assert.doesNotMatch(settings, /LangGraph \+ FastAPI/);
+  assert.doesNotMatch(settings, /Super-Agent/);
+  assert.match(settings, /Rust agent host \+ React frontend/);
+  assert.match(settings, /SurrealDB is the durable store/);
+});
+
+test("one failed settings read cannot blank the seven that answered", () => {
+  // A single Promise.all rejected the whole load when the model catalog
+  // failed: the header painted "Offline" and every subsystem "unavailable".
+  assert.match(
+    settings,
+    /const \[mList, pCat, pResult, v, f, ih, id, updateState\] = await Promise\.allSettled\(\[/,
+  );
+  assert.doesNotMatch(settings, /await Promise\.all\(\[\s*fetchAvailableModels\(\)/);
+  // Each panel keeps its own state from its own settled result.
+  assert.match(settings, /if \(mList\.status === "fulfilled"\)/);
+  assert.match(settings, /if \(pCat\.status === "fulfilled"\)/);
+  assert.match(settings, /if \(pResult\.status === "fulfilled"\)/);
+  assert.match(settings, /setProbesUnavailable\(true\)/);
+  assert.match(settings, /setProvidersCatalogUnavailable\(true\)/);
+  // A failed model read is disclosed beside the grid, never swallowed.
+  assert.match(settings, /modelsUnavailable && \(/);
+  assert.match(settings, /builtin free models, not the server's catalog/);
+});

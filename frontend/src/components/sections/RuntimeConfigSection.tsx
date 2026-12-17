@@ -688,7 +688,10 @@ function ProviderKeysCard() {
   const [keyInput, setKeyInput] = useState("");
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+  // The row a Remove click belongs to, captured WITH its provider: the provider
+  // field may be edited after a list is displayed, and the displayed list (not
+  // the text field) is what the key ref belongs to.
+  const [pendingRemove, setPendingRemove] = useState<{ provider: string; ref: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -744,28 +747,29 @@ function ProviderKeysCard() {
   };
 
   const removeKey = (ref: string) => {
-    const id = providerId.trim();
-    if (!id || removing !== null) return;
-    setPendingRemove(ref);
+    // The rows on screen were loaded for `loadedFor`; the provider input may
+    // have been edited since. Deleting against the input text removed another
+    // provider's key.
+    if (!loadedFor || removing !== null) return;
+    setPendingRemove({ provider: loadedFor, ref });
   };
 
   const onConfirmRemoveKey = async () => {
-    const ref = pendingRemove;
-    const id = providerId.trim();
-    if (!ref || !id) return;
+    if (!pendingRemove) return;
+    const { provider: id, ref } = pendingRemove;
     setRemoving(ref);
     setActionError(null);
     setNotice(null);
     try {
       const removed = await deleteProviderKey(id, ref);
       if (removed === true) {
-        setNotice(`Key ${ref} removed.`);
+        setNotice(`Key ${ref} removed from ${id}.`);
         await refreshKeys(id);
       } else if (removed === false) {
-        setActionError(`The Gateway did not remove key ${ref}.`);
+        setActionError(`The Gateway did not remove key ${ref} from ${id}.`);
       } else {
         setActionError(
-          `The Gateway did not report whether key ${ref} was removed; reload the list to check.`,
+          `The Gateway did not report whether key ${ref} was removed from ${id}; reload the list to check.`,
         );
       }
     } catch (err) {
@@ -893,8 +897,8 @@ function ProviderKeysCard() {
 
       <ConfirmDialog
         open={pendingRemove !== null}
-        title={`Remove provider key ${pendingRemove ?? ""}?`}
-        description="This cannot be undone."
+        title={`Remove provider key ${pendingRemove?.ref ?? ""} from ${pendingRemove?.provider ?? "this provider"}?`}
+        description={`The key belongs to ${pendingRemove?.provider ?? "the displayed provider"}, the provider whose list is shown. This cannot be undone.`}
         confirmLabel="Remove"
         destructive
         onCancel={() => setPendingRemove(null)}

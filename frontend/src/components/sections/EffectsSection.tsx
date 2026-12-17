@@ -227,7 +227,7 @@ function ReconcilePanel(props: {
   const canReconcile = entry.reconcilable === true;
   const reasonTooLong = props.reason.length > 2000;
   const reasonEmpty = props.reason.length < 1;
-  const submitDisabled = props.submitting || !props.acknowledged || reasonEmpty;
+  const submitDisabled = props.submitting || !props.acknowledged || reasonEmpty || reasonTooLong;
 
   return (
     <div className="space-y-3" data-effects-detail={entry.tool_call_id}>

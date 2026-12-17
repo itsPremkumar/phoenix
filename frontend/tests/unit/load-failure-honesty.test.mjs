@@ -603,11 +603,16 @@ test("fetchProvidersCatalog has no catch-to-empty anywhere in its body", () => {
 });
 
 test("SettingsSection's honest unavailable state is still wired, not deleted", () => {
-  // The client now rejects, so the caller's branch is finally reachable. Pin it
-  // in both directions: a future refactor must not quietly drop the state, and
-  // must not re-add a swallow at the call site either.
+  // The client rejects, so the caller's branch is finally reachable. The read
+  // is settled on its own (Promise.allSettled) so a rejection reaches this
+  // branch instead of rejecting the whole page load. Pin it in both
+  // directions: a future refactor must not quietly drop the state, and must
+  // not re-add a swallow at the call site either.
   const src = read("../../src/components/sections/SettingsSection.tsx");
-  assert.match(src, /fetchProvidersCatalog\(\)\s*\n?\s*\.then/);
-  assert.match(src, /setProvidersCatalogUnavailable\(!pCat\.ok\)/);
+  assert.match(
+    src,
+    /if \(pCat\.status === "fulfilled"\) \{\s*setProvidersCatalog\(pCat\.value\);\s*setProvidersCatalogUnavailable\(false\);\s*\} else \{\s*setProvidersCatalog\(\[\]\);\s*setProvidersCatalogUnavailable\(true\);\s*\}/,
+  );
   assert.doesNotMatch(src, /\.catch\(\(\) => setProvidersCatalog\(\[\]\)\)/);
+  assert.doesNotMatch(src, /fetchProvidersCatalog\(\)\s*\n?\s*\.then\(\(list\) => \(\{ ok: true as const/);
 });

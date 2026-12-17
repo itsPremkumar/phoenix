@@ -7,26 +7,48 @@
 //     carries the union membership, the tab row, the routable id and the
 //     section loader ChatView renders from.
 //
-//  2. **Honesty.** This panel exists because "the engine repaired something"
-//     and "the engine escalated everything" used to be the same table, and
-//     because "nobody measured this" used to render as 0. Every state it renders
-//     has to stay distinguishable: a folded window with no passes, a window
-//     with passes but no per-signal detail, an unreported scanned total, an
-//     unreported duration, an unrecognised verdict, and a refused decision.
+//  2. **Honesty against the Rust routes.** Every Sentinel route answers
+//     ledger records (`{ id, state, body, created_at, updated_at }`) or the
+//     analytics grouping `{ signals, by_kind, by_severity, escalations }`.
+//     The client is loaded from its real TypeScript source with only
+//     `./http` stubbed, so the mappers under test are the production ones:
+//     a blank id, a 0 that should be "not reported", or a reversed list
+//     would fail here.
 //
-// Pure Node test (node --test): reads the sources and pins them. No server, no
-// browser, no DOM shim.
+// Pure Node test (node --test): no server, no browser, no DOM shim.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
-const navTabs = read("../../src/components/NavTabs.tsx");
 const viewIds = read("../../src/lib/workspace-view.ts");
 const chatView = read("../../src/components/chat/WorkspaceSections.tsx");
 const section = read("../../src/components/sections/SentinelSection.tsx");
 const client = read("../../src/lib/sentinel.ts");
+
+const httpUrl = controllableHttpStubUrl(`
+export function failureText(err, options) {
+  if (err instanceof Error) {
+    const status = err.status;
+    if (options?.verbatimStatus === "http-error" && typeof status === "number" && status >= 400) return err.message;
+    if (err.message && typeof status === "number") return err.message;
+  }
+  return err instanceof Error ? err.message : "Something went wrong.";
+}
+`);
+const sentinel = await import(moduleUrl("sentinel", { stubs: { "./http": httpUrl } }));
+const http = await import(httpUrl);
+
+const calls = [];
+function respond(handler) {
+  calls.length = 0;
+  http.setHttpHandler((path, method, payload, timeoutMs) => {
+    calls.push({ path, method, payload, timeoutMs });
+    return handler(path, method, payload);
+  });
+}
 
 /** Wave 7.1: the single registry in lib/workspace-view.ts (see
  *  workspace-view-registry.test.mjs). Reachability pins read it instead of
@@ -98,7 +120,7 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
 });
 
 test("every tab panel stays mounted and is hidden, not unmounted, when inactive", () => {
-  // The five panels own the six independent reads. Unmounting on tab switch
+  // The five panels own the independent reads. Unmounting on tab switch
   // would delay those reads until a tab is opened and drop in-progress state
   // (repair-mode toggle, pending handoff decision, observed signals).
   for (const tab of ["overview", "kinds", "handoffs", "passes", "signals"]) {
@@ -111,106 +133,131 @@ test("every tab panel stays mounted and is hidden, not unmounted, when inactive"
   assert.doesNotMatch(section, /\{tab === "[a-z]+" && \(/, "a tab must not conditionally mount its panel");
 });
 
-/* ── The panel holds no sentence of its own ────────────────────────────── */
+/* ── Analytics: the grouping the route really sends ───────────────────── */
 
-test("every claim in the panel comes from the client's own helpers", () => {
-  // A second copy of a phrase is how a KPI card and a table row end up
-  // contradicting each other for the same value.
-  for (const helper of [
-    "analyticsHealthView",
-    "verdictTone",
-    "verdictWords",
-    "kindEvidenceLine",
-    "scannedText",
-    "durationText",
-    "failureText",
-  ]) {
-    assert.match(section, new RegExp(`${helper}\\(`), `the section must call ${helper}`);
-  }
+test("analytics maps {signals, by_kind, by_severity, escalations} verbatim", async () => {
+  respond(() => ({
+    signals: 7,
+    by_kind: { queue_starvation: 3, record_failed: 4 },
+    by_severity: { high: 5, medium: 2 },
+    escalations: { total: 4, open: 1, acknowledged: 2, resolved: 1 },
+  }));
+  const analytics = await sentinel.getSentinelAnalytics();
+  assert.equal(calls[0].path, "/autonomy/sentinel/analytics");
+  assert.equal(calls[0].method, "GET");
+  assert.deepEqual(analytics, {
+    signals: 7,
+    by_kind: { queue_starvation: 3, record_failed: 4 },
+    by_severity: { high: 5, medium: 2 },
+    escalations: { total: 4, open: 1, acknowledged: 2, resolved: 1 },
+  });
 });
 
-test("the health badge renders the client's reason beside its label", () => {
-  // A word with no reason attached is a claim nobody can check.
-  assert.match(section, /const health = analyticsHealthView\(analytics\)/);
-  assert.match(section, /\{health\.reason\}/);
-  assert.match(section, /title=\{health\.reason\}/);
+test("an empty grouping maps to empty, and explicit zeros stay zeros", async () => {
+  respond(() => ({ signals: 0, by_kind: {}, by_severity: {}, escalations: {} }));
+  const analytics = await sentinel.getSentinelAnalytics();
+  assert.equal(analytics.signals, 0, "0 signals is the route's own measurement");
+  assert.deepEqual(analytics.by_kind, {});
+  assert.deepEqual(analytics.escalations, { total: 0, open: 0, acknowledged: 0, resolved: 0 });
 });
 
-test("an unrecognised verdict renders neutral gray, never green", () => {
-  // The tone table lives in the client so the panel cannot branch on `=== null`
-  // inline and snap an unknown word to a known one.
-  assert.match(section, /tone=\{verdictTone\(kind\.verdict\)\}/);
-  assert.match(section, /tone=\{verdictTone\(repeat\.verdict\)\}/);
-  assert.match(client, /case "repaired":\s*return "green"/);
-  assert.match(client, /default:\s*return "gray"/);
+test("the health word is derived from the real counters, with its reason", () => {
+  const base = {
+    signals: 4,
+    by_kind: {},
+    by_severity: {},
+    escalations: { total: 2, open: 0, acknowledged: 0, resolved: 2 },
+  };
+  assert.equal(sentinel.analyticsHealthView({ ...base, signals: 0, by_kind: {}, escalations: { total: 0, open: 0, acknowledged: 0, resolved: 0 } }).label, "no signals on record");
+  assert.equal(sentinel.analyticsHealthView({ ...base, by_severity: { high: 2 } }).label, "high-severity signals");
+  const waiting = sentinel.analyticsHealthView({ ...base, escalations: { total: 2, open: 1, acknowledged: 0, resolved: 1 } });
+  assert.equal(waiting.tone, "red");
+  assert.match(waiting.reason, /1 of 2 escalation/);
+  // An unrecognised severity word stays neutral, never green.
+  assert.equal(sentinel.severityTone("mystery"), "gray");
+  assert.equal(sentinel.severityTone(null), "gray");
 });
 
-test("the scanned total and the duration never render as 0 when unreported", () => {
-  // Both go through the helpers that return words for a null, so a mapper
-  // reaching for `?? 0` cannot reach the markup.
-  assert.match(section, /value=\{scannedText\(analytics\)\}/);
-  assert.match(section, /value=\{durationText\(analytics\.duration_mean_s\)\}/);
-  assert.match(client, /return "not measured"/);
-  assert.match(client, /not reported by any pass/);
-});
-
-test("the capped window is disclosed as a window", () => {
-  // A capped total that reads as the whole journal is the failure this exists
-  // to stop.
-  assert.match(section, /analytics\.dropped_by_cap\} older pass\(es\) are outside this window/);
-  assert.match(section, /describe the window, not the whole journal/);
-});
-
-test("the disclosures are rendered, not summarised", () => {
-  assert.match(section, /analytics\.disclosures\.map/);
-  assert.match(section, /kinds\.disclosures\.map/);
-  assert.match(section, /rows\.disclosures\.map/);
-  assert.match(section, /reports\.disclosures\.map/);
-});
-
-/* ── Every read fails alone ───────────────────────────────────────────── */
-
-test("no single Promise.all blanks a panel that answered", () => {
-  // Six panels, six independent `useCallback` loads. One `Promise.all` would
-  // let a corrupt journal present itself as an entirely empty plane.
-  const panels = section.match(/function \w+Panel\(/g) ?? [];
-  assert.ok(panels.length >= 5, `expected the panels to load independently, found ${panels.length}`);
-  assert.doesNotMatch(section, /Promise\.all\(/);
-  assert.doesNotMatch(section, /Promise\.allSettled\(\[/);
-});
-
-test("each read names itself when it fails", () => {
+test("the overview error names the read, and an empty grouping is not a success claim", () => {
   assert.match(section, /Sentinel analytics unavailable/);
-  assert.match(section, /Fault-kind registry unavailable/);
-  assert.match(section, /Sentinel handoffs unavailable/);
-  assert.match(section, /Sentinel report journal unreadable/);
-  assert.match(section, /Signal collection failed/);
+  assert.match(section, /No signal kinds on record/);
+  assert.match(section, /not a claim that nothing failed/);
 });
 
-test("an unreadable store is never rendered as an empty queue", () => {
-  // The 503 names the file; the panel passes its own error to StateBoundary,
-  // which checks error before empty, rather than falling through to
-  // "nothing is waiting on a human".
-  assert.match(
-    section,
-    /error=\{!rows && error \? `Sentinel handoffs unavailable: \$\{error\}` : null\}/,
-  );
-  assert.match(section, /Nothing is waiting on a human/);
+/* ── Fault kinds: detail, and no invented repair claim ────────────────── */
+
+test("kind rows map the server's detail and never claim a missing repair", async () => {
+  respond(() => ({
+    kinds: [
+      { kind: "queue_starvation", detail: "an active scheduled job is past its next run time" },
+      { kind: "record_failed" },
+    ],
+    count: 2,
+  }));
+  const kinds = await sentinel.getSentinelKinds();
+  assert.equal(calls[0].path, "/autonomy/sentinel/kinds");
+  assert.deepEqual(kinds.kinds, [
+    { kind: "queue_starvation", detail: "an active scheduled job is past its next run time" },
+    { kind: "record_failed", detail: null },
+  ]);
+  // The route declares no repair posture; the panel must not say "none".
+  assert.doesNotMatch(section, /Repair strategy/);
+  assert.match(section, /entry\.detail \?\?/);
 });
 
-/* ── Decisions are opt-in, in-flight-locked, and re-read ─────────────── */
+/* ── Handoffs: ledger record state + body ──────────────────────────────── */
 
-test("the repair pass is opt-in per click and defaults to observe", () => {
-  assert.match(section, /useState\(false\)/);
-  assert.match(section, /onChange=\{\(e\) => setAutoHeal\(e\.target\.checked\)\}/);
-  // `auto_heal` is always sent; omission is never a way to request a repair.
-  assert.match(section, /await runSentinelPass\(autoHeal\)/);
+test("handoff rows read the ledger record's id, state and body", async () => {
+  respond(() => ({
+    escalations: [
+      {
+        id: "escalation_01",
+        collection: "sentinel_escalation",
+        state: "resolved",
+        version: 3,
+        body: {
+          kind: "record_failed",
+          subject: "group_run/run-1",
+          detail: "state is failed",
+          signal_id: "signal_01",
+          report_id: "report_01",
+          raised_at: "2026-12-18T09:00:00Z",
+          state: "resolved",
+          updated_at: "2026-12-18T10:00:00Z",
+        },
+        created_at: "2026-12-18T09:00:00Z",
+        updated_at: "2026-12-18T10:00:00Z",
+      },
+    ],
+    count: 1,
+  }));
+  const rows = await sentinel.getSentinelEscalations();
+  assert.equal(calls[0].path, "/autonomy/sentinel/escalations?limit=50");
+  assert.equal(rows.escalations.length, 1);
+  const row = rows.escalations[0];
+  assert.equal(row.escalation_id, "escalation_01", "the id is the ledger record id, not a blank");
+  assert.equal(row.state, "resolved");
+  assert.equal(row.kind, "record_failed");
+  assert.equal(row.subject, "group_run/run-1");
+  assert.equal(row.detail, "state is failed");
+  assert.equal(row.signal_id, "signal_01");
+  assert.equal(row.created_at, "2026-12-18T09:00:00Z");
+  assert.equal(row.updated_at, "2026-12-18T10:00:00Z");
 });
 
-test("the safety model is stated beside the control that engages it", () => {
-  assert.match(section, /reverts anything that comes back red/);
-  assert.match(section, /escalated, never guessed at/);
-  assert.match(section, /An observe pass registers no repair\s+strategy at all/);
+test("the handoff table keys by id and offers a decision only for a live row", () => {
+  assert.match(section, /rowKey=\{\(row\) => row\.escalation_id\}/);
+  assert.match(section, /row\.state === "open" \?/);
+  assert.match(section, /row\.state === "acknowledged" \?/);
+  assert.match(section, /handoffStateTone\(row\.state\)/);
+  // A decided row is never said to have been decided by nobody.
+  assert.doesNotMatch(section, /nobody yet/);
+});
+
+test("Cancel in the resolution prompt records nothing", () => {
+  // `?? ""` turned a cancelled prompt into an empty-but-real resolution.
+  assert.match(section, /if \(answer === null\) return;/);
+  assert.doesNotMatch(section, /window\.prompt\([^)]*\)\s*\?\?\s*""/);
 });
 
 test("a decision re-reads the list and never paints its own click", () => {
@@ -218,6 +265,25 @@ test("a decision re-reads the list and never paints its own click", () => {
   assert.doesNotMatch(section, /setRows\(\[.*resolved/);
   assert.match(section, /setPending\(`\$\{verb\}:\$\{escalation\.escalation_id\}`\)/);
   assert.match(section, /disabled=\{pending !== null\}/, "a double-click cannot record two decisions");
+});
+
+test("a decision maps the returned record and names its state", async () => {
+  respond(() => ({
+    id: "escalation_02",
+    collection: "sentinel_escalation",
+    state: "acknowledged",
+    version: 2,
+    body: { kind: "queue_starvation" },
+    created_at: "2026-12-18T09:00:00Z",
+    updated_at: "2026-12-18T09:30:00Z",
+  }));
+  const decision = await sentinel.acknowledgeSentinelEscalation("escalation_02");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].path, "/autonomy/sentinel/escalations/escalation_02/acknowledge");
+  assert.equal(decision.escalation.escalation_id, "escalation_02");
+  assert.equal(decision.escalation.state, "acknowledged");
+  assert.equal(decision.applied, true);
+  assert.match(decision.note, /acknowledged/);
 });
 
 test("a refused decision keeps the server's own words", () => {
@@ -237,6 +303,159 @@ test("authorisation is never inferred client-side", () => {
   assert.doesNotMatch(section, /is_admin|isAdmin|role ===/);
 });
 
+/* ── Passes: the run ledger body, in store order ──────────────────────── */
+
+const passRecord = (id, body, updated) => ({
+  id,
+  collection: "sentinel_report",
+  state: "completed",
+  version: 1,
+  body,
+  created_at: "2026-12-18T09:00:00Z",
+  updated_at: updated,
+});
+
+test("pass history maps the ledger body and keeps the store's order", async () => {
+  respond(() => ({
+    reports: [
+      passRecord(
+        "report_2",
+        {
+          signals: 2,
+          escalations: 1,
+          by_kind: { queue_starvation: 2 },
+          signal_ids: ["signal_1", "signal_2"],
+          escalation_ids: ["escalation_1"],
+          checked: { scheduled_jobs: true, peer_repository: false },
+          finished_at: "2026-12-18T10:00:00Z",
+        },
+        "2026-12-18T10:00:00Z",
+      ),
+      passRecord("report_1", { signals: 0, escalations: 0 }, "2026-12-18T09:00:00Z"),
+    ],
+    count: 2,
+  }));
+  const reports = await sentinel.getSentinelReports();
+  assert.equal(calls[0].path, "/autonomy/sentinel/reports?limit=50");
+  assert.deepEqual(reports.reports.map((entry) => entry.id), ["report_2", "report_1"], "store order is preserved");
+  const first = reports.reports[0];
+  assert.equal(first.signals, 2);
+  assert.equal(first.escalations, 1);
+  assert.deepEqual(first.by_kind, { queue_starvation: 2 });
+  assert.deepEqual(first.signal_ids, ["signal_1", "signal_2"]);
+  assert.deepEqual(first.checked, { scheduled_jobs: true, peer_repository: false });
+  assert.equal(first.finished_at, "2026-12-18T10:00:00Z");
+  // An absent count stays absent; it is not read as 0.
+  assert.equal(reports.reports[1].finished_at, null);
+  assert.equal(reports.reports[1].by_kind.queue_starvation, undefined);
+});
+
+test("the history caption matches the order actually rendered", () => {
+  // The store answers newest-first (ORDER BY updated_at DESC). The table used
+  // to reverse that while the caption said "newest first".
+  assert.doesNotMatch(section, /\.reverse\(\)/);
+  assert.match(section, /in the order the store returned it/);
+  assert.match(section, /Pass history: one row per recorded pass, in the order the store returned them/);
+});
+
+test("the run result reads the created record's body, not flat RunReport fields", async () => {
+  respond(() =>
+    passRecord(
+      "report_9",
+      {
+        signals: 3,
+        escalations: 2,
+        by_kind: { record_failed: 2, record_blocked: 1 },
+        signal_ids: ["s1", "s2", "s3"],
+        escalation_ids: ["e1", "e2"],
+        checked: { scheduled_jobs: true, peer_repository: true },
+        finished_at: "2026-12-18T11:00:00Z",
+      },
+      "2026-12-18T11:00:00Z",
+    ),
+  );
+  const report = await sentinel.runSentinelPass(true);
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].path, "/autonomy/sentinel/run");
+  assert.deepEqual(calls[0].payload, { auto_heal: true }, "auto_heal is always explicit");
+  assert.equal(report.id, "report_9");
+  assert.equal(report.signals, 3);
+  assert.equal(report.escalations, 2);
+  assert.deepEqual(report.by_kind, { record_failed: 2, record_blocked: 1 });
+  assert.equal(report.finished_at, "2026-12-18T11:00:00Z");
+  // The panel renders the body fields, not a summary the route never sent.
+  assert.match(section, /signals \{report\.signals \?\? "not reported"\}/);
+  assert.match(section, /finished \{report\.finished_at \?\? "not reported"\}/);
+});
+
+test("the repair pass is opt-in per click and defaults to observe", () => {
+  assert.match(section, /useState\(false\)/);
+  assert.match(section, /onChange=\{\(e\) => setAutoHeal\(e\.target\.checked\)\}/);
+  assert.match(section, /await runSentinelPass\(autoHeal\)/);
+});
+
+test("the safety model is stated beside the control that engages it", () => {
+  assert.match(section, /reverts anything that comes back red/);
+  assert.match(section, /escalated, never guessed at/);
+  assert.match(section, /An observe pass registers no repair\s+strategy at all/);
+});
+
+/* ── Signals: same ledger-record shape ───────────────────────────────── */
+
+test("signal rows read the ledger body", async () => {
+  respond(() => ({
+    signals: [
+      {
+        id: "signal_01",
+        collection: "sentinel_signal",
+        state: "open",
+        version: 1,
+        body: { kind: "queue_starvation", severity: "high", subject: "job_1", detail: "next_run_at is in the past", report_id: "report_1", at: "2026-12-18T09:00:00Z" },
+        created_at: "2026-12-18T09:00:00Z",
+        updated_at: "2026-12-18T09:00:00Z",
+      },
+    ],
+    count: 1,
+  }));
+  const signals = await sentinel.getSentinelSignals();
+  assert.equal(calls[0].path, "/autonomy/sentinel/signals");
+  assert.equal(signals.count, 1);
+  assert.equal(signals.signals[0].id, "signal_01");
+  assert.equal(signals.signals[0].state, "open");
+  assert.equal(signals.signals[0].kind, "queue_starvation");
+  assert.equal(signals.signals[0].severity, "high");
+  assert.equal(signals.signals[0].detail, "next_run_at is in the past");
+});
+
+/* ── Every read fails alone ───────────────────────────────────────────── */
+
+test("no single Promise.all blanks a panel that answered", () => {
+  // Six panels, independent loads. One Promise.all would let one unreadable
+  // store present itself as an entirely empty plane.
+  const panels = section.match(/function \w+Panel\(/g) ?? [];
+  assert.ok(panels.length >= 5, `expected the panels to load independently, found ${panels.length}`);
+  assert.doesNotMatch(section, /Promise\.all\(/);
+  assert.doesNotMatch(section, /Promise\.allSettled\(\[/);
+});
+
+test("each read names itself when it fails", () => {
+  assert.match(section, /Sentinel analytics unavailable/);
+  assert.match(section, /Fault-kind registry unavailable/);
+  assert.match(section, /Sentinel handoffs unavailable/);
+  assert.match(section, /Sentinel report journal unreadable/);
+  assert.match(section, /Signal collection failed/);
+});
+
+test("an unreadable store is never rendered as an empty queue", () => {
+  // The error goes to StateBoundary, which checks error before empty, rather
+  // than falling through to "nothing is waiting on a human".
+  assert.match(
+    section,
+    /error=\{!rows && error \? `Sentinel handoffs unavailable: \$\{error\}` : null\}/,
+  );
+  assert.match(section, /Nothing is waiting on a human/);
+});
+
 /* ── Nothing is painted optimistically ────────────────────────────────── */
 
 test("no panel writes state from a click without a server round-trip", () => {
@@ -245,12 +464,31 @@ test("no panel writes state from a click without a server round-trip", () => {
   assert.match(section, /await load\(\)/);
 });
 
+test("the client's only writes are the run pass and the handoff decision", () => {
+  assert.equal((client.match(/send</g) ?? []).length, 2, "exactly two write call sites");
+  assert.match(client, /send<Record<string, unknown>>\("\/autonomy\/sentinel\/run"/);
+  assert.match(
+    client,
+    /send<Record<string, unknown>>\(\s*`\/autonomy\/sentinel\/escalations\/\$\{encodeURIComponent\(escalationId\)\}\/\$\{verb\}`/,
+  );
+});
+
 test("the panel is otherwise read-only", () => {
   // It observes, it runs a pass, and it records a human decision. It does not
   // cancel, resume or replay a run.
   for (const forbidden of ["cancelRun", "resumeRun", "replayRun", "deleteThread"]) {
     assert.doesNotMatch(section, new RegExp(forbidden));
   }
-  const posts = (client.match(/send</g) ?? []).length;
-  assert.equal(posts, 1, "exactly one send call site (decideEscalation)");
+});
+
+test("the panel's claims come from the client's helpers, not a second copy", () => {
+  for (const helper of [
+    "analyticsHealthView",
+    "kindEvidenceLine",
+    "severityTone",
+    "handoffStateTone",
+    "failureText",
+  ]) {
+    assert.match(section, new RegExp(`${helper}\\(`), `the section must call ${helper}`);
+  }
 });

@@ -121,26 +121,40 @@ function ToolsPanel() {
     active: [],
   });
   const [visible, setVisible] = useState<VisibleTools | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // One error per read: a failed catalogue, group list or visibility read is
+  // named as that read, never rendered as "0 registered" / "No toolsets".
+  const [catalogueError, setCatalogueError] = useState<string | null>(null);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [visibleError, setVisibleError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [catalogue, groups, view] = await Promise.all([
-        fetchTools(),
-        fetchToolsets(),
-        fetchVisibleTools(),
-      ]);
-      setTools(catalogue);
-      setToolsets(groups);
-      setVisible(view);
-      setError(null);
-    } catch (failure) {
-      setError(errMsg(failure));
-    } finally {
-      setLoading(false);
+    // Independent reads: one rejection must not blank the two that answered.
+    const [catalogue, groups, view] = await Promise.allSettled([
+      fetchTools(),
+      fetchToolsets(),
+      fetchVisibleTools(),
+    ]);
+    if (catalogue.status === "fulfilled") {
+      setTools(catalogue.value);
+      setCatalogueError(null);
+    } else {
+      setCatalogueError(errMsg(catalogue.reason));
     }
+    if (groups.status === "fulfilled") {
+      setToolsets(groups.value);
+      setGroupsError(null);
+    } else {
+      setGroupsError(errMsg(groups.reason));
+    }
+    if (view.status === "fulfilled") {
+      setVisible(view.value);
+      setVisibleError(null);
+    } else {
+      setVisibleError(errMsg(view.reason));
+    }
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -156,7 +170,19 @@ function ToolsPanel() {
 
   return (
     <div className="space-y-4">
-      {error && <ErrorBox message={error} onRetry={() => void load()} />}
+      {(catalogueError || groupsError || visibleError) && (
+        <div className="space-y-1">
+          {catalogueError && (
+            <ErrorBox message={`The tool catalogue could not be read: ${catalogueError}`} onRetry={() => void load()} />
+          )}
+          {groupsError && (
+            <ErrorBox message={`The toolset groups could not be read: ${groupsError}`} onRetry={() => void load()} />
+          )}
+          {visibleError && (
+            <ErrorBox message={`The model-visible tool list could not be read: ${visibleError}`} onRetry={() => void load()} />
+          )}
+        </div>
+      )}
 
       <SettingsCard title="Toolsets">
         <div className="flex justify-end py-3">
@@ -164,7 +190,11 @@ function ToolsPanel() {
             Reload
           </Btn>
         </div>
-        {toolsets.known.length === 0 ? (
+        {groupsError !== null && toolsets.known.length === 0 ? (
+          <p className="py-3 text-xs text-agent-ink-secondary">
+            The toolset groups could not be read, so this list is unavailable - not empty.
+          </p>
+        ) : toolsets.known.length === 0 ? (
           <p className="py-3 text-xs text-agent-ink-secondary">No toolsets are defined.</p>
         ) : (
           <ul className="space-y-1 py-3">
@@ -196,7 +226,8 @@ function ToolsPanel() {
 
       <div className="space-y-2">
         <p className="text-xs text-agent-ink-secondary">
-          {tools.length} registered · {visible?.visible.length ?? 0} visible to the model · tool
+          {catalogueError ? "tool catalogue unavailable" : `${tools.length} registered`} ·{" "}
+          {visible ? `${visible.visible.length} visible to the model` : "visible tools not reported"} · tool
           search <code>{visible?.tool_search ?? "not reported"}</code>
           {visible && visible.deferred.length > 0
             ? ` · ${visible.deferred.length} behind the bridge`
@@ -228,7 +259,7 @@ function ToolsPanel() {
           rows={tools}
           rowKey={(tool) => tool.name}
           empty={
-            error ? (
+            catalogueError ? (
               <p>The tool catalogue is unavailable; an error is not evidence that no tools are registered.</p>
             ) : (
               <EmptyState

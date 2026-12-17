@@ -407,6 +407,21 @@ test("the settings surface exposes [ui], [ui.pagination] and [ui.refresh] with b
   assert.match(section, /saveRuntimeConfigSection\(\s*"workspace_settings"/);
 });
 
+test("a Remove acts on the displayed key list's provider, and the dialog names it", () => {
+  // After loading A's keys, editing the provider field to B made Remove delete
+  // B's key. The displayed list (loadedFor) is the authority, and the captured
+  // pending row carries it so a later edit cannot repoint the delete.
+  assert.match(section, /if \(!loadedFor \|\| removing !== null\) return;/);
+  assert.match(section, /setPendingRemove\(\{ provider: loadedFor, ref \}\)/);
+  assert.match(section, /const \{ provider: id, ref \} = pendingRemove;/);
+  assert.match(section, /deleteProviderKey\(id, ref\)/);
+  assert.match(
+    section,
+    /Remove provider key \$\{pendingRemove\?\.ref \?\? ""\} from \$\{pendingRemove\?\.provider \?\? "this provider"\}\?/,
+  );
+  assert.doesNotMatch(section, /deleteProviderKey\(providerId/);
+});
+
 test("the workspace registry carries the runtime-config view", () => {
   const registry = read("../../src/lib/workspace-view.ts");
   assert.match(registry, /id: "runtime-config"/);

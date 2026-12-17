@@ -3,59 +3,57 @@ import { useNoticeTimer } from "@/lib/use-notice";
 
 // SentinelSection — the autonomous repair loop, finally readable.
 //
-// Every number on this page comes from the real gateway endpoints in
-// backend/app/gateway/routers/autonomy.py (prefix /api/autonomy):
+// Every number on this page comes from the Sentinel routes in the Rust host
+// (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
 //
-//   GET  /sentinel/analytics?limit=N   — the journal folded into one reading
-//   GET  /sentinel/kinds               — the declared fault kinds + repair posture
-//   GET  /sentinel/escalations?limit=N — human handoffs, oldest first
-//   GET  /sentinel/reports?limit=N     — the raw pass journal
-//   GET  /sentinel/signals              — observe-only collection
-//   POST /sentinel/run                  — one real pass (auto_heal always sent)
+//   GET  /sentinel/analytics            — signals by kind/severity + handoff states
+//   GET  /sentinel/kinds               — the declared fault kinds + their detail
+//   GET  /sentinel/escalations         — human handoffs (ledger records)
+//   GET  /sentinel/reports             — the pass ledger records
+//   GET  /sentinel/signals             — the signal ledger records
+//   POST /sentinel/run                 — one real pass (auto_heal always sent)
 //   POST /sentinel/escalations/{id}/acknowledge | /resolve  — admin decisions
 //
-// The three ground rules this page is built on:
+// The ground rules this page is built on:
 //
 //  1. **Six independent reads, six independent failures.** Each panel owns its
-//     read, so a corrupt journal or an unreadable escalation store blanks
-//     exactly one panel and names which read it was. A single shared read
-//     would let one 500 present itself as a whole empty plane.
+//     read, so an unreadable ledger blanks exactly one panel and names which
+//     read it was. A single shared read would let one 500 present itself as a
+//     whole empty plane.
 //  2. **A word is only attached to the counters that earned it.** The health
 //     badge renders `analyticsHealthView`, which returns its reason beside its
-//     label; the per-kind verdict renders `verdictWords`, and the evidence line
-//     under it lists the counts separately. Neither can carry the other's
-//     claim, and an unrecognised verdict renders neutral gray, never green.
-//  3. **Nothing is painted from a click.** A decision posts, then the list and
-//     the escalation itself are re-read; a refused action leaves the row
-//     exactly where it was with the server's own sentence under it.
+//     label; a state or severity word renders through its tone table. Neither
+//     can carry the other's claim.
+//  3. **Nothing is painted from a click.** A decision posts, then the list is
+//     re-read; a refused action leaves the row exactly where it was with the
+//     server's own sentence under it.
+//  4. **A ledger record is read as a record.** Id, state and body come from
+//     `{ id, state, body }`, never from a flat shape the route stopped sending.
 import React, { useCallback, useEffect, useState } from "react";
 import {
   acknowledgeSentinelEscalation,
   analyticsHealthView,
-  durationText,
   failureText,
   getSentinelAnalytics,
   getSentinelEscalations,
   getSentinelKinds,
   getSentinelReports,
   getSentinelSignals,
+  handoffStateTone,
   kindEvidenceLine,
   resolveSentinelEscalation,
   runSentinelPass,
-  scannedText,
-  verdictTone,
-  verdictWords,
+  severityTone,
 } from "@/lib/sentinel";
 import type {
   SentinelAnalytics,
   SentinelEscalation,
   SentinelEscalations,
   SentinelKinds,
-  SentinelKindReading,
+  SentinelPassReport,
   SentinelReports,
   SentinelSignals,
 } from "@/lib/sentinel";
-import type { SentinelRunReport } from "@/lib/sentinel";
 import {
   Badge,
   Btn,
@@ -138,7 +136,7 @@ export function SentinelSection() {
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Sentinel"
-          description="The autonomous repair loop: what it observed, what it repaired, what it reverted, and what a human still has to decide. Every value below is measured by the gateway, never simulated."
+          description="The autonomous repair loop: what it observed, what it repaired, what a human still has to decide. Every value below is read from the Sentinel ledger, never simulated."
           actions={
             <Btn variant="ghost" onClick={() => setRefreshKey((key) => key + 1)}>
               <RefreshCw className="size-3.5" /> Refresh
@@ -181,20 +179,16 @@ export function SentinelSection() {
 
 function AnalyticsPanel(props: { refreshKey: number }) {
   const [analytics, setAnalytics] = useState<SentinelAnalytics | null>(null);
-  const [window, setWindow] = useState<{ limit: number; total_on_disk: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const envelope = await getSentinelAnalytics();
-      setAnalytics(envelope.analytics);
-      setWindow({ limit: envelope.limit, total_on_disk: envelope.total_on_disk });
+      setAnalytics(await getSentinelAnalytics());
       setError(null);
     } catch (e) {
-      // A corrupt journal answers 500 with the file and line. That is a real
-      // finding, not an empty plane.
+      // An unreadable ledger is a real finding, not an empty plane.
       setError(failureText(e));
     } finally {
       setLoading(false);
@@ -205,10 +199,24 @@ function AnalyticsPanel(props: { refreshKey: number }) {
     void load();
   }, [load, props.refreshKey]);
 
+  const highSeverity = analytics
+    ? (analytics.by_severity.high ?? 0) + (analytics.by_severity.critical ?? 0)
+    : 0;
+  const kindEntries = analytics
+    ? Object.entries(analytics.by_kind)
+        .map(([kind, occurrences]) => ({ kind, occurrences }))
+        .sort((a, b) => b.occurrences - a.occurrences || a.kind.localeCompare(b.kind))
+    : [];
+  const severityEntries = analytics
+    ? Object.entries(analytics.by_severity).sort(
+        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      )
+    : [];
+
   return (
     <SettingsCard
-      title="Folded analytics"
-      description="The durable pass journal folded into one reading; every total names the window it was measured over."
+      title="Signal overview"
+      description="What the Sentinel ledger holds right now: signals grouped by kind and severity, and the handoffs raised from them."
     >
       <div className="space-y-3 py-3">
         <StateBoundary
@@ -221,72 +229,43 @@ function AnalyticsPanel(props: { refreshKey: number }) {
             <div className="space-y-3">
               <HealthBadge analytics={analytics} />
 
-              {error && <ErrorBox message={`The folded reading could not be refreshed: ${error}`} onRetry={load} />}
+              {error && <ErrorBox message={`The overview could not be refreshed: ${error}`} onRetry={load} />}
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <StatCard label="Passes folded" value={String(analytics.passes)} sub={window ? `of ${window.total_on_disk} on disk` : undefined} />
                 <StatCard
-                  label="Signals scanned"
-                  value={scannedText(analytics)}
-                  sub={
-                    analytics.scanned_total === null && analytics.scanned_reporting_passes > 0
-                      ? `${analytics.scanned_reporting_passes} of ${analytics.passes} pass(es) reported a count`
-                      : "0 is a measurement; not reported means nobody measured"
-                  }
-                />
-                <StatCard label="Verified repairs" value={String(analytics.fixed_total)} sub="committed after passing the repair gate" />
-                <StatCard label="Repairs reverted" value={String(analytics.reverted_total)} sub="failed verification and were rolled back" />
-                <StatCard label="Escalations" value={String(analytics.escalated_total)} sub="handed to a strategy or a human" />
-                <StatCard label="Fault kinds seen" value={String(analytics.kinds.length)} sub={`${analytics.outcome_count} outcome row(s)`} />
-                <StatCard
-                  label="Mean pass duration"
-                  value={durationText(analytics.duration_mean_s)}
-                  sub={`measured on ${analytics.duration_measured_passes} of ${analytics.passes} pass(es)`}
+                  label="Signals on record"
+                  value={String(analytics.signals)}
+                  sub="signal records the store returned"
                 />
                 <StatCard
-                  label="Repair vs observe passes"
-                  value={
-                    analytics.auto_heal_passes === null
-                      ? "not reported"
-                      : `${analytics.auto_heal_passes} / ${analytics.observe_passes}`
-                  }
-                  sub={analytics.auto_heal_passes === null ? "no pass reported its auto_heal flag" : "repair / observe"}
+                  label="Handoffs"
+                  value={String(analytics.escalations.total)}
+                  sub={`${analytics.escalations.open} open · ${analytics.escalations.acknowledged} acknowledged · ${analytics.escalations.resolved} resolved`}
+                />
+                <StatCard
+                  label="Open handoffs"
+                  value={String(analytics.escalations.open)}
+                  sub="escalations still waiting on a human"
+                />
+                <StatCard
+                  label="High or critical"
+                  value={String(highSeverity)}
+                  sub="signals at high or critical severity"
                 />
               </div>
 
-              {/* The window these totals were measured over. Without it a capped total
-                  reads as the whole journal. */}
-              {window && window.total_on_disk > analytics.passes && (
-                <p className="text-xs text-agent-ink-secondary">
-                  {analytics.dropped_by_cap} older pass(es) are outside this window of {window.limit}; these totals
-                  describe the window, not the whole journal.
-                </p>
-              )}
-              {analytics.first_recorded_at && (
-                <p className="text-xs text-agent-ink-secondary">
-                  folded window: {analytics.first_recorded_at} to {analytics.last_recorded_at ?? "unknown"}
-                </p>
-              )}
+              <KindCountTable entries={kindEntries} />
 
-              <KindTable kinds={analytics.kinds} />
-              <RepeatTable repeats={analytics.repeats} />
-
-              {analytics.errors.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-agent-ink-secondary">Errors recorded in the folded window</div>
-                  <ul className="list-disc pl-4 text-xs text-agent-status-error">
-                    {analytics.errors.map((e, i) => (
-                      <li key={i}>{e}</li>
-                    ))}
-                  </ul>
+              {severityEntries.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="font-semibold text-agent-ink-secondary">By severity:</span>
+                  {severityEntries.map(([severity, count]) => (
+                    <Badge key={severity} tone={severityTone(severity)}>
+                      {severity}: {count}
+                    </Badge>
+                  ))}
                 </div>
               )}
-
-              <ul className="space-y-0.5 text-xs text-agent-ink-secondary">
-                {analytics.disclosures.map((d) => (
-                  <li key={d}>{d}</li>
-                ))}
-              </ul>
             </div>
           ) : null}
         </StateBoundary>
@@ -309,129 +288,41 @@ function HealthBadge(props: { analytics: SentinelAnalytics }) {
   );
 }
 
-/* ══ Fault intelligence ═════════════════════════════════════════════════ */
-
-function KindTable(props: { kinds: SentinelKindReading[] }) {
+/** One row per kind the ledger grouped, with the count the server summed. */
+function KindCountTable(props: { entries: Array<{ kind: string; occurrences: number }> }) {
   return (
     <DataTablePage
-      caption={`Fault intelligence (${props.kinds.length} kind(s), worst first)`}
-      rows={props.kinds}
-      rowKey={(kind) => kind.kind}
+      caption={`Signal kinds (${props.entries.length} kind(s), most frequent first)`}
+      rows={props.entries}
+      rowKey={(entry) => entry.kind}
       columns={[
         {
           id: "kind",
           header: "Kind",
-          cell: (kind) => <span className="font-semibold">{kind.kind}</span>,
+          cell: (entry) => <span className="font-semibold">{entry.kind || "unnamed"}</span>,
         },
         {
-          id: "verdict",
-          header: "Verdict",
-          cell: (kind) => <Badge tone={verdictTone(kind.verdict)}>{verdictWords(kind.verdict)}</Badge>,
+          id: "occurrences",
+          header: "Signals",
+          cell: (entry) => <span className="tabular-nums">{entry.occurrences}</span>,
         },
         {
-          id: "recorded",
-          header: "What the engine recorded",
-          cell: (kind) => (
-            <div className="space-y-0.5">
-              <div>{kindEvidenceLine(kind)}</div>
-              <OutcomeBar kind={kind} />
-              {kind.unknown_statuses.length > 0 && (
-                <div className="text-agent-ink-secondary">
-                  status words this build does not name: {kind.unknown_statuses.join(", ")}
-                </div>
-              )}
-            </div>
-          ),
+          id: "evidence",
+          header: "What that is",
+          cell: (entry) => <span className="text-agent-ink-secondary">{kindEvidenceLine(entry)}</span>,
         },
-        {
-          id: "passes",
-          header: "Passes",
-          cell: (kind) => <span className="tabular-nums">{kind.passes}</span>,
-        },
-        {
-          id: "distinct",
-          header: "Distinct faults",
-          cell: (kind) => <span className="tabular-nums">{kind.distinct_fingerprints}</span>,
-        },
-        { id: "first", header: "First seen", cell: (kind) => kind.first_seen ?? "not reported" },
-        { id: "last", header: "Last seen", cell: (kind) => kind.last_seen ?? "not reported" },
       ]}
       empty={
         <EmptyState
-          title="No fault kinds in this window"
-          hint="The folded passes recorded no per-signal outcomes. That is a measurement of what the engine wrote, not a claim that nothing failed."
+          title="No signal kinds on record"
+          hint="The server's by_kind grouping was empty. That is a measurement of the ledger, not a claim that nothing failed."
         />
       }
     />
   );
 }
 
-/**
- * The fixed/reverted/escalated split for one kind, as a three-segment bar.
- *
- * The width of each segment is its share of the kind's own occurrences, so a
- * kind with one repair and nine escalations visibly carries the nine — the
- * verdict word alone cannot say that, and the numbers alone are slow to read.
- * A kind with no named status renders no bar rather than an empty one.
- */
-function OutcomeBar(props: { kind: SentinelKindReading }) {
-  const { kind } = props;
-  const named = kind.fixed + kind.reverted + kind.escalated + kind.skipped;
-  if (named <= 0) return null;
-  const share = (value: number) => `${Math.round((value / named) * 100)}%`;
-  return (
-    <div className="mt-1 flex h-1.5 w-full max-w-40 overflow-hidden rounded-full bg-agent-surface-raised" aria-hidden="true">
-      {kind.fixed > 0 && <div className="bg-agent-status-online" style={{ width: share(kind.fixed) }} />}
-      {kind.reverted > 0 && <div className="bg-agent-status-attention" style={{ width: share(kind.reverted) }} />}
-      {kind.escalated > 0 && <div className="bg-agent-status-error" style={{ width: share(kind.escalated) }} />}
-      {kind.skipped > 0 && <div className="bg-agent-ink-tertiary" style={{ width: share(kind.skipped) }} />}
-    </div>
-  );
-}
-
-function RepeatTable(props: { repeats: SentinelAnalytics["repeats"] }) {
-  if (props.repeats.length === 0) return null;
-  return (
-    <div className="space-y-1.5">
-      <p className="text-xs text-agent-ink-secondary">
-        A fingerprint recurring is not automatically a failure — a flapping tool spans two passes. It is
-        the row that says whether a repair held, so it carries its kind&apos;s verdict beside the count.
-      </p>
-      <DataTablePage
-        caption={`Faults that came back (${props.repeats.length} fingerprint(s))`}
-        rows={props.repeats}
-        rowKey={(repeat) => repeat.fingerprint}
-        columns={[
-          {
-            id: "fingerprint",
-            header: "Fingerprint",
-            cell: (repeat) => <span className="font-mono">{repeat.fingerprint}</span>,
-          },
-          { id: "kind", header: "Kind", cell: (repeat) => repeat.kind },
-          {
-            id: "passes",
-            header: "Passes",
-            cell: (repeat) => <span className="tabular-nums">{repeat.passes}</span>,
-          },
-          {
-            id: "occurrences",
-            header: "Occurrences",
-            cell: (repeat) => <span className="tabular-nums">{repeat.occurrences}</span>,
-          },
-          { id: "last", header: "Last seen", cell: (repeat) => repeat.last_seen ?? "not reported" },
-          {
-            id: "verdict",
-            header: "Kind verdict",
-            cell: (repeat) => <Badge tone={verdictTone(repeat.verdict)}>{verdictWords(repeat.verdict)}</Badge>,
-          },
-        ]}
-        empty={<span className="text-agent-ink-secondary">No recurring fingerprint in this window.</span>}
-      />
-    </div>
-  );
-}
-
-/* ══ The declared repair posture ════════════════════════════════════════ */
+/* ══ The declared fault kinds ═══════════════════════════════════════════ */
 
 function KindRegistryPanel(props: { refreshKey: number }) {
   const [kinds, setKinds] = useState<SentinelKinds | null>(null);
@@ -452,8 +343,8 @@ function KindRegistryPanel(props: { refreshKey: number }) {
 
   return (
     <SettingsCard
-      title="Declared repair posture"
-      description="What the loop knows how to repair, read from the declared registry rather than inferred from a pass."
+      title="Declared fault kinds"
+      description="What the loop can raise, with the server's own description of each kind. The route declares kinds and meanings only; it makes no claim about which repairs are registered."
     >
       <div className="space-y-2 py-3">
         <StateBoundary
@@ -473,47 +364,24 @@ function KindRegistryPanel(props: { refreshKey: number }) {
                   {
                     id: "kind",
                     header: "Kind",
-                    cell: (entry) => <span className="font-semibold">{entry.kind}</span>,
+                    cell: (entry) => <span className="font-semibold">{entry.kind || "not reported"}</span>,
                   },
                   {
-                    id: "strategy",
-                    header: "Repair strategy",
+                    id: "detail",
+                    header: "What it means",
                     cell: (entry) => (
-                      <span className="flex flex-wrap items-center gap-1">
-                        <Badge tone={entry.repair_registered ? "green" : "gray"}>
-                          {entry.repair_registered ? "registered" : "none"}
-                        </Badge>
-                        {!entry.recognised && (
-                          <Badge tone="amber" title="This repair target is not in the loop's recognised kinds">
-                            unrecognised
-                          </Badge>
-                        )}
+                      <span className="text-agent-ink-secondary">
+                        {entry.detail ?? "The server sent no detail for this kind."}
                       </span>
-                    ),
-                  },
-                  {
-                    id: "meaning",
-                    header: "What that means",
-                    cell: (entry) => (
-                      <span className="text-agent-ink-secondary">{entry.repair_note ?? "not reported"}</span>
                     ),
                   },
                 ]}
                 empty={<span className="text-agent-ink-secondary">The registry declared no fault kinds.</span>}
               />
-              {Object.keys(kinds.verification_commands).length > 0 && (
-                <p className="text-xs text-agent-ink-secondary">
-                  A repair may only commit after these checks pass:{" "}
-                  {Object.entries(kinds.verification_commands)
-                    .map(([name, command]) => `${name} (${command.join(" ")})`)
-                    .join("; ")}
-                </p>
-              )}
-              <ul className="space-y-0.5 text-xs text-agent-ink-secondary">
-                {kinds.disclosures.map((d) => (
-                  <li key={d}>{d}</li>
-                ))}
-              </ul>
+              <p className="text-xs text-agent-ink-secondary">
+                Repair registration is not part of this read, so this panel does not say whether a
+                repair exists for a kind. A pass reports what it actually repaired.
+              </p>
             </div>
           ) : null}
         </StateBoundary>
@@ -535,8 +403,7 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
       setRows(await getSentinelEscalations());
       setError(null);
     } catch (e) {
-      // 503 naming the file: "could not look" must never render as "nothing is
-      // waiting on a human".
+      // "Could not look" must never render as "nothing is waiting on a human".
       setError(failureText(e));
     }
   }, []);
@@ -546,14 +413,20 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
   }, [load, props.refreshKey]);
 
   const decide = async (escalation: SentinelEscalation, verb: "acknowledge" | "resolve") => {
-    const note = verb === "resolve" ? window.prompt("Resolution note (what did you decide, and why)?") ?? "" : "";
+    let note = "";
+    if (verb === "resolve") {
+      const answer = window.prompt("Resolution note (what did you decide, and why)?");
+      // Cancel is not a decision: a null answer must record nothing.
+      if (answer === null) return;
+      note = answer;
+    }
     setPending(`${verb}:${escalation.escalation_id}`);
     setRowError(null);
     try {
       const result =
         verb === "acknowledge"
-          ? await acknowledgeSentinelEscalation(escalation.escalation_id, "operator")
-          : await resolveSentinelEscalation(escalation.escalation_id, "operator", note);
+          ? await acknowledgeSentinelEscalation(escalation.escalation_id)
+          : await resolveSentinelEscalation(escalation.escalation_id, note);
       props.onNotice(result.note ?? `Recorded the ${verb} decision.`);
       // Re-read the list rather than painting the click: a refused write leaves
       // the row exactly where it was.
@@ -580,63 +453,55 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
         >
           {rows ? (
             <div className="space-y-2">
-              {rows.truncated && <Badge tone="amber">showing newest {rows.returned}</Badge>}
+              {rows.truncated && <Badge tone="amber">showing {rows.returned} of {rows.total}</Badge>}
               {error && <ErrorBox message={`The handoff queue could not be refreshed: ${error}`} onRetry={load} />}
 
               <DataTablePage
-                caption={`Human handoffs (${rows.total} on record)`}
+                caption={`Human handoffs (${rows.total} returned by this read, in store order)`}
                 rows={rows.escalations}
                 rowKey={(row) => row.escalation_id}
                 columns={[
                   {
                     id: "opened",
                     header: "Opened",
-                    cell: (row) => row.created_at_iso ?? "not reported",
+                    cell: (row) => row.created_at ?? "not reported",
                   },
                   {
                     id: "fault",
                     header: "Fault",
                     cell: (row) => (
                       <div className="space-y-0.5">
-                        <div className="font-mono text-xs text-agent-ink-secondary">{row.task_id ?? "no fingerprint"}</div>
+                        <div className="font-mono text-xs text-agent-ink-secondary">
+                          {row.kind ?? "kind not reported"}
+                          {row.subject ? ` · ${row.subject}` : ""}
+                        </div>
                         <div>{row.detail ?? "no detail recorded"}</div>
                         <div className="text-agent-ink-secondary">
-                          reason: {row.reason ?? "not reported"}
-                          {row.reason_class ? ` (${row.reason_class})` : ""}
+                          signal: {row.signal_id ?? "not reported"} · raised: {row.raised_at ?? "not reported"}
                         </div>
                       </div>
                     ),
                   },
                   {
-                    id: "attempts",
-                    header: "Attempts",
-                    cell: (row) => (
-                      <span className="tabular-nums">
-                        {row.attempt ?? "not reported"}
-                        {row.max_attempts !== null ? ` / ${row.max_attempts}` : ""}
-                      </span>
-                    ),
-                  },
-                  {
                     id: "status",
-                    header: "Status",
+                    header: "State",
                     cell: (row) => (
-                      <Badge tone={row.status === "open" ? "amber" : row.status === "resolved" ? "green" : "gray"}>
-                        {row.status ?? "status not reported"}
+                      <Badge tone={handoffStateTone(row.state)}>
+                        {row.state ?? "state not reported"}
                       </Badge>
                     ),
                   },
                   {
-                    id: "decided-by",
-                    header: "Decided by",
-                    cell: (row) => row.resolved_by ?? row.acknowledged_by ?? "nobody yet",
+                    id: "updated",
+                    header: "Updated",
+                    cell: (row) => row.updated_at ?? "not reported",
                   },
                   {
                     id: "decision",
                     header: "Decision",
                     cell: (row) => (
                       <div>
-                        {row.status === "open" ? (
+                        {row.state === "open" ? (
                           <div className="flex flex-wrap gap-1.5">
                             <Btn
                               disabled={pending !== null}
@@ -654,9 +519,21 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                               Resolve
                             </Btn>
                           </div>
+                        ) : row.state === "acknowledged" ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-agent-ink-secondary">seen, not resolved</span>
+                            <Btn
+                              variant="ghost"
+                              disabled={pending !== null}
+                              onClick={() => void decide(row, "resolve")}
+                              ariaLabel="Resolve: records the human decision with a note. It changes no engine state."
+                            >
+                              Resolve
+                            </Btn>
+                          </div>
                         ) : (
                           <span className="text-agent-ink-secondary">
-                            {row.resolution ? row.resolution : "no note recorded"}
+                            {row.state === "resolved" ? "resolved" : "no decision offered"}
                           </span>
                         )}
                         {pending === `acknowledge:${row.escalation_id}` && <span className="ml-1 text-agent-ink-secondary">recording…</span>}
@@ -680,11 +557,6 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
                 An escalation is a handoff, not a fault count: one record covers one (fingerprint, reason) while it
                 stays open. Recording a decision is admin-only and changes no engine state.
               </p>
-              <ul className="space-y-0.5 text-xs text-agent-ink-secondary">
-                {rows.disclosures.map((d) => (
-                  <li key={d}>{d}</li>
-                ))}
-              </ul>
             </div>
           ) : null}
         </StateBoundary>
@@ -699,7 +571,7 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
   const [autoHeal, setAutoHeal] = useState(false);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [report, setReport] = useState<SentinelRunReport | null>(null);
+  const [report, setReport] = useState<SentinelPassReport | null>(null);
 
   const runPass = async () => {
     setRunning(true);
@@ -709,7 +581,9 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
       // request a repair pass.
       const result = await runSentinelPass(autoHeal);
       setReport(result);
-      props.onNotice(`Sentinel pass finished: ${result.summary || "no summary returned"}`);
+      props.onNotice(
+        `Sentinel pass finished: ${result.signals === null ? "signals not reported" : `${result.signals} signal(s)`}, ${result.escalations === null ? "escalations not reported" : `${result.escalations} escalation(s)`}.`,
+      );
       props.onRan();
     } catch (e) {
       setRunError(failureText(e));
@@ -717,6 +591,9 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
       setRunning(false);
     }
   };
+
+  const kindEntries = report ? Object.entries(report.by_kind) : [];
+  const checkedEntries = report ? Object.entries(report.checked) : [];
 
   return (
     <SettingsCard
@@ -752,16 +629,38 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
         </p>
         {runError && <ErrorBox message={`Sentinel pass failed: ${runError}`} onRetry={() => setRunError(null)} />}
         {report && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge tone={report.fixed > 0 ? "green" : report.escalated > 0 ? "amber" : "gray"}>
-              {report.summary || "no summary returned"}
-            </Badge>
-            <span className="text-agent-ink-secondary">
-              scanned {report.scanned} · fixed {report.fixed} · reverted {report.reverted} · escalated{" "}
-              {report.escalated}
-              {report.errors.length ? ` · ${report.errors.length} error(s)` : ""}
-            </span>
-            <span className="text-agent-ink-secondary">{durationText(report.duration_s)}</span>
+          <div className="space-y-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                tone={
+                  report.escalations !== null && report.escalations > 0
+                    ? "amber"
+                    : report.signals !== null && report.signals > 0
+                      ? "green"
+                      : "gray"
+                }
+              >
+                pass {report.state ?? "state not reported"}
+              </Badge>
+              <span className="text-agent-ink-secondary">
+                signals {report.signals ?? "not reported"} · escalations {report.escalations ?? "not reported"}
+              </span>
+              <span className="text-agent-ink-secondary">
+                finished {report.finished_at ?? "not reported"}
+              </span>
+              {report.id && <span className="font-mono text-agent-ink-secondary">{report.id}</span>}
+            </div>
+            {kindEntries.length > 0 && (
+              <p className="text-agent-ink-secondary">
+                by kind: {kindEntries.map(([kind, count]) => `${kind} ${count}`).join(", ")}
+              </p>
+            )}
+            <p className="text-agent-ink-secondary">
+              checked:{" "}
+              {checkedEntries.length === 0
+                ? "the pass reported no checked sources"
+                : checkedEntries.map(([name, ok]) => `${name} ${ok ? "yes" : "no"}`).join(" · ")}
+            </p>
           </div>
         )}
       </div>
@@ -790,8 +689,8 @@ function HistoryPanel(props: { refreshKey: number }) {
 
   return (
     <SettingsCard
-      title="Pass history (durable journal)"
-      description="Every recorded pass, newest first. The journal on disk is the record; this view is one reading of it."
+      title="Pass history (durable ledger)"
+      description="Every recorded pass, in the order the store returned it (most recently updated first). The ledger is the record; this view is one reading of it."
     >
       <div className="space-y-2 py-3">
         <StateBoundary
@@ -806,79 +705,63 @@ function HistoryPanel(props: { refreshKey: number }) {
               {reports.reports.length === 0 ? (
                 <EmptyState
                   title="No passes recorded yet"
-                  hint="The journal is empty. Run a pass above, or enable the sentinel loop in autonomy config — whatever the engine really records will appear here verbatim."
+                  hint="The ledger is empty. Run a pass above; whatever the engine really records will appear here verbatim."
                 />
               ) : (
                 <>
                   <p className="text-xs text-agent-ink-secondary">
-                    {reports.total} pass(es) on disk
-                    {reports.cap !== null ? ` · showing newest ${reports.reports.length}` : ""} · {reports.source}
+                    {reports.reports.length} pass(es) returned by this read
                   </p>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <caption className="sr-only">Pass history: one row per recorded pass, newest first</caption>
+                      <caption className="sr-only">
+                        Pass history: one row per recorded pass, in the order the store returned them
+                      </caption>
                       <thead className="text-agent-ink-tertiary">
                         <tr>
                           <th scope="col" className="py-1 pr-3">Recorded</th>
-                          <th scope="col" className="py-1 pr-3">Trigger</th>
-                          <th scope="col" className="py-1 pr-3">Scanned</th>
-                          <th scope="col" className="py-1 pr-3">Fixed</th>
-                          <th scope="col" className="py-1 pr-3">Reverted</th>
-                          <th scope="col" className="py-1 pr-3">Escalated</th>
-                          <th scope="col" className="py-1 pr-3">Duration</th>
-                          <th scope="col" className="py-1 pr-3">Errors</th>
+                          <th scope="col" className="py-1 pr-3">State</th>
+                          <th scope="col" className="py-1 pr-3">Finished</th>
+                          <th scope="col" className="py-1 pr-3">Signals</th>
+                          <th scope="col" className="py-1 pr-3">Escalations</th>
+                          <th scope="col" className="py-1 pr-3">By kind</th>
+                          <th scope="col" className="py-1 pr-3">Checked</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {[...reports.reports].reverse().map((entry, index) => (
-                          <React.Fragment key={`${entry.recorded_at || "report"}-${index}`}>
-                            <tr className="border-t border-agent-line-subtle align-top">
-                              <td className="py-1.5 pr-3">{entry.recorded_at}</td>
-                              <td className="py-1.5 pr-3">
-                                {entry.trigger ?? "not reported"}
-                                {entry.auto_heal !== null && (
-                                  <Badge tone={entry.auto_heal ? "amber" : "gray"}>{entry.auto_heal ? "repair" : "observe"}</Badge>
-                                )}
-                              </td>
-                              <td className="py-1.5 pr-3 tabular-nums">{entry.report.scanned}</td>
-                              <td className="py-1.5 pr-3 tabular-nums">{entry.report.fixed}</td>
-                              <td className="py-1.5 pr-3 tabular-nums">{entry.report.reverted}</td>
-                              <td className="py-1.5 pr-3 tabular-nums">{entry.report.escalated}</td>
-                              <td className="py-1.5 pr-3">{durationText(entry.report.duration_s)}</td>
-                              <td className="py-1.5 pr-3">
-                                {entry.report.errors.length === 0 ? (
-                                  <span className="text-agent-ink-secondary">none</span>
-                                ) : (
-                                  <ul className="list-disc pl-4 text-agent-status-error">
-                                    {entry.report.errors.map((e, i) => (
-                                      <li key={i}>{e}</li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </td>
-                            </tr>
-                            <tr className="border-t border-agent-line-subtle">
-                              <td colSpan={8} className="py-1.5 pr-3">
-                                <p className="text-xs">
-                                  {entry.report.summary || "The pass recorded no summary."}
-                                </p>
-                                {entry.report.outcomes.length === 0 && (
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    No per-outcome detail recorded — the counts above are the whole record.
-                                  </p>
-                                )}
-                              </td>
-                            </tr>
-                          </React.Fragment>
+                        {reports.reports.map((entry) => (
+                          <tr key={entry.id} className="border-t border-agent-line-subtle align-top">
+                            <td className="py-1.5 pr-3">
+                              {entry.created_at ?? "not reported"}
+                              <div className="font-mono text-agent-ink-tertiary">{entry.id || "id not reported"}</div>
+                            </td>
+                            <td className="py-1.5 pr-3">
+                              <Badge tone={entry.state === "completed" ? "green" : "gray"}>
+                                {entry.state ?? "not reported"}
+                              </Badge>
+                            </td>
+                            <td className="py-1.5 pr-3">{entry.finished_at ?? "not reported"}</td>
+                            <td className="py-1.5 pr-3 tabular-nums">{entry.signals ?? "not reported"}</td>
+                            <td className="py-1.5 pr-3 tabular-nums">{entry.escalations ?? "not reported"}</td>
+                            <td className="py-1.5 pr-3">
+                              {Object.keys(entry.by_kind).length === 0
+                                ? "none recorded"
+                                : Object.entries(entry.by_kind)
+                                    .map(([kind, count]) => `${kind} ${count}`)
+                                    .join(", ")}
+                            </td>
+                            <td className="py-1.5 pr-3">
+                              {Object.keys(entry.checked).length === 0
+                                ? "not reported"
+                                : Object.entries(entry.checked)
+                                    .map(([name, ok]) => `${name} ${ok ? "yes" : "no"}`)
+                                    .join(" · ")}
+                            </td>
+                          </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                  <ul className="space-y-0.5 text-xs text-agent-ink-secondary">
-                    {reports.disclosures.map((d) => (
-                      <li key={d}>{d}</li>
-                    ))}
-                  </ul>
                 </>
               )}
             </div>
@@ -889,7 +772,7 @@ function HistoryPanel(props: { refreshKey: number }) {
   );
 }
 
-/* ══ Observe-only signals ══════════════════════════════════════════════ */
+/* ══ Signals ══════════════════════════════════════════════════════════ */
 
 function SignalsPanel() {
   const [signals, setSignals] = useState<SentinelSignals | null>(null);
@@ -908,16 +791,14 @@ function SignalsPanel() {
     }
   };
 
-  const severityTone = (severity: string) => (severity === "critical" ? "red" : severity === "high" ? "amber" : "gray");
-
   return (
     <SettingsCard
-      title="Live signals"
-      description="Collects what the configured sources can see right now. Nothing is diagnosed, fixed or committed."
+      title="Signal ledger"
+      description="What the Sentinel recorded. This read collects nothing new; a pass is the only route that acts."
     >
       <div className="space-y-2 py-3">
         <Btn variant="ghost" disabled={loading} onClick={observe}>
-          <Radar className="size-3.5" /> {loading ? "Observing…" : "Observe now"}
+          <Radar className="size-3.5" /> {loading ? "Reading…" : "Read signals"}
         </Btn>
         <StateBoundary
           loading={loading}
@@ -930,27 +811,28 @@ function SignalsPanel() {
               {error && <ErrorBox message={`Signal collection failed: ${error}`} onRetry={observe} />}
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-agent-ink-secondary">
                 <span>Observed signals ({signals.count})</span>
-                <Badge tone={signals.observe_only && !signals.fixes_applied ? "blue" : "amber"}>
-                  {signals.observe_only && !signals.fixes_applied ? "observe-only" : "check the report"}
-                </Badge>
               </div>
               {signals.signals.length === 0 ? (
                 <EmptyState
                   title="No signals observed"
-                  hint="The configured sources produced nothing on this pass — that is a measurement, not a success claim."
+                  hint="The ledger held no signal record on this read — that is a measurement, not a success claim."
                 />
               ) : (
                 <ul className="space-y-1 text-xs">
-                  {signals.signals.map((s) => (
-                    <li key={s.fingerprint} className="rounded-lg border border-agent-line-subtle px-2 py-1.5">
+                  {signals.signals.map((s, index) => (
+                    <li
+                      key={s.id || `signal-${index}`}
+                      className="rounded-lg border border-agent-line-subtle px-2 py-1.5"
+                    >
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={severityTone(s.severity)}>{s.severity}</Badge>
-                        <span className="font-semibold">{s.kind}</span>
-                        <span className="text-agent-ink-secondary">{s.source}</span>
-                        <span className="text-agent-ink-secondary">{s.detected_at}</span>
+                        <Badge tone={severityTone(s.severity)}>{s.severity ?? "not reported"}</Badge>
+                        <span className="font-semibold">{s.kind ?? "kind not reported"}</span>
+                        <span className="text-agent-ink-secondary">{s.subject ?? "subject not reported"}</span>
+                        <span className="text-agent-ink-secondary">{s.at ?? "time not reported"}</span>
+                        <Badge tone={s.state === "open" ? "amber" : "gray"}>{s.state ?? "state not reported"}</Badge>
                       </div>
-                      <div>{s.message}</div>
-                      <div className="text-agent-ink-secondary">fingerprint {s.fingerprint}</div>
+                      <div>{s.detail ?? "no detail recorded"}</div>
+                      <div className="font-mono text-agent-ink-secondary">id {s.id || "not reported"}</div>
                     </li>
                   ))}
                 </ul>

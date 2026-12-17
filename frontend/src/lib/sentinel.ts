@@ -1,189 +1,43 @@
-// lib/sentinel.ts — the Sentinel plane: signals, repairs, history, and the
-// human handoffs the engine could not close.
+// lib/sentinel.ts — the Sentinel plane: signals, handoffs, passes and the
+// human decisions the engine could not close.
 //
-// Routes (backend/app/gateway/routers/autonomy.py, prefix /api/autonomy):
-//   GET  /sentinel/signals                → observe-only collection (nothing fixed)
-//   GET  /sentinel/reports?limit=N        → capped read of the durable journal
-//   POST /sentinel/run                    → one real pass; auto_heal always sent
-//   GET  /sentinel/analytics?limit=N      → the journal folded into one reading
-//   GET  /sentinel/kinds                  → declared fault kinds + repair posture
-//   GET  /sentinel/escalations?limit=N    → human handoffs, oldest first
+// Routes (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
+//   GET  /sentinel/signals                → the signal ledger records
+//   GET  /sentinel/reports               → the pass ledger records
+//   POST /sentinel/run                   → one pass; returns the pass ledger record
+//   GET  /sentinel/analytics             → { signals, by_kind, by_severity, escalations }
+//   GET  /sentinel/kinds                 → declared fault kinds + the server's detail
+//   GET  /sentinel/escalations           → human handoffs (ledger records)
 //   POST /sentinel/escalations/{id}/acknowledge  → admin; marks it seen
-//   POST /sentinel/escalations/{id}/resolve       → admin; records the decision
+//   POST /sentinel/escalations/{id}/resolve      → admin; records the decision
 //
-// The first three live in lib/supervisor.ts because that file already owns the
-// autonomy plane; they are re-exported here so one panel has one client.
+// Every list route answers ledger records, not the flat shapes the old Python
+// gateway sent:
 //
-// Honesty contract, in the same canon as the effect journal and APEX panels:
+//   { id, collection, state, version, body, created_at, updated_at }
 //
-//  * **Absent is `null`, never `0`.** `scanned_total` is null when no pass
-//    reported one — rendering 0 would claim the engine saw no signals when the
-//    truth is that nobody measured. The same rule covers `duration_*`,
-//    `auto_heal_passes`, `first_seen` and every count in the kind roll-up.
-//  * **A verdict is derived, never asserted.** `analyticsHealthView` names the
-//    *reason* beside the label, so a green word is always attached to the
-//    counters that earned it.
-//  * **An admin refusal is kept verbatim.** `failureText` is not `errMsg`: the
-//    shared helper paraphrases a 403 into "needs admin rights", which is right
-//    for an incidental read and wrong for the answer to a deliberate write.
-//  * **Bounds mirror the server.** The server answers 422 outside 1..200, so
-//    `clampLimit` refuses locally with the bound named rather than earning a
-//    422 that says the same thing.
-import {
-  get,
-  send,
-  pick,
-  failureText as sharedFailureText,
-} from "./http";
-import {
-  getSentinelReports,
-  runSentinelPass,
-  getSentinelSignals,
-} from "./supervisor";
-import type {
-  SentinelReportEntry,
-  SentinelRunReport,
-  SentinelSignals,
-} from "./supervisor";
-
-export {
-  getSentinelReports,
-  runSentinelPass,
-  getSentinelSignals,
-};
-export type {
-  SentinelReportEntry,
-  SentinelRunReport,
-  SentinelSignals,
-  SentinelReports,
-  SentinelSignal,
-} from "./supervisor";
+// The body is where the run wrote its own fields (kind, severity, subject,
+// detail, signals, by_kind, …). Reading those fields off the record's top
+// level is how this panel used to render blank ids, "nobody yet" for decided
+// handoffs, and 0 for every pass count. The mappers below read `state` and
+// `body` together and keep an absent body count absent (`null`), never `0`.
+import { get, send, pick, failureText as sharedFailureText } from "./http";
 
 /** The gateway's window for every capped Sentinel read. */
 export const MAX_ANALYTICS_LIMIT = 200;
 export const DEFAULT_ANALYTICS_LIMIT = 50;
 
-/** Verdicts the fold can reach. An unrecognised one is preserved verbatim. */
-export type SentinelKindVerdict = "repaired" | "reverted" | "unrepaired" | "deferred" | "unmeasured" | (string & {});
+export type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
-export interface SentinelKindReading {
-  kind: string;
-  occurrences: number;
-  /** Passes this kind appeared in — not the same number as occurrences. */
-  passes: number;
-  fixed: number;
-  reverted: number;
-  escalated: number;
-  skipped: number;
-  other: number;
-  status_missing: number;
-  distinct_fingerprints: number;
-  first_seen: string | null;
-  last_seen: string | null;
-  verdict: SentinelKindVerdict;
-  unknown_statuses: string[];
+/* ── Value narrowing ─────────────────────────────────────────────────────── */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export interface SentinelRepeat {
-  fingerprint: string;
-  kind: string;
-  passes: number;
-  occurrences: number;
-  first_seen: string | null;
-  last_seen: string | null;
-  verdict: SentinelKindVerdict;
+function records(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
 }
-
-export interface SentinelAnalytics {
-  passes: number;
-  malformed: number;
-  first_recorded_at: string | null;
-  last_recorded_at: string | null;
-  passes_with_outcomes: number;
-  passes_without_outcomes: number;
-  outcome_count: number;
-  distinct_fingerprints: number;
-  scanned_total: number | null;
-  scanned_reporting_passes: number;
-  fixed_total: number;
-  reverted_total: number;
-  escalated_total: number;
-  error_total: number;
-  auto_heal_passes: number | null;
-  observe_passes: number | null;
-  trigger_counts: Record<string, number>;
-  status_counts: Record<string, number>;
-  duration_measured_passes: number;
-  duration_min_s: number | null;
-  duration_mean_s: number | null;
-  duration_max_s: number | null;
-  kinds: SentinelKindReading[];
-  repeats: SentinelRepeat[];
-  errors: string[];
-  cap: number | null;
-  dropped_by_cap: number;
-  disclosures: string[];
-}
-
-export interface SentinelAnalyticsEnvelope {
-  analytics: SentinelAnalytics;
-  limit: number;
-  total_on_disk: number;
-  note: string | null;
-}
-
-export interface SentinelKindEntry {
-  kind: string;
-  recognised: boolean;
-  repair_registered: boolean;
-  repair_note: string | null;
-}
-
-export interface SentinelKinds {
-  known_kinds: string[];
-  repair_kinds: string[];
-  kinds: SentinelKindEntry[];
-  unrecognised_repair_kinds: string[];
-  verification_commands: Record<string, string[]>;
-  source_root: string | null;
-  disclosures: string[];
-}
-
-export interface SentinelEscalation {
-  escalation_id: string;
-  domain: string;
-  task_id: string | null;
-  from_ref: string | null;
-  to_ref: string | null;
-  reason: string | null;
-  reason_class: string | null;
-  attempt: number | null;
-  max_attempts: number | null;
-  detail: string | null;
-  status: string | null;
-  created_at_iso: string | null;
-  acknowledged_by: string | null;
-  resolved_by: string | null;
-  resolution: string | null;
-}
-
-export interface SentinelEscalations {
-  escalations: SentinelEscalation[];
-  total: number;
-  returned: number;
-  truncated: boolean;
-  status_filter: string | null;
-  source: string | null;
-  disclosures: string[];
-}
-
-export interface SentinelEscalationDecision {
-  escalation: SentinelEscalation;
-  applied: boolean;
-  note: string | null;
-}
-
-/* ── Mapping ─────────────────────────────────────────────────────────────── */
 
 function numOrNull(v: unknown): number | null {
   if (typeof v === "boolean") return null;
@@ -202,8 +56,8 @@ function strOrNull(v: unknown): string | null {
 
 function countMap(v: unknown): Record<string, number> {
   const out: Record<string, number> = {};
-  if (v && typeof v === "object") {
-    for (const [key, value] of Object.entries(v as Record<string, unknown>)) {
+  if (isRecord(v)) {
+    for (const [key, value] of Object.entries(v)) {
       out[key] = intOrZero(value);
     }
   }
@@ -214,213 +68,299 @@ function strList(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
 }
 
-function strListMap(v: unknown): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  if (v && typeof v === "object") {
-    for (const [key, value] of Object.entries(v as Record<string, unknown>)) {
-      out[key] = strList(value);
-    }
-  }
-  return out;
+/**
+ * The run/decision fields of a ledger record.
+ *
+ * A list route wraps every row as `{ id, state, body, … }`; the run and
+ * decision routes answer the record directly. Reading `body` when present and
+ * the record itself otherwise serves both without inventing a second shape.
+ */
+function recordBody(raw: Record<string, unknown>): Record<string, unknown> {
+  return isRecord(raw.body) ? raw.body : raw;
 }
 
-function toKindReading(raw: Record<string, unknown>): SentinelKindReading {
-  return {
-    kind: String(pick(raw, ["kind"], "")),
-    occurrences: intOrZero(raw.occurrences),
-    passes: intOrZero(raw.passes),
-    fixed: intOrZero(raw.fixed),
-    reverted: intOrZero(raw.reverted),
-    escalated: intOrZero(raw.escalated),
-    skipped: intOrZero(raw.skipped),
-    other: intOrZero(raw.other),
-    status_missing: intOrZero(raw.status_missing),
-    distinct_fingerprints: intOrZero(raw.distinct_fingerprints),
-    first_seen: strOrNull(raw.first_seen),
-    last_seen: strOrNull(raw.last_seen),
-    // Preserved verbatim: a verdict from a newer Gateway must not be snapped to
-    // one of the five this build knows.
-    verdict: strOrNull(raw.verdict) ?? "unmeasured",
-    unknown_statuses: strList(raw.unknown_statuses),
-  };
-}
+/* ── Analytics ───────────────────────────────────────────────────────────── */
 
-function toRepeat(raw: Record<string, unknown>): SentinelRepeat {
-  return {
-    fingerprint: String(pick(raw, ["fingerprint"], "")),
-    kind: String(pick(raw, ["kind"], "")),
-    passes: intOrZero(raw.passes),
-    occurrences: intOrZero(raw.occurrences),
-    first_seen: strOrNull(raw.first_seen),
-    last_seen: strOrNull(raw.last_seen),
-    verdict: strOrNull(raw.verdict) ?? "unmeasured",
-  };
-}
-
-function toAnalytics(d: Record<string, unknown>): SentinelAnalytics {
-  const raw = (d.analytics && typeof d.analytics === "object" ? d.analytics : d) as Record<string, unknown>;
-  return {
-    passes: intOrZero(raw.passes),
-    malformed: intOrZero(raw.malformed),
-    first_recorded_at: strOrNull(raw.first_recorded_at),
-    last_recorded_at: strOrNull(raw.last_recorded_at),
-    passes_with_outcomes: intOrZero(raw.passes_with_outcomes),
-    passes_without_outcomes: intOrZero(raw.passes_without_outcomes),
-    outcome_count: intOrZero(raw.outcome_count),
-    distinct_fingerprints: intOrZero(raw.distinct_fingerprints),
-    scanned_total: numOrNull(raw.scanned_total),
-    scanned_reporting_passes: intOrZero(raw.scanned_reporting_passes),
-    fixed_total: intOrZero(raw.fixed_total),
-    reverted_total: intOrZero(raw.reverted_total),
-    escalated_total: intOrZero(raw.escalated_total),
-    error_total: intOrZero(raw.error_total),
-    auto_heal_passes: numOrNull(raw.auto_heal_passes),
-    observe_passes: numOrNull(raw.observe_passes),
-    trigger_counts: countMap(raw.trigger_counts),
-    status_counts: countMap(raw.status_counts),
-    duration_measured_passes: intOrZero(raw.duration_measured_passes),
-    duration_min_s: numOrNull(raw.duration_min_s),
-    duration_mean_s: numOrNull(raw.duration_mean_s),
-    duration_max_s: numOrNull(raw.duration_max_s),
-    kinds: Array.isArray(raw.kinds)
-      ? (raw.kinds as Array<Record<string, unknown>>).filter((k) => k && typeof k === "object").map(toKindReading)
-      : [],
-    repeats: Array.isArray(raw.repeats)
-      ? (raw.repeats as Array<Record<string, unknown>>).filter((r) => r && typeof r === "object").map(toRepeat)
-      : [],
-    errors: strList(raw.errors),
-    cap: numOrNull(raw.cap),
-    dropped_by_cap: intOrZero(raw.dropped_by_cap),
-    disclosures: strList(raw.disclosures),
-  };
-}
-
-function toEscalation(raw: Record<string, unknown>): SentinelEscalation {
-  return {
-    escalation_id: String(pick(raw, ["escalation_id"], "")),
-    domain: String(pick(raw, ["domain"], "")),
-    task_id: strOrNull(raw.task_id),
-    from_ref: strOrNull(raw.from_ref),
-    to_ref: strOrNull(raw.to_ref),
-    reason: strOrNull(raw.reason),
-    reason_class: strOrNull(raw.reason_class),
-    attempt: numOrNull(raw.attempt),
-    max_attempts: numOrNull(raw.max_attempts),
-    detail: strOrNull(raw.detail),
-    status: strOrNull(raw.status),
-    created_at_iso: strOrNull(raw.created_at_iso),
-    acknowledged_by: strOrNull(raw.acknowledged_by),
-    resolved_by: strOrNull(raw.resolved_by),
-    resolution: strOrNull(raw.resolution),
-  };
+export interface SentinelEscalationCounts {
+  total: number;
+  open: number;
+  acknowledged: number;
+  resolved: number;
 }
 
 /**
- * Refuse a limit the server would 422, naming the bound instead of sending it.
- *
- * Deliberately NOT the shared `clampLimit` in `./http`: that one soft-clamps
- * (rounds, floors at 1, falls back on garbage), while this window refuses
- * out-of-range input and floors fractional limits — the behaviour the
- * Sentinel reads have always shipped, preserved verbatim.
+ * What GET /sentinel/analytics actually answers: the signal ledger grouped by
+ * kind and severity, plus the handoff states. It carries no pass, repair,
+ * revert or duration counters — those were fields of the retired Python fold
+ * and reading them here only ever produced zeros.
  */
-export function clampLimit(limit: number, max = MAX_ANALYTICS_LIMIT): number {
-  if (!Number.isFinite(limit)) return DEFAULT_ANALYTICS_LIMIT;
-  const floored = Math.floor(limit);
-  if (floored < 1) throw new Error(`limit must be >= 1 (got ${limit})`);
-  if (floored > max) throw new Error(`limit must be <= ${max} (got ${limit})`);
-  return floored;
+export interface SentinelAnalytics {
+  signals: number;
+  by_kind: Record<string, number>;
+  by_severity: Record<string, number>;
+  escalations: SentinelEscalationCounts;
 }
 
-/* ── Reads ───────────────────────────────────────────────────────────────── */
-
-/** GET /sentinel/analytics?limit=N — fold the journal; rejects on an unreadable one. */
-export async function getSentinelAnalytics(limit = DEFAULT_ANALYTICS_LIMIT): Promise<SentinelAnalyticsEnvelope> {
-  const bounded = clampLimit(limit);
-  const d = await get<Record<string, unknown>>(`/autonomy/sentinel/analytics?limit=${bounded}`);
+function toAnalytics(d: Record<string, unknown>): SentinelAnalytics {
+  const escalations = isRecord(d.escalations) ? d.escalations : {};
   return {
-    analytics: toAnalytics((d && typeof d === "object" ? d : {}) as Record<string, unknown>),
-    limit: numOrNull(d?.limit) ?? bounded,
-    total_on_disk: intOrZero(d?.total_on_disk),
-    note: strOrNull(d?.note),
+    signals: intOrZero(d.signals),
+    by_kind: countMap(d.by_kind),
+    by_severity: countMap(d.by_severity),
+    escalations: {
+      total: intOrZero(escalations.total),
+      open: intOrZero(escalations.open),
+      acknowledged: intOrZero(escalations.acknowledged),
+      resolved: intOrZero(escalations.resolved),
+    },
   };
 }
 
-/** GET /sentinel/kinds — the declared registry, never a scan. */
+/** GET /sentinel/analytics — the signal and handoff ledger grouped by the server. */
+export async function getSentinelAnalytics(): Promise<SentinelAnalytics> {
+  const d = await get<Record<string, unknown>>("/autonomy/sentinel/analytics");
+  return toAnalytics(isRecord(d) ? d : {});
+}
+
+/* ── Fault kinds ─────────────────────────────────────────────────────────── */
+
+export interface SentinelKindEntry {
+  kind: string;
+  /** The server's own sentence for what this kind means; null when it sent none. */
+  detail: string | null;
+}
+
+export interface SentinelKinds {
+  kinds: SentinelKindEntry[];
+}
+
+/**
+ * GET /sentinel/kinds — the declared registry, never a scan.
+ *
+ * The route declares `{kind, detail}` rows. It says nothing about repair
+ * registration, so this client carries no `repair_registered` flag: a `false`
+ * defaulted from an absent field was rendered as "Repair strategy: none", a
+ * claim the server never made.
+ */
 export async function getSentinelKinds(): Promise<SentinelKinds> {
   const d = (await get<Record<string, unknown>>("/autonomy/sentinel/kinds")) ?? {};
   return {
-    known_kinds: strList(d.known_kinds),
-    repair_kinds: strList(d.repair_kinds),
-    kinds: Array.isArray(d.kinds)
-      ? (d.kinds as Array<Record<string, unknown>>)
-          .filter((k) => k && typeof k === "object")
-          .map((k) => ({
-            kind: String(pick(k, ["kind"], "")),
-            recognised: k.recognised === true,
-            repair_registered: k.repair_registered === true,
-            repair_note: strOrNull(k.repair_note),
-          }))
-      : [],
-    unrecognised_repair_kinds: strList(d.unrecognised_repair_kinds),
-    verification_commands: strListMap(d.verification_commands),
-    source_root: strOrNull(d.source_root),
-    disclosures: strList(d.disclosures),
+    kinds: records(d.kinds).map((entry) => ({
+      kind: String(pick(entry, ["kind"], "")),
+      detail: strOrNull(entry.detail),
+    })),
   };
 }
 
-/** GET /sentinel/escalations?limit=N — human handoffs, oldest first. */
-export async function getSentinelEscalations(limit = DEFAULT_ANALYTICS_LIMIT, status: string | null = null): Promise<SentinelEscalations> {
+/* ── Human handoffs ──────────────────────────────────────────────────────── */
+
+export interface SentinelEscalation {
+  /** The ledger record id (`escalation_…`), the row's real identity. */
+  escalation_id: string;
+  /** The ledger record state: open, acknowledged or resolved. */
+  state: string | null;
+  kind: string | null;
+  subject: string | null;
+  detail: string | null;
+  signal_id: string | null;
+  report_id: string | null;
+  raised_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface SentinelEscalations {
+  escalations: SentinelEscalation[];
+  total: number;
+  returned: number;
+  truncated: boolean;
+}
+
+function toEscalation(raw: Record<string, unknown>): SentinelEscalation {
+  const body = recordBody(raw);
+  return {
+    escalation_id: String(pick(raw, ["id", "escalation_id"], "")),
+    state: strOrNull(raw.state),
+    kind: strOrNull(body.kind),
+    subject: strOrNull(body.subject),
+    detail: strOrNull(body.detail),
+    signal_id: strOrNull(body.signal_id),
+    report_id: strOrNull(body.report_id),
+    raised_at: strOrNull(body.raised_at),
+    created_at: strOrNull(raw.created_at),
+    updated_at: strOrNull(raw.updated_at),
+  };
+}
+
+/** GET /sentinel/escalations?limit=N — the handoff ledger, in store order. */
+export async function getSentinelEscalations(
+  limit = DEFAULT_ANALYTICS_LIMIT,
+  status: string | null = null,
+): Promise<SentinelEscalations> {
   const bounded = clampLimit(limit);
   const query = status ? `&status=${encodeURIComponent(status)}` : "";
   const d = (await get<Record<string, unknown>>(`/autonomy/sentinel/escalations?limit=${bounded}${query}`)) ?? {};
-  const rows = Array.isArray(d.escalations) ? (d.escalations as Array<Record<string, unknown>>) : [];
+  const escalations = records(d.escalations).map(toEscalation);
   const returned = numOrNull(d.returned);
   const total = numOrNull(d.total);
   return {
-    escalations: rows.filter((r) => r && typeof r === "object").map(toEscalation),
-    total: total === null ? rows.length : total,
+    escalations,
+    total: total === null ? escalations.length : total,
+    returned: returned === null ? escalations.length : returned,
     // `truncated` is derived as well as read: a Gateway that bounds the list
     // without declaring it would otherwise look internally consistent.
     truncated: d.truncated === true || (returned !== null && total !== null && returned < total),
-    returned: returned === null ? rows.length : returned,
-    status_filter: strOrNull(d.status_filter),
-    source: strOrNull(d.source),
-    disclosures: strList(d.disclosures),
   };
 }
 
-/* ── Writes ───────────────────────────────────────────────────────────────── */
+/* ── Passes ──────────────────────────────────────────────────────────────── */
+
+/** One pass ledger record: `state` plus the report the run wrote into `body`. */
+export interface SentinelPassReport {
+  id: string;
+  state: string | null;
+  created_at: string | null;
+  /** body.finished_at — when the pass itself finished. */
+  finished_at: string | null;
+  signals: number | null;
+  escalations: number | null;
+  by_kind: Record<string, number>;
+  signal_ids: string[];
+  escalation_ids: string[];
+  /** body.checked: which sources the pass could actually read. */
+  checked: Record<string, boolean>;
+}
+
+export interface SentinelReports {
+  reports: SentinelPassReport[];
+}
+
+function toPassReport(raw: Record<string, unknown>): SentinelPassReport {
+  const body = recordBody(raw);
+  const checked: Record<string, boolean> = {};
+  if (isRecord(body.checked)) {
+    for (const [key, value] of Object.entries(body.checked)) {
+      if (typeof value === "boolean") checked[key] = value;
+    }
+  }
+  return {
+    id: String(pick(raw, ["id"], "")),
+    state: strOrNull(raw.state),
+    created_at: strOrNull(raw.created_at),
+    finished_at: strOrNull(body.finished_at),
+    signals: numOrNull(body.signals),
+    escalations: numOrNull(body.escalations),
+    by_kind: countMap(body.by_kind),
+    signal_ids: strList(body.signal_ids),
+    escalation_ids: strList(body.escalation_ids),
+    checked,
+  };
+}
+
+/** GET /sentinel/reports?limit=N — the pass ledger in the order the store returned it. */
+export async function getSentinelReports(limit = DEFAULT_ANALYTICS_LIMIT): Promise<SentinelReports> {
+  const bounded = clampLimit(limit);
+  const d = (await get<Record<string, unknown>>(`/autonomy/sentinel/reports?limit=${bounded}`)) ?? {};
+  return { reports: records(d.reports).map(toPassReport) };
+}
+
+/**
+ * POST /sentinel/run — one real pass.
+ *
+ * `auto_heal` is always sent: false = observe-only (default), true = a repair
+ * pass. The route answers the created ledger record, so the reading comes from
+ * its `body` (`signals`, `escalations`, `by_kind`, `checked`, `finished_at`)
+ * instead of the flat RunReport fields the retired Python route sent.
+ */
+export async function runSentinelPass(autoHeal = false): Promise<SentinelPassReport> {
+  const d = await send<Record<string, unknown>>("/autonomy/sentinel/run", "POST", { auto_heal: autoHeal });
+  return toPassReport(isRecord(d) ? d : {});
+}
+
+/* ── Signals ────────────────────────────────────────────────────────────── */
+
+export interface SentinelSignal {
+  id: string;
+  state: string | null;
+  kind: string | null;
+  severity: string | null;
+  subject: string | null;
+  detail: string | null;
+  report_id: string | null;
+  at: string | null;
+}
+
+export interface SentinelSignals {
+  count: number;
+  signals: SentinelSignal[];
+}
+
+/** GET /sentinel/signals — read-only collection; the run route is what acts. */
+export async function getSentinelSignals(): Promise<SentinelSignals> {
+  const d = (await get<Record<string, unknown>>("/autonomy/sentinel/signals")) ?? {};
+  const signals = records(d.signals).map((raw) => {
+    const body = recordBody(raw);
+    return {
+      id: String(pick(raw, ["id"], "")),
+      state: strOrNull(raw.state),
+      kind: strOrNull(body.kind),
+      severity: strOrNull(body.severity),
+      subject: strOrNull(body.subject),
+      detail: strOrNull(body.detail),
+      report_id: strOrNull(body.report_id),
+      at: strOrNull(body.at),
+    };
+  });
+  const count = numOrNull(d.count);
+  return { count: count === null ? signals.length : count, signals };
+}
+
+/* ── Writes ─────────────────────────────────────────────────────────────── */
+
+export interface SentinelEscalationDecision {
+  escalation: SentinelEscalation;
+  /** True only when the returned record is in the state the verb asked for. */
+  applied: boolean;
+  note: string | null;
+}
 
 /**
  * POST /sentinel/escalations/{id}/acknowledge — mark one handoff as seen.
  * Admin-only; a 403 is the answer, not a failure to retry.
  */
-export async function acknowledgeSentinelEscalation(escalationId: string, by: string): Promise<SentinelEscalationDecision> {
-  return decideEscalation(escalationId, "acknowledge", { by });
+export async function acknowledgeSentinelEscalation(escalationId: string): Promise<SentinelEscalationDecision> {
+  return decideEscalation(escalationId, "acknowledge", "acknowledged");
 }
 
 /**
  * POST /sentinel/escalations/{id}/resolve — record the human decision.
- * Admin-only; the note is capped where the server caps it.
+ * Admin-only; the note is bounded where the server bounds it.
  */
-export async function resolveSentinelEscalation(escalationId: string, by: string, note = ""): Promise<SentinelEscalationDecision> {
+export async function resolveSentinelEscalation(escalationId: string, note = ""): Promise<SentinelEscalationDecision> {
   if (note.length > 2000) throw new Error("resolution note must be <= 2000 characters");
-  return decideEscalation(escalationId, "resolve", { by, note });
+  return decideEscalation(escalationId, "resolve", "resolved");
 }
 
 async function decideEscalation(
   escalationId: string,
   verb: "acknowledge" | "resolve",
-  payload: Record<string, unknown>,
+  expectedState: string,
 ): Promise<SentinelEscalationDecision> {
   const d =
-    (await send<Record<string, unknown>>(`/autonomy/sentinel/escalations/${encodeURIComponent(escalationId)}/${verb}`, "POST", payload)) ??
-    {};
-  const raw = (d.escalation && typeof d.escalation === "object" ? d.escalation : {}) as Record<string, unknown>;
+    (await send<Record<string, unknown>>(
+      `/autonomy/sentinel/escalations/${encodeURIComponent(escalationId)}/${verb}`,
+      "POST",
+      {},
+    )) ?? {};
+  const record = isRecord(d.escalation) ? d.escalation : d;
+  const escalation = toEscalation(record);
   return {
-    escalation: toEscalation(raw),
-    applied: d.applied === true,
-    note: strOrNull(d.note),
+    escalation,
+    applied: escalation.state === expectedState,
+    note:
+      escalation.state === null
+        ? null
+        : `The store now reports the handoff as ${escalation.state}.`,
   };
 }
 
@@ -430,8 +370,7 @@ async function decideEscalation(
  * `errMsg` paraphrases 401/403/404 on purpose — right for an incidental read,
  * wrong for the answer to a deliberate write. This keeps an `Error` carrying
  * a numeric `status` >= 400 verbatim (even an empty message) and falls back
- * to `errMsg` for anything else — sentinel's drift on the shared helper,
- * selected via `verbatimStatus: "http-error"`.
+ * to `errMsg` for anything else.
  */
 export function failureText(err: unknown): string {
   return sharedFailureText(err, { verbatimStatus: "http-error" });
@@ -439,62 +378,54 @@ export function failureText(err: unknown): string {
 
 /* ── Pure view helpers (the panel holds no sentence of its own) ──────────── */
 
-export type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
-
-/** Tone per verdict. An unrecognised verdict is neutral gray, never green. */
-export function verdictTone(verdict: SentinelKindVerdict): Tone {
-  switch (verdict) {
-    case "repaired":
-      return "green";
-    case "reverted":
-      return "amber";
-    case "unrepaired":
-      return "red";
-    case "deferred":
-      return "gray";
-    case "unmeasured":
-      return "gray";
-    default:
-      return "gray";
-  }
-}
-
-/** The word the panel prints for a verdict, with its reason beside it. */
-export function verdictWords(verdict: SentinelKindVerdict): string {
-  switch (verdict) {
-    case "repaired":
-      return "repaired";
-    case "reverted":
-      return "fix reverted";
-    case "unrepaired":
-      return "escalated, never repaired";
-    case "deferred":
-      return "deferred";
-    case "unmeasured":
-      return "no outcome recorded";
-    default:
-      return verdict;
-  }
-}
-
 /**
- * The evidence line under a kind row.
- *
- * Every number in it is a count that actually exists in the fold. A kind with
- * one repair and nine escalations reads "seen 12x, repaired 1x, escalated 9x"
- * — the verdict word and the counters stay separate, so neither can carry the
- * other's claim. ASCII only, so the separator cannot be corrupted in transit.
+ * Refuse a limit the server would reject, naming the bound instead of sending
+ * it. Deliberately NOT the shared `clampLimit` in `./http`: that one
+ * soft-clamps, while this window refuses out-of-range input and floors
+ * fractional limits.
  */
-export function kindEvidenceLine(kind: SentinelKindReading): string {
-  const parts: string[] = [];
-  parts.push(kind.occurrences === 1 ? "seen once" : `seen ${kind.occurrences}x`);
-  if (kind.fixed) parts.push(`repaired ${kind.fixed}x`);
-  if (kind.reverted) parts.push(`reverted ${kind.reverted}x`);
-  if (kind.escalated) parts.push(`escalated ${kind.escalated}x`);
-  if (kind.skipped) parts.push(`deferred ${kind.skipped}x`);
-  if (kind.status_missing) parts.push(`no status recorded ${kind.status_missing}x`);
-  if (kind.other > kind.status_missing) parts.push(`other ${kind.other - kind.status_missing}x`);
-  return parts.join(", ");
+export function clampLimit(limit: number, max = MAX_ANALYTICS_LIMIT): number {
+  if (!Number.isFinite(limit)) return DEFAULT_ANALYTICS_LIMIT;
+  const floored = Math.floor(limit);
+  if (floored < 1) throw new Error(`limit must be >= 1 (got ${limit})`);
+  if (floored > max) throw new Error(`limit must be <= ${max} (got ${limit})`);
+  return floored;
+}
+
+/** Tone per handoff state. An unreported state is neutral gray, never green. */
+export function handoffStateTone(state: string | null): Tone {
+  switch (state) {
+    case "open":
+      return "amber";
+    case "acknowledged":
+      return "blue";
+    case "resolved":
+      return "green";
+    default:
+      return "gray";
+  }
+}
+
+/** Tone per severity word. An unrecognised word is neutral gray. */
+export function severityTone(severity: string | null): Tone {
+  switch (severity) {
+    case "critical":
+      return "red";
+    case "high":
+      return "amber";
+    case "medium":
+      return "blue";
+    case "low":
+      return "gray";
+    default:
+      return "gray";
+  }
+}
+
+/** One kind's evidence line: the only number the analytics route gives per kind. */
+export function kindEvidenceLine(entry: { kind: string; occurrences: number }): string {
+  const name = entry.kind || "unnamed kind";
+  return entry.occurrences === 1 ? `${name}: seen once` : `${name}: seen ${entry.occurrences}x`;
 }
 
 export interface SentinelHealthView {
@@ -504,80 +435,38 @@ export interface SentinelHealthView {
 }
 
 /**
- * The panel's headline verdict.
+ * The panel's headline verdict, derived from the four groups the route sends.
  *
- * Ordered so a word is only ever attached to the counters that earned it, and
- * so the two un-measured states are distinguishable from each other:
- *
- *  * no passes folded → gray, "no passes recorded" (nothing was measured);
- *  * passes but no per-signal detail → gray, "no per-signal detail recorded"
- *    (a pass ran; it recorded nothing per signal — a different fact);
- *  * repairs happened → green, naming how many;
- *  * only reverts → amber;
- *  * escalations and no repair → red.
+ * Ordered so a word is only ever attached to the counters that earned it: an
+ * open handoff outranks severity, severity outranks a clean reading, and an
+ * empty ledger is stated as a measurement ("none on record"), never as success.
  */
 export function analyticsHealthView(a: SentinelAnalytics): SentinelHealthView {
-  if (a.passes === 0) {
-    return {
-      tone: "gray",
-      label: "no passes recorded",
-      reason: "the folded window contains no pass, so nothing here was measured",
-    };
-  }
-  if (a.outcome_count === 0 && a.passes_without_outcomes > 0) {
-    return {
-      tone: "gray",
-      label: "no per-signal detail recorded",
-      reason: `${a.passes_without_outcomes} of ${a.passes} pass(es) recorded no per-outcome rows, so no per-kind reading is reachable`,
-    };
-  }
-  if (a.fixed_total > 0) {
-    return {
-      tone: "green",
-      label: "repairing",
-      reason: `${a.fixed_total} verified repair(s) recorded across the folded window`,
-    };
-  }
-  if (a.reverted_total > 0) {
-    return {
-      tone: "amber",
-      label: "repairs reverted",
-      reason: `${a.reverted_total} repair(s) failed verification and were reverted; none was committed`,
-    };
-  }
-  if (a.escalated_total > 0) {
+  const high = (a.by_severity.high ?? 0) + (a.by_severity.critical ?? 0);
+  if (a.escalations.open > 0) {
     return {
       tone: "red",
-      label: "escalating, not repairing",
-      reason: `${a.escalated_total} escalation(s) and no repair recorded across the folded window`,
+      label: "handoffs waiting",
+      reason: `${a.escalations.open} of ${a.escalations.total} escalation(s) are open, so a human decision is still owed`,
+    };
+  }
+  if (high > 0) {
+    return {
+      tone: "amber",
+      label: "high-severity signals",
+      reason: `${high} of ${a.signals} signal(s) were recorded at high or critical severity; no handoff is open`,
+    };
+  }
+  if (a.signals > 0) {
+    return {
+      tone: "blue",
+      label: "nothing open",
+      reason: `${a.signals} signal(s) on record and ${a.escalations.total} handoff(s), none open`,
     };
   }
   return {
-    tone: "blue",
-    label: "observing",
-    reason: "passes were recorded but recorded neither a repair nor an escalation",
+    tone: "gray",
+    label: "no signals on record",
+    reason: "the store returned no Sentinel signal and no handoff, so nothing here was measured as broken",
   };
-}
-
-/** A measured duration, or the words that say it was not measured. */
-export function durationText(seconds: number | null): string {
-  if (seconds === null) return "not measured";
-  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
-  return `${seconds.toFixed(2)} s`;
-}
-
-/**
- * The signal total, or the words that say nobody reported it.
- *
- * `0` is a real measurement (the engine looked and found nothing); `null` is
- * its absence. Rendering the second as the first is the specific failure this
- * helper exists to prevent.
- */
-export function scannedText(a: SentinelAnalytics): string {
-  if (a.scanned_total === null) {
-    return a.scanned_reporting_passes === 0
-      ? "not reported by any pass"
-      : `summed over ${a.scanned_reporting_passes} of ${a.passes} pass(es)`;
-  }
-  return String(a.scanned_total);
 }

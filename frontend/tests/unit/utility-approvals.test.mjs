@@ -152,6 +152,23 @@ test("the approval panel offers revoke and expire beside every existing action",
   assert.match(source, /Resume run/);
 });
 
+test("the tools panel keeps a failed read distinct from an empty one", () => {
+  const source = readFileSync(
+    new URL("../../src/components/sections/UtilitiesSection.tsx", import.meta.url),
+    "utf8",
+  );
+  // Three independent reads: one rejection must not blank the others.
+  assert.match(source, /await Promise\.allSettled\(\[\s*fetchTools\(\),\s*fetchToolsets\(\),\s*fetchVisibleTools\(\),\s*\]\)/);
+  assert.match(source, /setCatalogueError\(errMsg\(catalogue\.reason\)\)/);
+  assert.match(source, /setGroupsError\(errMsg\(groups\.reason\)\)/);
+  assert.match(source, /setVisibleError\(errMsg\(view\.reason\)\)/);
+  // A failed group read is not "No toolsets are defined".
+  assert.match(source, /The toolset groups could not be read, so this list is unavailable - not empty\./);
+  // An unread visibility list is not "0 visible".
+  assert.match(source, /visible \? `\$\{visible\.visible\.length\} visible to the model` : "visible tools not reported"/);
+  assert.match(source, /catalogueError \? "tool catalogue unavailable" : `\$\{tools\.length\} registered`/);
+});
+
 test("missing, mismatched or unreadable pause evidence never invents a suspension", async () => {
   assert.equal(await client.confirmApprovalPause("foreign-thread", row.run_id, async () => ({ data: [row] })), null);
   assert.equal(await client.confirmApprovalPause(row.thread_id, "foreign-run", async () => ({ data: [row] })), null);

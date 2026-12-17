@@ -188,8 +188,13 @@ test("a settled or in-flight entry is explained, not offered a form", () => {
   assert.match(section, /refused with 409/);
 });
 
-test("the submit is opt-in and gated on a non-empty reason", () => {
-  assert.match(section, /const submitDisabled = props\.submitting \|\| !props\.acknowledged \|\| reasonEmpty;/);
+test("the submit is opt-in and gated on a 1-2000 character reason", () => {
+  // An over-long reason is refused by the client before the server's 422; the
+  // counter already turned red, but the button stayed enabled.
+  assert.match(
+    section,
+    /const submitDisabled = props\.submitting \|\| !props\.acknowledged \|\| reasonEmpty \|\| reasonTooLong;/,
+  );
   assert.match(section, /useState\(false\);\s*\n\s*const \[submitting/, "the acknowledgement checkbox starts unchecked");
   assert.match(section, /checked=\{props\.acknowledged\}/);
 });

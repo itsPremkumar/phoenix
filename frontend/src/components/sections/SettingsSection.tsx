@@ -214,6 +214,10 @@ export function SettingsSection({
 
   // Models & Providers state
   const [models, setModels] = useState<AIModel[]>(BUILTIN_FREE_MODELS);
+  // True when the model catalog could not be read. The grid then still shows
+  // the builtin entries, but they are labelled as builtins - never painted as
+  // the Gateway's catalog.
+  const [modelsUnavailable, setModelsUnavailable] = useState<boolean>(false);
   const [providersCatalog, setProvidersCatalog] = useState<LLMProviderCatalogItem[]>([]);
   // True when the provider catalog could not be read. An empty catalog with this
   // set is a failed request, not "no providers configured" - the two must never
@@ -451,43 +455,54 @@ export function SettingsSection({
     setProbing(true);
     setError(null);
     setProbesUnavailable(false);
-    try {
-      const [mList, pCat, pResult, v, f, ih, id, updateState] = await Promise.all([
-        fetchAvailableModels(),
-        // A failed catalog read must surface, never become a stale hardcoded
-        // list. The provider catalog is served from the backend's config.yaml;
-        // a hand-copied fallback in the browser is a second source of truth that
-        // drifts (it is how `union-alpha` came to advertise thinking support the
-        // backend rejects). An empty list here means "the call failed" and is
-        // reported as unavailable rather than rendered as "no providers".
-        fetchProvidersCatalog()
-          .then((list) => ({ ok: true as const, list }))
-          .catch((err: unknown) => ({ ok: false as const, list: [] as LLMProviderCatalogItem[], err })),
-        probeAll()
-          .then((list) => ({ ok: true as const, list }))
-          .catch(() => ({ ok: false as const, list: [] as Probe[] })),
-        fetchOpsVersion().catch(() => "unknown"),
-        fetchFeatures().catch(() => null),
-        fetchIntegrationHealth().catch(() => null),
-        fetchEvolutionIdentity().catch(() => null),
-        getEvolutionUpdateState().catch(() => null),
-      ]);
-      setModels(mList && mList.length > 0 ? mList : BUILTIN_FREE_MODELS);
-      setProvidersCatalog(pCat.list);
-      setProvidersCatalogUnavailable(!pCat.ok);
-      setProbes(pResult.list);
-      setProbesUnavailable(!pResult.ok);
-      setOpsVersion(v);
-      setFeatures(f);
-      setIntegrationHealth(ih);
-      setIdentity(id);
-      setUpdateDetails(updateState);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setProbing(false);
-      setModelsLoading(false);
+    // One read failing must not blank the seven that answered. Each promise is
+    // settled on its own, and each panel keeps its own state: a rejected model
+    // catalog used to reject the single Promise.all, which painted the header
+    // "Offline / Unreachable" and every subsystem "unavailable" while the
+    // provider and model reads had in fact succeeded.
+    const [mList, pCat, pResult, v, f, ih, id, updateState] = await Promise.allSettled([
+      fetchAvailableModels(),
+      // The provider catalog is served from the backend's config.yaml; a
+      // hand-copied fallback in the browser is a second source of truth that
+      // drifts. A failed read is reported as unavailable rather than rendered
+      // as "no providers".
+      fetchProvidersCatalog(),
+      probeAll(),
+      fetchOpsVersion(),
+      fetchFeatures(),
+      fetchIntegrationHealth(),
+      fetchEvolutionIdentity(),
+      getEvolutionUpdateState(),
+    ]);
+    if (mList.status === "fulfilled") {
+      setModels(mList.value.length > 0 ? mList.value : BUILTIN_FREE_MODELS);
+      setModelsUnavailable(false);
+    } else {
+      // Keep whatever was listed; the failure is named beside the grid instead
+      // of the read being swallowed into a fallback list.
+      setModelsUnavailable(true);
     }
+    if (pCat.status === "fulfilled") {
+      setProvidersCatalog(pCat.value);
+      setProvidersCatalogUnavailable(false);
+    } else {
+      setProvidersCatalog([]);
+      setProvidersCatalogUnavailable(true);
+    }
+    if (pResult.status === "fulfilled") {
+      setProbes(pResult.value);
+      setProbesUnavailable(false);
+    } else {
+      setProbes([]);
+      setProbesUnavailable(true);
+    }
+    setOpsVersion(v.status === "fulfilled" ? v.value : "unknown");
+    setFeatures(f.status === "fulfilled" ? f.value : null);
+    setIntegrationHealth(ih.status === "fulfilled" ? ih.value : null);
+    setIdentity(id.status === "fulfilled" ? id.value : null);
+    setUpdateDetails(updateState.status === "fulfilled" ? updateState.value : null);
+    setProbing(false);
+    setModelsLoading(false);
   };
 
   const handleUpdateCheck = async () => {
@@ -733,8 +748,8 @@ export function SettingsSection({
                 </div>
                 <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
                   <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Runtime Architecture</span>
-                  <span className="text-sm font-bold text-foreground mt-0.5 block">LangGraph + FastAPI Super-Agent</span>
-                  <span className="text-xs text-muted-foreground mt-1 block">Full-stack multi-bot sandboxed orchestration</span>
+                  <span className="text-sm font-bold text-foreground mt-0.5 block">Rust agent host + React frontend</span>
+                  <span className="text-xs text-muted-foreground mt-1 block">SurrealDB is the durable store; capabilities come from plugins</span>
                 </div>
                 <div className="p-3 rounded-xl bg-muted/40 border border-border/40">
                   <span className="text-xs uppercase font-semibold text-muted-foreground tracking-wider block">Canonical Repository</span>
@@ -1035,6 +1050,14 @@ export function SettingsSection({
               </div>
 
               <div className="pb-3">
+                {modelsUnavailable && (
+                  <div className="pb-3">
+                    <ErrorBox
+                      message="The model catalog could not be read from the Gateway. The entries below are the builtin free models, not the server's catalog."
+                      onRetry={loadData}
+                    />
+                  </div>
+                )}
                 <StateBoundary
                   loading={modelsLoading}
                   skeleton={<SkeletonList rows={3} />}
