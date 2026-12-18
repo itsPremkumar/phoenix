@@ -349,11 +349,20 @@ impl PhoenixTool for KanbanServiceTool {
                     last_instantiated: None,
                     created_by: actor.to_string(),
                 };
-                let mut defs = self.service.recurring_definitions(board_id).await.unwrap_or_default();
-                defs.push(def.clone());
-                if defs.len() > 100 {
-                    defs.truncate(100);
+                let mut defs = match self.service.recurring_definitions(board_id).await {
+                    Ok(defs) => defs,
+                    // A failed read is never an empty board: writing back a list
+                    // built from it would delete every existing definition.
+                    Err(err) => {
+                        return ToolOutput::error(format!("Failed to read recurring cards: {err}"))
+                    }
+                };
+                if defs.len() >= 100 {
+                    return ToolOutput::error(format!(
+                        "Board '{board_id}' already holds the maximum of 100 recurring card definitions"
+                    ));
                 }
+                defs.push(def.clone());
                 match self
                     .service
                     .set_recurring_definitions(board_id, defs, actor)

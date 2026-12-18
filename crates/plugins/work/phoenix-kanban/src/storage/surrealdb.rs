@@ -317,6 +317,22 @@ impl SurrealKanbanStore {
     fn recurring_key(board_id: &str) -> String {
         format!("{}{}", Self::RECURRING_KEY_PREFIX, board_scope(board_id))
     }
+
+    /// Decode the stored recurring definitions.
+    ///
+    /// A corrupt blob is an error, never an empty list: every caller rewrites
+    /// the whole list after a read, so decoding a damaged blob as "no
+    /// definitions" would silently delete every definition on the board.
+    fn decode_recurring(raw: Option<&str>) -> Result<Vec<crate::domain::RecurringCardDef>> {
+        match raw {
+            None => Ok(Vec::new()),
+            Some(raw) => serde_json::from_str(raw).map_err(|error| {
+                PhoenixError::Storage(format!(
+                    "kanban recurring card definitions could not be decoded: {error}"
+                ))
+            }),
+        }
+    }
 }
 
 #[async_trait]
@@ -519,9 +535,7 @@ impl KanbanRepository for SurrealKanbanStore {
 
     async fn list_recurring(&self, board_id: &str) -> Result<Vec<crate::domain::RecurringCardDef>> {
         let raw = self.store.kv_get(&Self::recurring_key(board_id)).await?;
-        Ok(raw
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default())
+        Self::decode_recurring(raw.as_deref())
     }
 
     async fn save_recurring(
@@ -625,6 +639,16 @@ mod tests {
             repo.log_event(&event).await.is_err(),
             "a failed event write must not be reported as logged"
         );
+    }
+
+    #[test]
+    fn a_corrupt_recurring_blob_is_an_error_not_an_empty_list() {
+        let error = SurrealKanbanStore::decode_recurring(Some("{not json"))
+            .expect_err("a corrupt blob must not read as an empty list");
+        assert!(matches!(error, PhoenixError::Storage(_)), "{error}");
+        assert!(SurrealKanbanStore::decode_recurring(None)
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -839,15 +839,43 @@ impl KanbanService {
         Ok(defs)
     }
 
+    /// Delete one recurring definition, answering [`PhoenixError::NotFound`]
+    /// for an unknown id so the route can answer 404 instead of a false 200.
+    pub async fn delete_recurring_definition(
+        &self,
+        board_id: &str,
+        def_id: &str,
+        actor: &str,
+    ) -> Result<crate::domain::RecurringCardDef> {
+        let defs = self.repository.list_recurring(board_id).await?;
+        let Some(removed) = defs.iter().find(|def| def.id == def_id).cloned() else {
+            return Err(PhoenixError::NotFound {
+                entity: "RecurringCardDef",
+                id: def_id.to_string(),
+            });
+        };
+        let remaining = defs
+            .into_iter()
+            .filter(|def| def.id != def_id)
+            .collect::<Vec<_>>();
+        self.set_recurring_definitions(board_id, remaining, actor)
+            .await?;
+        Ok(removed)
+    }
+
+    /// Whether a recurring definition is due, with a human-readable reason.
+    ///
+    /// `interval` compares elapsed seconds, `daily` compares the calendar day,
+    /// and `cron` parses the expression and fires only once an occurrence
+    /// after `last_instantiated` has actually passed. An unparseable cron
+    /// expression is reported as not due: an always-due fallback would mint a
+    /// card on every read.
     pub fn recurring_is_due(
         def: &crate::domain::RecurringCardDef,
         now: chrono::DateTime<chrono::Utc>,
     ) -> (bool, String) {
-        let kind = def
-            .trigger
-            .get("schedule_type")
-            .and_then(Value::as_str)
-            .or_else(|| def.trigger.get("kind").and_then(Value::as_str))
+        let kind = trigger_text(&def.trigger, "schedule_type")
+            .or_else(|| trigger_text(&def.trigger, "kind"))
             .unwrap_or("interval");
         let last = def
             .last_instantiated
@@ -858,11 +886,8 @@ impl KanbanService {
             .unwrap_or(now);
         match kind {
             "interval" => {
-                let seconds = def
-                    .trigger
-                    .get("every_seconds")
-                    .or_else(|| def.trigger.get("interval_seconds"))
-                    .and_then(Value::as_u64)
+                let seconds = trigger_u64(&def.trigger, "every_seconds")
+                    .or_else(|| trigger_u64(&def.trigger, "interval_seconds"))
                     .unwrap_or(0);
                 if seconds == 0 {
                     return (false, "interval trigger has no every_seconds".into());
@@ -872,10 +897,34 @@ impl KanbanService {
                     format!("every {seconds}s, last card {last}"),
                 )
             }
-            "daily" | "cron" => {
+            "daily" => {
                 let last_day = last_stamp.format("%Y-%m-%d").to_string();
                 let today = now.format("%Y-%m-%d").to_string();
                 (last_day != today, format!("daily, last card {last}"))
+            }
+            "cron" => {
+                let Some(expression) = cron_expression(&def.trigger) else {
+                    return (
+                        false,
+                        "cron trigger has no expression (expected `cron` or `spec.cron`)".into(),
+                    );
+                };
+                match CronSpec::parse(&expression) {
+                    Ok(spec) => match spec.next_after(last_stamp) {
+                        Some(next) => (
+                            next <= now,
+                            format!("cron '{expression}', next {next}, last card {last}"),
+                        ),
+                        None => (
+                            false,
+                            format!("cron '{expression}' has no occurrence after {last}"),
+                        ),
+                    },
+                    Err(error) => (
+                        false,
+                        format!("invalid cron expression '{expression}': {error}"),
+                    ),
+                }
             }
             other => (false, format!("unknown trigger kind '{other}'")),
         }
@@ -927,7 +976,15 @@ impl KanbanService {
                 }
             })
             .collect::<Vec<_>>();
-        self.repository.save_recurring(board_id, &updated).await?;
+        if let Err(error) = self.repository.save_recurring(board_id, &updated).await {
+            // The card exists but the definition was not stamped: keeping both
+            // would mint a second card on the next instantiate, so the card is
+            // rolled back and the storage error is still reported.
+            if let Err(cleanup) = self.repository.delete_card(&card.id).await {
+                tracing::warn!(%cleanup, card = %card.id, "kanban could not roll back an unstamped recurring card");
+            }
+            return Err(error);
+        }
         Ok(card)
     }
 
@@ -955,6 +1012,233 @@ impl KanbanService {
         {
             tracing::warn!(%error, board = board_id, "kanban metrics snapshot failed");
         }
+    }
+}
+
+/// Read a trigger setting from the trigger object or its nested `spec`.
+fn trigger_value<'a>(trigger: &'a Value, key: &str) -> Option<&'a Value> {
+    trigger
+        .get(key)
+        .or_else(|| trigger.get("spec").and_then(|spec| spec.get(key)))
+}
+
+fn trigger_text<'a>(trigger: &'a Value, key: &str) -> Option<&'a str> {
+    trigger_value(trigger, key).and_then(Value::as_str)
+}
+
+fn trigger_u64(trigger: &Value, key: &str) -> Option<u64> {
+    trigger_value(trigger, key).and_then(Value::as_u64)
+}
+
+/// The cron expression of a trigger, accepting the flat and `spec` shapes.
+fn cron_expression(trigger: &Value) -> Option<String> {
+    ["cron", "expression", "schedule"]
+        .iter()
+        .find_map(|key| trigger_text(trigger, key))
+        .map(str::to_string)
+        .or_else(|| match trigger.get("spec") {
+            Some(Value::String(text)) => Some(text.clone()),
+            _ => None,
+        })
+}
+
+/// One cron field as a bit set over its values.
+#[derive(Debug, Clone, Copy, Default)]
+struct CronField {
+    bits: u64,
+    /// Whether the field restricts the schedule (`*` and `?` do not).
+    restricted: bool,
+}
+
+impl CronField {
+    fn contains(&self, value: u32) -> bool {
+        value < u64::BITS && self.bits & (1u64 << value) != 0
+    }
+}
+
+const MONTH_NAMES: &[&str] = &[
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+const WEEKDAY_NAMES: &[&str] = &["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/// A parsed five-field cron expression, evaluated in UTC.
+///
+/// Each field accepts `*`, `?` (an alias for `*`), comma lists, single values,
+/// `a-b` ranges and a `/step` suffix (`*/15`, `0-30/10`, `5/20`); month and
+/// weekday names are accepted. The fields are minute, hour, day-of-month,
+/// month and day-of-week (0 or 7 is Sunday). Seconds and years are not
+/// supported, and there is no timezone: the trigger carries none, so every
+/// field is read in UTC.
+#[derive(Debug, Clone)]
+struct CronSpec {
+    minutes: CronField,
+    hours: CronField,
+    days_of_month: CronField,
+    months: CronField,
+    days_of_week: CronField,
+}
+
+impl CronSpec {
+    /// How many days the next-occurrence search may walk before giving up.
+    /// A cron day pattern repeats within 28 years (Feb 29 on a given
+    /// weekday), so 40 years cannot miss a reachable occurrence.
+    const LOOKAHEAD_DAYS: u32 = 366 * 40;
+
+    fn parse(expression: &str) -> std::result::Result<Self, String> {
+        let fields: Vec<&str> = expression.split_whitespace().collect();
+        let field_count = fields.len();
+        let [minute, hour, day_of_month, month, day_of_week] = fields.as_slice() else {
+            return Err(format!(
+                "expected five fields (minute hour day month weekday), found {field_count}"
+            ));
+        };
+        let mut days_of_week = Self::field(day_of_week, 0, 7, WEEKDAY_NAMES)?;
+        // 7 is the other spelling of Sunday.
+        if days_of_week.bits & (1u64 << 7) != 0 {
+            days_of_week.bits |= 1;
+            days_of_week.bits &= !(1u64 << 7);
+        }
+        Ok(Self {
+            minutes: Self::field(minute, 0, 59, &[])?,
+            hours: Self::field(hour, 0, 23, &[])?,
+            days_of_month: Self::field(day_of_month, 1, 31, &[])?,
+            months: Self::field(month, 1, 12, MONTH_NAMES)?,
+            days_of_week,
+        })
+    }
+
+    fn field(
+        spec: &str,
+        min: u32,
+        max: u32,
+        names: &[&str],
+    ) -> std::result::Result<CronField, String> {
+        if spec.is_empty() {
+            return Err("an empty field".into());
+        }
+        let mut field = CronField {
+            bits: 0,
+            restricted: spec != "*" && spec != "?",
+        };
+        for item in spec.split(',') {
+            let item = item.trim();
+            if item.is_empty() {
+                return Err(format!("empty list item in '{spec}'"));
+            }
+            let (range, step) = match item.split_once('/') {
+                Some((range, step)) => {
+                    let step: u32 = step
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("'{step}' is not a step in '{item}'"))?;
+                    if step == 0 {
+                        return Err(format!("step 0 in '{item}'"));
+                    }
+                    (range, step)
+                }
+                None => (item, 1),
+            };
+            let (start, end) = if range == "*" || range == "?" {
+                (min, max)
+            } else if let Some((from, to)) = range.split_once('-') {
+                let from = Self::value(from, min, max, names)?;
+                let to = Self::value(to, min, max, names)?;
+                if from > to {
+                    return Err(format!("'{item}' is an inverted range"));
+                }
+                (from, to)
+            } else {
+                let value = Self::value(range, min, max, names)?;
+                if step == 1 {
+                    (value, value)
+                } else {
+                    (value, max)
+                }
+            };
+            let mut current = start;
+            while current <= end {
+                field.bits |= 1u64 << current;
+                current = current.saturating_add(step);
+            }
+        }
+        if field.bits == 0 {
+            return Err(format!("'{spec}' selects no value"));
+        }
+        Ok(field)
+    }
+
+    fn value(spec: &str, min: u32, max: u32, names: &[&str]) -> std::result::Result<u32, String> {
+        let trimmed = spec.trim();
+        if let Ok(value) = trimmed.parse::<u32>() {
+            if value < min || value > max {
+                return Err(format!("{value} is outside {min}-{max}"));
+            }
+            return Ok(value);
+        }
+        let lowered = trimmed.to_ascii_lowercase();
+        for (offset, name) in names.iter().enumerate() {
+            if lowered.starts_with(name) {
+                if let Ok(offset) = u32::try_from(offset) {
+                    return Ok(min + offset);
+                }
+            }
+        }
+        Err(format!(
+            "'{trimmed}' is not a value between {min} and {max}"
+        ))
+    }
+
+    fn day_matches(&self, day: chrono::NaiveDate) -> bool {
+        use chrono::Datelike;
+        if !self.months.contains(day.month()) {
+            return false;
+        }
+        let day_of_month = self.days_of_month.contains(day.day());
+        let day_of_week = self
+            .days_of_week
+            .contains(day.weekday().num_days_from_sunday());
+        match (self.days_of_month.restricted, self.days_of_week.restricted) {
+            (false, false) => true,
+            (true, false) => day_of_month,
+            (false, true) => day_of_week,
+            // The classic cron rule: two restricted day fields are a union.
+            (true, true) => day_of_month || day_of_week,
+        }
+    }
+
+    /// The first occurrence strictly after `after`.
+    fn next_after(
+        &self,
+        after: chrono::DateTime<chrono::Utc>,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        use chrono::Timelike;
+        let start = after
+            .with_second(0)?
+            .with_nanosecond(0)?
+            .checked_add_signed(chrono::Duration::minutes(1))?;
+        let start_day = start.date_naive();
+        let mut day = start_day;
+        for _ in 0..Self::LOOKAHEAD_DAYS {
+            if self.day_matches(day) {
+                let first_hour = if day == start_day { start.hour() } else { 0 };
+                for hour in first_hour..24 {
+                    let first_minute = if day == start_day && hour == start.hour() {
+                        start.minute()
+                    } else {
+                        0
+                    };
+                    for minute in first_minute..60 {
+                        if self.hours.contains(hour) && self.minutes.contains(minute) {
+                            return day
+                                .and_hms_opt(hour, minute, 0)
+                                .map(|naive| naive.and_utc());
+                        }
+                    }
+                }
+            }
+            day = day.succ_opt()?;
+        }
+        None
     }
 }
 
@@ -1526,5 +1810,159 @@ mod scope_tests {
             .await
             .expect_err("a missing card is not a successful delete");
         assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod recurring_tests {
+    use super::*;
+    use crate::domain::RecurringCardDef;
+    use serde_json::json;
+
+    fn definition(trigger: Value, last: Option<&str>) -> RecurringCardDef {
+        RecurringCardDef {
+            id: "rec-1".into(),
+            board_id: "default".into(),
+            title: "Standup".into(),
+            description: None,
+            status: "todo".into(),
+            priority: None,
+            assignee: None,
+            trigger,
+            last_instantiated: last.map(str::to_string),
+            created_by: "operator".into(),
+        }
+    }
+
+    fn at(rfc3339: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(rfc3339)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn cron_due_waits_for_the_next_occurrence_not_the_next_day() {
+        let def = definition(
+            json!({"schedule_type": "cron", "cron": "0 9 * * *"}),
+            Some("2026-12-17T12:00:00Z"),
+        );
+        // The calendar day changed, but today's 09:00 has not come yet.
+        let (due, reason) = KanbanService::recurring_is_due(&def, at("2026-12-18T08:00:00Z"));
+        assert!(!due, "{reason}");
+    }
+
+    #[test]
+    fn cron_due_fires_at_the_scheduled_minute() {
+        let def = definition(
+            json!({"schedule_type": "cron", "spec": {"cron": "0 9 * * *"}}),
+            Some("2026-12-17T09:00:00Z"),
+        );
+        let (due, reason) = KanbanService::recurring_is_due(&def, at("2026-12-18T09:00:00Z"));
+        assert!(due, "{reason}");
+    }
+
+    #[test]
+    fn cron_due_rejects_an_invalid_expression() {
+        let def = definition(json!({"schedule_type": "cron", "cron": "not a cron"}), None);
+        let (due, reason) = KanbanService::recurring_is_due(&def, at("2026-12-18T09:00:00Z"));
+        assert!(!due, "an unparseable expression is never due: {reason}");
+        assert!(reason.contains("invalid cron"), "{reason}");
+    }
+
+    #[test]
+    fn cron_due_supports_weekdays_and_steps() {
+        // 2026-12-18 is a Friday.
+        let def = definition(
+            json!({"schedule_type": "cron", "cron": "*/15 * * * MON-FRI"}),
+            Some("2026-12-18T10:00:00Z"),
+        );
+        let (due, reason) = KanbanService::recurring_is_due(&def, at("2026-12-18T10:07:00Z"));
+        assert!(!due, "{reason}");
+        let (due, reason) = KanbanService::recurring_is_due(&def, at("2026-12-18T10:15:00Z"));
+        assert!(due, "{reason}");
+    }
+
+    #[test]
+    fn interval_reads_the_nested_spec() {
+        let def = definition(
+            json!({"schedule_type": "interval", "spec": {"every_seconds": 60}}),
+            Some("2026-12-18T10:00:00Z"),
+        );
+        let (due, reason) = KanbanService::recurring_is_due(&def, at("2026-12-18T10:01:00Z"));
+        assert!(due, "{reason}");
+    }
+
+    #[derive(Default)]
+    struct RecurringRepo {
+        defs: std::sync::Mutex<Vec<RecurringCardDef>>,
+    }
+
+    #[async_trait::async_trait]
+    impl KanbanRepository for RecurringRepo {
+        async fn get_board(&self, board_id: &str) -> Result<KanbanBoard> {
+            Ok(KanbanBoard::new(board_id, board_id))
+        }
+        async fn list_cards(
+            &self,
+            _board_id: &str,
+            _status: Option<&str>,
+            _assignee: Option<&str>,
+        ) -> Result<Vec<KanbanCard>> {
+            Ok(Vec::new())
+        }
+        async fn get_card(&self, _card_id: &str) -> Result<Option<KanbanCard>> {
+            Ok(None)
+        }
+        async fn save_card(&self, _board_id: &str, _card: &KanbanCard) -> Result<()> {
+            Ok(())
+        }
+        async fn delete_card(&self, _card_id: &str) -> Result<()> {
+            Ok(())
+        }
+        async fn log_event(&self, _event: &BoardEvent) -> Result<()> {
+            Ok(())
+        }
+        async fn list_events(&self, _limit: usize) -> Result<Vec<BoardEvent>> {
+            Ok(Vec::new())
+        }
+        async fn list_recurring(&self, _board_id: &str) -> Result<Vec<RecurringCardDef>> {
+            Ok(self.defs.lock().unwrap().clone())
+        }
+        async fn save_recurring(&self, _board_id: &str, defs: &[RecurringCardDef]) -> Result<()> {
+            *self.defs.lock().unwrap() = defs.to_vec();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_missing_recurring_definition_is_a_not_found() {
+        let service = KanbanService::new(Arc::new(RecurringRepo::default()));
+        let error = service
+            .delete_recurring_definition("default", "rec-missing", "operator")
+            .await
+            .expect_err("a missing recurring definition is not a successful delete");
+        assert!(matches!(error, PhoenixError::NotFound { .. }), "{error}");
+    }
+
+    #[tokio::test]
+    async fn deleting_an_existing_recurring_definition_removes_only_it() {
+        let service = KanbanService::new(Arc::new(RecurringRepo::default()));
+        let kept = definition(json!({"every_seconds": 60}), None);
+        let doomed = RecurringCardDef {
+            id: "rec-2".into(),
+            ..definition(json!({"every_seconds": 60}), None)
+        };
+        service
+            .set_recurring_definitions("default", vec![kept.clone(), doomed], "operator")
+            .await
+            .unwrap();
+        let removed = service
+            .delete_recurring_definition("default", "rec-2", "operator")
+            .await
+            .unwrap();
+        assert_eq!(removed.id, "rec-2");
+        let remaining = service.recurring_definitions("default").await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, kept.id);
     }
 }

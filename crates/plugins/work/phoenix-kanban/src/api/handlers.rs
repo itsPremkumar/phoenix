@@ -798,24 +798,17 @@ pub async fn delete_recurring(
     Query(query): Query<BoardScope>,
 ) -> Response {
     let board = board_of(query.board_id.as_deref());
-    let defs = match state.service.recurring_definitions(&board).await {
-        Ok(defs) => defs,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": err.to_string()})),
-            )
-                .into_response()
-        }
-    };
-    let remaining: Vec<crate::domain::RecurringCardDef> =
-        defs.into_iter().filter(|def| def.id != def_id).collect();
     match state
         .service
-        .set_recurring_definitions(&board, remaining, "operator")
+        .delete_recurring_definition(&board, &def_id, "operator")
         .await
     {
         Ok(_) => Json(json!({ "deleted": def_id })).into_response(),
+        Err(err @ phoenix_core::PhoenixError::NotFound { .. }) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": err.to_string()})),
@@ -876,6 +869,61 @@ pub async fn instantiate_recurring(
             Json(json!({"error": err.to_string()})),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod recurring_route_tests {
+    use super::*;
+    use crate::domain::{BoardEvent, KanbanBoard};
+    use crate::storage::KanbanRepository;
+    use async_trait::async_trait;
+    use phoenix_core::Result as CoreResult;
+
+    struct EmptyRepo;
+
+    #[async_trait]
+    impl KanbanRepository for EmptyRepo {
+        async fn get_board(&self, board_id: &str) -> CoreResult<KanbanBoard> {
+            Ok(KanbanBoard::new(board_id, board_id))
+        }
+        async fn list_cards(
+            &self,
+            _board_id: &str,
+            _status: Option<&str>,
+            _assignee: Option<&str>,
+        ) -> CoreResult<Vec<KanbanCard>> {
+            Ok(Vec::new())
+        }
+        async fn get_card(&self, _card_id: &str) -> CoreResult<Option<KanbanCard>> {
+            Ok(None)
+        }
+        async fn save_card(&self, _board_id: &str, _card: &KanbanCard) -> CoreResult<()> {
+            Ok(())
+        }
+        async fn delete_card(&self, _card_id: &str) -> CoreResult<()> {
+            Ok(())
+        }
+        async fn log_event(&self, _event: &BoardEvent) -> CoreResult<()> {
+            Ok(())
+        }
+        async fn list_events(&self, _limit: usize) -> CoreResult<Vec<BoardEvent>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_missing_recurring_definition_is_a_404() {
+        let state = KanbanApiState {
+            service: Arc::new(KanbanService::new(Arc::new(EmptyRepo))),
+        };
+        let response = delete_recurring(
+            State(state),
+            Path("rec-missing".to_string()),
+            Query(BoardScope { board_id: None }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }
 
