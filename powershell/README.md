@@ -71,10 +71,12 @@ an unconfigured shell may report statistics for a different server.
 ### Cargo disk usage
 
 Preview the dev/test artifact cleanup after all Cargo and rustc processes have
-finished:
+finished. The `dev` profile is the default; pass `-CargoProfile fast` to preview
+the separate fast profile:
 
 ```powershell
 pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1
+pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1 -CargoProfile fast
 ```
 
 The script asks Cargo for the effective target directory and runs `cargo clean`
@@ -86,10 +88,11 @@ shared-target acknowledgement:
 pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1 -Apply -AcknowledgeSharedTarget -Confirm:$false
 ```
 
-This removes generated dev/test build artifacts from Cargo's `debug` output
-directory. It does not remove source files or feature definitions; the next build
-will need to compile the selected targets again. Do not run it alongside a Cargo
-build, test, editor check, or watcher.
+With the default profile this removes generated dev/test artifacts from Cargo's
+`debug` output directory. With `-CargoProfile fast`, it removes the separate
+`fast` output directory. It does not remove source files or feature definitions;
+the next build will need to compile the selected targets again. Do not run it
+alongside a Cargo build, test, editor check, or watcher.
 
 ### 1. Verify the scripts
 

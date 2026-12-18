@@ -296,10 +296,10 @@ rate or attributing it to one build command.
    cleaned workspace targets only if measurements show cross-workspace artifact
    buildup outweighs the duplicated dependency cache.
 5. **Safe cleanup entry point added:** powershell/build/clean-dev-artifacts.ps1
-   resolves the effective target with Cargo metadata, previews cargo clean
-   --profile dev by default, checks for active Cargo/rustc and target executables,
-   and requires -Apply plus acknowledgement for an external/shared target. It has
-   not been executed while the current build batch is active.
+   resolves the effective target with Cargo metadata, previews `cargo clean`
+   for `dev` (default) or `fast`, checks for active Cargo/rustc and target
+   executables, and requires `-Apply` plus acknowledgement for an external/shared
+   target. It has not been executed while the current build batch is active.
 
 No build artifacts, source files, features, database data, or toolchains were deleted
 or changed during this audit. No build or test gate was run.

@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Preview or clean Phoenix's Cargo dev/test artifacts.
+  Preview or clean Phoenix's Cargo artifacts for the selected build profile.
 
 .DESCRIPTION
-  Defaults to Cargo's dry-run. An actual cleanup requires -Apply, and a target
+  Defaults to the dev profile and Cargo's dry-run. Use -CargoProfile fast to
+  select Phoenix's fast profile. An actual cleanup requires -Apply, and a target
   directory outside the checkout also requires -AcknowledgeSharedTarget because
-  Cargo may remove debug artifacts created by other workspaces using that target.
+  Cargo may remove profile artifacts created by other workspaces using that target.
   The script never stops build or application processes and refuses cleanup
   while Cargo/rustc or a process launched from the target directory is running.
 
@@ -13,10 +14,18 @@
   pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1
 
 .EXAMPLE
+  pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1 -CargoProfile fast
+
+.EXAMPLE
   pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1 -Apply -AcknowledgeSharedTarget -Confirm:$false
+
+.EXAMPLE
+  pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1 -CargoProfile fast -Apply -AcknowledgeSharedTarget -Confirm:$false
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
+    [ValidateSet('dev', 'fast')]
+    [string]$CargoProfile = 'dev',
     [switch]$Apply,
     [switch]$AcknowledgeSharedTarget
 )
@@ -81,7 +90,8 @@ try {
     $repoPrefix = $repoDirectory + '\'
     $sharedTarget = -not $targetDirectory.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)
     Write-Host "Cargo target directory: $targetDirectory"
-    Write-Host 'Profile: dev (Cargo output directory: debug; includes dev and test artifacts)'
+    $profileOutputDirectory = if ($CargoProfile -eq 'dev') { 'debug (includes test artifacts)' } else { $CargoProfile }
+    Write-Host "Profile: $CargoProfile (Cargo output directory: $profileOutputDirectory)"
 
     if (-not (Test-Path -LiteralPath $targetDirectory -PathType Container)) {
         Write-Host 'Target directory does not exist; nothing to clean.'
@@ -90,7 +100,7 @@ try {
 
     Assert-CargoIdle
     Assert-TargetExecutablesIdle -TargetDirectory $targetDirectory
-    $dryRunArguments = @('clean', '--profile', 'dev', '--manifest-path', $manifestPath, '--dry-run')
+    $dryRunArguments = @('clean', '--profile', $CargoProfile, '--manifest-path', $manifestPath, '--dry-run')
     & cargo @dryRunArguments
     $dryRunExitCode = $LASTEXITCODE
     if ($dryRunExitCode -ne 0) {
@@ -109,18 +119,23 @@ try {
     Assert-CargoIdle
     Assert-TargetExecutablesIdle -TargetDirectory $targetDirectory
     $description = if ($sharedTarget) {
-        "Cargo dev artifacts in shared target $targetDirectory"
+        "Cargo $CargoProfile artifacts in shared target $targetDirectory"
     } else {
-        "Cargo dev artifacts in $targetDirectory"
+        "Cargo $CargoProfile artifacts in $targetDirectory"
     }
-    if ($PSCmdlet.ShouldProcess($description, 'Remove generated dev/test build artifacts')) {
-        $cleanArguments = @('clean', '--profile', 'dev', '--manifest-path', $manifestPath)
+    $action = if ($CargoProfile -eq 'dev') {
+        'Remove generated dev/test build artifacts'
+    } else {
+        "Remove generated $CargoProfile build artifacts"
+    }
+    if ($PSCmdlet.ShouldProcess($description, $action)) {
+        $cleanArguments = @('clean', '--profile', $CargoProfile, '--manifest-path', $manifestPath)
         & cargo @cleanArguments
         $cleanExitCode = $LASTEXITCODE
         if ($cleanExitCode -ne 0) {
             throw "cargo clean failed with exit code $cleanExitCode. Source files and features were not changed."
         }
-        Write-Host 'Cargo dev/test artifacts cleaned. Source files and feature definitions remain intact.'
+        Write-Host "Cargo $CargoProfile artifacts cleaned. Source files and feature definitions remain intact."
     }
 } finally {
     Pop-Location
