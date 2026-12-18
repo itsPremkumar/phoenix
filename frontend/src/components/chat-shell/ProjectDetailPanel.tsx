@@ -51,6 +51,14 @@ import type { BotProfile } from "@/types/bots";
 import { botDisplayName } from "@/types/bots";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 
+/** One conversations read, kept with the project that started it. */
+interface ThreadsRead {
+  projectId: string;
+  loading: boolean;
+  threads: ProjectThread[] | null;
+  error: string | null;
+}
+
 export interface ProjectDetailPanelProps {
   project: Project | null;
   activeBot?: BotProfile | null;
@@ -92,39 +100,63 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   // column and the legacy shell both mount this panel.
   const tabIdBase = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const [threads, setThreads] = useState<ProjectThread[] | null>(null);
-  const [threadsError, setThreadsError] = useState<string | null>(null);
-  // Starts loading: the read effect runs on mount, and a `false` first paint
-  // would flash "No conversations in this project yet" before it began.
-  const [loadingThreads, setLoadingThreads] = useState(true);
+  const projectId = project?.id ?? null;
+  // One conversations read, kept with the project that started it. A bare row
+  // list cannot say whose rows it holds, so a project switch used to keep the
+  // previous project's conversations (Overview strip, Conversations tab and
+  // badge) until the new read resolved - and a slow old response could land
+  // last and overwrite the newer project's rows.
+  const [threadsRead, setThreadsRead] = useState<ThreadsRead | null>(null);
+  const threadsSeq = useRef(0);
   const [quickResult, setQuickResult] = useState<{ route: string; ok: boolean; text: string } | null>(null);
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
 
   const loadThreads = useCallback(async () => {
-    if (!project) {
-      setThreads([]);
-      setLoadingThreads(false);
+    const token = ++threadsSeq.current;
+    if (!projectId) {
+      setThreadsRead(null);
       return;
     }
-    setLoadingThreads(true);
-    setThreadsError(null);
+    // A refresh keeps this project's rows readable; a read for a different
+    // project starts from nothing so its rows can never be shown under the
+    // wrong header. The token, not the id alone, also covers two reads of the
+    // same project landing out of order.
+    setThreadsRead((previous) =>
+      previous?.projectId === projectId
+        ? { ...previous, loading: true, error: null }
+        : { projectId, loading: true, threads: null, error: null },
+    );
     try {
-      setThreads(await projectThreads(project.id));
+      const threads = await projectThreads(projectId);
+      if (threadsSeq.current === token) {
+        setThreadsRead({ projectId, loading: false, threads, error: null });
+      }
     } catch (error) {
-      setThreads(null);
-      setThreadsError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setLoadingThreads(false);
+      if (threadsSeq.current === token) {
+        setThreadsRead({
+          projectId,
+          loading: false,
+          threads: null,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
-  }, [project?.id]);
+  }, [projectId]);
 
   useEffect(() => {
     void loadThreads();
   }, [loadThreads]);
 
+  // Only the read for the project on screen is visible, so switching projects
+  // shows the loading claim immediately rather than the previous rows.
+  const threadsForProject = threadsRead?.projectId === projectId ? threadsRead : null;
+  const threads = threadsForProject?.threads ?? null;
+  const threadsError = threadsForProject?.error ?? null;
+  const loadingThreads = Boolean(projectId) && (threadsForProject?.loading ?? true);
+
   useEffect(() => {
     setQuickResult(null);
-  }, [project?.id]);
+  }, [projectId]);
 
   const rows: ProjectConversationRow[] = threads ? projectConversationRows(threads) : [];
   // One decision for both lists in this panel. The conversation read can be

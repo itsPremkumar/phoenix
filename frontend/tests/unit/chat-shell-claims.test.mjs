@@ -89,6 +89,22 @@ test("the panel routes both conversation lists through the one claim", () => {
   );
 });
 
+test("a project switch hides the previous rows and an older read cannot overwrite the new one", () => {
+  const panel = readFileSync(PANEL, "utf8");
+  // A generation token per read: the project id alone is not enough, because
+  // two reads of the same project can also land out of order.
+  assert.match(panel, /const threadsSeq = useRef\(0\)/);
+  assert.match(panel, /const token = \+\+threadsSeq\.current/);
+  assert.equal(
+    (panel.match(/threadsSeq\.current === token/g) ?? []).length,
+    2,
+    "both the success and the failure branch are guarded"
+  );
+  // The rows are keyed by the project that read them, so a switch shows the
+  // loading claim immediately instead of the previous project's conversations.
+  assert.match(panel, /threadsRead\?\.projectId === projectId/);
+});
+
 test("counted nouns are singular at one and plural otherwise", () => {
   assert.equal(pluralCount(0, "chat"), "0 chats");
   assert.equal(pluralCount(1, "chat"), "1 chat");

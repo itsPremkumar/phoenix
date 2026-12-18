@@ -878,6 +878,13 @@ function WorkforcePanel({
   const [unit, setUnit] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The workforce action awaiting confirmation, and whether it is in flight.
+  // One at a time: two mutations on the same org chart would race the reload.
+  const [pendingAction, setPendingAction] = useState<{
+    kind: "promote" | "terminate";
+    handle: string;
+  } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const roster = data.workforce;
   const [view, setView] = useState<"roster" | "assign">("roster");
   const availableBots = bots.filter(
@@ -925,6 +932,35 @@ function WorkforcePanel({
       setErr(reasonOf(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  /**
+   * Run the confirmed workforce action.
+   *
+   * A refusal is re-thrown with the Gateway's own reason so ConfirmDialog can
+   * render it inline and keep the dialog open for a retry. The old one-click
+   * buttons let that rejection escape unhandled: the operator was told nothing.
+   */
+  const runAction = async () => {
+    if (!pendingAction) return;
+    setActionBusy(true);
+    try {
+      if (pendingAction.kind === "promote") {
+        await api.promoteEmployee(data.company.company_id, pendingAction.handle);
+      } else {
+        await api.terminateEmployee(data.company.company_id, pendingAction.handle);
+      }
+    } catch (cause) {
+      throw new Error(reasonOf(cause));
+    } finally {
+      setActionBusy(false);
+    }
+    setPendingAction(null);
+    try {
+      await onReload();
+    } catch (cause) {
+      setErr(reasonOf(cause));
     }
   };
 
@@ -1049,19 +1085,17 @@ function WorkforcePanel({
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           <ActionButton
-                            onClick={async () => {
-                              await api.promoteEmployee(data.company.company_id, e.agent_handle);
-                              await onReload();
-                            }}
+                            onClick={() => setPendingAction({ kind: "promote", handle: e.agent_handle })}
+                            disabled={actionBusy}
+                            title={`Confirm before promoting ${e.agent_handle}`}
                           >
                             Promote
                           </ActionButton>
                           <ActionButton
                             tone="danger"
-                            onClick={async () => {
-                              await api.terminateEmployee(data.company.company_id, e.agent_handle);
-                              await onReload();
-                            }}
+                            onClick={() => setPendingAction({ kind: "terminate", handle: e.agent_handle })}
+                            disabled={actionBusy}
+                            title={`Confirm before terminating ${e.agent_handle}`}
                           >
                             Terminate
                           </ActionButton>
@@ -1165,6 +1199,24 @@ function WorkforcePanel({
         ) : null}
       </CompanyCard>
       </CompanyTabPanel>
+
+      <ConfirmDialog
+        open={pendingAction !== null}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={runAction}
+        title={
+          pendingAction?.kind === "terminate"
+            ? `Terminate ${pendingAction.handle}?`
+            : `Promote ${pendingAction?.handle ?? "this employee"}?`
+        }
+        description={
+          pendingAction?.kind === "terminate"
+            ? "Termination marks the employment terminated, re-points its reporting lines and fails over its duties. It cannot be undone from here."
+            : "Promotion raises this employee's rank in the org chart. It does not widen their authority grant."
+        }
+        confirmLabel={pendingAction?.kind === "terminate" ? "Terminate employee" : "Promote employee"}
+        destructive={pendingAction?.kind === "terminate"}
+      />
     </div>
   );
 }

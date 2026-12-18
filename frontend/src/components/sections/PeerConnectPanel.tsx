@@ -103,7 +103,12 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showQr, setShowQr] = useState(false);
+  // The address-only string last handed to the clipboard, kept so a blocked
+  // clipboard can still show it for a manual copy.
+  const [addressInvite, setAddressInvite] = useState<string | null>(null);
+  const [addressBusy, setAddressBusy] = useState(false);
   const fullCopy = useCopyButton();
+  const addressCopy = useCopyButton();
 
   const load = useCallback(
     async (includeSecret: boolean) => {
@@ -127,6 +132,28 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
   useEffect(() => {
     if (enabled) void load(true);
   }, [enabled, load]);
+
+  /**
+   * Copy the address-only form, leaving the invite on screen untouched.
+   *
+   * The button used to mint a new address-only invite, swap the displayed
+   * string for it, and never touch the clipboard - so a full invite copied a
+   * moment earlier, pairing code included, was still what a paste would
+   * produce. The Gateway builds this form (no pairing code, no invite number),
+   * so the client never handles a stripped secret.
+   */
+  const copyAddressOnly = useCallback(async () => {
+    setAddressBusy(true);
+    try {
+      const address = await buildInvite({ includeSecret: false });
+      setAddressInvite(address.invite);
+      await addressCopy.copy(address.invite);
+    } catch (cause) {
+      setError(errMsg(cause));
+    } finally {
+      setAddressBusy(false);
+    }
+  }, [addressCopy.copy]);
 
   // `load` stays stable, but `matrix` must still be the same hook on every
   // render: it sits above the disabled early return so `enabled` flipping from
@@ -193,17 +220,12 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
               </Btn>
               <Btn
                 variant="ghost"
-                onClick={async () => {
-                  // Minting a separate address-only string rather than stripping
-                  // `k=` client-side: the code should never travel to the browser
-                  // in a form the UI then has to remember not to show.
-                  await load(false);
-                  setShowQr(false);
-                }}
-                disabled={busy}
+                onClick={() => void copyAddressOnly()}
+                disabled={busy || addressBusy || addressCopy.busy}
+                ariaLabel="Copy the connection address without the pairing code"
               >
-                <Copy className="size-3.5" />
-                Copy address only
+                {addressCopy.copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {addressCopy.copied ? "Copied" : "Copy address only"}
               </Btn>
               <Btn variant="ghost" onClick={() => void load(true)} disabled={busy} ariaLabel="Mint a fresh connection string">
                 <RefreshCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
@@ -237,6 +259,14 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
 
             {fullCopy.failed && (
               <Notice tone="warn" message="The browser blocked clipboard access. Select the text above and copy it manually." />
+            )}
+            {addressCopy.failed && addressInvite && (
+              <>
+                <Notice tone="warn" message="The browser blocked clipboard access. Select the address below and copy it manually." />
+                <div className="rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-[11px] break-all select-all">
+                  {addressInvite}
+                </div>
+              </>
             )}
             {invite.includes_pairing_code && (
               <Notice

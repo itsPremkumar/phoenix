@@ -73,6 +73,26 @@ test("a blocked clipboard surfaces a worded remedy instead of claiming success",
   assert.match(connect, /blocked clipboard access|copy it manually/);
 });
 
+test("Copy address only writes an address-only string to the clipboard", () => {
+  // The defect: the control mints a fresh address-only invite and swaps the
+  // displayed string, so the clipboard still held the full invite - pairing
+  // code included - behind a button that promised the opposite.
+  const start = connect.indexOf("const copyAddressOnly");
+  const end = connect.indexOf("Copy address only");
+  assert.ok(start !== -1 && end > start, "the address-only handler is present");
+  const handler = connect.slice(start, end);
+  // It must actually write to the clipboard ...
+  assert.match(handler, /addressCopy\.copy\(/);
+  // ... with a string the Gateway built without the pairing code ...
+  assert.match(handler, /buildInvite\(\{ includeSecret: false \}\)/);
+  // ... and it must never replace the full invite that is on screen.
+  assert.doesNotMatch(connect, /load\(false\)/, "no caller may swap the display for an address-only mint");
+  assert.doesNotMatch(handler, /setInvite\(/, "the shown invite is not consumed by a copy");
+  // A blocked clipboard still offers the address by hand.
+  assert.match(connect, /addressCopy\.failed && addressInvite/);
+  assert.match(connect, /addressInvite/);
+});
+
 test("the shared copy hook disables in flight and reports failure", () => {
   const hook = lib("use-copy-button.ts");
   assert.match(hook, /inFlightRef/);
