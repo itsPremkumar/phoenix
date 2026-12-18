@@ -126,6 +126,25 @@ test("ConfirmDialog keeps a rejected onConfirm open and shows the error inline",
   assert.doesNotMatch(source, /window\.confirm/);
 });
 
+test("ConfirmDialog cannot be dismissed while the confirmed action is in flight", () => {
+  const source = read("ConfirmDialog.tsx");
+  // Every dismissal path - Escape and the focus trap, the backdrop, the
+  // header ✕, and the Cancel button - funnels through the gated handler.
+  assert.match(source, /const requestCancel = React\.useCallback\(\(\) => \{\s*if \(pendingRef\.current\) return;\s*onCancel\(\);/s);
+  assert.match(source, /<Dialog\s+open=\{open\}\s+onClose=\{requestCancel\}/s, "Escape, backdrop and the header ✕ route through the gate");
+  assert.match(source, /onClick=\{requestCancel\}/, "the Cancel button routes through the same gate");
+  assert.match(source, /disabled=\{pending\}/, "the inert Cancel button must say so visibly");
+});
+
+test("ConfirmDialog never clears an in-flight action from the open transition", () => {
+  const source = read("ConfirmDialog.tsx");
+  // A dismiss used to reset `pending`, so reopening offered a second confirm
+  // of the same destructive action while the first was still running.
+  assert.match(source, /if \(!pendingRef\.current\) setPending\(false\)/, "the closed transition must leave an in-flight action alone");
+  assert.match(source, /if \(pendingRef\.current\) return;\s*pendingRef\.current = true;/, "a second confirm is refused synchronously, before re-render");
+  assert.match(source, /finally \{\s*pendingRef\.current = false;\s*setPending\(false\);/, "only the settled promise clears pending");
+});
+
 // The full Tailwind default palette, plus white/black, under every utility that
 // paints a colour. Agent tokens are not in this set (`agent` is not a family),
 // so any hit is a class that bypasses the semantic layer.

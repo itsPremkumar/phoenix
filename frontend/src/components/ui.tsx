@@ -175,7 +175,10 @@ export function EmptyState(props: {
 
 export function ErrorBox(props: { message: string; onRetry?: (() => void) | undefined; onDismiss?: (() => void) | undefined }) {
   return (
-    <div className="rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs flex items-center gap-2 flex-wrap">
+    // `role="alert"` is an assertive live region: a failure that arrives after
+    // the read (a retry, a late rejection) is announced instead of silently
+    // repainting a box the screen reader already passed.
+    <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs flex items-center gap-2 flex-wrap">
       <span className="flex-1 min-w-40">{props.message}</span>
       {props.onRetry && (
         <button
@@ -208,11 +211,14 @@ export function ErrorBox(props: { message: string; onRetry?: (() => void) | unde
  *
  * `neutral` is for disclosures that are neither good nor bad ("no expiry was
  * reported"), which previously had nowhere to go and defaulted to green.
+ *
+ * `neutral` is the default: an omitted tone must never read as "this worked".
+ * A caller with a success on its hands says `tone="success"` explicitly.
  */
 export type NoticeTone = "success" | "warn" | "neutral";
 
 export function Notice(props: { message: string; tone?: NoticeTone | undefined }) {
-  const tone = props.tone ?? "success";
+  const tone = props.tone ?? "neutral";
   const style =
     tone === "success"
       ? "border-agent-status-online/30 bg-agent-status-online/5 text-agent-status-online"

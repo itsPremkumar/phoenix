@@ -46,9 +46,17 @@ const geometry = loadLib("workspace-menu-geometry.ts", (d) => {
   throw new Error(`workspace-menu-geometry must have no imports, found ${d}`);
 });
 
+// The real a11y module, with React stubbed: the roving guard reuses the
+// app's one definition of "the user is typing in a field", not a copy.
+const a11y = loadLib("a11y.ts", (d) => {
+  if (d === "react") return reactStub;
+  throw new Error(`a11y must import only react here, found ${d}`);
+});
+
 const hook = loadLib("use-floating-menu.ts", (d) => {
   if (d === "react") return reactStub;
   if (d === "./workspace-menu-geometry") return geometry;
+  if (d === "./a11y") return a11y;
   throw new Error(`use-floating-menu must not import ${d}`);
 });
 
@@ -189,6 +197,124 @@ test("close clears the placed panel as well as the open flag", () => {
   // Every portalled menu's own `close()` was `setOpen(false); setPanel(null)`.
   // The hook's close is that pair, so a reopen never paints at the stale box.
   assert.match(hookSource, /setPanel\(null\)/);
+});
+
+// ---------------------------------------------------------------------------
+// Focus: a portalled panel sits at the end of `body`, so leaving focus on the
+// trigger makes everything in the menu mouse-only. Opening moves focus INTO
+// the panel; arrows rove its stops; Escape hands focus back.
+// ---------------------------------------------------------------------------
+
+/** A stand-in for a focusable element that records focus() calls. */
+function fakeFocusable(tabIndex = 0) {
+  const node = {
+    tabIndex,
+    focused: 0,
+    focus() {
+      node.focused += 1;
+    },
+  };
+  return node;
+}
+
+/** A stand-in panel with exactly the DOM surface the focus helpers read. */
+function fakePanel({ autofocus = null, stops = [], hasTabIndex = false } = {}) {
+  const attributes = new Map();
+  const panel = {
+    tabIndex: -1,
+    focused: 0,
+    attributes,
+    hasAttribute(name) {
+      return name === "tabindex" ? hasTabIndex : attributes.has(name);
+    },
+    setAttribute(name, value) {
+      attributes.set(name, value);
+    },
+    focus() {
+      panel.focused += 1;
+    },
+    querySelector(selector) {
+      assert.equal(selector, "[data-autofocus]", "only the autofocus marker is queried by selector");
+      return autofocus;
+    },
+    querySelectorAll(selector) {
+      assert.match(selector, /button:not\(\[disabled\]\)/, "the helpers ask for the focusable vocabulary");
+      return stops;
+    },
+  };
+  return panel;
+}
+
+test("focus enters the panel on open, preferring data-autofocus", () => {
+  const marked = fakeFocusable();
+  const first = fakeFocusable();
+  const panel = fakePanel({ autofocus: marked, stops: [first] });
+  assert.equal(hook.focusPanelOnOpen(panel), true);
+  assert.equal(marked.focused, 1, "the element marked data-autofocus wins over document order");
+  assert.equal(first.focused, 0);
+});
+
+test("without an autofocus marker the first keyboard stop takes focus", () => {
+  const first = fakeFocusable();
+  const second = fakeFocusable();
+  const panel = fakePanel({ stops: [first, second] });
+  assert.equal(hook.focusPanelOnOpen(panel), true);
+  assert.equal(first.focused, 1);
+  assert.equal(second.focused, 0);
+});
+
+test("a stop with a negative tab index is skipped", () => {
+  const skipped = fakeFocusable(-1);
+  const next = fakeFocusable(0);
+  hook.focusPanelOnOpen(fakePanel({ stops: [skipped, next] }));
+  assert.equal(skipped.focused, 0, "tabindex=-1 is programmatic, not a Tab stop");
+  assert.equal(next.focused, 1);
+});
+
+test("an empty panel is made focusable and takes focus itself", () => {
+  const panel = fakePanel();
+  assert.equal(hook.focusPanelOnOpen(panel), true);
+  assert.equal(panel.attributes.get("tabindex"), "-1", "a plain div needs a tabindex before it can take focus");
+  assert.equal(panel.focused, 1);
+});
+
+test("a panel that already carries a tabindex is not rewritten", () => {
+  const panel = fakePanel({ hasTabIndex: true });
+  hook.focusPanelOnOpen(panel);
+  assert.equal(panel.attributes.has("tabindex"), false);
+  assert.equal(panel.focused, 1);
+});
+
+test("nothing to focus is reported, not silently pretended", () => {
+  assert.equal(hook.focusPanelOnOpen(null), false);
+});
+
+test("arrow keys rove through the stops and wrap at both ends", () => {
+  assert.equal(hook.rovingKeyIndex("ArrowDown", -1, 3), 0, "from the panel itself, Down enters at the first stop");
+  assert.equal(hook.rovingKeyIndex("ArrowUp", -1, 3), 2, "from the panel itself, Up enters at the last stop");
+  assert.equal(hook.rovingKeyIndex("ArrowDown", 0, 3), 1);
+  assert.equal(hook.rovingKeyIndex("ArrowUp", 0, 3), 2, "Up wraps from first to last");
+  assert.equal(hook.rovingKeyIndex("ArrowDown", 2, 3), 0, "Down wraps from last to first");
+  assert.equal(hook.rovingKeyIndex("Home", 2, 3), 0);
+  assert.equal(hook.rovingKeyIndex("End", 0, 3), 2);
+});
+
+test("non-roving keys are left to the page, and an empty panel has nowhere to go", () => {
+  for (const key of ["Enter", "Tab", "a", " ", "ArrowLeft", "ArrowRight", "Escape"]) {
+    assert.equal(hook.rovingKeyIndex(key, 0, 3), null, `${JSON.stringify(key)} is not a roving key`);
+  }
+  assert.equal(hook.rovingKeyIndex("ArrowDown", -1, 0), null);
+});
+
+test("the hook moves focus into the panel and roves its stops", () => {
+  assert.match(hookSource, /focusPanelOnOpen\(panelRef\.current\)/, "the panel receives focus on open");
+  assert.match(hookSource, /addEventListener\("keydown", handleRovingKeyDown\)/, "the panel owns the roving keys");
+  assert.match(hookSource, /removeEventListener\("keydown", handleRovingKeyDown\)/, "the roving listener is cleaned up");
+  assert.match(hookSource, /isEditableTarget\(event\.target\)/, "arrows in a text field stay with the caret");
+});
+
+test("Escape hands focus back to the trigger", () => {
+  assert.match(hookSource, /triggerRef\.current\?\.focus\(\)/, "a keyboard dismissal must not drop focus to body");
 });
 
 // ---------------------------------------------------------------------------

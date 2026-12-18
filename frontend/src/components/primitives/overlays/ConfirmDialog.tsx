@@ -28,6 +28,15 @@ function messageOf(cause: unknown): string {
  * the reason is announced inline. Closing on success is the caller's job: it
  * owns `open` and usually flips it inside `onConfirm`.
  *
+ * Cancel is gated while the action is in flight: Escape, a backdrop click,
+ * the header ✕ and the Cancel button all run through `requestCancel`, which
+ * ignores them until the promise settles. A destructive action that has
+ * already been sent cannot be taken back by closing its dialog, and letting
+ * the dialog close used to reset `pending` - so reopening offered a second
+ * confirm of the same action while the first was still running. The pending
+ * flag is only cleared by the promise's own `finally` (or by close once
+ * nothing is in flight), never by the `open` transition.
+ *
  * Focus policy: a destructive action focuses **Cancel** first, because the
  * default action must be the safe one; everything else focuses **Confirm**.
  * The frame is deferred because `Dialog`'s focus trap also schedules its
@@ -48,11 +57,28 @@ export function ConfirmDialog({
   const [error, setError] = React.useState<string | null>(null);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
   const confirmRef = React.useRef<HTMLButtonElement>(null);
+  // The synchronous truth for the re-entry and cancel gates. State updates are
+  // not visible to handlers in the same tick, so a second click (or a Cancel
+  // press) before the re-render must read the ref, not `pending`.
+  const pendingRef = React.useRef(false);
+  // Read by the promise's `finally`, which can land after the caller closed
+  // the dialog: a rejection from a dismissed attempt must not paint its error
+  // on the next open.
+  const openRef = React.useRef(open);
+  openRef.current = open;
+
+  const requestCancel = React.useCallback(() => {
+    if (pendingRef.current) return;
+    onCancel();
+  }, [onCancel]);
 
   React.useEffect(() => {
     if (open) return undefined;
-    setPending(false);
     setError(null);
+    // Never reset an in-flight action from the open transition: the promise
+    // still owns `pending`, and clearing it here is exactly what allowed a
+    // second confirm of the same action after a dismiss.
+    if (!pendingRef.current) setPending(false);
     return undefined;
   }, [open]);
 
@@ -66,6 +92,8 @@ export function ConfirmDialog({
   }, [open, destructive]);
 
   const handleConfirm = async () => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     try {
@@ -75,20 +103,22 @@ export function ConfirmDialog({
       // decide whether to retry or cancel.
       setError(messageOf(cause));
     } finally {
+      pendingRef.current = false;
       setPending(false);
+      if (!openRef.current) setError(null);
     }
   };
 
   return (
     <Dialog
       open={open}
-      onClose={onCancel}
+      onClose={requestCancel}
       title={title}
       {...(description === undefined ? {} : { description })}
       size="sm"
       footer={
         <div data-slot="confirm-dialog-actions" className="flex items-center justify-end gap-2">
-          <Button ref={cancelRef} variant="secondary" onClick={onCancel}>
+          <Button ref={cancelRef} variant="secondary" onClick={requestCancel} disabled={pending}>
             {cancelLabel}
           </Button>
           <Button

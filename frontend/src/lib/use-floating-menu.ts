@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
+import { isEditableTarget } from "./a11y";
 import { placeFloatingPanel } from "./workspace-menu-geometry";
 
 /**
@@ -39,10 +40,16 @@ import { placeFloatingPanel } from "./workspace-menu-geometry";
  * hook is dismissal-only: no placement, no resize/scroll listeners, because
  * an in-flow panel follows its trigger by construction.
  *
- * Focus is opt-in per menu, because the copies disagreed and both readings
- * are load-bearing where they stand: the composer menus focus the trigger
- * on open and return focus on Escape; the APEX picker never touches focus;
- * the workspace nav focuses its finder input instead.
+ * Focus is part of the shared behaviour now. A portalled panel is at the end
+ * of `body`, so leaving focus on the trigger means Tab walks the rest of the
+ * app while the menu the user just opened is unreachable without a mouse.
+ * Opening therefore moves focus into the panel (`data-autofocus`, else the
+ * first keyboard stop, else the panel itself) and Escape returns it to the
+ * trigger. Arrow/Home/End rove between the panel's stops, except while the
+ * caret is in a text field, where the arrows belong to editing. The
+ * `focusTriggerOnOpen`/`focusTriggerOnEscape` options predate that rule: the
+ * former applies only when no panel is mounted, and Escape always restores
+ * the trigger, so the latter is kept for callers but changes nothing.
  */
 
 export interface FloatingMenuPanel {
@@ -62,9 +69,13 @@ export interface UseFloatingMenuOptions {
    * the cap a fraction short and opened the menu with a stray scrollbar.
    */
   includeBorders?: boolean;
-  /** Focus the trigger whenever the menu opens. */
+  /** Focus the trigger whenever the menu opens and no panel is mounted. */
   focusTriggerOnOpen?: boolean;
-  /** Return focus to the trigger after an Escape close. */
+  /**
+   * Return focus to the trigger after an Escape close. Retained for callers
+   * that still pass it; Escape now always restores the trigger, because a
+   * keyboard dismissal that leaves focus on `body` strands the operator.
+   */
   focusTriggerOnEscape?: boolean;
   /**
    * Handle this Escape press yourself; return `true` to suppress the close.
@@ -126,6 +137,98 @@ export function decideFloatingMenuEscape(
   return "close";
 }
 
+/**
+ * The subset of a focusable DOM element these helpers read.
+ *
+ * Structural on purpose: the hook runs against real elements, while the unit
+ * suite (no DOM) drives the same helpers with plain objects.
+ */
+export interface FloatingMenuFocusable {
+  focus(): void;
+  /** A negative tab index is not a keyboard stop; absent reads as 0. */
+  tabIndex?: number;
+}
+
+/** The subset of a panel element the focus helpers need. */
+export interface FloatingMenuPanelNode {
+  tabIndex: number;
+  hasAttribute(name: string): boolean;
+  setAttribute(name: string, value: string): void;
+  focus(): void;
+  querySelector(selector: string): FloatingMenuFocusable | null;
+  querySelectorAll(selector: string): ArrayLike<FloatingMenuFocusable>;
+}
+
+/**
+ * What counts as a keyboard stop inside a floating panel.
+ *
+ * Deliberately the same vocabulary the focus trap in `a11y.ts` uses, but kept
+ * local: that selector is private to the trap, and this hook has to filter on
+ * `tabIndex` only (it may run before layout, where the trap's visibility
+ * checks have nothing to measure).
+ */
+export const FLOATING_MENU_FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "details > summary",
+  "[tabindex]:not([tabindex='-1'])",
+  "[contenteditable='true']",
+].join(",");
+
+/** Every keyboard stop inside `panel`, in document order. */
+export function focusableStopsIn(panel: FloatingMenuPanelNode | null): FloatingMenuFocusable[] {
+  if (!panel) return [];
+  return Array.from(panel.querySelectorAll(FLOATING_MENU_FOCUSABLE_SELECTOR)).filter(
+    (stop) => (stop.tabIndex ?? 0) >= 0,
+  );
+}
+
+/**
+ * Move focus into an opened panel: the element marked `data-autofocus` when
+ * there is one, else the first keyboard stop, else the panel itself (given
+ * `tabindex="-1"` so a plain `div` can actually receive focus). Returns
+ * whether something was focused.
+ */
+export function focusPanelOnOpen(panel: FloatingMenuPanelNode | null): boolean {
+  if (!panel) return false;
+  const target = panel.querySelector("[data-autofocus]") ?? focusableStopsIn(panel)[0];
+  if (target) {
+    target.focus();
+    return true;
+  }
+  if (!panel.hasAttribute("tabindex")) panel.setAttribute("tabindex", "-1");
+  panel.focus();
+  return true;
+}
+
+/**
+ * The stop an arrow/Home/End press moves to, or `null` when the key is not a
+ * roving key (or there is nothing to move to).
+ *
+ * `current` is the focused stop's index, or -1 when focus sits on the panel
+ * itself (`ArrowDown` then enters the list at its first stop, `ArrowUp` at its
+ * last). Down/Up wrap at the ends, so the whole panel stays reachable from
+ * either direction.
+ */
+export function rovingKeyIndex(key: string, current: number, count: number): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowDown":
+      return current < 0 ? 0 : (current + 1) % count;
+    case "ArrowUp":
+      return current < 0 ? count - 1 : (current - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
 export interface FloatingPanelContentMeasurement {
   scrollHeight: number;
   clientHeight: number;
@@ -174,10 +277,25 @@ export function useFloatingMenu(
     optionsRef.current = options;
   });
 
-  const close = useCallback(() => {
+  // Whether focus has already been moved into the panel for the current open.
+  const panelFocusHandled = useRef(false);
+
+  const dismiss = useCallback(() => {
     optionsRef.current.setOpen(false);
     setPanel(null);
   }, []);
+
+  /**
+   * Close from a menu action. When the panel owned focus (an item was
+   * activated), focus returns to the trigger rather than falling to `body`
+   * with the unmounted panel. An outside click uses `dismiss` instead: the
+   * user chose where to go, and stealing focus back would fight that.
+   */
+  const close = useCallback(() => {
+    const panelHadFocus = panelRef.current?.contains(document.activeElement) ?? false;
+    dismiss();
+    if (panelHadFocus) triggerRef.current?.focus();
+  }, [dismiss, panelRef, triggerRef]);
 
   const placePanel = useCallback(() => {
     const current = optionsRef.current;
@@ -204,11 +322,53 @@ export function useFloatingMenu(
 
   const placementEnabled = options.panelWidth !== undefined;
 
-  // Focus the trigger on open, for the menus that opted in. A plain effect,
-  // as in the copies: opening is a user action, not a paint-order concern.
+  // Focus the trigger on open only when no panel is mounted: with a panel,
+  // the focus effect below moves focus into it, and the trigger effect would
+  // otherwise steal it back (both run in the same commit, in declaration
+  // order).
   useEffect(() => {
-    if (options.focusTriggerOnOpen && options.open) triggerRef.current?.focus();
-  }, [options.open, options.focusTriggerOnOpen, triggerRef]);
+    if (!options.focusTriggerOnOpen || !options.open) return;
+    if (panelRef.current) return;
+    triggerRef.current?.focus();
+  }, [options.open, options.focusTriggerOnOpen, triggerRef, panelRef]);
+
+  // Move focus into the panel once per open, and only once it is visible: a
+  // portalled panel renders `visibility: hidden` until the placed `panel`
+  // lands, and a hidden element cannot take focus. The once-per-open guard
+  // matters because `panel` is re-measured while open (the nav re-places on
+  // every query keystroke); re-focusing then would yank the caret out of the
+  // field the user is typing in.
+  useEffect(() => {
+    if (!options.open) {
+      panelFocusHandled.current = false;
+      return;
+    }
+    if (panelFocusHandled.current) return;
+    if (placementEnabled && !panel) return;
+    panelFocusHandled.current = focusPanelOnOpen(panelRef.current);
+  }, [options.open, placementEnabled, panel, panelRef]);
+
+  // Arrow/Home/End roving between the panel's stops. Listener on the panel,
+  // not the document: keys pressed in the composer or page behind the menu are
+  // none of this hook's business. Text fields keep their arrows for the caret.
+  useEffect(() => {
+    if (!options.open) return undefined;
+    const panelNode = panelRef.current;
+    if (!panelNode) return undefined;
+    function handleRovingKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (isEditableTarget(event.target)) return;
+      const stops = focusableStopsIn(panelRef.current);
+      const active = document.activeElement;
+      const current = active instanceof HTMLElement ? stops.indexOf(active) : -1;
+      const next = rovingKeyIndex(event.key, current, stops.length);
+      if (next === null) return;
+      event.preventDefault();
+      stops[next]?.focus();
+    }
+    panelNode.addEventListener("keydown", handleRovingKeyDown);
+    return () => panelNode.removeEventListener("keydown", handleRovingKeyDown);
+  }, [options.open, panel, panelRef]);
 
   // Measure on open and whenever the caller says the content changed height.
   useIsomorphicLayoutEffect(() => {
@@ -223,15 +383,19 @@ export function useFloatingMenu(
     function handleClickOutside(event: MouseEvent) {
       if (!isOutsideFloatingMenu(event.target as Node | null, triggerRef.current, panelRef.current)) return;
       const current = optionsRef.current;
+      // Dismissal never touches focus: the click itself decides where focus
+      // goes next.
       if (current.onClose) current.onClose();
-      else close();
+      else dismiss();
     }
     function handleKeyDown(event: KeyboardEvent) {
       const current = optionsRef.current;
       if (decideFloatingMenuEscape(event.key, current.onEscape) !== "close") return;
       if (current.onClose) current.onClose();
       else close();
-      if (current.focusTriggerOnEscape) triggerRef.current?.focus();
+      // A keyboard dismissal always hands focus back to the trigger, whether
+      // the close went through the hook or the caller's `onClose`.
+      triggerRef.current?.focus();
     }
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
@@ -247,7 +411,7 @@ export function useFloatingMenu(
         window.removeEventListener("scroll", placePanel, true);
       }
     };
-  }, [options.open, placementEnabled, placePanel, close, triggerRef, panelRef]);
+  }, [options.open, placementEnabled, placePanel, close, dismiss, triggerRef, panelRef]);
 
   return { panel, placePanel, close };
 }
