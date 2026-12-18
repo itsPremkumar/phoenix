@@ -68,10 +68,10 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
 });
 
 test("each domain is a labelled tabpanel that stays mounted when hidden", () => {
-  // PageTabs emits no DOM ids, so the panel is named by the same label table
-  // the tab strip reads. `hidden` (not unmount) keeps typed input and search.
+  // The strip and its panels share one id base, so the panel is named by the
+  // tab that controls it. `hidden` (not unmount) keeps typed input and search.
   assert.match(section, /role="tabpanel"/);
-  assert.match(section, /aria-label=\{skillsTabLabel\(props\.id\)\}/);
+  assert.match(section, /aria-labelledby=\{ids\.tab\}/);
   assert.match(section, /hidden=\{!props\.active\}/);
 });
 

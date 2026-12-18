@@ -198,7 +198,8 @@ test("the body is grouped into labelled tab panels that stay mounted", () => {
   // domain renders one panel named by the same label table as its tab.
   assert.match(body, /<PageTabs\b[\s\S]*?aria-label="Overview domains"/, "the domains are navigated by PageTabs");
   assert.match(body, /role="tabpanel"/);
-  assert.match(body, /aria-label=\{overviewTabLabel\(/, "a panel is named by the tab that owns it");
+  assert.match(body, /aria-labelledby=\{ids\.tab\}/, "a panel is named by the tab that owns it");
+  assert.match(body, /id=\{ids\.panel\}/, "and is the element that tab controls");
   assert.match(body, /hidden=\{!props\.active\}/, "inactive panels are hidden, not unmounted");
   assert.equal((body.match(/<OverviewTabPanel\b/g) ?? []).length, 3, "three domains, three panels");
   for (const label of ["Atlas", "Snapshot", "Attention"]) {

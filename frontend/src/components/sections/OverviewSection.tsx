@@ -1,9 +1,16 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Compass, RefreshCw, Search } from "lucide-react";
 
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+  pageTabIds,
+} from "@/components/patterns";
 import { Badge, Btn, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
 import {
   fetchOverview,
@@ -246,20 +253,23 @@ const OVERVIEW_TABS: ReadonlyArray<{ id: OverviewTab; label: string }> = [
   { id: "attention", label: "Attention" },
 ];
 
-/** The one label source: the tab strip and each panel's `aria-label` read it. */
-function overviewTabLabel(id: OverviewTab): string {
-  return OVERVIEW_TABS.find((item) => item.id === id)?.label ?? id;
-}
-
 /**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
+ * The strip and its panels share one id base through `pageTabIds`, so each tab
+ * controls a panel that actually exists and each panel is named by its tab.
  * Inactive panels are hidden, not unmounted: the filter text and the retained
  * snapshot survive a look at another tab.
  */
-function OverviewTabPanel(props: { id: OverviewTab; active: boolean; children: ReactNode }) {
+function OverviewTabPanel(props: {
+  id: OverviewTab;
+  active: boolean;
+  baseId: string;
+  children: ReactNode;
+}) {
+  const ids = pageTabIds(props.baseId, props.id);
   return (
-    <div role="tabpanel" aria-label={overviewTabLabel(props.id)} hidden={!props.active} className="space-y-4">
+    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
       {props.children}
     </div>
   );
@@ -301,6 +311,9 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
   // The page's domains, navigated by PageTabs. The atlas opens first because
   // it is the map this page exists to be.
   const [tab, setTab] = useState<OverviewTab>("atlas");
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
 
   const byDomain = useMemo(() => {
     const map = new Map<OverviewDomainId, OverviewDomain>();
@@ -379,11 +392,13 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
           }
           tabs={
             <PageTabs
+              id={tabsBaseId}
               aria-label="Overview domains"
               items={tabItems}
               value={tab}
               onChange={selectTab}
               variant="underline"
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
             />
           }
         />
@@ -391,7 +406,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         {loadError && <ErrorBox message={loadError} onRetry={reload} />}
 
         {/* ── Atlas: the map of every workspace view ───────────────────── */}
-        <OverviewTabPanel id="atlas" active={tab === "atlas"}>
+        <OverviewTabPanel id="atlas" active={tab === "atlas"} baseId={tabsBaseId}>
           <SettingsCard title="Find a view" description="Filter by a view's name, its blurb or its group.">
             <div className="flex flex-wrap items-center gap-2 py-3">
               <Search className="size-3.5 shrink-0 text-agent-ink-tertiary" aria-hidden="true" />
@@ -451,7 +466,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         </OverviewTabPanel>
 
         {/* ── Snapshot: what the live read measured ───────────────────── */}
-        <OverviewTabPanel id="snapshot" active={tab === "snapshot"}>
+        <OverviewTabPanel id="snapshot" active={tab === "snapshot"} baseId={tabsBaseId}>
           <section className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4">
             <div className="flex flex-wrap items-center gap-2">
               <Compass className="size-4 text-agent-ink-primary" aria-hidden="true" />
@@ -493,7 +508,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         </OverviewTabPanel>
 
         {/* ── Attention: the reads that did not answer ────────────────── */}
-        <OverviewTabPanel id="attention" active={tab === "attention"}>
+        <OverviewTabPanel id="attention" active={tab === "attention"} baseId={tabsBaseId}>
           <SettingsCard
             title="Unanswered subsystems"
             description="Every read that failed is named here with the server's reason; the rest of the snapshot stays live."

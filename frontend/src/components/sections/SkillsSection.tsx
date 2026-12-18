@@ -1,10 +1,10 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, Skill, SkillProposal } from "@/lib/skills";
 import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, Field, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "@/components/patterns";
 import { errMsg } from "@/lib/http";
 import { Search, RefreshCw, Download } from "lucide-react";
 
@@ -40,12 +40,20 @@ function skillsTabLabel(id: SkillsTab): string {
 /**
  * One rendered tab panel. `PageTabs` owns the tablist; the page owns the panel.
  *
+ * The strip and its panels share one id base through `pageTabIds`, so each tab
+ * controls a panel that actually exists and each panel is named by its tab.
  * Inactive panels are hidden, not unmounted: the search text, the install name
  * and a half-reviewed proposal survive a look at another tab.
  */
-function SkillsTabPanel(props: { id: SkillsTab; active: boolean; children: React.ReactNode }) {
+function SkillsTabPanel(props: {
+  id: SkillsTab;
+  active: boolean;
+  baseId: string;
+  children: React.ReactNode;
+}) {
+  const ids = pageTabIds(props.baseId, props.id);
   return (
-    <div role="tabpanel" aria-label={skillsTabLabel(props.id)} hidden={!props.active} className="space-y-4">
+    <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} hidden={!props.active} className="space-y-4">
       {props.children}
     </div>
   );
@@ -62,6 +70,9 @@ export function SkillsSection() {
   // The page's domains, navigated by PageTabs. The library opens first because
   // it is the one read that says what this install already has.
   const [tab, setTab] = useState<SkillsTab>("library");
+  // One id base for the strip and its panels, so every tab controls the panel
+  // it really renders and every panel is named by its tab.
+  const tabsBaseId = useId();
 
   const load = async () => {
     setLoading(true);
@@ -160,14 +171,23 @@ export function SkillsSection() {
               <RefreshCw className="size-3.5" /> Reload
             </Btn>
           }
-          tabs={<PageTabs aria-label="Skills domains" items={tabItems} value={tab} onChange={selectTab} />}
+          tabs={
+            <PageTabs
+              id={tabsBaseId}
+              aria-label="Skills domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
+            />
+          }
         />
 
         {error && <ErrorBox message={error} onRetry={load} />}
         {notice && <Notice message={notice} />}
 
         {/* ── Skill library ───────────────────────────────────────────── */}
-        <SkillsTabPanel id="library" active={tab === "library"}>
+        <SkillsTabPanel id="library" active={tab === "library"} baseId={tabsBaseId}>
           <SettingsCard
             title="Skill library"
             description="Every installed skill, with the source and version the server reports."
@@ -260,7 +280,7 @@ export function SkillsSection() {
         </SkillsTabPanel>
 
         {/* ── Proposals ───────────────────────────────────────────────── */}
-        <SkillsTabPanel id="proposals" active={tab === "proposals"}>
+        <SkillsTabPanel id="proposals" active={tab === "proposals"} baseId={tabsBaseId}>
           <SettingsCard title="Proposals">
             <div className="py-3 space-y-2">
               <p className="text-xs font-semibold">

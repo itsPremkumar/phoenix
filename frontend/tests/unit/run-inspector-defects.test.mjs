@@ -140,6 +140,12 @@ const a11yRef = emit(
   "a11y",
   `export function useFocusTrap() {} export function useScrollLock() {}`
 );
+// ui.tsx renders the shared tab pill from primitives/Tabs; the inspector's
+// tablist is stubbed, so the shared pieces only have to resolve.
+const tabsRef = emit(
+  "tabs",
+  `export const TAB_FOCUS = ""; export const TAB_DISABLED = ""; export function TabCount(props) { return props.count; }`
+);
 // The inspector now opens with the shared page patterns from the
 // `@/components/patterns` barrel. The real patterns have their own behaviour
 // suite (`page-patterns.test.mjs`); this stub renders the slots the inspector
@@ -161,6 +167,9 @@ export function PageTabs(props) {
     children: props.items.map((item) => el("button", { key: item.id, type: "button", role: "tab", "aria-selected": item.id === props.value, children: item.label })),
   });
 }
+export function pageTabIds(base, id) {
+  return { tab: base + "-tab-" + id, panel: base + "-panel-" + id };
+}
 export function StateBoundary(props) {
   if (props.error !== null && props.error !== undefined) return el("div", { role: "alert", "data-state": "error", children: props.error });
   if (props.loading) return el("div", { "data-state": "loading", "aria-busy": "true", children: props.skeleton ?? null });
@@ -172,7 +181,7 @@ export function SettingsCard(props) {
 }
 `
 );
-const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef } }));
+const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef, "./primitives/Tabs": tabsRef } }));
 const toolPillRef = emit(
   "ToolPill",
   compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef } })
