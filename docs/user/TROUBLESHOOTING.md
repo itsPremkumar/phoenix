@@ -84,7 +84,7 @@ Fallback is opt-in: the model must have `fallback_mode` configured.
 ## Agent behavior
 
 **A run is waiting forever**
-It may be parked in `ApprovalRequired`. Check the approvals surface and approve
+It may be parked in `AwaitingApproval`. Check the approvals surface and approve
 or reject; or cancel the run.
 
 **Agent repeats itself or stops early**

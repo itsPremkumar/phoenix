@@ -38,7 +38,7 @@ Phoenix is an MCP client over stdio JSON-RPC. Configure servers in
 ```toml
 [[tools.mcp_servers]]
 # name, command/args, trust, allowlist, per-tool costs, spend limits
-# see phoenix.toml.example lines 740-759 for the authoritative field list
+# see phoenix.toml.example lines 762-781 for the authoritative field list
 ```
 
 Key concepts (documented in the template):

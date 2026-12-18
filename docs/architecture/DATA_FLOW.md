@@ -69,7 +69,7 @@ flowchart TB
   GATE --> TOOL[execute tool]
   TOOL --> PERSIST[persist result, memory, evidence]
   PERSIST --> LOOP
-  GATE -->|approval needed| PARK[ApprovalRequired - resume later]
+  GATE -->|approval needed| PARK[AwaitingApproval - resume later]
 ```
 
 ## 4. Persistence

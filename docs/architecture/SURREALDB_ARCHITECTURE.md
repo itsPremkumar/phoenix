@@ -102,12 +102,12 @@ validation (live hub, changefeed) or come from fixed constants.
 
 ## Schema
 
-- 46 `.surql` migration files under
+- 47 `.surql` migration files under
   `crates/platform/storage/phoenix-storage-schema/migrations/`; latest version
-  116; 43 in the boot set (41 base + checksum rebaseline + server permissions),
+  117; 44 in the boot set (42 base + checksum rebaseline + server permissions),
   4 staged consolidation files embedded but excluded by default.
-- 603 `DEFINE TABLE` statements resolving to **291 unique table names**, 41
-  relation tables, 568 `DEFINE INDEX`, 26 full-text, 9 HNSW, 5 DISKANN, 2
+- 626 `DEFINE TABLE` statements resolving to **291 unique table names**, 41
+  relation tables, 608 `DEFINE INDEX`, 26 full-text, 9 HNSW, 5 DISKANN, 2
   analyzers, 8 functions.
 - Mostly `SCHEMAFULL` with typed fields and `ASSERT` invariants.
 - Embedding dimension is 384 everywhere (`schema/mod.rs:11`).
@@ -182,17 +182,12 @@ query. Only 20 reviewed tables keep an owner predicate; the rest are
 DB-backed tests require `PHOENIX_TEST_SURREAL_ENDPOINT` and fail hard when
 unset; they are driven by `powershell/tests/Run-IsolatedDbTests.ps1`, which
 starts a second SurrealDB on `127.0.0.1:18000` with scratch data and removes
-age-bounded `test_*` databases. `phoenix-storage-surrealdb` declares 24 test
+age-bounded `test_*` databases. `phoenix-storage-surrealdb` declares 26 test
 targets; many additional test files under `tests/` are not registered and
 never run.
 
 ## Current limitations and doc-vs-code mismatches
 
-- `llms.txt`, `llms-full.txt`, `docs/ARCHITECTURE.md` and
-  `phoenix.toml.example` still say 4.0.1 in places; `phoenix-config`'s
-  compiled fallback pin is also 4.0.1.
-- `phoenix-memory-letta` still models a `Local` endpoint mapping to
-  `surrealkv://`, which can only fail at connect under the pinned client.
 - Runtime error strings still mention an "embedded datastore".
 - Multiple independent connection factories exist across crates.
 - 140 `unavailable()` compat operations remain in the facade.

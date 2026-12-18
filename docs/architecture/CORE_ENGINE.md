@@ -93,8 +93,6 @@ has ~120 unit tests.
 - The strict workspace lint matrix is opted into by only one crate
   (`[lints] workspace = true` in `phoenix-storage-persistence`), so most kernel
   crates do not inherit it.
-- `phoenix-config` has a compiled SurrealDB version fallback of `4.0.1`
-  (`src/versions.rs`) that no longer matches the pinned client (4.1.0).
 
 ## Related documentation
 

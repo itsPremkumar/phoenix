@@ -7,7 +7,7 @@ legacy third-party PrimeIntellect `catalog.v1.json` payload, kept solely so
 `schemaVersion: 1` payload (1,197 entries, 31 providers).
 
 Current authorities are `config/models.toml` and `config/providers.toml`, with the
-generated cache `config/generated/model-catalog.json` (8,875 canonical entries).
+generated cache `config/generated/model-catalog.json` (9,049 canonical entries).
 
 Deletion is blocked because the two formats are **not interchangeable**:
 

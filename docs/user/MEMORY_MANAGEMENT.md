@@ -72,8 +72,8 @@ Memory lives in `memory_item`, `memory_vector`, `memory_rel`,
 ## Configuration
 
 See `phoenix.toml.example` `[memory]`, `[memory.cognition]`, `[letta]` and
-`[letta.*]` sections, plus `[memory.embedding_provider]` when you configure a
-real embedder.
+`[letta.*]` sections, plus the scalar `memory.embedding_provider` key when you
+configure a real embedder.
 
 ## Privacy
 

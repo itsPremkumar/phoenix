@@ -8,8 +8,8 @@ in `config/models.toml`; providers and their env-var key names live in
 `$PHOENIX_HOME/operator.toml`. Nothing requires recompiling to switch models.
 
 Current catalog (verified): 9,049 model entries (9,023 enabled), 9,047 unique
-after case folding, from 260 providers. Some headline docs still say
-8,875/232; treat the files as authority.
+after case folding, from 260 providers. README and `llms*.txt` carry the same
+counts; the catalog files are the authority.
 
 ## Configure a provider
 
@@ -69,8 +69,8 @@ parent/child budget trees. `phoenix` surfaces usage in the CLI and API.
 
 ## Caveats
 
-- Provider/model counts in README and `llms*.txt` are stale; regenerate, don't
-  copy.
+- Older planning documents quote 8,875 / 232; regenerate counts from the
+  catalog files, don't copy.
 - Two model ids differ only by case, which strict JSON consumers collapse;
   this violates invariant I1 and must be fixed in `config/models.toml`.
 - Gemini streaming is not implemented in one adapter path.

@@ -50,7 +50,7 @@ matrix is [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md).
 
 ## Interfaces
 
-- **Implemented**: CLI (55 commands), HTTP API (1,341 unique paths),
+- **Implemented**: CLI (55 commands), HTTP API (1,346 unique paths),
   web UI (43 views), TUI, supervisor/service, app-server (partial methods),
   ACP server, MCP server.
 - **Partial**: desktop Tauri shell (experimental), WinForms launcher
@@ -58,7 +58,7 @@ matrix is [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md).
 
 ## Storage
 
-- **Implemented**: external SurrealDB only, 291 tables, 116 migration versions,
+- **Implemented**: external SurrealDB only, 291 tables, 117 migration versions,
   checksum ledger, backup/verify/restore with staged switch, owner-scoped
   repositories, live queries, typed errors.
 - **Partial**: 140 `unavailable()` compat operations; several independent

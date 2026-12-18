@@ -48,7 +48,7 @@ Copy-Item phoenix.toml.example phoenix.toml
 Copy-Item .env.example .env
 ```
 
-`phoenix.toml.example` is 1,184 annotated lines and is the complete operator
+`phoenix.toml.example` is 1,216 annotated lines and is the complete operator
 surface. Major sections:
 
 ```text
@@ -115,7 +115,9 @@ client (the CLI supervises the server as a separate process).
 
 Connection tuning (query timeout, retries, live reconnect, retention) has
 validated defaults in `ConnectionTuning::default()` in
-`phoenix-surreal-engine`; it is not yet exposed in `phoenix.toml`.
+`phoenix-surreal-engine` and is configurable under
+`[database.surreal.tuning]` (documented in `phoenix.toml.example`); an invalid
+value fails closed when the connection opens.
 
 ### Production checklist
 

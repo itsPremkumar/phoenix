@@ -3,7 +3,7 @@
 Phoenix exposes a local HTTP API (Axum 0.8) with SSE and WebSocket endpoints.
 There is **no OpenAPI specification** in the repository; this page documents
 the conventions and the main families. Route names are verified against the
-router source; the surface is large (1,341 unique host paths), so treat
+router source; the surface is large (1,346 unique host paths), so treat
 `phoenix-api-*/src` as the authoritative list.
 
 ## Base URL and auth
@@ -94,7 +94,7 @@ validates ids and namespaces before mounting them.
 
 ## Middleware stack
 
-Request correlation (`x-request-id`) → CORS → catch-panic → security headers →
+Request correlation (`x-request-id`) → catch-panic → CORS → security headers →
 state → auth → route handlers, with static SPA fallback and the
 unauthenticated-API 401 guard.
 

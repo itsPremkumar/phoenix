@@ -41,7 +41,7 @@ sequenceDiagram
   A->>G: tool call (spec, args, risk)
   G->>P: permission decision
   alt approval required
-    P-->>A: park run (ApprovalRequired)
+    P-->>A: park run (AwaitingApproval)
     Note over A: resumed by operator approval
   end
   P->>L: begin side effect
@@ -101,7 +101,7 @@ platform-specific.
 - `phoenix-bash` is config-only; the old `BashPlugin` was never constructed.
 - Some plugin-provided tools are defined but never mounted.
 - Approval gap: the proactive ticket worker calls `execute_turn` without a
-  task link and has no `ApprovalRequired` branch, so a gated tool becomes a
+  task link and has no `AwaitingApproval` branch, so a gated tool becomes a
   failed worker report.
 
 ## Related documentation

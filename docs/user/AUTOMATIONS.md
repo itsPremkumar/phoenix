@@ -41,7 +41,7 @@ standard five-field cron syntax; use the CLI help for the exact accepted form.
 - The e-stop stops agent activity.
 
 **Known caveat:** the proactive ticket worker calls `execute_turn` without a
-task link and has no `ApprovalRequired` parking branch, so a gated tool would
+task link and has no `AwaitingApproval` parking branch, so a gated tool would
 fail the worker instead of parking for approval. Prefer paths that park
 approvals (interactive turns, superagent) for gated work.
 

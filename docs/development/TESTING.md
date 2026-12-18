@@ -7,7 +7,7 @@ Phoenix uses layered tests:
 | Layer | Location | Runs in CI |
 |---|---|---|
 | Inline unit tests (`#[cfg(test)]`) | inside crates | yes (nextest) |
-| Declared integration targets (`[[test]]`) | e.g. 24 in `phoenix-storage-surrealdb` | yes (nextest) |
+| Declared integration targets (`[[test]]`) | e.g. 26 in `phoenix-storage-surrealdb` | yes (nextest) |
 | Undeclared integration files | `tests/integration/**`, `tests/crates/**` | **no** |
 | Extracted cfg modules | `tests/cfg/**` | no |
 | Archived test files | `tests/test-named-files/**` | no |

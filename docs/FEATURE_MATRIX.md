@@ -7,9 +7,9 @@ Legend: **I** implemented · **P** partial · **E** experimental · **Pl** plann
 
 | Capability | Status | Crate(s) | Evidence / caveat |
 |---|---|---|---|
-| Agent turn loop | I | `phoenix-agent` | `run_loop`; 309 test attributes |
+| Agent turn loop | I | `phoenix-agent` | `run_loop`; 338 test attributes |
 | Streaming + cancellation | I | `phoenix-agent` | Cancel token per run; dedicated tests |
-| Approval parking/resume | I | `phoenix-agent`, `phoenix-api` | Durable `ApprovalRequired` state |
+| Approval parking/resume | I | `phoenix-agent`, `phoenix-api` | Durable `AwaitingApproval` state |
 | Interrupted-run recovery | I | `phoenix-agent` | Recovery tests |
 | Native delegation | I | `phoenix-agent`, `phoenix-subagents` | delegate/transfer/spawn |
 | Subagent runtime | I | `phoenix-subagents` | 140 tests; 12-state machine |
@@ -42,13 +42,13 @@ Legend: **I** implemented · **P** partial · **E** experimental · **Pl** plann
 | Channels | I | `phoenix-channels` | Messaging adapters |
 | Phoenix Link | E | `phoenix-link` | Config-gated, 0 tests |
 | CLI | I | `phoenix-cli` | 55 top-level commands |
-| HTTP API | I | `phoenix-api` + 18 crates | 1,341 unique host paths; some 501s |
+| HTTP API | I | `phoenix-api` + 18 crates | 1,346 unique host paths; some 501s |
 | Web UI | I (shell) / P (verification) | `frontend` | 43 views; 5 e2e-tested |
 | TUI (shipped) | P | `phoenix-tui` + CLI | Single transcript pane |
 | Full agent TUI | E | `phoenix-agent-terminal-ui` | 107k lines, unwired |
 | Supervisor / service | I | `phoenix-supervisor` | systemd/launchd/Task Scheduler |
 | App-server JSON-RPC | P | `phoenix-cli` | Partial method set |
-| External SurrealDB storage | I | storage family | 291 tables, 116 migration versions |
+| External SurrealDB storage | I | storage family | 291 tables, 117 migration versions |
 | Backup / restore | I | `phoenix-storage-backup` | Manifest verify + staged switch |
 | Migration ledger | I | `phoenix-surreal-engine`, `phoenix-storage-schema` | Checksums, append-only |
 | Compat store completeness | P | `phoenix-storage-facade` | 140 `unavailable()` operations |
