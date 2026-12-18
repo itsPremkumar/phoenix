@@ -1395,7 +1395,7 @@ function ThreadRow(props: {
             setMenuOpen((open) => !open);
             setActionError(null);
           }}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={menuOpen}
           aria-label={`Conversation actions for ${displayTitle}`}
           title="Rename or delete this conversation"
@@ -1462,13 +1462,12 @@ function ThreadRow(props: {
 
       {menuOpen && !renaming && (
         <div
-          role="menu"
+          role="dialog"
           aria-label={`Actions for ${displayTitle}`}
           className={`${dense ? "mx-1 mb-1" : "mx-2 mb-1.5"} relative z-[2] rounded-lg border border-border bg-card p-1 elev-3`}
         >
           <button
             type="button"
-            role="menuitem"
             onClick={() => {
               setDraftTitle(displayTitle);
               setRenaming(true);
@@ -1485,7 +1484,6 @@ function ThreadRow(props: {
           </button>
           <button
             type="button"
-            role="menuitem"
             onClick={() => {
               setDeleteOpen(true);
               setMenuOpen(false);

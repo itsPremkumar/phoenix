@@ -75,13 +75,15 @@ test("a custom dropdown trigger is a focusable, named control", () => {
   );
 });
 
-test("a custom dropdown trigger mirrors the built-in button's menu state", () => {
+test("a custom dropdown trigger mirrors the built-in button's popup state", () => {
   const src = read("components/chat-shell/ProjectDropdownMenu.tsx");
   const branch = childrenBranch(src);
 
   // `aria-haspopup` is what pairs the control with the popup it opens; it is
-  // how a screen reader user knows there is more content behind it.
-  assert.match(branch, /aria-haspopup="true"/, "the trigger must declare the popup it opens");
+  // how a screen reader user knows there is more content behind it. The popup
+  // is a labelled dialog (its rows are headings, disclosures and a list, not a
+  // menu), so the value names that, not the generic `true` (= menu).
+  assert.match(branch, /aria-haspopup="dialog"/, "the trigger must declare the popup it opens");
   // `aria-expanded` is state, not decoration. Without it the control is
   // indistinguishable from a static label.
   assert.match(branch, /aria-expanded=\{open\}/, "the trigger must report open state via aria-expanded");

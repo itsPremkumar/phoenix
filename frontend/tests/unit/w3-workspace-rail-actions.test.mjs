@@ -119,8 +119,8 @@ test("standalone and project-nested rows render the one row component", () => {
 test("the shared row names every icon-only control", () => {
   assert.match(
     rowComponent,
-    /aria-haspopup="menu"/,
-    "the actions trigger must announce that it opens a menu",
+    /aria-haspopup="dialog"/,
+    "the actions trigger must announce that it opens a dialog",
   );
   assert.match(rowComponent, /aria-expanded=\{menuOpen\}/);
   assert.match(
@@ -140,14 +140,13 @@ test("the shared row names every icon-only control", () => {
   );
 });
 
-test("the row menu is a real menu with a labelled rename field", () => {
-  assert.match(rowComponent, /role="menu"/);
+test("the row actions are a labelled dialog with a labelled rename field", () => {
+  // The panel holds ordinary buttons, so it must not claim role="menu": that
+  // role promises an APG arrow-key model nothing here implements.
+  assert.match(rowComponent, /role="dialog"/);
+  assert.doesNotMatch(rowComponent, /role="menu"/);
+  assert.doesNotMatch(rowComponent, /role="menuitem"/);
   assert.match(rowComponent, /aria-label=\{`Actions for \$\{displayTitle\}`\}/);
-  assert.equal(
-    (rowComponent.match(/role="menuitem"/g) ?? []).length,
-    2,
-    "Rename and Delete are the two served actions",
-  );
   assert.match(rowComponent, /htmlFor=\{renameInputId\}/);
   assert.match(rowComponent, /id=\{renameInputId\}/);
   assert.match(

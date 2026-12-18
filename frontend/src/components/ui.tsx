@@ -235,23 +235,90 @@ export function Notice(props: { message: string; tone?: NoticeTone | undefined }
   );
 }
 
-/** Labeled form field with hint text — keeps every form self-explanatory. */
+/** Props `Field` may add to the single control it labels. */
+interface FieldControlProps {
+  id?: string;
+  "aria-describedby"?: string;
+}
+
+/** Host elements a `<label for>` can actually name. */
+const LABELABLE_TAGS = new Set(["input", "select", "textarea", "button"]);
+
+/**
+ * Labeled form field with hint text.
+ *
+ * The label names the control through `htmlFor` instead of wrapping it. A
+ * wrapping label made everything inside part of the accessible name - the hint
+ * text included - so "Project name" was announced as "Project name Required.
+ * Between 1 and 128 characters", and a composite child (an input plus a Browse
+ * button) was mislabelled as one control. The hint is now a sibling referenced
+ * by `aria-describedby`, which is what a description is for.
+ *
+ * A single labelable child receives the generated id and the description. Any
+ * other shape (several children, or a wrapper element) is a group: it is named
+ * by the label and described by the hint, and its inner controls keep their
+ * own names and tab order.
+ */
 export function Field(props: {
   label: string;
   hint?: string | undefined;
   children: React.ReactNode;
   className?: string | undefined;
 }) {
+  const id = React.useId();
+  const labelId = `${id}-label`;
+  const hintId = `${id}-hint`;
+
+  const nodes = React.Children.toArray(props.children);
+  const only = nodes.length === 1 ? nodes[0] : null;
+  const element = React.isValidElement<FieldControlProps>(only) ? only : null;
+  // A fragment is not a control, and a host wrapper (`<div>` around a row of
+  // controls) is a composite even when it is the only child.
+  const control =
+    element &&
+    element.type !== React.Fragment &&
+    (typeof element.type !== "string" || LABELABLE_TAGS.has(element.type))
+      ? element
+      : null;
+
+  const controlId = control?.props.id ?? `${id}-control`;
+  const existingDescription = control?.props["aria-describedby"];
+  const describedBy = props.hint
+    ? existingDescription
+      ? `${existingDescription} ${hintId}`
+      : hintId
+    : undefined;
+
+  const controlProps: FieldControlProps = { id: controlId };
+  if (describedBy !== undefined) controlProps["aria-describedby"] = describedBy;
+
   return (
-    <label className={`block space-y-1 ${props.className || ""}`}>
-      <span className="text-xs font-semibold">{props.label}</span>
-      {props.children}
+    <div className={`block space-y-1 ${props.className || ""}`}>
+      <label
+        id={labelId}
+        htmlFor={control ? controlId : undefined}
+        className="block text-xs font-semibold"
+      >
+        {props.label}
+      </label>
+      {control ? (
+        React.cloneElement(control, controlProps)
+      ) : nodes.length > 0 ? (
+        <div
+          role="group"
+          aria-labelledby={labelId}
+          className="space-y-1"
+          {...(props.hint ? { "aria-describedby": hintId } : {})}
+        >
+          {props.children}
+        </div>
+      ) : null}
       {props.hint && (
-        <span className="block text-xs text-muted-foreground font-normal">
+        <span id={hintId} className="block text-xs text-muted-foreground font-normal">
           {props.hint}
         </span>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -585,11 +652,28 @@ export function Modal(props: {
   );
 }
 
-/** Loading placeholder grid. */
-export function SkeletonList(props: { rows?: number }) {
+/**
+ * Loading placeholder grid.
+ *
+ * Announced, not only animated: pulsing boxes are invisible to a screen
+ * reader, which otherwise hears nothing while the content is on its way. The
+ * status region carries a (visually hidden) line naming what is being read, so
+ * "nothing here" and "not here yet" stay distinguishable. `what` defaults to
+ * "content" because most callers already sit under a heading that names the
+ * subject; a caller with a better noun passes it.
+ */
+export function SkeletonList(props: { rows?: number; what?: string }) {
   const rows = props.rows ?? 4;
+  const what = props.what ?? "content";
   return (
-    <div className="space-y-2">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="space-y-2"
+      data-loading-what={what}
+    >
+      <p className="sr-only">Reading {what}…</p>
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}

@@ -83,7 +83,7 @@ export function BotDropdownMenu({
         <div
           role="button"
           tabIndex={0}
-          aria-haspopup="true"
+          aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`Choose agent: ${botTitle}`}
           onClick={() => setOpen((v) => !v)}
@@ -103,7 +103,7 @@ export function BotDropdownMenu({
           onClick={() => setOpen((v) => !v)}
           className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-card text-xs transition-all elev-1 cursor-pointer group"
           title={`Bot options for ${botTitle}`}
-          aria-haspopup="true"
+          aria-haspopup="dialog"
           aria-expanded={open}
         >
           <div className="size-5 rounded-md bg-primary/10 text-primary flex items-center justify-center font-bold text-[11px] shrink-0 border border-primary/20">
@@ -126,8 +126,8 @@ export function BotDropdownMenu({
 
       {open && (
         <div
-          role="menu"
-          aria-label={`Menu for ${botTitle}`}
+          role="dialog"
+          aria-label={`Options for ${botTitle}`}
           className="absolute left-0 mt-1.5 w-72 rounded-2xl border border-border bg-card elev-3 p-2 z-50 animate-in fade-in zoom-in-95 dur-fast divide-y divide-border/40"
         >
           {/* Active Bot Summary Header */}
@@ -227,7 +227,6 @@ export function BotDropdownMenu({
             {/* 1. New Conversation */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 onNewConversation();
@@ -246,7 +245,6 @@ export function BotDropdownMenu({
             {/* 2. New Project */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 onNewProject();
@@ -265,7 +263,6 @@ export function BotDropdownMenu({
             {/* 3. Bot's conversations */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 if (onViewConversations) onViewConversations();
@@ -284,7 +281,6 @@ export function BotDropdownMenu({
             {/* 4. Bot's projects */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 if (onViewProjects) {
@@ -307,7 +303,6 @@ export function BotDropdownMenu({
             {/* 5. Bot settings */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 if (onOpenSettings) {

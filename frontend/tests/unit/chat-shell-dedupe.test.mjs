@@ -259,8 +259,8 @@ test("the agent selector is reachable from the keyboard, not click-only", () => 
   const branch = menu.slice(menu.indexOf("{children ? ("), menu.indexOf(") : ("));
   assert.match(branch, /role="button"/, "the custom trigger must expose a button role");
   assert.match(branch, /tabIndex=\{0\}/, "and must be focusable");
-  assert.match(branch, /aria-expanded=\{open\}/, "and must report whether the menu is open");
-  assert.match(branch, /aria-haspopup="true"/);
+  assert.match(branch, /aria-expanded=\{open\}/, "and must report whether its popover is open");
+  assert.match(branch, /aria-haspopup="dialog"/, "and must declare the dialog it opens");
   assert.match(
     branch,
     /e\.key === "Enter" \|\| e\.key === " "/,

@@ -123,7 +123,7 @@ export function ProjectDropdownMenu({
         <div
           role="button"
           tabIndex={0}
-          aria-haspopup="true"
+          aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`Project options for ${projectName}`}
           onClick={() => setOpen((v) => !v)}
@@ -143,7 +143,7 @@ export function ProjectDropdownMenu({
           onClick={() => setOpen((v) => !v)}
           className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border/70 bg-card/60 hover:bg-card text-xs transition-all elev-1 cursor-pointer group"
           title={`Project options for ${projectName}`}
-          aria-haspopup="true"
+          aria-haspopup="dialog"
           aria-expanded={open}
         >
           <Folder className="size-3.5 text-primary shrink-0" />
@@ -161,8 +161,8 @@ export function ProjectDropdownMenu({
 
       {open && (
         <div
-          role="menu"
-          aria-label={`Menu for ${projectName}`}
+          role="dialog"
+          aria-label={`Options for ${projectName}`}
           className="absolute left-0 mt-1.5 w-80 rounded-2xl border border-border bg-card elev-3 p-2 z-50 animate-in fade-in zoom-in-95 dur-fast divide-y divide-border/40"
         >
           {/* Active Project Summary Header */}
@@ -192,7 +192,6 @@ export function ProjectDropdownMenu({
             {/* 1. Project Overview */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 if (onOpenOverview) onOpenOverview();
@@ -218,7 +217,6 @@ export function ProjectDropdownMenu({
             {project && onOpenDetails && (
               <button
                 type="button"
-                role="menuitem"
                 onClick={() => {
                   setOpen(false);
                   onOpenDetails(project.id);
@@ -238,7 +236,6 @@ export function ProjectDropdownMenu({
             {/* 2. New Conversation */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 onNewConversation(project ? project.id : null);
@@ -258,7 +255,6 @@ export function ProjectDropdownMenu({
             <div className="rounded-lg transition-colors">
               <button
                 type="button"
-                role="menuitem"
                 onClick={() => setConversationsOpen((v) => !v)}
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
               >
@@ -316,7 +312,6 @@ export function ProjectDropdownMenu({
             {!hideFiles && (
               <button
                 type="button"
-                role="menuitem"
                 onClick={() => {
                   setOpen(false);
                   if (onOpenFiles) onOpenFiles();
@@ -337,7 +332,6 @@ export function ProjectDropdownMenu({
             {/* 5. Tasks */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 if (onOpenTasks) onOpenTasks();
@@ -357,7 +351,6 @@ export function ProjectDropdownMenu({
             {/* 6. Project Settings */}
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false);
                 if (onOpenSettings) onOpenSettings();

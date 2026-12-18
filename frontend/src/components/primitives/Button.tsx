@@ -10,8 +10,9 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   variant?: ButtonVariant;
   size?: ButtonSize;
   /**
-   * In-flight state. Sets `aria-busy`, disables the control and shows a
-   * spinner, so a click cannot fire the same action twice.
+   * In-flight state. Sets `aria-busy` and `aria-disabled`, shows a spinner and
+   * refuses activation, so a click cannot fire the same action twice - without
+   * removing the control from the tab order (see the component docs).
    */
   loading?: boolean;
 }
@@ -41,6 +42,13 @@ const SIZE: Record<ButtonSize, string> = {
  * The one button. `type` defaults to `button` because a bare `<button>` inside
  * a form defaults to `submit`, which has caused more accidental submits than
  * any styling mistake.
+ *
+ * `loading` does not set the native `disabled` attribute. Disabling the control
+ * that has focus moves focus to `<body>`, so a keyboard user who submits a form
+ * loses their place in the dialog they are still looking at. The button stays
+ * focusable and `aria-disabled` states the same fact to assistive tech; the
+ * click guard is the actual block. `disabled` (the caller's own prop) is still
+ * native.
  */
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
@@ -51,10 +59,12 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     className,
     children,
     type = "button",
+    onClick,
     ...rest
   },
   ref,
 ) {
+  const inert = disabled === true || loading;
   return (
     <button
       ref={ref}
@@ -62,9 +72,26 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       data-slot="button"
       data-variant={variant}
       data-size={size}
+      data-loading={loading || undefined}
       aria-busy={loading || undefined}
-      disabled={disabled || loading}
-      className={cn(BASE, VARIANT[variant], SIZE[size], className)}
+      aria-disabled={inert || undefined}
+      disabled={disabled}
+      onClick={(event) => {
+        // A loading button is inert, not absent: Enter/Space on it must not
+        // start the action a second time.
+        if (loading) {
+          event.preventDefault();
+          return;
+        }
+        onClick?.(event);
+      }}
+      className={cn(
+        BASE,
+        VARIANT[variant],
+        SIZE[size],
+        loading && "opacity-50 cursor-progress",
+        className,
+      )}
       {...rest}
     >
       {loading && <Loader2 aria-hidden="true" className="size-4 animate-spin" />}

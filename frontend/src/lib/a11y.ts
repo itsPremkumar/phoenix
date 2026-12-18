@@ -23,7 +23,8 @@ import { useCallback, useEffect, useRef } from "react";
  *
  * ## What the hooks guarantee
  *
- * - Focus moves **into** the overlay on open (first focusable, else the panel).
+ * - Focus moves **into** the overlay on open: `[data-autofocus]`, else the
+ *   first form field, else the panel itself.
  * - Tab and Shift+Tab **cycle** inside the overlay, wrapping at both ends.
  * - Escape closes it.
  * - Focus returns to the element that opened it on close.
@@ -150,6 +151,32 @@ function focusableStops(container: HTMLElement | null): HTMLElement[] {
   });
 }
 
+/** The tags that count as a form field when an overlay opens. */
+const AUTOFOCUS_FIELD_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+/**
+ * Which element should receive focus when an overlay opens.
+ *
+ * Priority: an explicit `data-autofocus` marker, then the first form field,
+ * then the panel. The first focusable element used to win, and in a modal that
+ * is almost always the header Close button: focus landed on ✕, so typing went
+ * nowhere and Enter dismissed the dialog the operator had just opened. The
+ * panel is the last resort because it can always be made focusable
+ * (`tabindex="-1"`) and, once focused, the trap's Tab handling enters the
+ * content from either end.
+ *
+ * Structural over DOM types (`{ tagName }`) so the priority is unit-testable
+ * without a browser; an `HTMLElement` satisfies it.
+ */
+export function pickAutofocusTarget<T extends { tagName: string }>(
+  marked: T | null,
+  stops: readonly T[],
+  panel: T,
+): T {
+  if (marked) return marked;
+  return stops.find((stop) => AUTOFOCUS_FIELD_TAGS.has(stop.tagName)) ?? panel;
+}
+
 /**
  * Traps focus inside `ref` while `active`, restores focus on close, and
  * optionally runs `onEscape`.
@@ -160,9 +187,10 @@ function focusableStops(container: HTMLElement | null): HTMLElement[] {
  * @param onEscape  called on Escape. Defaults to nothing so a caller that
  *                  wants Escape to be inert must say so explicitly rather than
  *                  the reverse.
- * @param autoFocus when true, focus moves to the first focusable child on open.
- *                  Default true. Pass false for overlays that manage focus
- *                  themselves (the omnisearch palette focuses its input).
+ * @param autoFocus when true, focus moves into the overlay on open (see
+ *                  {@link pickAutofocusTarget}). Default true. Pass false for
+ *                  overlays that manage focus themselves (the omnisearch
+ *                  palette focuses its input).
  */
 export function useFocusTrap(
   ref: React.RefObject<HTMLElement | null>,
@@ -191,8 +219,16 @@ export function useFocusTrap(
       rafId = requestAnimationFrame(() => {
         // A second overlay may have opened in that frame; it owns focus then.
         if (!trapOwnership.isTop(token)) return;
-        const stops = focusableStops(panel);
-        (stops[0] ?? panel).focus();
+        const target = pickAutofocusTarget(
+          panel.querySelector<HTMLElement>("[data-autofocus]"),
+          focusableStops(panel),
+          panel,
+        );
+        // A panel is not focusable by default; the fallback target must be.
+        if (target === panel && !panel.hasAttribute("tabindex")) {
+          panel.setAttribute("tabindex", "-1");
+        }
+        target.focus();
       });
     }
 
