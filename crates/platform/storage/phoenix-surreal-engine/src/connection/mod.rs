@@ -351,7 +351,167 @@ pub struct SurrealEngine {
     /// transaction instead of one per row.
     transactions_started: Arc<std::sync::atomic::AtomicU64>,
     tuning: crate::config::ConnectionTuning,
-    query_latency: Arc<std::sync::Mutex<std::collections::BTreeMap<String, QueryLatencyStats>>>,
+    query_latency: Arc<QueryLatencyMetrics>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatementKind {
+    Begin,
+    Cancel,
+    Commit,
+    Create,
+    Delete,
+    Define,
+    For,
+    If,
+    Info,
+    Insert,
+    Kill,
+    Let,
+    Live,
+    Other,
+    Relate,
+    Remove,
+    Return,
+    Select,
+    Sleep,
+    Throw,
+    Update,
+    Upsert,
+}
+
+impl StatementKind {
+    const ALL: [Self; 22] = [
+        Self::Begin,
+        Self::Cancel,
+        Self::Commit,
+        Self::Create,
+        Self::Define,
+        Self::Delete,
+        Self::For,
+        Self::If,
+        Self::Info,
+        Self::Insert,
+        Self::Kill,
+        Self::Let,
+        Self::Live,
+        Self::Other,
+        Self::Relate,
+        Self::Remove,
+        Self::Return,
+        Self::Select,
+        Self::Sleep,
+        Self::Throw,
+        Self::Update,
+        Self::Upsert,
+    ];
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Begin => 0,
+            Self::Cancel => 1,
+            Self::Commit => 2,
+            Self::Create => 3,
+            Self::Delete => 4,
+            Self::Define => 5,
+            Self::For => 6,
+            Self::If => 7,
+            Self::Info => 8,
+            Self::Insert => 9,
+            Self::Kill => 10,
+            Self::Let => 11,
+            Self::Live => 12,
+            Self::Other => 13,
+            Self::Relate => 14,
+            Self::Remove => 15,
+            Self::Return => 16,
+            Self::Select => 17,
+            Self::Sleep => 18,
+            Self::Throw => 19,
+            Self::Update => 20,
+            Self::Upsert => 21,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Begin => "begin",
+            Self::Cancel => "cancel",
+            Self::Commit => "commit",
+            Self::Create => "create",
+            Self::Delete => "delete",
+            Self::Define => "define",
+            Self::For => "for",
+            Self::If => "if",
+            Self::Info => "info",
+            Self::Insert => "insert",
+            Self::Kill => "kill",
+            Self::Let => "let",
+            Self::Live => "live",
+            Self::Other => "other",
+            Self::Relate => "relate",
+            Self::Remove => "remove",
+            Self::Return => "return",
+            Self::Select => "select",
+            Self::Sleep => "sleep",
+            Self::Throw => "throw",
+            Self::Update => "update",
+            Self::Upsert => "upsert",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct QueryLatencyCounter {
+    count: std::sync::atomic::AtomicU64,
+    total_micros: std::sync::atomic::AtomicU64,
+    max_micros: std::sync::atomic::AtomicU64,
+}
+
+struct QueryLatencyMetrics {
+    by_kind: [QueryLatencyCounter; StatementKind::ALL.len()],
+}
+
+impl Default for QueryLatencyMetrics {
+    fn default() -> Self {
+        Self {
+            by_kind: std::array::from_fn(|_| QueryLatencyCounter::default()),
+        }
+    }
+}
+
+impl QueryLatencyMetrics {
+    fn record(&self, kind: StatementKind, elapsed: std::time::Duration) {
+        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        let Some(counter) = self.by_kind.get(kind.index()) else {
+            return;
+        };
+        let ordering = std::sync::atomic::Ordering::Relaxed;
+        counter.count.fetch_add(1, ordering);
+        counter.total_micros.fetch_add(micros, ordering);
+        counter.max_micros.fetch_max(micros, ordering);
+    }
+
+    fn snapshot(&self) -> Vec<QueryLatencySnapshot> {
+        let ordering = std::sync::atomic::Ordering::Relaxed;
+        let mut snapshot = Vec::with_capacity(StatementKind::ALL.len());
+        for kind in StatementKind::ALL {
+            let Some(counter) = self.by_kind.get(kind.index()) else {
+                continue;
+            };
+            let count = counter.count.load(ordering);
+            if count == 0 {
+                continue;
+            }
+            snapshot.push(QueryLatencySnapshot {
+                statement_kind: kind.label().to_string(),
+                count,
+                total_micros: u128::from(counter.total_micros.load(ordering)),
+                max_micros: u128::from(counter.max_micros.load(ordering)),
+            });
+        }
+        snapshot
+    }
 }
 
 /// Aggregated latency for one statement kind, recorded in-process so a caller
@@ -641,7 +801,7 @@ impl SurrealEngine {
             password: config.password.clone(),
             transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             tuning: config.tuning,
-            query_latency: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
+            query_latency: Arc::new(QueryLatencyMetrics::default()),
         })
     }
 
@@ -655,9 +815,9 @@ impl SurrealEngine {
     pub async fn connect_client(
         config: &SurrealConfig,
     ) -> SurrealResult<surrealdb::Surreal<surrealdb::engine::any::Any>> {
-        config
-            .validate()
-            .map_err(|error| SurrealError::Connect(format!("invalid database connection: {error}")))?;
+        config.validate().map_err(|error| {
+            SurrealError::Connect(format!("invalid database connection: {error}"))
+        })?;
         let db = connect_with_retry(&config.endpoint, &config.tuning).await?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
@@ -768,9 +928,7 @@ impl SurrealEngine {
                     password: config.password.clone(),
                     transactions_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     tuning: config.tuning,
-                    query_latency: Arc::new(std::sync::Mutex::new(
-                        std::collections::BTreeMap::new(),
-                    )),
+                    query_latency: Arc::new(QueryLatencyMetrics::default()),
                 })
             }
         }
@@ -1176,9 +1334,7 @@ impl SurrealEngine {
             })?;
             let backfill = backfills
                 .iter()
-                .find(|backfill| {
-                    backfill.version == version && backfill.group_index == group_index
-                })
+                .find(|backfill| backfill.version == version && backfill.group_index == group_index)
                 .ok_or_else(|| {
                     SurrealError::Query(format!(
                         "the backfill ledger references unknown migration group \
@@ -1645,6 +1801,30 @@ impl SurrealEngine {
         .await
     }
 
+    /// Execute one checked statement inside an existing transaction while
+    /// retaining the same timeout, latency, and tracing instrumentation as a
+    /// standalone query. The transaction must belong to this engine.
+    pub async fn transaction_execute_with(
+        &self,
+        transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+        statement: &str,
+        params: Vec<Param>,
+    ) -> SurrealResult<()> {
+        self.run_statement(statement, async {
+            let mut query = transaction.query(statement);
+            for (key, value) in params {
+                query = query.bind((key, value));
+            }
+            let _response = query
+                .await
+                .map_err(|error| query_error(statement, &error))?
+                .check()
+                .map_err(|error| query_error(statement, &error))?;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn execute(&self, statement: &str) -> SurrealResult<()> {
         self.run_statement(statement, async {
             let response = self
@@ -1670,28 +1850,40 @@ impl SurrealEngine {
         use tracing::Instrument;
 
         let kind = statement_kind(statement);
-        let fingerprint = statement_fingerprint(statement);
         let span = tracing::info_span!(
             "phoenix.db.query",
-            statement_kind = kind,
-            fingerprint = %fingerprint
+            statement_kind = kind.label(),
+            fingerprint = tracing::field::Empty
         );
+        let fingerprint = if span.is_disabled() {
+            None
+        } else {
+            let fingerprint = statement_fingerprint_for_kind(statement, kind);
+            span.record("fingerprint", tracing::field::display(&fingerprint));
+            Some(fingerprint)
+        };
         let timeout = std::time::Duration::from_millis(self.tuning.query_timeout_ms);
         async {
             let started = std::time::Instant::now();
             let result = match tokio::time::timeout(timeout, operation).await {
                 Ok(result) => result,
-                Err(_) => Err(SurrealError::Query(format!(
-                    "the statement timed out after {}ms (statement {fingerprint})",
-                    self.tuning.query_timeout_ms
-                ))),
+                Err(_) => {
+                    let fingerprint = fingerprint
+                        .as_ref()
+                        .cloned()
+                        .unwrap_or_else(|| statement_fingerprint_for_kind(statement, kind));
+                    Err(SurrealError::Query(format!(
+                        "the statement timed out after {}ms (statement {fingerprint})",
+                        self.tuning.query_timeout_ms
+                    )))
+                }
             };
             let elapsed = started.elapsed();
             self.record_query_latency(kind, elapsed);
             if elapsed >= std::time::Duration::from_millis(self.tuning.slow_query_threshold_ms) {
                 tracing::warn!(
-                    statement_kind = kind,
-                    latency_ms = elapsed.as_millis() as u64,
+                    statement_kind = kind.label(),
+                    latency_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
                     threshold_ms = self.tuning.slow_query_threshold_ms,
                     "phoenix.db.query.slow"
                 );
@@ -1702,34 +1894,14 @@ impl SurrealEngine {
         .await
     }
 
-    fn record_query_latency(&self, kind: &str, elapsed: std::time::Duration) {
-        let micros = elapsed.as_micros();
-        if let Ok(mut histogram) = self.query_latency.lock() {
-            let stats = histogram.entry(kind.to_string()).or_default();
-            stats.count += 1;
-            stats.total_micros += micros;
-            stats.max_micros = stats.max_micros.max(micros);
-        }
+    fn record_query_latency(&self, kind: StatementKind, elapsed: std::time::Duration) {
+        self.query_latency.record(kind, elapsed);
     }
 
-    /// In-process latency histogram per statement kind (never per value).
-    /// Callers can surface it as a metric; it is the engine's whole record of
-    /// query cost.
+    /// In-process, per-statement latency counters (never per value).
+    /// Concurrent snapshots may observe individual counters between updates.
     pub fn query_latency_snapshot(&self) -> Vec<QueryLatencySnapshot> {
-        self.query_latency
-            .lock()
-            .map(|histogram| {
-                histogram
-                    .iter()
-                    .map(|(kind, stats)| QueryLatencySnapshot {
-                        statement_kind: kind.clone(),
-                        count: stats.count,
-                        total_micros: stats.total_micros,
-                        max_micros: stats.max_micros,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.query_latency.snapshot()
     }
 
     pub async fn apply_server_permissions(&self) -> SurrealResult<()> {
@@ -1781,10 +1953,12 @@ impl SurrealEngine {
                 })?;
                 Ok(value)
             }
-            Err(error) => {
-                let _ = transaction.cancel().await;
-                Err(error)
-            }
+            Err(error) => match transaction.cancel().await {
+                Ok(()) => Err(error),
+                Err(cancel_error) => Err(SurrealError::Transaction(format!(
+                    "transaction body failed: {error}; rollback also failed: {cancel_error}"
+                ))),
+            },
         }
     }
 
@@ -2139,15 +2313,16 @@ async fn open_url(
     use surrealdb::engine::any::connect;
 
     let query_timeout = std::time::Duration::from_millis(tuning.query_timeout_ms);
-    let websocket = surrealdb::opt::WebsocketConfig::new().max_message_size(
-        tuning.websocket_max_message_bytes,
-    );
+    let websocket =
+        surrealdb::opt::WebsocketConfig::new().max_message_size(tuning.websocket_max_message_bytes);
     let opt_config = surrealdb::opt::Config::new()
         .query_timeout(query_timeout)
         .transaction_timeout(query_timeout)
         .websocket(websocket)?;
 
-    connect((url.to_string(), opt_config)).await
+    connect((url.to_string(), opt_config))
+        .with_capacity(tuning.websocket_channel_capacity)
+        .await
 }
 
 /// The HTTP(S) form of a WebSocket SurrealDB endpoint. SurrealDB serves both
@@ -2281,40 +2456,57 @@ fn describe_connect_error(
     }
 }
 
-/// Coarse statement kind for spans and latency buckets. It is a fixed label
-/// from a closed set: statement text and values never enter telemetry.
-fn statement_kind(statement: &str) -> &'static str {
-    let keyword = statement
-        .split_whitespace()
-        .next()
-        .map(|word| {
-            word.trim_matches(|character: char| !character.is_ascii_alphabetic())
-                .to_ascii_uppercase()
-        })
-        .unwrap_or_default();
-    match keyword.as_str() {
-        "SELECT" => "select",
-        "CREATE" => "create",
-        "UPDATE" => "update",
-        "UPSERT" => "upsert",
-        "DELETE" => "delete",
-        "INSERT" => "insert",
-        "RELATE" => "relate",
-        "DEFINE" => "define",
-        "REMOVE" => "remove",
-        "INFO" => "info",
-        "LET" => "let",
-        "RETURN" => "return",
-        "IF" => "if",
-        "FOR" => "for",
-        "THROW" => "throw",
-        "SLEEP" => "sleep",
-        "LIVE" => "live",
-        "KILL" => "kill",
-        "BEGIN" => "begin",
-        "COMMIT" => "commit",
-        "CANCEL" => "cancel",
-        _ => "other",
+/// Classify statements without allocating or retaining statement text.
+fn statement_kind(statement: &str) -> StatementKind {
+    let Some(word) = statement.split_whitespace().next() else {
+        return StatementKind::Other;
+    };
+    let keyword = word.trim_matches(|character: char| !character.is_ascii_alphabetic());
+
+    if keyword.eq_ignore_ascii_case("SELECT") {
+        StatementKind::Select
+    } else if keyword.eq_ignore_ascii_case("CREATE") {
+        StatementKind::Create
+    } else if keyword.eq_ignore_ascii_case("UPDATE") {
+        StatementKind::Update
+    } else if keyword.eq_ignore_ascii_case("UPSERT") {
+        StatementKind::Upsert
+    } else if keyword.eq_ignore_ascii_case("DELETE") {
+        StatementKind::Delete
+    } else if keyword.eq_ignore_ascii_case("INSERT") {
+        StatementKind::Insert
+    } else if keyword.eq_ignore_ascii_case("RELATE") {
+        StatementKind::Relate
+    } else if keyword.eq_ignore_ascii_case("DEFINE") {
+        StatementKind::Define
+    } else if keyword.eq_ignore_ascii_case("REMOVE") {
+        StatementKind::Remove
+    } else if keyword.eq_ignore_ascii_case("INFO") {
+        StatementKind::Info
+    } else if keyword.eq_ignore_ascii_case("LET") {
+        StatementKind::Let
+    } else if keyword.eq_ignore_ascii_case("RETURN") {
+        StatementKind::Return
+    } else if keyword.eq_ignore_ascii_case("IF") {
+        StatementKind::If
+    } else if keyword.eq_ignore_ascii_case("FOR") {
+        StatementKind::For
+    } else if keyword.eq_ignore_ascii_case("THROW") {
+        StatementKind::Throw
+    } else if keyword.eq_ignore_ascii_case("SLEEP") {
+        StatementKind::Sleep
+    } else if keyword.eq_ignore_ascii_case("LIVE") {
+        StatementKind::Live
+    } else if keyword.eq_ignore_ascii_case("KILL") {
+        StatementKind::Kill
+    } else if keyword.eq_ignore_ascii_case("BEGIN") {
+        StatementKind::Begin
+    } else if keyword.eq_ignore_ascii_case("COMMIT") {
+        StatementKind::Commit
+    } else if keyword.eq_ignore_ascii_case("CANCEL") {
+        StatementKind::Cancel
+    } else {
+        StatementKind::Other
     }
 }
 
@@ -2322,7 +2514,11 @@ fn statement_kind(statement: &str) -> &'static str {
 /// leading keyword plus an 8-hex FNV-1a digest of the text. It identifies
 /// which statement failed without ever carrying its literals.
 fn statement_fingerprint(statement: &str) -> String {
-    let kind = statement_kind(statement).to_ascii_uppercase();
+    statement_fingerprint_for_kind(statement, statement_kind(statement))
+}
+
+fn statement_fingerprint_for_kind(statement: &str, kind: StatementKind) -> String {
+    let kind = kind.label().to_ascii_uppercase();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in statement.as_bytes() {
         hash ^= u64::from(*byte);
@@ -2552,6 +2748,54 @@ mod tests {
     }
 
     #[test]
+    fn query_latency_counters_keep_statement_kinds_isolated_under_concurrency() {
+        let metrics = Arc::new(QueryLatencyMetrics::default());
+        let mut workers = Vec::with_capacity(8);
+        for worker in 0..8 {
+            let metrics = Arc::clone(&metrics);
+            let kind = if worker % 2 == 0 {
+                StatementKind::Select
+            } else {
+                StatementKind::Sleep
+            };
+            workers.push(std::thread::spawn(move || {
+                for _ in 0..1_000 {
+                    metrics.record(kind, std::time::Duration::from_micros(125));
+                }
+            }));
+        }
+
+        for worker in workers {
+            assert!(worker.join().is_ok(), "latency counter worker completes");
+        }
+
+        let snapshot = metrics.snapshot();
+        let select = snapshot.iter().find(|row| row.statement_kind == "select");
+        let sleep = snapshot.iter().find(|row| row.statement_kind == "sleep");
+        assert_eq!(select.map(|row| row.count), Some(4_000));
+        assert_eq!(select.map(|row| row.total_micros), Some(500_000));
+        assert_eq!(select.map(|row| row.max_micros), Some(125));
+        assert_eq!(sleep.map(|row| row.count), Some(4_000));
+        assert_eq!(sleep.map(|row| row.total_micros), Some(500_000));
+        assert_eq!(sleep.map(|row| row.max_micros), Some(125));
+    }
+
+    #[test]
+    fn statement_kind_indices_match_snapshot_order() {
+        let labels = StatementKind::ALL
+            .iter()
+            .map(|kind| kind.label())
+            .collect::<Vec<_>>();
+        let mut sorted_labels = labels.clone();
+        sorted_labels.sort_unstable();
+        assert_eq!(labels, sorted_labels);
+
+        let mut indices = StatementKind::ALL.map(StatementKind::index);
+        indices.sort_unstable();
+        assert_eq!(indices, (0..StatementKind::ALL.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn statement_fingerprints_identify_without_carrying_values() {
         let first = statement_fingerprint("SELECT * FROM memory_item WHERE id = 'secret-a';");
         let second = statement_fingerprint("SELECT * FROM memory_item WHERE id = 'secret-b';");
@@ -2689,7 +2933,10 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply with the consolidation opt-in off");
 
@@ -2715,7 +2962,10 @@ mod tests {
             .await
             .expect("a staged row can be recorded");
         let error = engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect_err("changed staged checksums are never skipped");
         assert!(
@@ -2730,12 +2980,18 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply");
 
         let error = engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: true, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: true,
+                data_backfills: false,
+            })
             .await
             .expect_err("the staged files require a captured attestation");
         let message = error.to_string();
@@ -2759,7 +3015,10 @@ mod tests {
             .await
             .expect("engine opens without applying a schema");
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply");
 
@@ -2794,7 +3053,10 @@ mod tests {
         }
 
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: true, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: true,
+                data_backfills: false,
+            })
             .await
             .expect("staged migrations apply after every attestation is captured");
 
@@ -2823,7 +3085,10 @@ mod tests {
         // Turning the opt-in back off verifies the recorded staged rows but
         // never silently skips or rewrites them.
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("staged rows verify with the opt-in off");
         assert_eq!(staged_versions(&engine).await.len(), staged.len());
@@ -2965,7 +3230,10 @@ mod tests {
 
         let baseline = capture.events().len();
         engine
-            .apply_versioned_migrations_with_options(SchemaBootPolicy { consolidation: false, data_backfills: false })
+            .apply_versioned_migrations_with_options(SchemaBootPolicy {
+                consolidation: false,
+                data_backfills: false,
+            })
             .await
             .expect("normal migrations apply on a fresh database");
         let events = capture.events();
@@ -3139,6 +3407,47 @@ mod tests {
         config
     }
 
+    #[tokio::test]
+    async fn websocket_channel_capacity_bounds_concurrent_request_routing() -> SurrealResult<()> {
+        let engine =
+            SurrealEngine::open_uninitialized(&isolated_config_with_tuning(ConnectionTuning {
+                websocket_channel_capacity: 1,
+                ..ConnectionTuning::default()
+            }))
+            .await?;
+        let first = engine.query_with::<i64>(
+            "RETURN $value;",
+            vec![("value", surrealdb::types::Value::from_t(11_i64))],
+        );
+        let second = engine.query_with::<i64>(
+            "RETURN $value;",
+            vec![("value", surrealdb::types::Value::from_t(22_i64))],
+        );
+        let third = engine.query_with::<i64>(
+            "RETURN $value;",
+            vec![("value", surrealdb::types::Value::from_t(33_i64))],
+        );
+        let fourth = engine.query_with::<i64>(
+            "RETURN $value;",
+            vec![("value", surrealdb::types::Value::from_t(44_i64))],
+        );
+        let (first, second, third, fourth) = tokio::join!(first, second, third, fourth);
+
+        assert_eq!(first?, vec![11]);
+        assert_eq!(second?, vec![22]);
+        assert_eq!(third?, vec![33]);
+        assert_eq!(fourth?, vec![44]);
+        assert_eq!(
+            engine
+                .query_latency_snapshot()
+                .iter()
+                .find(|row| row.statement_kind == "return")
+                .map(|row| row.count),
+            Some(4)
+        );
+        Ok(())
+    }
+
     async fn bootstrapped_uninitialized_engine() -> SurrealEngine {
         let engine = SurrealEngine::open_uninitialized(&isolated_config())
             .await
@@ -3164,11 +3473,7 @@ mod tests {
 
     /// Apply exactly the boot migrations up to `version` (the previous
     /// release), optionally running the reviewed data groups.
-    async fn apply_migrations_through(
-        engine: &SurrealEngine,
-        version: u32,
-        data_backfills: bool,
-    ) {
+    async fn apply_migrations_through(engine: &SurrealEngine, version: u32, data_backfills: bool) {
         let owners = resolve_owner_values();
         for migration in migrations::migrations(owners.as_config())
             .iter()
@@ -3340,12 +3645,10 @@ mod tests {
                 .expect("a second release step is a no-op"),
             0
         );
-        assert!(
-            backfill_rows(&engine)
-                .await
-                .iter()
-                .all(|row| row.status == "applied")
-        );
+        assert!(backfill_rows(&engine)
+            .await
+            .iter()
+            .all(|row| row.status == "applied"));
     }
 
     /// The same upgrade when the previous release already executed the data
@@ -3376,7 +3679,10 @@ mod tests {
 
         let status = engine.migration_status().await.expect("status is readable");
         assert!(status.drift.is_none());
-        assert!(status.pending.is_empty(), "every embedded migration is applied");
+        assert!(
+            status.pending.is_empty(),
+            "every embedded migration is applied"
+        );
         assert!(
             status.pending_data_backfills.is_empty(),
             "nothing is re-deferred after a completed release step"
@@ -3675,15 +3981,14 @@ mod tests {
     async fn a_slow_statement_warns_exactly_once_without_statement_text() {
         let capture = MigrationEventCapture::install();
         let sentinel = "sentinel-slow-query-6f3d";
-        let engine = SurrealEngine::open_uninitialized(&isolated_config_with_tuning(
-            ConnectionTuning {
+        let engine =
+            SurrealEngine::open_uninitialized(&isolated_config_with_tuning(ConnectionTuning {
                 query_timeout_ms: 5_000,
                 slow_query_threshold_ms: 20,
                 ..ConnectionTuning::default()
-            },
-        ))
-        .await
-        .expect("engine opens");
+            }))
+            .await
+            .expect("engine opens");
         let baseline = capture.events().len();
 
         engine
@@ -3701,15 +4006,16 @@ mod tests {
             .collect();
         assert_eq!(slow.len(), 1, "exactly one slow warning");
         assert_eq!(slow[0].level, "WARN");
-        assert!(
-            slow[0]
-                .field("latency_ms")
-                .and_then(|value| value.parse::<u64>().ok())
-                .is_some_and(|latency| latency >= 20)
-        );
+        assert!(slow[0]
+            .field("latency_ms")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|latency| latency >= 20));
         assert_eq!(slow[0].field("threshold_ms"), Some("20"));
         assert!(
-            !slow[0].fields.values().any(|value| value.contains(sentinel)),
+            !slow[0]
+                .fields
+                .values()
+                .any(|value| value.contains(sentinel)),
             "the warning must never carry statement text: {:?}",
             slow[0].fields
         );
@@ -3728,15 +4034,14 @@ mod tests {
     #[tokio::test]
     async fn a_statement_over_the_query_timeout_fails_without_statement_text() {
         let sentinel = "sentinel-timeout-8b2e";
-        let engine = SurrealEngine::open_uninitialized(&isolated_config_with_tuning(
-            ConnectionTuning {
+        let engine =
+            SurrealEngine::open_uninitialized(&isolated_config_with_tuning(ConnectionTuning {
                 query_timeout_ms: 50,
                 slow_query_threshold_ms: 10,
                 ..ConnectionTuning::default()
-            },
-        ))
-        .await
-        .expect("engine opens");
+            }))
+            .await
+            .expect("engine opens");
         let error = engine
             .execute(&format!("SLEEP 2s; -- {sentinel}"))
             .await

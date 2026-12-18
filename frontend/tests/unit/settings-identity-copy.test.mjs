@@ -50,7 +50,9 @@ test("one failed settings read cannot blank the seven that answered", () => {
   assert.match(settings, /if \(pResult\.status === "fulfilled"\)/);
   assert.match(settings, /setProbesUnavailable\(true\)/);
   assert.match(settings, /setProvidersCatalogUnavailable\(true\)/);
-  // A failed model read is disclosed beside the grid, never swallowed.
+  // A failed model read is disclosed beside the grid, never swallowed, and its
+  // count is dropped rather than printed as a confident zero.
   assert.match(settings, /modelsUnavailable && \(/);
-  assert.match(settings, /builtin free models, not the server's catalog/);
+  assert.match(settings, /The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none\./);
+  assert.match(settings, /!modelsLoading && !modelsUnavailable && models\.length === 0/);
 });

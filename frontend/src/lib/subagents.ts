@@ -1,6 +1,39 @@
 import { get, send, asList, pick } from "./http";
 
+/**
+ * The contract nested under a managed-subagent row.
+ *
+ * `company_workforce.rs::subagent_json` sends
+ * `contract: {objective, role, instructions, timeout_seconds}` beside the
+ * flat mirrors. Values the server did not send stay `null` here; they are
+ * never defaulted to an empty text or a zero budget.
+ */
+export interface SubagentContract {
+  objective: string | null;
+  role: string;
+  instructions: string | null;
+  timeoutSeconds: number | null;
+}
+
 export interface SubagentDef {
+  /**
+   * The server record id (`msub_…` on the managed-subagent route), or `""`
+   * when a legacy definition row carries none.
+   *
+   * Selection is keyed on this (see `catalogRowKey`), not on `source::name`:
+   * two rows can share a name and a source, and that key then selected
+   * whichever row came first for every one of them.
+   */
+  id: string;
+  /**
+   * True when the row is a managed-subagent record, i.e. it carries the
+   * `state`/`contract` fields `subagent_json` always sends.
+   *
+   * The panel uses it to render the fields this record really has instead of
+   * the retired definition fields (tools, skills, system prompt, …), whose
+   * absence here is "this route never sends them", not "the server said null".
+   */
+  managed: boolean;
   name: string;
   /**
    * The server's `display_name`, or `null` when it sent none.
@@ -72,6 +105,27 @@ export interface SubagentDef {
    * not "nothing is configured" — the defaults still apply.
    */
   configOverrides: Record<string, unknown> | null;
+  /** The row's role, from the contract when present. */
+  role: string;
+  /** The row's objective, or `null` when the server sent none. */
+  objective: string | null;
+  /** The stored lifecycle state (`active`, `running`, `cancelled`, …), or `""`. */
+  state: string;
+  /**
+   * The status mirror the server derives (`active` is answered as
+   * `running`), or `""` when the row carries no status.
+   */
+  status: string;
+  /** The bot this helper belongs to, or `null`. */
+  botName: string | null;
+  /** The parent agent/run id, or `null`. */
+  parentAgentId: string | null;
+  /** Creation stamp, or `null`. */
+  createdAt: string | null;
+  /** Last heartbeat stamp, or `null`. */
+  lastHeartbeatAt: string | null;
+  /** The nested contract, or `null` for a legacy definition row. */
+  contract: SubagentContract | null;
 }
 
 /**
@@ -102,41 +156,127 @@ function asNumberOrNull(
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-/** Rejects on failure — an unreachable catalog must not read as an empty one. */
+/** A non-empty string the server sent, or `null` — never `""` as a fact. */
+function asStringOrNull(
+  s: Record<string, unknown>,
+  key: string,
+): string | null {
+  const v = pick<unknown>(s, [key], null);
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
+/** A nested object the server sent, or `null` for anything else. */
+function asRecordOrNull(
+  s: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> | null {
+  const v = pick<unknown>(s, [key], null);
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * The selection key for one catalog row.
+ *
+ * The record id is the identity the server actually assigns, so it is the key
+ * whenever the row has one. `source::name` survives only as a fallback for a
+ * legacy definition row without an id; using it for managed rows made two
+ * same-named records select each other.
+ */
+export function catalogRowKey(d: SubagentDef): string {
+  return d.id ? `id::${d.id}` : `${d.source}::${d.name}`;
+}
+
+/**
+ * The catalog, from `GET /api/subagents`.
+ *
+ * On this host the route is `list_subagents` (company_workforce.rs): it lists
+ * `ManagedSubagentRow`s through `subagent_json`, so a row carries
+ * `id/subagent_id, name, role, objective, status, parent_agent_id, contract
+ * {objective, role, instructions, timeout_seconds}, bot_name, parent_run_id,
+ * state, checkpoint, result, last_heartbeat_at, created_at`.
+ *
+ * The legacy Python-Gateway definition fields (`display_name`, `description`,
+ * `system_prompt`, `tools`, …) are still read when present, so an older
+ * Gateway keeps working, but they are no longer the only shape this client
+ * understands. Mapping them alone left every real row with an empty name-less
+ * source, which grouped the whole catalog under "source not reported".
+ *
+ * Rejects on failure — an unreachable catalog must not read as an empty one.
+ */
 export async function listSubagentCatalog(): Promise<SubagentDef[]> {
   const d = await get<unknown>("/subagents");
-  return asList(d, ["subagents", "data"]).map((s) => ({
-    name: String(pick(s, ["name"], "")),
-    displayName:
-      typeof pick<unknown>(s, ["display_name"], null) === "string"
-        ? String(pick(s, ["display_name"], ""))
-        : null,
-    description: String(pick(s, ["description"], "")),
-    systemPrompt:
+  return asList(d, ["data", "subagents"]).map((s) => {
+    const contractRow = asRecordOrNull(s, "contract");
+    const contract: SubagentContract | null = contractRow
+      ? {
+          objective: asStringOrNull(contractRow, "objective"),
+          role: String(pick(contractRow, ["role"], "")),
+          instructions:
+            typeof contractRow.instructions === "string"
+              ? contractRow.instructions
+              : null,
+          timeoutSeconds: asNumberOrNull(contractRow, "timeout_seconds"),
+        }
+      : null;
+    const id = String(pick(s, ["id", "subagent_id"], ""));
+    const state = String(pick(s, ["state"], ""));
+    // The managed route has no `source` field of its own: every row it lists
+    // came from the managed-subagent repository. `state`/`contract` are the
+    // fields `subagent_json` always sends, so their presence identifies the
+    // shape without guessing from a name.
+    const managed = contract !== null || state !== "";
+    const objective =
+      asStringOrNull(s, "objective") ?? contract?.objective ?? null;
+    const legacyDescription = String(pick(s, ["description"], ""));
+    const legacyPrompt =
       typeof pick<unknown>(s, ["system_prompt"], null) === "string"
         ? String(pick(s, ["system_prompt"], ""))
-        : null,
-    tools: asStringList(s, "tools"),
-    disallowedTools: asStringList(s, "disallowed_tools"),
-    skills: asStringList(s, "skills"),
-    // `SubagentResponse.model` defaults to the literal "inherit", so echoing
-    // that string is the server's own wording. An absent model is left as the
-    // empty string and the view says so, rather than the client inventing
-    // "inherit" on the server's behalf.
-    model: String(pick(s, ["model"], "")),
-    maxTurns: asNumberOrNull(s, "max_turns"),
-    timeoutSeconds: asNumberOrNull(s, "timeout_seconds"),
-    enabled: typeof s.enabled === "boolean" ? s.enabled : null,
-    source: String(pick(s, ["source"], "")),
-    editable: typeof s.editable === "boolean" ? s.editable : false,
-    conflict: typeof s.conflict === "boolean" ? s.conflict : false,
-    configOverrides:
-      pick<unknown>(s, ["config_overrides"], null) &&
-      typeof s.config_overrides === "object" &&
-      !Array.isArray(s.config_overrides)
-        ? (s.config_overrides as Record<string, unknown>)
-        : null,
-  }));
+        : null;
+    return {
+      id,
+      managed,
+      name: String(pick(s, ["name"], "")),
+      displayName: asStringOrNull(s, "display_name"),
+      // The row's purpose: the objective the managed row really carries,
+      // falling back to the legacy description only when there is none.
+      description: objective ?? legacyDescription,
+      // A contract that was sent is authoritative: its null instructions mean
+      // the server sent no instructions, not that the legacy field applies.
+      systemPrompt: contract ? contract.instructions : legacyPrompt,
+      tools: asStringList(s, "tools"),
+      disallowedTools: asStringList(s, "disallowed_tools"),
+      skills: asStringList(s, "skills"),
+      // `SubagentResponse.model` defaults to the literal "inherit", so echoing
+      // that string is the server's own wording. An absent model is left as the
+      // empty string and the view says so, rather than the client inventing
+      // "inherit" on the server's behalf.
+      model: String(pick(s, ["model"], "")),
+      maxTurns: asNumberOrNull(s, "max_turns"),
+      timeoutSeconds:
+        asNumberOrNull(s, "timeout_seconds") ??
+        contract?.timeoutSeconds ??
+        null,
+      enabled: typeof s.enabled === "boolean" ? s.enabled : null,
+      source: String(pick(s, ["source"], "")) || (managed ? "managed" : ""),
+      editable: typeof s.editable === "boolean" ? s.editable : false,
+      conflict: typeof s.conflict === "boolean" ? s.conflict : false,
+      configOverrides: asRecordOrNull(s, "config_overrides"),
+      role: String(pick(contractRow ?? s, ["role"], "")),
+      objective,
+      state,
+      status: String(pick(s, ["status"], "")),
+      botName: asStringOrNull(s, "bot_name"),
+      parentAgentId:
+        asStringOrNull(s, "parent_agent_id") ??
+        asStringOrNull(s, "parent_run_id") ??
+        asStringOrNull(s, "parent"),
+      createdAt: asStringOrNull(s, "created_at"),
+      lastHeartbeatAt: asStringOrNull(s, "last_heartbeat_at"),
+      contract,
+    };
+  });
 }
 
 export interface LiveSubagent {

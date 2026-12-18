@@ -789,6 +789,21 @@ export function workingStatusFor(
           working: false,
           evidence: "health",
         };
+      case "paused":
+        // The engine's own pause word (`classify_health` emits it whenever the
+        // bot row is paused), so this is a known state rather than a word from
+        // a newer Gateway. The operator's reason is not on the health row -
+        // the kill-switch read carries it - so only what the row proves is said.
+        return {
+          key: "paused",
+          label: "Paused",
+          detail: task
+            ? `Paused by an operator · task ${task} is recorded, but no new work is accepted · ${hb} · ${responsive}.`
+            : `Paused by an operator · no new work is accepted while paused · ${hb} · ${responsive}.`,
+          tone: "warn",
+          working: false,
+          evidence: "health",
+        };
       case "archived":
         return {
           key: "archived",

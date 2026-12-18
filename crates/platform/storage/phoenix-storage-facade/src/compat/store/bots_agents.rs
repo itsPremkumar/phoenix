@@ -517,14 +517,17 @@ impl Store {
             .await
     }
 
+    /// Store a managed subagent's result and mark it completed, addressed by
+    /// the canonical `subagent_id` the control routes hand out (the record key
+    /// is the name, so the repository filters the stored id).
     pub async fn set_managed_subagent_result(
         &self,
-        name: &str,
+        id: &str,
         result: &str,
     ) -> phoenix_core::Result<bool> {
         self.repositories
             .managed_subagents
-            .set_result(name, result)
+            .set_result_by_id(id, result)
             .await
     }
 }
@@ -978,6 +981,9 @@ impl crate::ManagedSubagentRepository for Store {
     async fn get(&self, name: &str) -> phoenix_core::Result<Option<crate::ManagedSubagentRow>> {
         self.repositories.managed_subagents.get(name).await
     }
+    async fn get_by_id(&self, id: &str) -> phoenix_core::Result<Option<crate::ManagedSubagentRow>> {
+        self.repositories.managed_subagents.get_by_id(id).await
+    }
     async fn list(&self) -> phoenix_core::Result<Vec<crate::ManagedSubagentRow>> {
         self.repositories.managed_subagents.list().await
     }
@@ -987,16 +993,34 @@ impl crate::ManagedSubagentRepository for Store {
             .set_state(name, state)
             .await
     }
+    async fn set_state_by_id(&self, id: &str, state: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .managed_subagents
+            .set_state_by_id(id, state)
+            .await
+    }
     async fn set_checkpoint(&self, name: &str, checkpoint: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .managed_subagents
             .set_checkpoint(name, checkpoint)
             .await
     }
+    async fn set_checkpoint_by_id(&self, id: &str, checkpoint: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .managed_subagents
+            .set_checkpoint_by_id(id, checkpoint)
+            .await
+    }
     async fn set_result(&self, name: &str, result: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .managed_subagents
             .set_result(name, result)
+            .await
+    }
+    async fn set_result_by_id(&self, id: &str, result: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .managed_subagents
+            .set_result_by_id(id, result)
             .await
     }
 }

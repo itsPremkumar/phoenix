@@ -214,6 +214,131 @@ async fn bot_archive_route_archives_without_removing_the_delete_route() {
         .expect("remove isolated test database");
 }
 
+/// LIF3-3: `DELETE /api/agents/{name}` archived the bot, so `check` kept
+/// answering unavailable, re-creating the name hit the UNIQUE(owner, name)
+/// index (a 500, because the repository error never matched the "already
+/// exists" arm) and nothing could unarchive it. Delete must free the name and
+/// a duplicate must be a 409.
+#[tokio::test]
+async fn agent_delete_frees_the_name_and_a_duplicate_is_a_conflict() {
+    let (app, repositories, database) = external_app().await;
+
+    let created = request(
+        &app,
+        "POST",
+        "/api/agents",
+        Some(json!({"name": "sweep-agent", "soul": "you are a sweep agent"})),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let check = request(&app, "GET", "/api/agents/check?name=sweep-agent", None).await;
+    assert_eq!(check.status(), StatusCode::OK);
+    assert_eq!(json(check).await["available"], false);
+
+    // A second create while the row exists is a conflict, not a 500 from the
+    // unique index.
+    let duplicate = request(
+        &app,
+        "POST",
+        "/api/agents",
+        Some(json!({"name": "sweep-agent", "soul": "duplicate"})),
+    )
+    .await;
+    let duplicate_status = duplicate.status();
+    let duplicate_body = json(duplicate).await;
+    assert_eq!(
+        duplicate_status,
+        StatusCode::CONFLICT,
+        "a duplicate name must be a conflict, not a unique-index 500: {duplicate_body}"
+    );
+
+    // DELETE is a real delete: the row is gone and the name is usable again.
+    let deleted = request(&app, "DELETE", "/api/agents/sweep-agent", None).await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert_eq!(json(deleted).await["deleted"], true);
+    assert!(
+        repositories
+            .bots
+            .get_bot_by_name("sweep-agent")
+            .await
+            .expect("read bot")
+            .is_none(),
+        "delete must remove the row instead of archiving it"
+    );
+    let check = request(&app, "GET", "/api/agents/check?name=sweep-agent", None).await;
+    assert_eq!(
+        json(check).await["available"],
+        true,
+        "a deleted agent frees its name"
+    );
+    let recreated = request(
+        &app,
+        "POST",
+        "/api/agents",
+        Some(json!({"name": "sweep-agent", "soul": "recreated"})),
+    )
+    .await;
+    assert_eq!(
+        recreated.status(),
+        StatusCode::CREATED,
+        "the name must be re-creatable"
+    );
+
+    // An archived row still owns the name. Creating over it is a conflict with
+    // a way out, and DELETE purges the archived row.
+    let bot = repositories
+        .bots
+        .get_bot_by_name("sweep-agent")
+        .await
+        .expect("read bot")
+        .expect("the recreated bot exists");
+    let archived = request(
+        &app,
+        "POST",
+        &format!("/api/bots/{}/archive", bot.id),
+        Some(json!({"reason": "sweep cleanup"})),
+    )
+    .await;
+    assert_eq!(archived.status(), StatusCode::OK);
+
+    let over_archived = request(
+        &app,
+        "POST",
+        "/api/agents",
+        Some(json!({"name": "sweep-agent", "soul": "while archived"})),
+    )
+    .await;
+    let over_archived_status = over_archived.status();
+    let over_archived_body = json(over_archived).await;
+    assert_eq!(
+        over_archived_status,
+        StatusCode::CONFLICT,
+        "an archived row occupies the name; the answer must be a conflict, not a 500: {over_archived_body}"
+    );
+
+    let purged = request(&app, "DELETE", "/api/agents/sweep-agent", None).await;
+    assert_eq!(purged.status(), StatusCode::OK);
+    let recreated = request(
+        &app,
+        "POST",
+        "/api/agents",
+        Some(json!({"name": "sweep-agent", "soul": "after the archive"})),
+    )
+    .await;
+    assert_eq!(
+        recreated.status(),
+        StatusCode::CREATED,
+        "deleting the archived row frees the name"
+    );
+
+    repositories
+        .engine
+        .remove_database(&database)
+        .await
+        .expect("remove isolated test database");
+}
+
 #[tokio::test]
 async fn routine_get_and_update_routes_round_trip() {
     let (app, repositories, database) = external_app().await;

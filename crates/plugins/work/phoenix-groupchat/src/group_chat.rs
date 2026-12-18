@@ -280,6 +280,7 @@ async fn send_message(
         .await
         .map_err(storage_error)?;
     append_event(groups, &room, "message.posted", sender, content, json!({"message_id":message.id,"next_speakers":next,"thread_id":context.thread_id.as_ref().map(ToString::to_string)})).await?;
+    crate::live_events::publish_group_message(&room, &message);
     Ok(json!({"message_id":message.id,"room":room.name,"sender":sender,"next_speakers":next}))
 }
 

@@ -252,4 +252,141 @@ mod tests {
         }
         assert_eq!(SubagentState::parse("flying"), None);
     }
+
+    // Exhaustive property tests over the 12-state subagent lifecycle. The
+    // variant list names every state; adding one means extending it.
+
+    const ALL_SUBAGENT_STATES: [SubagentState; 12] = [
+        SubagentState::Created,
+        SubagentState::Routed,
+        SubagentState::Authorized,
+        SubagentState::Ready,
+        SubagentState::Running,
+        SubagentState::Verifying,
+        SubagentState::Completed,
+        SubagentState::Failed,
+        SubagentState::Cancelled,
+        SubagentState::Paused,
+        SubagentState::Resumed,
+        SubagentState::Closed,
+    ];
+
+    #[test]
+    fn subagent_terminal_states_have_no_successors() {
+        for state in ALL_SUBAGENT_STATES {
+            if state.is_terminal() {
+                assert!(
+                    state.allowed_targets().is_empty(),
+                    "terminal subagent state `{}` still has successors: {:?}",
+                    state.as_str(),
+                    state.allowed_targets()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn subagent_every_live_state_has_an_exit() {
+        for state in ALL_SUBAGENT_STATES {
+            if !state.is_terminal() {
+                assert!(
+                    !state.allowed_targets().is_empty(),
+                    "live subagent state `{}` is a dead end",
+                    state.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn subagent_parse_and_display_round_trip() {
+        for state in ALL_SUBAGENT_STATES {
+            let displayed = state.to_string();
+            assert_eq!(
+                SubagentState::parse(&displayed),
+                Some(state),
+                "subagent state `{displayed}` must round-trip through parse"
+            );
+        }
+    }
+
+    #[test]
+    fn subagent_can_transition_to_agrees_with_the_table() {
+        for from in ALL_SUBAGENT_STATES {
+            for to in ALL_SUBAGENT_STATES {
+                assert_eq!(
+                    from.can_transition_to(to),
+                    from.allowed_targets().contains(&to),
+                    "subagent transition {} -> {} disagrees with allowed_targets",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn subagent_transition_accepts_exactly_the_table() {
+        for from in ALL_SUBAGENT_STATES {
+            for to in ALL_SUBAGENT_STATES {
+                assert_eq!(
+                    from.transition(to).is_ok(),
+                    from.can_transition_to(to),
+                    "subagent transition {} -> {} disagrees with can_transition_to",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn subagent_every_state_is_reachable_from_created() {
+        let mut reached = vec![SubagentState::Created];
+        let mut queue = std::collections::VecDeque::from([SubagentState::Created]);
+        while let Some(state) = queue.pop_front() {
+            for &next in state.allowed_targets() {
+                if !reached.contains(&next) {
+                    reached.push(next);
+                    queue.push_back(next);
+                }
+            }
+        }
+        for state in ALL_SUBAGENT_STATES {
+            assert!(
+                reached.contains(&state),
+                "subagent state `{}` is unreachable from `created`",
+                state.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn subagent_terminal_state_is_sealed() {
+        assert!(
+            ALL_SUBAGENT_STATES
+                .iter()
+                .any(|state| state.is_terminal()),
+            "the subagent lifecycle must have at least one terminal state"
+        );
+        for from in ALL_SUBAGENT_STATES {
+            if !from.is_terminal() {
+                continue;
+            }
+            for to in ALL_SUBAGENT_STATES {
+                assert!(
+                    !from.can_transition_to(to),
+                    "terminal subagent state `{}` can still move to `{}`",
+                    from.as_str(),
+                    to.as_str()
+                );
+                assert!(
+                    from.transition(to).is_err(),
+                    "terminal subagent state `{}` accepted a transition to `{}`",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
 }

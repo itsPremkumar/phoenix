@@ -44,6 +44,10 @@ pub fn router() -> Router<AppState> {
             get(get_kill_switch).post(set_kill_switch),
         )
         .route("/api/bots/{bot_id}", get(get_bot).patch(patch_bot).delete(delete_bot))
+        .route(
+            "/api/bots/{bot_id}/memory",
+            get(bot_memory).delete(clear_bot_memory),
+        )
         .route("/api/bots/{bot_id}/archive", post(archive_bot))
         .route("/api/bots/{bot_id}/state", post(transition_bot))
         .route("/api/bots/{bot_id}/pause", post(pause_bot))
@@ -905,7 +909,7 @@ async fn auto_forge_bot(
             skills: &spec.skills,
             budget: None,
             max_concurrency: 2,
-            metadata: Some(&json!({"forged_by": "phoenix.auto_forge", "prompt": input.prompt, "at": chrono::Utc::now()})),
+            metadata: Some(&json!({"forged_by": "phoenix.auto_forge", "memory_scope": "bot", "prompt": input.prompt, "at": chrono::Utc::now()})),
             actor: ACTOR,
         })
         .await
@@ -1622,6 +1626,255 @@ async fn read_message(
         Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
         Err(error) => phoenix_error(error),
     }
+}
+
+/// Default page size for the two per-bot memory lists.
+const BOT_MEMORY_DEFAULT_LIMIT: usize = 50;
+
+/// Upper bound for the facts read window; it matches the semantic repository's
+/// own `list_semantic` clamp, so a wider window cannot return more rows.
+const BOT_MEMORY_MAX_FACT_SCAN: usize = 2_000;
+
+#[derive(Deserialize)]
+struct BotMemoryQuery {
+    limit: Option<usize>,
+    fact_limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearBotMemoryRequest {
+    /// Must repeat the bot's id or name: clearing is destructive and the
+    /// caller must name what it is clearing.
+    confirm: String,
+}
+
+struct BotMemoryTarget {
+    bot: BotRow,
+    scope: phoenix_bot::BotMemoryScope,
+    key: String,
+    /// `declared` when the profile named a recognized scope, `default` when
+    /// the private per-bot scope was derived from the bot id.
+    source: &'static str,
+}
+
+/// The effective scope, its storage key and where it came from, for one bot
+/// profile. The key rule lives in [`phoenix_bot::BotProfile::memory_scope_key`].
+fn resolved_bot_memory_scope(
+    profile: &phoenix_bot::BotProfile,
+) -> (phoenix_bot::BotMemoryScope, String, &'static str) {
+    let declared = profile.declared_memory_scope();
+    let parsed = declared
+        .as_deref()
+        .and_then(phoenix_bot::BotMemoryScope::parse_declared);
+    let source = if parsed.is_some() { "declared" } else { "default" };
+    let scope = parsed.unwrap_or_default();
+    (scope, profile.memory_scope_key(), source)
+}
+
+/// Whether a destructive request named the bot it is about: the exact id, or
+/// the name in any case. An empty confirm never matches.
+fn confirm_names_bot(confirm: &str, bot_id: &str, bot_name: &str) -> bool {
+    let confirm = confirm.trim();
+    !confirm.is_empty() && (confirm == bot_id || confirm.eq_ignore_ascii_case(bot_name))
+}
+
+/// Resolve a bot for the calling owner and its effective memory scope.
+///
+/// The scope is the same one a bot-mode turn uses: the declared variant
+/// (`bot`, `project:<id>`, `shared:<name>`, `workspace`) or, when none is
+/// declared, the private `bot:<id>` default - never the operator's workspace
+/// scope by accident.
+async fn bot_memory_target(
+    state: &AppState,
+    principal: &Principal,
+    reference: &str,
+) -> Result<BotMemoryTarget, Response> {
+    let owner = crate::memory_owner_for_principal(principal);
+    let bots = state.bots().scoped_to(&owner);
+    let bot = match bots.get_bot(reference).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => match bots.get_bot_by_name(reference).await {
+            Ok(Some(bot)) => bot,
+            Ok(None) => return Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
+            Err(error) => return Err(phoenix_error(error)),
+        },
+        Err(error) => return Err(phoenix_error(error)),
+    };
+    let (scope, key, source) = resolved_bot_memory_scope(&phoenix_bot::profile_from_row(&bot));
+    Ok(BotMemoryTarget {
+        bot,
+        scope,
+        key,
+        source,
+    })
+}
+
+fn semantic_fact_json(row: &phoenix_storage_surrealdb::SemanticRow) -> Value {
+    json!({
+        "id": row.id,
+        "scope": row.scope,
+        "tier": "semantic",
+        "subject": row.subject,
+        "predicate": row.predicate,
+        "object": row.object,
+        "content": row.content,
+        "state": row.state,
+        "confidence": row.confidence,
+        "sources": serde_json::from_str::<Value>(&row.sources).unwrap_or(json!([])),
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "superseded_by": row.superseded_by,
+    })
+}
+
+fn is_live_fact_state(state: &str) -> bool {
+    matches!(state, "asserted" | "supported" | "active")
+}
+
+/// Live semantic facts for one scope. Refuted and superseded rows are history,
+/// so the read window widens until `limit` live rows are found instead of
+/// letting a page of dead rows hide the live facts behind it.
+async fn live_facts(
+    repository: &std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    scope: &str,
+    limit: usize,
+) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::SemanticRow>> {
+    let mut window = limit;
+    loop {
+        let rows = repository.list_semantic(scope, window).await?;
+        let fetched = rows.len();
+        let live: Vec<_> = rows
+            .into_iter()
+            .filter(|row| is_live_fact_state(&row.state))
+            .take(limit)
+            .collect();
+        if live.len() >= limit || fetched < window || window >= BOT_MEMORY_MAX_FACT_SCAN {
+            return Ok(live);
+        }
+        window = window.saturating_mul(2).min(BOT_MEMORY_MAX_FACT_SCAN);
+    }
+}
+
+async fn bot_memory(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+    Query(query): Query<BotMemoryQuery>,
+) -> Response {
+    let target = match bot_memory_target(&state, &principal, &bot_id).await {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let memory = state
+        .memory
+        .for_owner(&crate::memory_owner_for_principal(&principal));
+    let limit = resolved_limit(query.limit, BOT_MEMORY_DEFAULT_LIMIT);
+    let fact_limit = resolved_limit(query.fact_limit, BOT_MEMORY_DEFAULT_LIMIT);
+
+    let items = match memory.list_all(&target.key, limit).await {
+        Ok(items) => items,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
+    };
+    // The count is measured, not inferred from the page: a COUNT failure is
+    // an error, never a zero or a page size dressed up as a total.
+    let item_count = match memory.count(&target.key).await {
+        Ok(count) => count,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
+    };
+    let repository = memory.repository();
+    let facts = match live_facts(&repository, &target.key, fact_limit).await {
+        Ok(facts) => facts,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let item_data: Vec<Value> = items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap_or(Value::Null))
+        .collect();
+    let returned = item_data.len();
+    let fact_data: Vec<Value> = facts.iter().map(semantic_fact_json).collect();
+    Json(json!({
+        "bot": {"id": target.bot.id, "name": target.bot.name},
+        "scope": {
+            "declared": target.scope.as_declared(),
+            "key": target.key,
+            "source": target.source,
+        },
+        "items": {
+            "data": item_data,
+            "count": item_count,
+            "returned": returned,
+            "limit": limit,
+            "truncated": item_count > returned,
+        },
+        "facts": {
+            "data": fact_data,
+            "returned": fact_data.len(),
+            "limit": fact_limit,
+            "truncated": fact_data.len() == fact_limit,
+            "count": Value::Null,
+            "count_basis": "not measured: only the returned page and the limit are known",
+        },
+    }))
+    .into_response()
+}
+
+async fn clear_bot_memory(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+    Json(input): Json<ClearBotMemoryRequest>,
+) -> Response {
+    let target = match bot_memory_target(&state, &principal, &bot_id).await {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    // The operator's workspace memory is never a bot's to clear, even when the
+    // bot explicitly declared that scope.
+    if target.scope.is_operator_scope() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "bot `{}` resolves to the operator workspace scope; it cannot be cleared on the bot's behalf",
+                target.bot.name
+            ),
+        );
+    }
+    let confirm = input.confirm.trim();
+    if !confirm_names_bot(confirm, &target.bot.id, &target.bot.name) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "confirm must repeat the bot's id `{}` or name `{}`",
+                target.bot.id, target.bot.name
+            ),
+        );
+    }
+    let memory = state
+        .memory
+        .for_owner(&crate::memory_owner_for_principal(&principal));
+    let tiers = match memory.clear_scope(&target.key).await {
+        Ok(tiers) => tiers,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
+    };
+    let cleared: usize = tiers.iter().map(|(_, count)| count).sum();
+    Json(json!({
+        "cleared": cleared,
+        "tiers": tiers
+            .iter()
+            .map(|(tier, count)| json!({"tier": tier, "cleared": count}))
+            .collect::<Vec<_>>(),
+        "scope": target.key,
+        "bot": target.bot.id,
+        "declared": target.scope.as_declared(),
+    }))
+    .into_response()
 }
 
 async fn ack_message(
@@ -3670,6 +3923,63 @@ async fn review_swarm_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bot_profile(id: &str, declared: Option<&str>) -> phoenix_bot::BotProfile {
+        phoenix_bot::BotProfile {
+            id: id.to_string(),
+            name: format!("name-{id}"),
+            metadata: declared.map(|scope| json!({"memory_scope": scope})),
+            ..phoenix_bot::BotProfile::default()
+        }
+    }
+
+    #[test]
+    fn a_bot_without_a_declared_scope_is_reported_as_the_private_default() {
+        let (scope, key, source) = resolved_bot_memory_scope(&bot_profile("bot-1", None));
+        assert_eq!(scope, phoenix_bot::BotMemoryScope::Bot);
+        assert_eq!(key, "bot:bot-1");
+        assert_eq!(
+            source, "default",
+            "a derived scope must say it was derived, not declared"
+        );
+    }
+
+    #[test]
+    fn every_declared_scope_variant_is_reported_as_declared() {
+        for (declared, expected_key) in [
+            ("bot", "bot:bot-1"),
+            ("project:alpha", "project:alpha"),
+            ("shared:research", "shared:research"),
+            ("workspace", "workspace"),
+        ] {
+            let (_, key, source) = resolved_bot_memory_scope(&bot_profile("bot-1", Some(declared)));
+            assert_eq!(key, expected_key, "declared {declared}");
+            assert_eq!(source, "declared", "declared {declared}");
+        }
+    }
+
+    #[test]
+    fn an_unrecognized_declaration_is_reported_as_the_default() {
+        let (scope, key, source) = resolved_bot_memory_scope(&bot_profile("bot-1", Some("typo")));
+        assert_eq!(scope, phoenix_bot::BotMemoryScope::Bot);
+        assert_eq!(key, "bot:bot-1");
+        assert_eq!(
+            source, "default",
+            "an unparsable declaration is not a declaration"
+        );
+    }
+
+    #[test]
+    fn clearing_requires_the_bot_to_be_named() {
+        assert!(confirm_names_bot("bot-1", "bot-1", "Alpha"));
+        assert!(confirm_names_bot("  alpha  ", "bot-1", "Alpha"));
+        assert!(!confirm_names_bot("", "bot-1", "Alpha"));
+        assert!(!confirm_names_bot("   ", "bot-1", "Alpha"));
+        assert!(
+            !confirm_names_bot("beta", "bot-1", "Alpha"),
+            "another bot's name must never confirm this clear"
+        );
+    }
 
     #[test]
     fn starting_a_swarm_activates_only_a_planning_goal() {

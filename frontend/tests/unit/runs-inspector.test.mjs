@@ -121,6 +121,12 @@ const a11yRef = emit(
   "a11y",
   `export function useFocusTrap() {} export function useScrollLock() {}`
 );
+// ui.tsx renders the shared tab pill from primitives/Tabs; the inspector's
+// tablist is stubbed, so the shared pieces only have to resolve.
+const tabsRef = emit(
+  "tabs",
+  `export const TAB_FOCUS = ""; export const TAB_DISABLED = ""; export function TabCount(props) { return props.count; }`
+);
 // The inspector now opens with the shared page patterns from the
 // `@/components/patterns` barrel. The real patterns have their own behaviour
 // suite (`page-patterns.test.mjs`); this stub renders the slots the inspector
@@ -150,7 +156,7 @@ export function StateBoundary(props) {
 }
 `
 );
-const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef } }));
+const uiRef = emit("ui", compile("../../src/components/ui.tsx", { jsx: true, specifiers: { ...jsxRuntime, "@/lib/a11y": a11yRef, "./primitives/Tabs": tabsRef } }));
 const toolPillRef = emit(
   "ToolPill",
   compile("../../src/components/ToolPill.tsx", { jsx: true, specifiers: { ...jsxRuntime, "lucide-react": lucide, "@/lib/ui-catalog": uiCatalogRef } })
@@ -1698,4 +1704,36 @@ test("the embedded inspector re-selects when its host picks another run", async 
     requests.some((request) => request.includes("/runs/r-2")),
     "the host's new selection must be read, not the first run again"
   );
+});
+
+/* ══ 14. Embedded: no second page header, no nested scroll container ═══════ */
+
+test("the embedded inspector renders no second page header and no nested scroller", () => {
+  // `RunsSection` mounts this inside its own page (showPicker={false}), so the
+  // page already owns the h1 and the scroll region. The embedded render used to
+  // repeat both: two h1 page headers and a scroller inside a scroller.
+  const embedded = renderToStaticMarkup(
+    createElement(RunInspectorSection, { threadId: "t-1", runId: "r-1", showPicker: false })
+  );
+  assert.doesNotMatch(embedded, /data-stub="page-header"/, "the host page owns the page header");
+  assert.doesNotMatch(embedded, /workspace-section flex-1 min-h-0 overflow-y-auto/, "the host page owns the scroll container");
+  assert.match(embedded, /Run inspector/, "the embedded region is still named");
+  assert.match(embedded, /<h2[^>]*>Run inspector<\/h2>/, "it is a section heading, not a second h1");
+
+  // The standalone workspace view keeps its own page chrome.
+  const standalone = renderToStaticMarkup(createElement(RunInspectorSection, { threadId: "t-1" }));
+  assert.match(standalone, /data-stub="page-header"/);
+  assert.match(standalone, /workspace-section flex-1 min-h-0 overflow-y-auto/);
+});
+
+test("the embedded inspector with no conversation also skips the page chrome", () => {
+  const embedded = renderToStaticMarkup(
+    createElement(RunInspectorSection, { threadId: null, showPicker: false })
+  );
+  assert.doesNotMatch(embedded, /data-stub="page-header"/);
+  assert.doesNotMatch(embedded, /workspace-section/);
+  assert.match(embedded, /No conversation selected/);
+
+  const standalone = renderToStaticMarkup(createElement(RunInspectorSection, { threadId: null }));
+  assert.match(standalone, /data-stub="page-header"/);
 });

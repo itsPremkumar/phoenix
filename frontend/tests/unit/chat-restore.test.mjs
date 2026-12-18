@@ -132,7 +132,10 @@ test("ChatView restores the saved model through the keep-or-report decision", ()
 });
 
 test("a thread the server no longer knows is cleared, not left selected to poll forever", () => {
-  assert.match(source, /!history\.ok && history\.status === 404/);
+  // The verdict is the shared unusable-thread predicate (400 and 404), not a
+  // literal 404 check: a malformed id is just as dead as a deleted thread, and
+  // this test pins that the dead id is recovered instead of polled forever.
+  assert.match(source, /!history\.ok && isUnusableThreadStatus\(history\.status\)/);
   assert.match(source, /setActiveThreadId\(null\)/);
   assert.match(source, /removeLocalThread\(threadId\)/);
   // The URL is persisted state too: dropping the id only in memory would

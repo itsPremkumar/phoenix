@@ -123,6 +123,11 @@ impl TreeLevel {
 pub const MAX_TREE_ITEMS: usize = 1_000;
 pub const MAX_TREE_DEPTH: usize = 4;
 
+/// Page size and page bound for one scope clear: at most 20,000 rows per tier
+/// per request, so a concurrent writer cannot keep the loop alive forever.
+const SCOPE_CLEAR_PAGE: usize = 200;
+const MAX_SCOPE_CLEAR_PAGES: usize = 100;
+
 impl MemoryService {
     pub fn owner_id(&self) -> String {
         self.store
@@ -1569,6 +1574,81 @@ impl MemoryService {
             .filter(|(memory_type, _)| self.retrieval_enabled(*memory_type))
             .map(|(_, count)| count)
             .sum())
+    }
+
+    /// Withdraw every memory record stored under one scope.
+    ///
+    /// The tiers that key rows by scope are cleared: the canonical items (in
+    /// every state, with their vectors and relations) and the semantic facts.
+    /// The returned pairs are the measured per-tier counts, not estimates.
+    /// Other tier tables are separate projections and are not claimed here.
+    pub async fn clear_scope(&self, scope: &str) -> Result<Vec<(String, usize)>> {
+        let scope = scope.trim();
+        if scope.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "memory scope must not be empty".into(),
+            ));
+        }
+        let mut cleared = Vec::new();
+        let mut items = 0usize;
+        for _ in 0..MAX_SCOPE_CLEAR_PAGES {
+            let rows = self
+                .store
+                .list_memory_records(
+                    &phoenix_storage_surrealdb::MemoryRecordFilter {
+                        scope: Some(scope.to_string()),
+                        live_only: false,
+                        ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
+                    },
+                    SCOPE_CLEAR_PAGE,
+                )
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            for row in rows {
+                if self.store.delete_memory_record(&row.id).await? {
+                    items += 1;
+                }
+            }
+        }
+        cleared.push(("items".to_string(), items));
+
+        let mut facts = 0usize;
+        for _ in 0..MAX_SCOPE_CLEAR_PAGES {
+            let rows = self.store.list_semantic(scope, SCOPE_CLEAR_PAGE).await?;
+            if rows.is_empty() {
+                break;
+            }
+            for row in rows {
+                if self.store.delete_semantic(&row.id).await? {
+                    facts += 1;
+                }
+            }
+        }
+        cleared.push(("facts".to_string(), facts));
+
+        // A concurrent writer (or a bounded loop) can leave rows behind; say so
+        // instead of reporting a clean clear.
+        let remaining_items = self
+            .store
+            .list_memory_records(
+                &phoenix_storage_surrealdb::MemoryRecordFilter {
+                    scope: Some(scope.to_string()),
+                    live_only: false,
+                    ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
+                },
+                1,
+            )
+            .await?;
+        let remaining_facts = self.store.list_semantic(scope, 1).await?;
+        if !remaining_items.is_empty() || !remaining_facts.is_empty() {
+            return Err(PhoenixError::Unavailable(format!(
+                "memory scope `{scope}` is still not empty after clearing {} items and {} facts; retry",
+                items, facts
+            )));
+        }
+        Ok(cleared)
     }
 
     pub fn classify_query(&self, query: &str) -> crate::agentic_router::AgenticQueryStrategy {

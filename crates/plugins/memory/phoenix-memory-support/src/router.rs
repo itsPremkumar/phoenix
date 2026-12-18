@@ -22,14 +22,18 @@ struct ScopeQuery {
     scope: Option<String>,
 }
 
-fn scope_of(query: &ScopeQuery) -> String {
-    query
-        .scope
-        .as_deref()
+/// One scope resolution for every `/v1` handler: a missing, blank or
+/// whitespace-only scope means the runtime default, never a second key that
+/// the runtime would not read.
+fn normalize_scope(scope: Option<&str>) -> &str {
+    scope
         .map(str::trim)
         .filter(|scope| !scope.is_empty())
         .unwrap_or(DEFAULT_MEMORY_SCOPE)
-        .to_string()
+}
+
+fn scope_of(query: &ScopeQuery) -> String {
+    normalize_scope(query.scope.as_deref()).to_string()
 }
 
 /// One wire shape for per-type counts: `[{tier, count}]` with the same
@@ -135,7 +139,7 @@ async fn recall_handler(
     use crate::strategies::{MemoryServiceRecaller, MemoryStrategy, RecallQuery, StrategyRecaller};
 
     let limit = payload.limit.unwrap_or(10);
-    let scope = payload.scope.as_deref().unwrap_or("default");
+    let scope = normalize_scope(payload.scope.as_deref());
 
     let mut strat_query = RecallQuery::new(&state.service.owner_id(), &payload.query);
     strat_query.workspace = scope.to_string();
@@ -183,7 +187,7 @@ async fn remember_handler(
         .as_deref()
         .or(payload.kind.as_deref())
         .unwrap_or("semantic");
-    let scope = payload.scope.as_deref().unwrap_or("default");
+    let scope = normalize_scope(payload.scope.as_deref());
     let mem_type = payload
         .kind
         .as_deref()
@@ -289,7 +293,7 @@ async fn consolidate_handler(
         crate::lifecycle_jobs::runner::run_owner_pass(
             state.service.repository(),
             &state.service.owner_id(),
-            "default",
+            DEFAULT_MEMORY_SCOPE,
         )
         .await
         .ok()
@@ -347,10 +351,31 @@ mod tests {
         substrate_error: Option<String>,
         overview_scopes: Arc<Mutex<Vec<String>>>,
         search_scopes: Arc<Mutex<Vec<Option<String>>>>,
+        records: Arc<Mutex<Vec<MemoryRow>>>,
     }
 
     fn poisoned(what: &str) -> PhoenixError {
         PhoenixError::Internal(format!("{what} log lock poisoned"))
+    }
+
+    impl FakeMemoryRepository {
+        /// The rows a scoped read would see: what the test staged plus what was
+        /// written through the router, filtered by the requested scope exactly
+        /// like the real repository's scoped queries.
+        fn rows_in_scope(&self, scope: Option<&str>) -> Result<Vec<MemoryRow>> {
+            let mut rows = self.search_rows.clone();
+            rows.extend(
+                self.records
+                    .lock()
+                    .map_err(|_| poisoned("record"))?
+                    .iter()
+                    .cloned(),
+            );
+            Ok(rows
+                .into_iter()
+                .filter(|row| scope.is_none_or(|scope| row.scope == scope))
+                .collect())
+        }
     }
 
     #[async_trait]
@@ -359,7 +384,11 @@ mod tests {
             Arc::new(self.clone())
         }
 
-        async fn insert_memory_record(&self, _row: &MemoryRow, _index_body: &str) -> Result<()> {
+        async fn insert_memory_record(&self, row: &MemoryRow, _index_body: &str) -> Result<()> {
+            self.records
+                .lock()
+                .map_err(|_| poisoned("record"))?
+                .push(row.clone());
             Ok(())
         }
 
@@ -408,7 +437,7 @@ mod tests {
                 .lock()
                 .map_err(|_| poisoned("search scope"))?
                 .push(scope.map(str::to_string));
-            Ok(self.search_rows.clone())
+            self.rows_in_scope(scope)
         }
 
         async fn search_memory(
@@ -421,7 +450,7 @@ mod tests {
                 .lock()
                 .map_err(|_| poisoned("search scope"))?
                 .push(scope.map(str::to_string));
-            Ok(self.search_rows.clone())
+            self.rows_in_scope(scope)
         }
 
         async fn recall_substrate_records(
@@ -580,5 +609,99 @@ mod tests {
 
         assert_eq!(error.0, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(error.1.contains("the memory store is down"));
+    }
+
+    fn remember_request(content: &str) -> RememberRequest {
+        RememberRequest {
+            content: content.to_string(),
+            kind: None,
+            scope: None,
+            category: None,
+            pillar: None,
+            about: None,
+            source_kind: None,
+            confidence: None,
+        }
+    }
+
+    fn recall_without_scope(query: &str) -> RecallRequest {
+        RecallRequest {
+            query: query.to_string(),
+            limit: Some(10),
+            scope: None,
+            strategy: None,
+            category: None,
+            about: None,
+            include_uncertain: false,
+        }
+    }
+
+    fn recalled_contents(body: &Value) -> Vec<String> {
+        body["items"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|hit| hit["item"]["content"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// MEMM-5: the `/v1` handlers defaulted a missing scope to `default` while
+    /// the runtime stores under `workspace`, so a plugin write and a plugin
+    /// read each saw a scope the runtime never used. A no-scope remember must
+    /// round-trip through a no-scope recall in the one runtime scope.
+    #[tokio::test]
+    async fn a_no_scope_remember_round_trips_through_a_no_scope_recall() {
+        let state = state_with(FakeMemoryRepository::default());
+
+        let Json(stored) = remember_handler(
+            State(state.clone()),
+            Json(remember_request("the deployment pipeline runs cargo build")),
+        )
+        .await
+        .expect("a no-scope remember should succeed");
+        assert_eq!(
+            stored["item"]["scope"], DEFAULT_MEMORY_SCOPE,
+            "a no-scope write must land in the scope the runtime reads"
+        );
+
+        let Json(recalled) = recall_handler(
+            State(state.clone()),
+            Json(recall_without_scope("deployment pipeline")),
+        )
+        .await
+        .expect("a no-scope recall should succeed");
+        assert!(
+            recalled_contents(&recalled)
+                .iter()
+                .any(|content| content == "the deployment pipeline runs cargo build"),
+            "the no-scope recall must return the no-scope remember: {recalled}"
+        );
+
+        // The reverse direction: what the runtime writes under its own default
+        // is visible to the plugin's no-scope recall.
+        state
+            .service
+            .remember(
+                MemoryType::Semantic,
+                DEFAULT_MEMORY_SCOPE,
+                "the runtime stores this fact",
+            )
+            .await
+            .expect("the runtime write should succeed");
+        let Json(recalled) = recall_handler(
+            State(state),
+            Json(recall_without_scope("runtime stores fact")),
+        )
+        .await
+        .expect("a no-scope recall should succeed");
+        assert!(
+            recalled_contents(&recalled)
+                .iter()
+                .any(|content| content == "the runtime stores this fact"),
+            "a record the runtime wrote under its default must be recalled without a scope: {recalled}"
+        );
     }
 }

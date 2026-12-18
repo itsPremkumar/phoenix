@@ -1,6 +1,6 @@
 //! EXPLAIN regression tests for the hot queries (Task 9).
 //!
-//! Every case is one of the top query shapes from
+//! Every case is one of the hot query shapes from
 //! `docs/consolidation/audits/surrealdb-query-patterns.md`, run against the
 //! isolated external SurrealDB service through
 //! `powershell/tests/Run-IsolatedDbTests.ps1`. Each case seeds representative
@@ -141,6 +141,105 @@ async fn case_messages_by_thread(engine: &SurrealEngine) {
     )
     .await;
     assert_no_table_scan(&plan);
+}
+
+/// session_search.rs: the two bounded owner-scoped reads used for each summary
+/// batch, with the aggregate staying on the thread/owner/created index.
+async fn case_session_summary_batch(engine: &SurrealEngine) {
+    seed(
+        engine,
+        "CREATE thread:explain_summary_a CONTENT { record_id: 'explain_summary_a', owner_id: $owner, title: 'first', workspace: 'workspace', created_at: time::now(), updated_at: time::now() };
+         CREATE thread:explain_summary_b CONTENT { record_id: 'explain_summary_b', owner_id: $owner, title: 'second', workspace: 'workspace', created_at: time::now(), updated_at: time::now() };
+         CREATE thread:explain_summary_other CONTENT { record_id: 'explain_summary_other', owner_id: $other, title: 'other', workspace: 'workspace', created_at: time::now(), updated_at: time::now() };
+         CREATE message:explain_summary_msg_a CONTENT { record_id: 'explain_summary_msg_a', owner_id: $owner, thread_id: thread:explain_summary_a, role: 'user', parts: 'first', created_at: time::now() };
+         CREATE message:explain_summary_msg_b CONTENT { record_id: 'explain_summary_msg_b', owner_id: $owner, thread_id: thread:explain_summary_b, role: 'assistant', parts: 'second', created_at: time::now() };",
+        vec![("owner", value(OWNER)), ("other", value(OTHER_OWNER))],
+    )
+    .await;
+
+    let thread_plan = assert_uses_index(
+        engine,
+        "SELECT record_id, title, workspace, updated_at FROM thread \
+         WHERE owner_id = $owner AND record_id IN $thread_ids;",
+        vec![
+            ("owner", value(OWNER)),
+            (
+                "thread_ids",
+                value(vec!["explain_summary_a", "explain_summary_b"]),
+            ),
+        ],
+        "thread_owner_record",
+    )
+    .await;
+    assert_no_table_scan(&thread_plan);
+
+    let message_plan = assert_uses_index(
+        engine,
+        "SELECT thread_id, count() AS count, time::max(created_at) AS last_message_at \
+         FROM message WHERE owner_id = $owner AND thread_id IN $threads \
+         GROUP BY thread_id;",
+        vec![
+            ("owner", value(OWNER)),
+            (
+                "threads",
+                value(vec![
+                    surrealdb::types::RecordId::new("thread", "explain_summary_a"),
+                    surrealdb::types::RecordId::new("thread", "explain_summary_b"),
+                ]),
+            ),
+        ],
+        "message_thread_owner_created",
+    )
+    .await;
+    assert_no_table_scan(&message_plan);
+
+    let before_plan = assert_uses_index(
+        engine,
+        "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
+         WHERE owner_id = $owner AND thread_id = $thread \
+         AND (created_at < $created_at OR (created_at = $created_at AND record_id < $record_id)) \
+         ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
+        vec![
+            (
+                "thread",
+                value(surrealdb::types::RecordId::new(
+                    "thread",
+                    "explain_messages",
+                )),
+            ),
+            ("owner", value(OWNER)),
+            ("created_at", value(surrealdb::types::Datetime::now())),
+            ("record_id", value("explain_msg_b")),
+            ("limit", value(10)),
+        ],
+        "message_thread_owner_created",
+    )
+    .await;
+    assert_no_table_scan(&before_plan);
+
+    let after_plan = assert_uses_index(
+        engine,
+        "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
+         WHERE owner_id = $owner AND thread_id = $thread \
+         AND (created_at > $created_at OR (created_at = $created_at AND record_id > $record_id)) \
+         ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+        vec![
+            (
+                "thread",
+                value(surrealdb::types::RecordId::new(
+                    "thread",
+                    "explain_messages",
+                )),
+            ),
+            ("owner", value(OWNER)),
+            ("created_at", value(surrealdb::types::Datetime::now())),
+            ("record_id", value("explain_msg_b")),
+            ("limit", value(10)),
+        ],
+        "message_thread_owner_created",
+    )
+    .await;
+    assert_no_table_scan(&after_plan);
 }
 
 /// core.rs claim loop: ready candidates for one owner. The planner picks
@@ -338,7 +437,7 @@ async fn case_graph_lookup(engine: &SurrealEngine) {
     assert_no_table_scan(&plan);
 }
 
-/// The ten hottest query shapes from the query-pattern audit, all against one
+/// The tracked hot query shapes from the query-pattern audit, all against one
 /// isolated store. A case that starts scanning fails with the plan text.
 #[tokio::test]
 async fn hot_queries_are_planned_as_index_scans() {
@@ -350,6 +449,7 @@ async fn hot_queries_are_planned_as_index_scans() {
     case_run_list(engine).await;
     case_thread_list(engine).await;
     case_messages_by_thread(engine).await;
+    case_session_summary_batch(engine).await;
     case_task_claim(engine).await;
     case_usage_rollup(engine).await;
     case_memory_recall(engine).await;

@@ -1152,11 +1152,19 @@ impl DelegationSwitch {
         Ok(())
     }
 
-    pub fn request_rebuild(&self, session_key: &str) {
+    /// Records a one-shot rebuild for `session_key`, answering whether it was
+    /// recorded. A blank key can never match a session, so it is refused
+    /// instead of being stored as an entry that silently never fires.
+    pub fn request_rebuild(&self, session_key: &str) -> bool {
+        let session_key = session_key.trim();
+        if session_key.is_empty() {
+            return false;
+        }
         self.rebuild_requests
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_key.to_string());
+        true
     }
 
     pub fn take_rebuild(&self, session_key: &str) -> bool {
@@ -1590,6 +1598,23 @@ mod tests {
         assert!(
             !switch.take_rebuild("session-a"),
             "the rebuild request is one-shot"
+        );
+    }
+
+    #[test]
+    fn a_blank_rebuild_request_is_refused_instead_of_stored() {
+        let switch = DelegationSwitch::new(DEFAULT_BACKEND);
+        assert!(!switch.request_rebuild(""));
+        assert!(!switch.request_rebuild("   "));
+        assert!(!switch.take_rebuild(""), "nothing was recorded for a blank key");
+        assert!(
+            !switch.take_rebuild("   "),
+            "nothing was recorded for a whitespace key"
+        );
+        assert!(switch.request_rebuild(" session-a "));
+        assert!(
+            switch.take_rebuild("session-a"),
+            "the key is stored trimmed, so the session that asks for it matches"
         );
     }
 

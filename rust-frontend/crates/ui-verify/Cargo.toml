@@ -1,0 +1,22 @@
+[package]
+name = "ui-verify"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+egui = { workspace = true, features = ["serde"] }
+egui_kittest = { workspace = true, features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+regex = "1"
+serde = { workspace = true }
+serde_json = "1"
+ui-core = { path = "../ui-core" }
+ui-design = { path = "../ui-design" }
+ui-sections = { path = "../ui-sections" }
+
+[lints]
+workspace = true

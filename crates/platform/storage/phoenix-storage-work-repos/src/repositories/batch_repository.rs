@@ -161,6 +161,13 @@ impl SurrealBatchRepository {
             TaskOutcome::Failed { error } => ("failed", error.map(str::to_owned), 0, 1),
             TaskOutcome::Cancelled => ("cancelled", Some("Cancelled by request".to_owned()), 0, 0),
         };
+        // A cancelled task is neither a completion nor a failure, but it still
+        // closes the batch. When it is the last open task the batch ends as
+        // `cancelled`, not `completed` - the state must say what happened.
+        let terminal = match outcome {
+            TaskOutcome::Cancelled => "cancelled",
+            TaskOutcome::Completed | TaskOutcome::Failed { .. } => "completed",
+        };
         self.engine.transaction(move |tx| Box::pin(async move {
             let mut response = tx.query("SELECT * FROM $batch WHERE owner_id = $owner AND state IN ['planning','running'];")
                 .bind(("batch", value(batch.clone()))).bind(("owner", value(owner.clone()))).await
@@ -177,10 +184,11 @@ impl SurrealBatchRepository {
                 .bind(("owner", value(owner.clone()))).bind(("batch_key", value(batch_key))).await
                 .map_err(query_error)?.check().map_err(query_error)?;
             let remaining = response.take::<Vec<Count>>(0).map_err(query_error)?.first().map_or(0, |row| row.total);
-            let mut response = tx.query("UPDATE $batch SET completed += $completed, failed += $failed, state = IF $remaining = 0 { 'completed' } ELSE { state }, ended_at = IF $remaining = 0 { $now } ELSE { ended_at } WHERE owner_id = $owner AND state IN ['planning','running'] RETURN AFTER;")
+            let mut response = tx.query("UPDATE $batch SET completed += $completed, failed += $failed, state = IF $remaining = 0 { $terminal } ELSE { state }, ended_at = IF $remaining = 0 { $now } ELSE { ended_at } WHERE owner_id = $owner AND state IN ['planning','running'] RETURN AFTER;")
                 .bind(("batch", value(batch))).bind(("owner", value(owner)))
                 .bind(("completed", value(completed))).bind(("failed", value(failed)))
-                .bind(("remaining", value(remaining))).bind(("now", value(chrono::Utc::now().to_rfc3339()))).await
+                .bind(("remaining", value(remaining))).bind(("now", value(chrono::Utc::now().to_rfc3339())))
+                .bind(("terminal", value(terminal.to_owned()))).await
                 .map_err(query_error)?.check().map_err(query_error)?;
             if response.take::<Vec<Batch>>(0).map_err(query_error)?.is_empty() {
                 return Err(SurrealError::Record("batch aggregate update was rejected".into()));
@@ -591,5 +599,43 @@ mod tests {
                 .expect("a settled task is not cancelled"),
             "a settled task cannot be cancelled again"
         );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_last_task_ends_the_batch_as_cancelled() {
+        let engine = SurrealEngine::open_isolated()
+            .await
+            .expect("an isolated external SurrealDB test store");
+        let repository = SurrealBatchRepository::new(engine, "batch-cancel-last-owner");
+        let batch = repository
+            .create(None, &["only".into()], None)
+            .await
+            .expect("the batch is created");
+        let tasks = repository
+            .tasks(&batch.id, 10)
+            .await
+            .expect("tasks are listed");
+        assert_eq!(tasks.len(), 1);
+
+        assert!(repository
+            .start_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the task starts"));
+        assert!(repository
+            .cancel_task(&tasks[0].id, &batch.id)
+            .await
+            .expect("the task is cancelled"));
+
+        let after_cancel = repository
+            .get(&batch.id)
+            .await
+            .expect("the batch is read")
+            .expect("the batch exists");
+        assert_eq!(
+            after_cancel.state, "cancelled",
+            "the last open task was cancelled, so the batch did not complete"
+        );
+        assert_eq!(after_cancel.completed, 0, "a cancellation is not a completion");
+        assert_eq!(after_cancel.failed, 0, "a cancellation is not a failure");
     }
 }

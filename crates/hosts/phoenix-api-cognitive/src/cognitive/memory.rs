@@ -883,32 +883,62 @@ async fn substrate_lifecycle_run(
     .await
     {
         Ok(report) => {
+            // The proactive candidate upsert used to be discarded with
+            // `let _ =`, so a failed write vanished from the run result.
+            let mut proactive_candidates = json!({
+                "dispatched": 0,
+                "failed": 0,
+                "failures": [],
+            });
             if let Some(proactive_repo) = state.proactive_candidate_repository.as_ref() {
                 if let Some(substrate) = state.memory.substrate() {
+                    let mut dispatched = 0usize;
+                    let mut failures: Vec<Value> = Vec::new();
                     for id in &report.dispatched_intention_ids {
-                        if let Ok(Some(rec)) = substrate.get_record(&owner, id).await {
-                            let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
-                                owner_id: owner.clone(),
-                                dedup_key: format!("prospective:{id}"),
-                                source: "memory.prospective".into(),
-                                source_event_id: Some(id.clone()),
-                                title: phoenix_memory::truncate_utf8(&rec.content, 100).to_string(),
-                                summary: rec.summary.unwrap_or_else(|| rec.content.clone()),
-                                evidence: json!({
-                                    "record_id": id,
-                                    "about": rec.about,
-                                    "trigger_when": rec.trigger_when,
-                                }),
-                                confidence: rec.confidence.clamp(0.0, 1.0),
-                                urgency: rec.salience.clamp(0.0, 1.0),
-                                impact: rec.trust.clamp(0.0, 1.0),
-                                risk: 0.2,
-                                goal_id: None,
-                                expires_at: rec.valid_until,
-                            };
-                            let _ = proactive_repo.upsert(&input).await;
+                        match substrate.get_record(&owner, id).await {
+                            Ok(Some(rec)) => {
+                                let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
+                                    owner_id: owner.clone(),
+                                    dedup_key: format!("prospective:{id}"),
+                                    source: "memory.prospective".into(),
+                                    source_event_id: Some(id.clone()),
+                                    title: phoenix_memory::truncate_utf8(&rec.content, 100).to_string(),
+                                    summary: rec.summary.unwrap_or_else(|| rec.content.clone()),
+                                    evidence: json!({
+                                        "record_id": id,
+                                        "about": rec.about,
+                                        "trigger_when": rec.trigger_when,
+                                    }),
+                                    confidence: rec.confidence.clamp(0.0, 1.0),
+                                    urgency: rec.salience.clamp(0.0, 1.0),
+                                    impact: rec.trust.clamp(0.0, 1.0),
+                                    risk: 0.2,
+                                    goal_id: None,
+                                    expires_at: rec.valid_until,
+                                };
+                                match proactive_repo.upsert(&input).await {
+                                    Ok(_) => dispatched += 1,
+                                    Err(error) => failures.push(json!({
+                                        "record_id": id,
+                                        "error": error.to_string(),
+                                    })),
+                                }
+                            }
+                            Ok(None) => failures.push(json!({
+                                "record_id": id,
+                                "error": "the dispatched intention record was not found",
+                            })),
+                            Err(error) => failures.push(json!({
+                                "record_id": id,
+                                "error": error.to_string(),
+                            })),
                         }
                     }
+                    proactive_candidates = json!({
+                        "dispatched": dispatched,
+                        "failed": failures.len(),
+                        "failures": failures,
+                    });
                 }
             }
             let watermark = phoenix_memory::lifecycle_jobs::runner::read_owner_watermark(
@@ -921,6 +951,7 @@ async fn substrate_lifecycle_run(
                 "owner": owner,
                 "workspace": ws,
                 "report": report,
+                "proactive_candidates": proactive_candidates,
                 "watermark": watermark,
             }))
             .into_response()
@@ -1316,39 +1347,57 @@ async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
     Json(json!({"reloaded": true, "pruned": pruned})).into_response()
 }
 
-async fn clear_memory(ScopedAppState(state): ScopedAppState) -> Response {
-    let scope = "workspace";
-    let items = match state.memory.list_all(scope, 100_000).await {
-        Ok(items) => items,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
-    let mut cleared = 0usize;
-    let mut failures = Vec::new();
-    for item in items {
-        match state.memory.forget(&item.id.to_string()).await {
-            Ok(()) => cleared += 1,
-            Err(error) => {
-                failures.push(json!({"id": item.id.to_string(), "error": error.to_string()}))
-            }
+async fn clear_memory(
+    ScopedAppState(state): ScopedAppState,
+    principal: Principal,
+) -> Response {
+    // `DELETE /api/memory` promises a full clear. It used to remove only the
+    // active items in the single `workspace` scope, leaving every other tier
+    // and scope behind. The owner-scoped repository now clears them all.
+    let owner = memory_owner_for_principal(&principal);
+    match state.memory.repository().clear_owner_memory().await {
+        Ok(cleared) => {
+            let total: usize = cleared.iter().map(|(_, count)| count).sum();
+            Json(json!({
+                "cleared": total,
+                "scope": "owner",
+                "owner": owner,
+                "tiers": cleared
+                    .iter()
+                    .map(|(tier, count)| json!({"tier": tier, "cleared": count}))
+                    .collect::<Vec<_>>(),
+            }))
+            .into_response()
         }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
-    if !failures.is_empty() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"cleared": cleared, "failed": failures.len(), "failures": failures, "scope": scope})),
-        )
-            .into_response();
-    }
-    Json(json!({"cleared": cleared, "scope": scope})).into_response()
 }
 
 async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQuery>) -> Response {
     let scope = scope_of(&query);
-    let semantics = match state.memory.repository().list_semantic(&scope, 1000).await {
-        Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
-    Json(json!({"data": semantics.iter().map(semantic_json).collect::<Vec<_>>()})).into_response()
+    let limit = query.limit.unwrap_or(100).clamp(1, MAX_FACT_SCAN);
+    let repository = state.memory.repository();
+    // Refuted and superseded rows are history, not live facts. Widen the read
+    // window until `limit` live rows are found so a page of old non-live rows
+    // cannot hide the facts behind it.
+    let mut window = limit;
+    loop {
+        let rows = match repository.list_semantic(&scope, window).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            }
+        };
+        let fetched = rows.len();
+        let live = live_fact_rows(rows, limit);
+        if live.len() >= limit || fetched < window || window >= MAX_FACT_SCAN {
+            return Json(json!({
+                "data": live.iter().map(semantic_json).collect::<Vec<_>>(),
+            }))
+            .into_response();
+        }
+        window = (window.saturating_mul(2)).min(MAX_FACT_SCAN);
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -2296,6 +2345,18 @@ fn is_active_semantic_state(state: &str) -> bool {
     matches!(state, "asserted" | "supported" | "active")
 }
 
+/// Upper bound for the facts read window. It matches the repository's own
+/// `list_semantic` clamp, so a wider window cannot return more rows anyway.
+const MAX_FACT_SCAN: usize = 2_000;
+
+/// Keeps only live fact states, in stored order, capped at `limit`.
+fn live_fact_rows(rows: Vec<SemanticRow>, limit: usize) -> Vec<SemanticRow> {
+    rows.into_iter()
+        .filter(|row| is_active_semantic_state(&row.state))
+        .take(limit)
+        .collect()
+}
+
 const MAX_SEMANTIC_RECONCILIATION_PAIRS: usize = 1_000;
 
 fn semantic_statement(row: &SemanticRow) -> String {
@@ -2387,3 +2448,56 @@ fn prospective_json(row: &ProspectiveRow) -> Value {
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn semantic_row(id: &str, state: &str) -> SemanticRow {
+        SemanticRow {
+            id: id.into(),
+            scope: "workspace".into(),
+            subject: "release".into(),
+            predicate: None,
+            object: None,
+            content: format!("fact {id}"),
+            state: state.into(),
+            confidence: 0.5,
+            sources: "[]".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            superseded_by: None,
+        }
+    }
+
+    #[test]
+    fn facts_keep_only_live_states_and_honor_the_limit() {
+        let rows = vec![
+            semantic_row("asserted", "asserted"),
+            semantic_row("refuted", "refuted"),
+            semantic_row("superseded", "superseded"),
+            semantic_row("supported", "supported"),
+            semantic_row("contested", "contested"),
+            semantic_row("active", "active"),
+        ];
+        let live = live_fact_rows(rows, 2);
+        assert_eq!(
+            live.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["asserted", "supported"],
+        );
+        let unbounded = live_fact_rows(
+            vec![semantic_row("a", "asserted"), semantic_row("b", "active")],
+            10,
+        );
+        assert_eq!(unbounded.len(), 2);
+    }
+
+    #[test]
+    fn a_page_of_dead_facts_yields_no_live_rows() {
+        let rows = vec![
+            semantic_row("refuted", "refuted"),
+            semantic_row("superseded", "superseded"),
+        ];
+        assert!(live_fact_rows(rows, 5).is_empty());
+    }
+}

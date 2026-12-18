@@ -1,0 +1,50 @@
+# Phoenix dark theme.
+#
+# Colors are sRGB hex conversions of the `.dark` HSL custom properties in
+# frontend/src/styles/globals.css (read-only reference), named by role.
+name = "phoenix-dark"
+
+[color]
+surface = "#0b0e13"          # --background
+surface_raised = "#11141d"   # --card
+surface_overlay = "#11141d"  # --popover
+text_primary = "#f8fafc"     # --foreground
+text_muted = "#94a3b8"       # --muted-foreground
+text_disabled = "#5d6776"    # muted ink flattened 60% onto the surface
+accent = "#3c83f6"           # --primary
+accent_text = "#0f1729"      # --primary-foreground
+danger = "#e14747"           # --destructive
+success = "#47d191"          # --agent-status-online
+warning = "#f7b23b"          # --agent-status-attention
+border = "#252c37"          # --border
+focus_ring = "#668aea"      # --ring
+
+[spacing]
+xs = 4.0
+sm = 8.0
+md = 12.0
+lg = 16.0
+xl = 24.0
+
+[radius]
+sm = 4.0
+md = 8.0
+lg = 12.0
+
+[typography.body]
+family = "Inter"
+size = 14.0
+line_height = 20.0
+weight = 400
+
+[typography.title]
+family = "Inter"
+size = 20.0
+line_height = 28.0
+weight = 600
+
+[motion]
+fast_ms = 120
+normal_ms = 220
+spring_duration_ms = 260
+spring_bounce = 0.1

@@ -66,15 +66,26 @@ test("absence is preserved: an unreported section stays unreported", () => {
   assert.equal(model.source, null);
   assert.equal(model.updatedAt, null);
 
-  assert.equal(mod.runtimeSection(config, "limits"), null);
+  assert.equal(mod.runtimeSection(config, "custom_thing"), null);
   const rows = mod.runtimeSectionRows(config);
   assert.deepEqual(
-    rows.slice(0, 6).map((row) => row.id),
-    ["model_catalog", "operator_selections", "plugin_enablement", "workspace_settings", "security", "limits"],
-    "the canonical section list is always rendered, reported or not",
+    rows.map((row) => row.id),
+    ["model_catalog", "operator_selections", "plugin_enablement", "workspace_settings"],
+    "the canonical section list is exactly the Gateway's Section::ALL",
   );
-  assert.equal(rows.find((row) => row.id === "limits").entry, null);
-  assert.equal(rows.find((row) => row.id === "limits").label, "Limits");
+  assert.equal(rows.find((row) => row.id === "workspace_settings").entry, null);
+  assert.equal(rows.find((row) => row.id === "workspace_settings").label, "Workspace");
+});
+
+test("the canonical catalogue matches the sections the Gateway accepts", () => {
+  assert.deepEqual(
+    mod.RUNTIME_CONFIG_SECTIONS.map((definition) => definition.id),
+    ["model_catalog", "operator_selections", "plugin_enablement", "workspace_settings"],
+  );
+  // `security`/`limits` are boot-config subsections, not runtime-config
+  // sections: the server's Section::ALL has no such rows and PUT rejects them.
+  assert.equal(mod.RUNTIME_CONFIG_SECTIONS.some((definition) => definition.id === "security"), false);
+  assert.equal(mod.RUNTIME_CONFIG_SECTIONS.some((definition) => definition.id === "limits"), false);
 });
 
 test("unknown sections the Gateway reports are kept after the canonical list", () => {
@@ -82,10 +93,10 @@ test("unknown sections the Gateway reports are kept after the canonical list", (
     sections: { custom_thing: { value: { enabled: true } } },
   });
   const rows = mod.runtimeSectionRows(config);
-  assert.equal(rows.length, 7);
-  assert.equal(rows[6].id, "custom_thing");
-  assert.equal(rows[6].label, "custom_thing");
-  assert.deepEqual(rows[6].entry.value, { enabled: true });
+  assert.equal(rows.length, 5);
+  assert.equal(rows[4].id, "custom_thing");
+  assert.equal(rows[4].label, "custom_thing");
+  assert.deepEqual(rows[4].entry.value, { enabled: true });
 });
 
 test("the Rust host's sections array is normalised to the section map", () => {
@@ -113,7 +124,7 @@ test("the Rust host's sections array is normalised to the section map", () => {
   );
   const rows = mod.runtimeSectionRows(config);
   assert.equal(rows.find((row) => row.id === "model_catalog").entry.version, 3);
-  assert.equal(rows.find((row) => row.id === "limits").entry, null);
+  assert.equal(rows.find((row) => row.id === "operator_selections").entry, null);
 });
 
 /* ── Secret hygiene: read and write ─────────────────────────────────────── */
@@ -121,7 +132,7 @@ test("the Rust host's sections array is normalised to the section map", () => {
 test("section parsing strips credential-shaped fields and raw-key values", () => {
   const config = mod.normalizeRuntimeConfig({
     sections: {
-      security: {
+      workspace_settings: {
         value: {
           api_key: "sk-live-1234567890",
           headers: { Authorization: "Bearer x", "x-org": "acme" },
@@ -133,7 +144,7 @@ test("section parsing strips credential-shaped fields and raw-key values", () =>
       },
     },
   });
-  const value = mod.runtimeSection(config, "security").value;
+  const value = mod.runtimeSection(config, "workspace_settings").value;
   const serialized = JSON.stringify(config);
   assert.doesNotMatch(serialized, /sk-live/);
   assert.doesNotMatch(serialized, /hunter2/);
@@ -146,15 +157,78 @@ test("section parsing strips credential-shaped fields and raw-key values", () =>
   assert.deepEqual(value.nested, { keep: true });
 });
 
+test("secret detection matches the server rule: measurements are not secrets", () => {
+  // `token` as a substring is not a credential: these are the keys the old
+  // rule destroyed (max_tokens was stored as `[REDACTED]`).
+  for (const name of [
+    "max_tokens",
+    "max_output_tokens",
+    "token_budget",
+    "tokenizer",
+    "token_count",
+    "tokens_in",
+    "tokens_out",
+    "token_limit",
+    "token_expires_at",
+    "key_env",
+    "key_id",
+    "key_name",
+    "api_key_env",
+    "auth_enabled",
+  ]) {
+    assert.equal(mod.isSecretFieldName(name), false, name);
+  }
+  for (const name of [
+    "token",
+    "access_token",
+    "refresh_token",
+    "api_token",
+    "botToken",
+    "api_key",
+    "apikey",
+    "client_secret",
+    "password",
+    "authorization",
+    "bearer",
+    "private_key",
+    "auth_token",
+    "key",
+  ]) {
+    assert.equal(mod.isSecretFieldName(name), true, name);
+  }
+});
+
+test("benign token settings survive sanitising; redacted placeholders are kept", () => {
+  const value = mod.sanitizeConfigValue({
+    max_tokens: 4096,
+    max_output_tokens: 8192,
+    token_budget: 1000,
+    tokenizer: "cl100k",
+    access_token: "tok-real",
+    api_key: "[REDACTED]",
+    nested: { api_key: "sk-live-1234567890", token: "[REDACTED]" },
+  });
+  assert.deepEqual(value, {
+    max_tokens: 4096,
+    max_output_tokens: 8192,
+    token_budget: 1000,
+    tokenizer: "cl100k",
+    // A placeholder is not a secret: it stays so the server can restore the
+    // stored value instead of the save erasing it.
+    api_key: "[REDACTED]",
+    nested: { token: "[REDACTED]" },
+  });
+});
+
 test("every section write is sanitised and carries expected_version only when known", async () => {
   respond(() => ({ value: { keep: 1 }, version: 3, source: "admin", updated_at: null }));
   await mod.saveRuntimeConfigSection(
-    "security",
+    "workspace_settings",
     { api_key: "sk-live-1234567890", nested: { token: "tok-123", region: "us" }, keep: 1 },
     2,
   );
   assert.equal(calls[0].method, "PUT");
-  assert.equal(calls[0].path, "/admin/config/security");
+  assert.equal(calls[0].path, "/admin/config/workspace_settings");
   assert.deepEqual(calls[0].payload, {
     value: { keep: 1, nested: { region: "us" } },
     expected_version: 2,
@@ -162,8 +236,39 @@ test("every section write is sanitised and carries expected_version only when kn
   assert.doesNotMatch(JSON.stringify(calls[0].payload), /sk-live|tok-123/);
 
   respond(() => ({ value: { max: 1 }, version: 4 }));
-  await mod.saveRuntimeConfigSection("limits", { max: 1 }, null);
+  await mod.saveRuntimeConfigSection("model_catalog", { max: 1 }, null);
   assert.equal("expected_version" in calls[0].payload, false, "an unknown version is omitted, never sent as 0");
+});
+
+test("a save keeps token measurements unchanged", async () => {
+  respond(() => ({ value: { max_tokens: 4096 }, version: 1, applied: false, note: "stored" }));
+  await mod.saveRuntimeConfigSection(
+    "model_catalog",
+    { max_tokens: 4096, max_output_tokens: 8192, token_budget: 10, tokenizer: "cl100k" },
+    1,
+  );
+  assert.deepEqual(calls[0].payload, {
+    value: { max_tokens: 4096, max_output_tokens: 8192, token_budget: 10, tokenizer: "cl100k" },
+    expected_version: 1,
+  });
+});
+
+test("a write's applied/note verdict is kept, not discarded", async () => {
+  respond(() => ({
+    section: "model_catalog",
+    value: { max_tokens: 1 },
+    version: 2,
+    applied: false,
+    note: "stored; the live runtime-config snapshot is applied by the reload coordinator",
+  }));
+  const entry = await mod.saveRuntimeConfigSection("model_catalog", { max_tokens: 1 }, 1);
+  assert.equal(entry.applied, false);
+  assert.match(entry.note, /reload coordinator/);
+
+  respond(() => ({ value: {}, version: 3 }));
+  const plain = await mod.saveRuntimeConfigSection("model_catalog", {}, 2);
+  assert.equal(plain.applied, null, "an unreported verdict stays null, never invented as applied");
+  assert.equal(plain.note, null);
 });
 
 test("provider key rows expose ref/status/added_at and never a key value", () => {
@@ -204,14 +309,28 @@ test("provider ids and key refs are URL-encoded on every route", async () => {
 
 /* ── Reload ─────────────────────────────────────────────────────────────── */
 
-test("reload reports applied/version verbatim and never invents a verdict", async () => {
-  respond(() => ({ applied: true, version: 8 }));
-  assert.deepEqual(await mod.reloadRuntimeConfig(), { applied: true, version: 8 });
+test("reload reports applied/version/reason verbatim and never invents a verdict", async () => {
+  respond(() => ({ applied: true, version: 8, reason: "runtime configuration reloaded" }));
+  assert.deepEqual(await mod.reloadRuntimeConfig(), {
+    applied: true,
+    version: 8,
+    reason: "runtime configuration reloaded",
+  });
   assert.equal(calls[0].method, "POST");
   assert.equal(calls[0].path, "/admin/config/reload");
 
+  respond(() => ({
+    applied: false,
+    reason: "no runtime-config reload hook is installed in this server composition",
+  }));
+  assert.deepEqual(await mod.reloadRuntimeConfig(), {
+    applied: false,
+    version: null,
+    reason: "no runtime-config reload hook is installed in this server composition",
+  });
+
   respond(() => ({}));
-  assert.deepEqual(await mod.reloadRuntimeConfig(), { applied: null, version: null });
+  assert.deepEqual(await mod.reloadRuntimeConfig(), { applied: null, version: null, reason: null });
 });
 
 /* ── Editor helpers ─────────────────────────────────────────────────────── */
@@ -438,11 +557,25 @@ test("the workspace registry carries the runtime-config view", () => {
 test("invalid editor JSON is never labelled 'In sync with the Gateway'", () => {
   // `dirty` is false when the text does not parse, so the old status line
   // claimed the editor matched the Gateway while it held invalid JSON.
-  assert.match(section, /!parsed\.ok \? "Invalid JSON — this text is not saved"/);
-  assert.match(
-    section,
-    /!parsed\.ok \? "Invalid JSON[^"]*" : dirty \? "Unsaved changes" : "In sync with the Gateway"/,
-  );
+  assert.match(section, /!parsed\.ok\s*\?\s*"Invalid JSON — this text is not saved"/);
+  assert.match(section, /: dirty\s*\?\s*"Unsaved changes"/);
+  assert.match(section, /: "In sync with the Gateway"/);
+});
+
+test("a stored-but-not-applied save shows the server's note instead of 'In sync'", () => {
+  // The PUT answers `applied:false` plus a note when the row is durable but
+  // the live snapshot has not been reloaded; the editor must say so.
+  assert.match(section, /applied === false/);
+  assert.match(section, /Stored, not applied: \$\{serverNote/);
+  assert.match(section, /setApplied\(next\.applied\)/);
+  assert.match(section, /setServerNote\(next\.note\)/);
+  assert.match(section, /data-save-status=/);
+});
+
+test("a reload that did not apply shows the Gateway's own reason", () => {
+  assert.match(section, /result\.applied === false/);
+  assert.match(section, /setReloadError\(\s*result\.reason \?\?/);
+  assert.doesNotMatch(section, /Check the server log for the rejection reason/);
 });
 
 test("reload from disk confirms before discarding unsaved editor text", () => {

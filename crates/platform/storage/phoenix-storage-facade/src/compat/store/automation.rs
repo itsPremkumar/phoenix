@@ -1033,6 +1033,17 @@ impl crate::WorkflowRepository for Store {
             .get_workflow_plan(workflow_id, version)
             .await
     }
+    async fn approve_workflow_plan(
+        &self,
+        workflow_id: &str,
+        version: i64,
+        approved_at: &str,
+    ) -> phoenix_core::Result<crate::WorkflowPlanApprovalOutcome> {
+        self.repositories
+            .workflows
+            .approve_workflow_plan(workflow_id, version, approved_at)
+            .await
+    }
     async fn insert_workflow_run(&self, row: &crate::WorkflowRunRow) -> phoenix_core::Result<()> {
         self.repositories.workflows.insert_workflow_run(row).await
     }

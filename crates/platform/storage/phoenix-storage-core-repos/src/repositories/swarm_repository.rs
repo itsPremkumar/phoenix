@@ -3,7 +3,7 @@ use crate::{
     SwarmStrategy, SwarmTaskRow, TaskRepository, WorkforceEventRow,
 };
 use async_trait::async_trait;
-use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId};
+use phoenix_core::{GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId, TaskState};
 use std::{
     collections::HashSet,
     str::FromStr,
@@ -1162,27 +1162,10 @@ impl SwarmRepository for SurrealSwarmRepository {
                     )
                 })
                 .count();
+            let states: Vec<&str> = tasks.iter().map(|task| task.state.as_str()).collect();
             let mut next = None;
             let mut reason = None;
-            if nonterminal == 0 {
-                let (state, terminal_reason) = if cancelled == total {
-                    (
-                        SwarmState::Cancelled,
-                        Some("all tasks cancelled".to_owned()),
-                    )
-                } else if completed == 0 {
-                    (SwarmState::Failed, Some("no task completed".to_owned()))
-                } else if failed + cancelled > 0 {
-                    (
-                        SwarmState::PartialSuccess,
-                        Some(format!(
-                            "{completed} completed, {} not completed",
-                            failed + cancelled
-                        )),
-                    )
-                } else {
-                    (SwarmState::Completed, None)
-                };
+            if let Some((state, terminal_reason)) = settlement_outcome(&states) {
                 next = Some(state);
                 reason = terminal_reason;
             } else if let Some(budget_json) = swarm.budget.as_deref() {
@@ -1260,5 +1243,123 @@ impl SwarmRepository for SurrealSwarmRepository {
             settled.push((swarm.record_id, next));
         }
         Ok(settled)
+    }
+}
+
+/// Decides the terminal swarm state for a fully settled task set.
+///
+/// `None` means at least one task is still live (or there are no tasks), so
+/// the caller keeps supervising. The counts mirror the aggregate result the
+/// caller records on the settled swarm.
+fn settlement_outcome(states: &[&str]) -> Option<(SwarmState, Option<String>)> {
+    let total = states.len();
+    if total == 0 {
+        return None;
+    }
+    let completed = states
+        .iter()
+        .filter(|state| matches!(**state, "completed" | "skipped"))
+        .count();
+    let failed = states.iter().filter(|state| **state == "failed").count();
+    let cancelled = states.iter().filter(|state| **state == "cancelled").count();
+    let blocked = states.iter().filter(|state| **state == "blocked").count();
+    let nonterminal = states
+        .iter()
+        .filter(|state| !task_state_is_terminal(state))
+        .count();
+    if nonterminal != 0 {
+        return None;
+    }
+    if cancelled == total {
+        Some((
+            SwarmState::Cancelled,
+            Some("all tasks cancelled".to_owned()),
+        ))
+    } else if completed == 0 {
+        Some((SwarmState::Failed, Some("no task completed".to_owned())))
+    } else if failed + cancelled + blocked > 0 {
+        Some((
+            SwarmState::PartialSuccess,
+            Some(format!(
+                "{completed} completed, {} not completed",
+                failed + cancelled + blocked
+            )),
+        ))
+    } else {
+        Some((SwarmState::Completed, None))
+    }
+}
+
+/// A task state is terminal when the kernel's task lifecycle says so: one
+/// transition table, so a terminal state added there (such as `blocked`)
+/// cannot strand a swarm here.
+fn task_state_is_terminal(state: &str) -> bool {
+    TaskState::parse(state).is_some_and(|state| state.is_terminal())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_settle_semantics_are_preserved() {
+        assert_eq!(
+            settlement_outcome(&["completed", "skipped"]),
+            Some((SwarmState::Completed, None))
+        );
+        assert_eq!(
+            settlement_outcome(&["cancelled", "cancelled"]),
+            Some((
+                SwarmState::Cancelled,
+                Some("all tasks cancelled".to_owned())
+            ))
+        );
+        assert_eq!(
+            settlement_outcome(&["completed", "failed"]),
+            Some((
+                SwarmState::PartialSuccess,
+                Some("1 completed, 1 not completed".to_owned())
+            ))
+        );
+        assert_eq!(settlement_outcome(&[]), None);
+    }
+
+    #[test]
+    fn a_live_task_keeps_the_swarm_running() {
+        assert_eq!(settlement_outcome(&["completed", "running"]), None);
+    }
+
+    #[test]
+    fn a_blocked_task_is_terminal_and_not_counted_as_completed() {
+        assert_eq!(
+            settlement_outcome(&["completed", "blocked"]),
+            Some((
+                SwarmState::PartialSuccess,
+                Some("1 completed, 1 not completed".to_owned())
+            )),
+            "blocked is terminal (the kernel transition table says so) and is not a success"
+        );
+    }
+
+    #[test]
+    fn an_all_blocked_swarm_settles_as_failed() {
+        assert_eq!(
+            settlement_outcome(&["blocked"]),
+            Some((SwarmState::Failed, Some("no task completed".to_owned())))
+        );
+    }
+
+    #[test]
+    fn the_projected_member_limit_is_the_enforced_one() {
+        // The swarm projection renders
+        // `phoenix_storage_records::records::workforce::MAX_SWARM_MEMBERS`;
+        // this repository enforces a maximum of 32 members. They were two
+        // different numbers (4096 advertised, 32 enforced), so the API told
+        // operators a limit the store never honoured.
+        assert_eq!(
+            phoenix_storage_records::records::workforce::MAX_SWARM_MEMBERS,
+            32,
+            "the limit the swarm projection advertises is the limit this repository enforces"
+        );
     }
 }

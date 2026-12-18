@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use phoenix_core::Result;
+use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::{
     AgentMessageRepository, AgentMessageRow, GroupActivityRow, GroupGraphRepository, GroupRow,
     Store,
@@ -14,6 +14,15 @@ use crate::domain::{
     admit_reply_once, BotReplyAdmission, ChatMessage, DmThread, GroupRoom, MemberPresence,
     ReplyAdmissionLedger, RoomActivity, RoomMode, RoomStatus,
 };
+
+/// How a room write treats a row that already has the same name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoomWrite {
+    /// Insert only: an existing room is a conflict and is left untouched.
+    Create,
+    /// Merge into the existing room (legacy KV migration).
+    Upsert,
+}
 
 pub struct SurrealMessagesStore {
     store: Store,
@@ -58,7 +67,7 @@ impl SurrealMessagesStore {
         if let Some(raw) = store.kv_get(Self::ROOMS_KEY).await? {
             if let Ok(rooms) = serde_json::from_str::<Vec<GroupRoom>>(&raw) {
                 for room in rooms {
-                    self.write_room_in(store, &room).await?;
+                    self.write_room_in(store, &room, RoomWrite::Upsert).await?;
                 }
             }
         }
@@ -199,9 +208,24 @@ impl SurrealMessagesStore {
         })
     }
 
-    async fn write_room_in(&self, store: &Store, room: &GroupRoom) -> Result<GroupRow> {
+    async fn write_room_in(
+        &self,
+        store: &Store,
+        room: &GroupRoom,
+        write: RoomWrite,
+    ) -> Result<GroupRow> {
         let owner = store.owner_id();
         let existing = Self::room_group_in(store, &room.name).await?;
+        if write == RoomWrite::Create && existing.is_some() {
+            // A duplicate create must not reactivate an archived room or
+            // rewrite its crew: the existing row is returned untouched only
+            // through reads. The (owner, name) unique index backs this check
+            // against a concurrent create that won the race.
+            return Err(PhoenixError::Conflict(format!(
+                "room '{}' already exists",
+                room.name
+            )));
+        }
         let policy = Self::policy_document(
             room.mode.clone(),
             room.category.as_deref(),
@@ -264,9 +288,11 @@ impl SurrealMessagesStore {
                 store.add_group_member(&group.id, member, None).await?;
             }
         }
-        for member in current {
-            if !room.members.contains(&member.bot_name) {
-                store.remove_group_member(&group.id, &member.bot_name).await?;
+        if write == RoomWrite::Upsert {
+            for member in current {
+                if !room.members.contains(&member.bot_name) {
+                    store.remove_group_member(&group.id, &member.bot_name).await?;
+                }
             }
         }
         Ok(group)
@@ -419,9 +445,10 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         }
     }
 
-    async fn save_room(&self, room: &GroupRoom) -> Result<()> {
+    async fn create_room(&self, room: &GroupRoom) -> Result<()> {
         self.migrate_once().await?;
-        self.write_room_in(&self.store, room).await?;
+        self.write_room_in(&self.store, room, RoomWrite::Create)
+            .await?;
         Ok(())
     }
 

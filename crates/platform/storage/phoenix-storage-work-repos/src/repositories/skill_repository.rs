@@ -270,6 +270,28 @@ impl SkillRepository for SurrealSkillRepository {
             .map_err(Self::storage)?;
         Ok(!rows.is_empty())
     }
+    async fn purge_skill(&self, name: &str) -> Result<bool> {
+        // A skill row alone is not the skill: tiers, revisions (history and
+        // exports), pins, usage and graph edges all reference it by name and
+        // used to survive the delete. One transaction keeps them consistent.
+        let rows: Vec<SkillRecord> = self
+            .engine
+            .query_with_at(
+                "BEGIN TRANSACTION; \
+                 DELETE skill WHERE name = $name RETURN BEFORE; \
+                 DELETE skill_tier WHERE skill_name = $name; \
+                 DELETE skill_revision WHERE skill_name = $name; \
+                 DELETE skill_pin WHERE skill_name = $name; \
+                 DELETE skill_usage WHERE skill_name = $name; \
+                 DELETE skill_graph WHERE from_skill = $name OR to_skill = $name; \
+                 COMMIT TRANSACTION;",
+                vec![("name", value(name.to_owned()))],
+                1,
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
     async fn get_skill_tier(&self, skill_name: &str) -> Result<Option<SkillTierRow>> {
         let rows: Vec<TierRecord> = self
             .engine

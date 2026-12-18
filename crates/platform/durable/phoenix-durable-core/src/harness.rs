@@ -1604,6 +1604,11 @@ impl Harness {
         Ok(())
     }
 
+    /// Snapshot plus the process-global live feed for one conversation.
+    ///
+    /// The returned receiver carries events for every conversation in the
+    /// process; a subscriber must keep only events whose
+    /// [`crate::watch::WatchEvent::conversation_id`] matches `conversation_id`.
     pub fn watch(
         &self,
         conversation_id: &str,

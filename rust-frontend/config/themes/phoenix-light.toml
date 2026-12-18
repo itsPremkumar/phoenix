@@ -1,0 +1,50 @@
+# Phoenix light theme.
+#
+# Colors are sRGB hex conversions of the `:root` HSL custom properties in
+# frontend/src/styles/globals.css (read-only reference), named by role.
+name = "phoenix-light"
+
+[color]
+surface = "#f9fafb"          # --background
+surface_raised = "#ffffff"   # --card
+surface_overlay = "#ffffff"  # --popover
+text_primary = "#030711"     # --foreground
+text_muted = "#6b7280"       # --muted-foreground
+text_disabled = "#a4a8b1"    # muted ink flattened 60% onto the surface
+accent = "#2463eb"           # --primary
+accent_text = "#f8fafc"      # --primary-foreground
+danger = "#dc2828"           # --destructive
+success = "#218355"          # --agent-status-online
+warning = "#bd6705"          # --agent-status-attention
+border = "#e5e7eb"          # --border
+focus_ring = "#2463eb"      # --ring
+
+[spacing]
+xs = 4.0
+sm = 8.0
+md = 12.0
+lg = 16.0
+xl = 24.0
+
+[radius]
+sm = 4.0
+md = 8.0
+lg = 12.0
+
+[typography.body]
+family = "Inter"
+size = 14.0
+line_height = 20.0
+weight = 400
+
+[typography.title]
+family = "Inter"
+size = 20.0
+line_height = 28.0
+weight = 600
+
+[motion]
+fast_ms = 120
+normal_ms = 220
+spring_duration_ms = 260
+spring_bounce = 0.1

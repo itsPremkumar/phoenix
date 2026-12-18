@@ -129,6 +129,19 @@ fn entries(record: &LedgerRecord, key: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Read a project capability record without creating one.
+///
+/// A GET reports what exists; it must never initialize state. A missing record
+/// is an honest empty view of a feature this project has not used yet, not a
+/// reason to persist one.
+async fn load_existing(
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    collection: &str,
+    project_id: &str,
+) -> Result<Option<LedgerRecord>, Response> {
+    ledger.get(collection, project_id).await.map_err(map_error)
+}
+
 fn push(body: &mut Value, key: &str, entry: Value) {
     if !body.get(key).map(Value::is_array).unwrap_or(false) {
         body[key] = Value::Array(Vec::new());
@@ -768,8 +781,10 @@ fn parse_manual_note(body: &Value) -> Result<Option<String>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_manual_note;
+    use super::*;
+    use async_trait::async_trait;
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn optional_manual_note_accepts_missing_and_null_but_rejects_invalid_values() {
@@ -787,6 +802,171 @@ mod tests {
             parse_manual_note(&json!({ "note": 7 })),
             Err("`note` must be a string when supplied")
         );
+    }
+
+    /// Ledger that can be read but fails the test if a read path writes.
+    #[derive(Default)]
+    struct ReadOnlyLedger {
+        records: Mutex<std::collections::HashMap<(String, String), LedgerRecord>>,
+    }
+
+    #[async_trait]
+    impl CapabilityLedger for ReadOnlyLedger {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CapabilityLedger> {
+            panic!("a GET must not re-scope the ledger")
+        }
+
+        async fn put(
+            &self,
+            collection: &str,
+            record_id: &str,
+            _state: &str,
+            _body: Value,
+            _expected_version: Option<u64>,
+        ) -> phoenix_core::Result<LedgerRecord> {
+            panic!("a GET must not write: put({collection}/{record_id})")
+        }
+
+        async fn get(
+            &self,
+            collection: &str,
+            record_id: &str,
+        ) -> phoenix_core::Result<Option<LedgerRecord>> {
+            Ok(self
+                .records
+                .lock()
+                .unwrap()
+                .get(&(collection.to_owned(), record_id.to_owned()))
+                .cloned())
+        }
+
+        async fn list(
+            &self,
+            _collection: &str,
+            _state: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<LedgerRecord>> {
+            panic!("a GET must not list through this fake")
+        }
+
+        async fn delete(&self, collection: &str, record_id: &str) -> phoenix_core::Result<bool> {
+            panic!("a GET must not delete: delete({collection}/{record_id})")
+        }
+
+        async fn append_event(
+            &self,
+            collection: &str,
+            record_id: &str,
+            _kind: &str,
+            _body: Value,
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>
+        {
+            panic!("a GET must not append an event: {collection}/{record_id}")
+        }
+
+        async fn events(
+            &self,
+            _collection: &str,
+            _record_id: &str,
+            _after_seq: u64,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::capability_ledger::LedgerEvent>>
+        {
+            panic!("a GET must not read events through this fake")
+        }
+    }
+
+    fn stored(collection: &str, state: &str, body: Value) -> LedgerRecord {
+        LedgerRecord {
+            collection: collection.to_owned(),
+            record_id: "p1".to_owned(),
+            owner_id: "owner".to_owned(),
+            state: state.to_owned(),
+            version: 3,
+            body,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-02T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_status_read_never_creates_the_record_it_reports() {
+        let ledger: Arc<dyn CapabilityLedger> = Arc::new(ReadOnlyLedger::default());
+        let record = load_existing(&ledger, RSI, "p1").await.unwrap();
+        assert!(record.is_none());
+    }
+
+    #[test]
+    fn a_missing_rsi_record_reads_as_idle() {
+        let body = rsi_status_body("p1", None);
+        assert_eq!(body["project_id"], "p1");
+        assert_eq!(body["state"], "idle");
+        assert_eq!(body["cycles"], json!(0));
+        assert_eq!(body["next_step"], json!(1));
+        assert!(body["latest"].is_null());
+        assert!(body["best_metric"].is_null());
+    }
+
+    #[test]
+    fn a_stored_rsi_record_still_reports_its_cycles() {
+        let record = stored(
+            RSI,
+            "idle",
+            json!({
+                "cycles": [
+                    {"step": 1, "metric": 0.5},
+                    {"step": 2, "metric": 0.9},
+                    {"step": 3, "metric": 0.7},
+                ],
+                "next_step": 4,
+            }),
+        );
+        let body = rsi_status_body("p1", Some(&record));
+        assert_eq!(body["cycles"], json!(3));
+        assert_eq!(body["next_step"], json!(4));
+        assert_eq!(body["best_metric"], json!(0.9));
+        assert_eq!(body["latest"]["step"], json!(3));
+    }
+
+    #[test]
+    fn a_missing_avo_record_reads_as_an_empty_lineage() {
+        let body = avo_lineage_body("p1", None);
+        assert_eq!(body["count"], json!(0));
+        assert_eq!(body["versions"], json!([]));
+        assert_eq!(body["pareto_frontier"], json!([]));
+        assert!(body["head_id"].is_null());
+        assert_eq!(body["supervisor_status"]["available"], false);
+    }
+
+    #[test]
+    fn a_missing_self_config_record_reads_as_observed() {
+        let body = self_config_status_body("p1", None);
+        assert_eq!(body["state"], "observed");
+        assert_eq!(body["version"], json!(0));
+        assert_eq!(body["profile"], json!({}));
+        assert_eq!(body["inferences"], json!(0));
+        assert_eq!(body["tunings"], json!(0));
+    }
+
+    #[test]
+    fn a_missing_meta_record_reads_as_an_empty_lineage() {
+        let body = meta_lineage_body("p1", None);
+        assert!(body["active_revision"].is_null());
+        assert_eq!(body["revisions"], json!([]));
+        assert_eq!(body["benchmarks"], json!([]));
+        assert_eq!(body["hotswaps"], json!([]));
+    }
+
+    #[test]
+    fn a_stored_meta_record_still_reports_its_revisions() {
+        let record = stored(
+            META,
+            "compiled",
+            json!({"active_revision": 2, "revisions": [{"revision": 1}, {"revision": 2}]}),
+        );
+        let body = meta_lineage_body("p1", Some(&record));
+        assert_eq!(body["active_revision"], json!(2));
+        assert_eq!(body["revisions"].as_array().unwrap().len(), 2);
     }
 }
 
@@ -1022,25 +1202,34 @@ async fn meta_lineage(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match load_or_init(
-        &ledger,
-        META,
-        &project_id,
-        "uncompiled",
-        meta_initial(&project_id),
-    )
-    .await
-    {
-        Ok(record) => ok(json!({
-            "project_id": project_id,
-            "active_revision": record.body.get("active_revision").cloned().unwrap_or(Value::Null),
-            "revisions": entries(&record, "revisions"),
-            "benchmarks": entries(&record, "benchmarks"),
-            "hotswaps": entries(&record, "hotswaps"),
-        })),
-        Err(response) => response,
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
     }
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let record = match load_existing(&ledger, META, &project_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    ok(meta_lineage_body(&project_id, record.as_ref()))
+}
+
+fn meta_lineage_body(project_id: &str, record: Option<&LedgerRecord>) -> Value {
+    let Some(record) = record else {
+        return json!({
+            "project_id": project_id,
+            "active_revision": Value::Null,
+            "revisions": [],
+            "benchmarks": [],
+            "hotswaps": [],
+        });
+    };
+    json!({
+        "project_id": project_id,
+        "active_revision": record.body.get("active_revision").cloned().unwrap_or(Value::Null),
+        "revisions": entries(record, "revisions"),
+        "benchmarks": entries(record, "benchmarks"),
+        "hotswaps": entries(record, "hotswaps"),
+    })
 }
 
 async fn meta_benchmark(
@@ -1373,27 +1562,38 @@ async fn self_config_status(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match load_or_init(
-        &ledger,
-        SELF_CONFIG,
-        &project_id,
-        "observed",
-        self_config_initial(&project_id),
-    )
-    .await
-    {
-        Ok(record) => ok(json!({
-            "project_id": project_id,
-            "state": record.state,
-            "version": record.version,
-            "profile": record.body.get("profile").cloned().unwrap_or_else(|| json!({})),
-            "tune_version": record.body.get("tune_version").cloned().unwrap_or(json!(0)),
-            "inferences": entries(&record, "inferences").len(),
-            "tunings": entries(&record, "tunings").len(),
-        })),
-        Err(response) => response,
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
     }
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let record = match load_existing(&ledger, SELF_CONFIG, &project_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    ok(self_config_status_body(&project_id, record.as_ref()))
+}
+
+fn self_config_status_body(project_id: &str, record: Option<&LedgerRecord>) -> Value {
+    let Some(record) = record else {
+        return json!({
+            "project_id": project_id,
+            "state": "observed",
+            "version": 0,
+            "profile": {},
+            "tune_version": 0,
+            "inferences": 0,
+            "tunings": 0,
+        });
+    };
+    json!({
+        "project_id": project_id,
+        "state": record.state,
+        "version": record.version,
+        "profile": record.body.get("profile").cloned().unwrap_or_else(|| json!({})),
+        "tune_version": record.body.get("tune_version").cloned().unwrap_or(json!(0)),
+        "inferences": entries(record, "inferences").len(),
+        "tunings": entries(record, "tunings").len(),
+    })
 }
 
 async fn self_config_infer(
@@ -1752,29 +1952,45 @@ async fn rsi_status(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match load_or_init(&ledger, RSI, &project_id, "idle", rsi_initial(&project_id)).await {
-        Ok(record) => {
-            let cycles = entries(&record, "cycles");
-            let latest = cycles.last().cloned().unwrap_or(Value::Null);
-            let best = cycles
-                .iter()
-                .filter_map(|cycle| cycle.get("metric").and_then(Value::as_f64))
-                .fold(None::<f64>, |best, metric| match best {
-                    Some(best) if best >= metric => Some(best),
-                    _ => Some(metric),
-                });
-            ok(json!({
-                "project_id": project_id,
-                "state": record.state,
-                "cycles": cycles.len(),
-                "next_step": record.body.get("next_step").cloned().unwrap_or(json!(1)),
-                "latest": latest,
-                "best_metric": best,
-            }))
-        }
-        Err(response) => response,
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
     }
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let record = match load_existing(&ledger, RSI, &project_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    ok(rsi_status_body(&project_id, record.as_ref()))
+}
+
+fn rsi_status_body(project_id: &str, record: Option<&LedgerRecord>) -> Value {
+    let Some(record) = record else {
+        return json!({
+            "project_id": project_id,
+            "state": "idle",
+            "cycles": 0,
+            "next_step": 1,
+            "latest": Value::Null,
+            "best_metric": Value::Null,
+        });
+    };
+    let cycles = entries(record, "cycles");
+    let latest = cycles.last().cloned().unwrap_or(Value::Null);
+    let best = cycles
+        .iter()
+        .filter_map(|cycle| cycle.get("metric").and_then(Value::as_f64))
+        .fold(None::<f64>, |best, metric| match best {
+            Some(best) if best >= metric => Some(best),
+            _ => Some(metric),
+        });
+    json!({
+        "project_id": project_id,
+        "state": record.state,
+        "cycles": cycles.len(),
+        "next_step": record.body.get("next_step").cloned().unwrap_or(json!(1)),
+        "latest": latest,
+        "best_metric": best,
+    })
 }
 
 async fn avo_lineage(
@@ -1782,63 +1998,82 @@ async fn avo_lineage(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
-        Ok(record) => {
-            let iterations = entries(&record, "iterations");
-            let versions = entries(&record, "versions");
-            let pareto_frontier: Vec<Value> = versions
-                .iter()
-                .filter(|candidate| {
-                    let performance = candidate
-                        .get("performance_score")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0);
-                    let quality = candidate
-                        .get("quality_score")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0);
-                    !versions.iter().any(|other| {
-                        let other_performance = other
-                            .get("performance_score")
-                            .and_then(Value::as_f64)
-                            .unwrap_or(0.0);
-                        let other_quality = other
-                            .get("quality_score")
-                            .and_then(Value::as_f64)
-                            .unwrap_or(0.0);
-                        other_performance >= performance
-                            && other_quality >= quality
-                            && (other_performance > performance || other_quality > quality)
-                    })
-                })
-                .cloned()
-                .collect();
-            let improving = iterations
-                .iter()
-                .filter(|iteration| {
-                    iteration
-                        .get("candidate")
-                        .and_then(|candidate| candidate.get("committed"))
-                        .and_then(Value::as_bool)
-                        == Some(true)
-                        || iteration.get("improved").and_then(Value::as_bool) == Some(true)
-                })
-                .count();
-            ok(json!({
-                "project_id": project_id,
-                "head_id": record.body.get("head_id").cloned().unwrap_or(Value::Null),
-                "versions": versions,
-                "pareto_frontier": pareto_frontier,
-                "supervisor_status": {"state": "not_configured", "available": false},
-                "iterations": iterations,
-                "count": iterations.len(),
-                "improving": improving,
-                "best_score": record.body.get("best_score").cloned().unwrap_or(Value::Null),
-            }))
-        }
-        Err(response) => response,
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
     }
+    crate::routes::require_ledger!(ledger, &state, &principal);
+    let record = match load_existing(&ledger, AVO, &project_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    ok(avo_lineage_body(&project_id, record.as_ref()))
+}
+
+fn avo_lineage_body(project_id: &str, record: Option<&LedgerRecord>) -> Value {
+    let Some(record) = record else {
+        return json!({
+            "project_id": project_id,
+            "head_id": Value::Null,
+            "versions": [],
+            "pareto_frontier": [],
+            "supervisor_status": {"state": "not_configured", "available": false},
+            "iterations": [],
+            "count": 0,
+            "improving": 0,
+            "best_score": Value::Null,
+        });
+    };
+    let iterations = entries(record, "iterations");
+    let versions = entries(record, "versions");
+    let pareto_frontier: Vec<Value> = versions
+        .iter()
+        .filter(|candidate| {
+            let performance = candidate
+                .get("performance_score")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let quality = candidate
+                .get("quality_score")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            !versions.iter().any(|other| {
+                let other_performance = other
+                    .get("performance_score")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let other_quality = other
+                    .get("quality_score")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                other_performance >= performance
+                    && other_quality >= quality
+                    && (other_performance > performance || other_quality > quality)
+            })
+        })
+        .cloned()
+        .collect();
+    let improving = iterations
+        .iter()
+        .filter(|iteration| {
+            iteration
+                .get("candidate")
+                .and_then(|candidate| candidate.get("committed"))
+                .and_then(Value::as_bool)
+                == Some(true)
+                || iteration.get("improved").and_then(Value::as_bool) == Some(true)
+        })
+        .count();
+    json!({
+        "project_id": project_id,
+        "head_id": record.body.get("head_id").cloned().unwrap_or(Value::Null),
+        "versions": versions,
+        "pareto_frontier": pareto_frontier,
+        "supervisor_status": {"state": "not_configured", "available": false},
+        "iterations": iterations,
+        "count": iterations.len(),
+        "improving": improving,
+        "best_score": record.body.get("best_score").cloned().unwrap_or(Value::Null),
+    })
 }
 
 async fn add_perpetual_goal(

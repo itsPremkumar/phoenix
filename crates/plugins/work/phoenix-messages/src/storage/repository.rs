@@ -15,7 +15,12 @@ pub trait MessagesPluginRepository: Send + Sync {
 
     async fn list_rooms(&self) -> Result<Vec<GroupRoom>>;
     async fn get_room(&self, name: &str) -> Result<Option<GroupRoom>>;
-    async fn save_room(&self, room: &GroupRoom) -> Result<()>;
+    /// Insert a new room for this owner.
+    ///
+    /// Fails with `Conflict` when a room with that name already exists. A
+    /// create never updates the existing room: neither its status nor its
+    /// membership may change because a duplicate create arrived.
+    async fn create_room(&self, room: &GroupRoom) -> Result<()>;
     async fn delete_room(&self, name: &str) -> Result<bool>;
 
     async fn list_room_messages(&self, room: &str, limit: usize) -> Result<Vec<ChatMessage>>;

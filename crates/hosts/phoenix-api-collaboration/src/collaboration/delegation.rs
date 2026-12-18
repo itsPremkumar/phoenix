@@ -3,7 +3,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use phoenix_security::identity::Principal;
+use phoenix_security::identity::{Action, Principal, Resource};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -75,25 +75,51 @@ pub struct BackendSelect {
     pub rebuild_session: Option<String>,
 }
 
-async fn select_backend(
-    State(state): State<AppState>,
-    Json(request): Json<BackendSelect>,
-) -> Response {
-    let switch = state.agent.delegation_switch();
-    if let Err(reason) = switch.set_backend(&request.backend) {
-        return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &reason);
-    }
-    if let Some(session) = request
+/// The session a rebuild was actually requested for: trimmed, and absent when
+/// the client sent a blank value. The old handler answered `rebuild_requested:
+/// true` for `"   "` while recording nothing.
+fn requested_rebuild_session(request: &BackendSelect) -> Option<&str> {
+    request
         .rebuild_session
         .as_deref()
         .map(str::trim)
         .filter(|session| !session.is_empty())
-    {
-        switch.request_rebuild(session);
+}
+
+async fn select_backend(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(request): Json<BackendSelect>,
+) -> Response {
+    // The delegation switch is one process-wide default, so changing it is a
+    // global settings write, not a per-subagent action.
+    if let Err(response) = phoenix_api_kernel::require_permission(
+        &state,
+        &principal,
+        Resource::Settings,
+        Action::Write,
+    ) {
+        return response;
     }
+    let switch = state.agent.delegation_switch();
+    if let Err(reason) = switch.set_backend(&request.backend) {
+        return phoenix_api_kernel::api_error(StatusCode::BAD_REQUEST, &reason);
+    }
+    let rebuild_session = requested_rebuild_session(&request);
+    let rebuild_requested =
+        rebuild_session.is_some_and(|session| switch.request_rebuild(session));
     Json(json!({
         "configured": switch.current(),
-        "rebuild_requested": request.rebuild_session.is_some(),
+        // Sessions that already ran keep the backend they pinned; the new
+        // default reaches sessions without a pin, plus the named session when
+        // one was rebuilt. The answer says which of those actually happened.
+        "scope": if rebuild_requested {
+            "process_default_and_named_session"
+        } else {
+            "process_default"
+        },
+        "rebuild_requested": rebuild_requested,
+        "rebuild_session": rebuild_session,
     }))
     .into_response()
 }
@@ -127,4 +153,27 @@ async fn list_run_delegations(
         "total": records.len(),
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(rebuild: Option<&str>) -> BackendSelect {
+        BackendSelect {
+            backend: "auto".to_owned(),
+            rebuild_session: rebuild.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_blank_rebuild_session_is_not_reported_as_requested() {
+        assert_eq!(requested_rebuild_session(&request(None)), None);
+        assert_eq!(requested_rebuild_session(&request(Some(""))), None);
+        assert_eq!(requested_rebuild_session(&request(Some("   "))), None);
+        assert_eq!(
+            requested_rebuild_session(&request(Some(" thread-1 "))),
+            Some("thread-1")
+        );
+    }
 }

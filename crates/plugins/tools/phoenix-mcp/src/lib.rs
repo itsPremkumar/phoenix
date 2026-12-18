@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod costs;
+pub mod grants;
 pub mod guidance;
 pub mod server;
 pub mod servers;
@@ -35,6 +36,8 @@ pub enum McpError {
     Timeout,
     #[error("server exited: {0}")]
     Exited(String),
+    #[error("server `{0}` is not granted to this bot")]
+    NotGranted(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +221,118 @@ impl PendingRequest {
     }
 }
 
+/// Fail every call still waiting for a response so its caller sees the
+/// transport cause instead of a generic timeout.
+async fn fail_pending_requests(pending: &Mutex<HashMap<Value, PendingRequest>>, reason: &str) {
+    let drained: Vec<(Value, PendingRequest)> = {
+        let mut pending = pending.lock().await;
+        pending.drain().collect()
+    };
+    for (id, request) in drained {
+        let method = request.method().to_string();
+        if request
+            .sender
+            .send(Err(McpError::Protocol(format!(
+                "the `{method}` call (id {id}) failed: {reason}"
+            ))))
+            .is_err()
+        {
+            tracing::debug!(id = %id, method = %method, "the pending MCP caller was already gone");
+        }
+    }
+}
+
+/// Read the server output until it closes. Notifications update shared state
+/// and responses resolve their pending call; a transport failure is logged
+/// exactly once and fails every pending call instead of leaving it to time out.
+async fn run_transport_reader<R>(
+    stdout: R,
+    pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
+    list_changed: Arc<Mutex<bool>>,
+    progress: Arc<Mutex<Option<ProgressSink>>>,
+    mut shutdown_rx: oneshot::Receiver<()>,
+    server_id: String,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut reader = BufReader::new(stdout).lines();
+    loop {
+        tokio::select! {
+            _ = &mut shutdown_rx => {
+                fail_pending_requests(&pending, "the MCP server was shut down").await;
+                break;
+            }
+            line = reader.next_line() => match line {
+                Ok(Some(line)) if !line.trim().is_empty() => {
+                    handle_transport_line(&line, &pending, &list_changed, &progress).await;
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) => {
+                    tracing::warn!(
+                        server = %server_id,
+                        "the MCP server closed its output; failing pending calls"
+                    );
+                    fail_pending_requests(&pending, "the server closed its output").await;
+                    break;
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        server = %server_id,
+                        %error,
+                        "the MCP transport reader failed; failing pending calls"
+                    );
+                    fail_pending_requests(
+                        &pending,
+                        &format!("the transport read failed: {error}"),
+                    )
+                    .await;
+                    break;
+                }
+            },
+        }
+    }
+}
+
+/// Dispatch one JSON-RPC line from the server.
+async fn handle_transport_line(
+    line: &str,
+    pending: &Mutex<HashMap<Value, PendingRequest>>,
+    list_changed: &Mutex<bool>,
+    progress: &Mutex<Option<ProgressSink>>,
+) {
+    if let Ok(notification) = serde_json::from_str::<JsonRpcNotification>(line) {
+        if notification.method == "notifications/tools/list_changed" {
+            *list_changed.lock().await = true;
+        }
+        if notification.method == "notifications/progress" {
+            if let Some(event) = parse_progress(&notification) {
+                if let Some(sink) = progress.lock().await.as_ref() {
+                    if sink.send(event).is_err() {
+                        tracing::debug!("the MCP progress receiver is gone");
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if let Ok(response) = serde_json::from_str::<JsonRpcResponse>(line) {
+        let mut pending = pending.lock().await;
+        if let Some(req) = pending.remove(&response.id) {
+            let result = match (response.result, response.error) {
+                (Some(result), None) => Ok(result),
+                (None, Some(err)) => Err(McpError::Protocol(format!(
+                    "{} (code {})",
+                    err.message, err.code
+                ))),
+                _ => Err(McpError::Protocol("invalid response".into())),
+            };
+            if req.sender.send(result).is_err() {
+                tracing::debug!(id = %response.id, "the pending MCP caller was already gone");
+            }
+        }
+    }
+}
+
 pub struct McpClient {
     config: McpServerConfig,
     child: Mutex<Child>,
@@ -258,7 +373,7 @@ impl McpClient {
         let pending = Arc::new(Mutex::new(HashMap::<Value, PendingRequest>::new()));
         let next_id = Arc::new(Mutex::new(1u64));
         let initialized = Arc::new(Mutex::new(false));
-        let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
         let shutdown_tx = std::sync::Mutex::new(Some(shutdown_tx));
 
         let pending_clone = pending.clone();
@@ -266,49 +381,15 @@ impl McpClient {
         let list_changed_clone = list_changed.clone();
         let progress: Arc<Mutex<Option<ProgressSink>>> = Arc::new(Mutex::new(None));
         let progress_clone = progress.clone();
-        let reader_handle = tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            loop {
-                tokio::select! {
-                    _ = &mut shutdown_rx => break,
-                    line = reader.next_line() => {
-                        match line {
-                            Ok(Some(line)) if !line.trim().is_empty() => {
-                                if let Ok(notification) = serde_json::from_str::<JsonRpcNotification>(&line) {
-                                    if notification.method == "notifications/tools/list_changed" {
-                                        *list_changed_clone.lock().await = true;
-                                    }
-                                    if notification.method == "notifications/progress" {
-                                        if let Some(event) = parse_progress(&notification) {
-                                            if let Some(sink) = progress_clone.lock().await.as_ref() {
-                                                let _ = sink.send(event);
-                                            }
-                                        }
-                                    }
-                                    continue;
-                                }
-                                if let Ok(response) = serde_json::from_str::<JsonRpcResponse>(&line) {
-                                    let mut pending = pending_clone.lock().await;
-                                    if let Some(req) = pending.remove(&response.id) {
-                                        let result = match (response.result, response.error) {
-                                            (Some(result), None) => Ok(result),
-                                            (None, Some(err)) => Err(McpError::Protocol(format!(
-                                                "{} (code {})",
-                                                err.message, err.code
-                                            ))),
-                                            _ => Err(McpError::Protocol("invalid response".into())),
-                                        };
-                                        let _ = req.sender.send(result);
-                                    }
-                                }
-                            }
-                            Ok(Some(_)) | Ok(None) => continue,
-                            Err(_) => break,
-                        }
-                    }
-                }
-            }
-        });
+        let server_id = config.id.clone();
+        let reader_handle = tokio::spawn(run_transport_reader(
+            stdout,
+            pending_clone,
+            list_changed_clone,
+            progress_clone,
+            shutdown_rx,
+            server_id,
+        ));
 
         let client = Self {
             config,
@@ -736,6 +817,7 @@ fn parse_progress(notification: &JsonRpcNotification) -> Option<ProgressEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tracing_subscriber::layer::SubscriberExt;
 
     #[test]
     fn the_catalog_is_cached_until_it_is_invalidated() {
@@ -807,5 +889,180 @@ mod tests {
             .await
             .expect("registry listing must not deadlock on its config lock");
         assert!(tools.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_transport_failure_fails_pending_calls_instead_of_leaving_them_to_time_out() {
+        let pending = Mutex::new(HashMap::new());
+        let (first_tx, first_rx) = oneshot::channel();
+        let (second_tx, second_rx) = oneshot::channel();
+        pending.lock().await.insert(
+            Value::Number(1.into()),
+            PendingRequest {
+                sender: first_tx,
+                method: "tools/list".into(),
+            },
+        );
+        pending.lock().await.insert(
+            Value::Number(2.into()),
+            PendingRequest {
+                sender: second_tx,
+                method: "tools/call".into(),
+            },
+        );
+
+        fail_pending_requests(&pending, "the subprocess stdout closed").await;
+
+        assert!(
+            pending.lock().await.is_empty(),
+            "the pending map is drained so no caller waits for a dead reader"
+        );
+        for receiver in [first_rx, second_rx] {
+            let error = receiver
+                .await
+                .expect("the caller receives an error instead of a dropped channel")
+                .expect_err("a transport failure is an error");
+            assert!(
+                error.to_string().contains("the subprocess stdout closed"),
+                "the caller sees the transport cause: {error}"
+            );
+        }
+    }
+
+    struct FailingReader;
+
+    impl tokio::io::AsyncRead for FailingReader {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::Error::other("transport exploded")))
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct CaptureLogs(std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLogs {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut message = String::new();
+            event.record(&mut Fields(&mut message));
+            if let Ok(mut logs) = self.0.lock() {
+                logs.push((*event.metadata().level(), message));
+            }
+        }
+    }
+
+    struct Fields<'a>(&'a mut String);
+
+    impl tracing::field::Visit for Fields<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if !self.0.is_empty() {
+                self.0.push(' ');
+            }
+            self.0.push_str(field.name());
+            self.0.push('=');
+            self.0.push_str(&format!("{value:?}"));
+        }
+    }
+
+    fn pending_call(method: &str) -> (PendingRequest, oneshot::Receiver<Result<Value, McpError>>) {
+        let (sender, receiver) = oneshot::channel();
+        (
+            PendingRequest {
+                sender,
+                method: method.into(),
+            },
+            receiver,
+        )
+    }
+
+    #[test]
+    fn the_reader_fails_pending_calls_and_logs_one_warning_on_a_transport_error() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let (request, response) = pending_call("tools/list");
+        let logs = CaptureLogs::default();
+        let subscriber = tracing_subscriber::registry().with(logs.clone());
+        let (_shutdown_tx, shutdown_rx) = oneshot::channel();
+        tracing::subscriber::with_default(subscriber, || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a test runtime");
+            runtime.block_on(async {
+                pending
+                    .lock()
+                    .await
+                    .insert(Value::Number(1.into()), request);
+                run_transport_reader(
+                    FailingReader,
+                    pending.clone(),
+                    Arc::new(Mutex::new(false)),
+                    Arc::new(Mutex::new(None)),
+                    shutdown_rx,
+                    "s1".into(),
+                )
+                .await;
+                assert!(pending.lock().await.is_empty());
+                let error = response
+                    .await
+                    .expect("the caller receives an error instead of a dropped channel")
+                    .expect_err("a transport failure is an error");
+                assert!(error.to_string().contains("transport exploded"), "{error}");
+            });
+        });
+        let warnings: Vec<String> = logs
+            .0
+            .lock()
+            .map(|logs| {
+                logs.iter()
+                    .filter(|(level, _)| *level == tracing::Level::WARN)
+                    .map(|(_, message)| message.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(warnings.len(), 1, "exactly one warning: {warnings:?}");
+        assert!(
+            warnings[0].contains("transport exploded"),
+            "the warning carries the cause: {}",
+            warnings[0]
+        );
+    }
+
+    #[test]
+    fn the_reader_fails_pending_calls_when_the_server_closes_its_output() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let (request, response) = pending_call("tools/call");
+        let (_shutdown_tx, shutdown_rx) = oneshot::channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a test runtime");
+        runtime.block_on(async {
+            pending
+                .lock()
+                .await
+                .insert(Value::Number(1.into()), request);
+            run_transport_reader(
+                tokio::io::empty(),
+                pending.clone(),
+                Arc::new(Mutex::new(false)),
+                Arc::new(Mutex::new(None)),
+                shutdown_rx,
+                "s1".into(),
+            )
+            .await;
+            assert!(pending.lock().await.is_empty());
+            let error = response
+                .await
+                .expect("the caller receives an error instead of a dropped channel")
+                .expect_err("a closed transport is an error");
+            assert!(error.to_string().contains("closed its output"), "{error}");
+        });
     }
 }

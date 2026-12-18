@@ -349,6 +349,31 @@ test("sleeping and the out-of-service states are not working, and say why", () =
   );
 });
 
+test("the engine's paused word is classified, not left unclassified", () => {
+  // `classify_health` emits `paused` whenever the bot row is paused, so this is
+  // a known state, not a word from a newer Gateway.
+  const s = status.workingStatusFor(BOT, row({ liveness: "paused" }));
+  assert.equal(s.key, "paused");
+  assert.equal(s.label, "Paused");
+  assert.equal(s.working, false);
+  assert.equal(s.tone, "warn");
+  assert.equal(s.evidence, "health");
+  assert.match(s.detail, /Paused by an operator/);
+  assert.match(s.detail, /no new work/, "the consequence of the pause is stated");
+  // A task the paused bot still holds is named rather than dropped.
+  const holding = status.workingStatusFor(
+    BOT,
+    row({ liveness: "paused", active_task_id: "run_3" }),
+  );
+  assert.equal(holding.key, "paused");
+  assert.match(holding.detail, /run_3/);
+  assert.equal(
+    status.workingFacetOf(holding),
+    "not-working",
+    "a paused bot lands in a real facet, never the unknown bucket",
+  );
+});
+
 test("a liveness word from a newer Gateway is rendered verbatim, never snapped", () => {
   const s = status.workingStatusFor(BOT, row({ liveness: "quarantined" }));
   assert.equal(s.key, "unclassified");

@@ -12,6 +12,7 @@ import {
   isKnownSubagentStatus,
   batchStatusTone,
   batchItemStatusTone,
+  catalogRowKey,
   SubagentDef,
   LiveSubagent,
 } from "@/lib/subagents";
@@ -478,21 +479,22 @@ function CatalogPanel(props: {
   /**
    * Selection defaults to the first definition and is *reset* when the catalog
    * changes, so a deleted row cannot leave the pane showing a name the server
-   * no longer lists. Keyed on the measured total plus the first name: two
+   * no longer lists. Keyed on the measured total plus every row key: two
    * catalogs of the same size really can differ (a managed definition replacing
    * a builtin), and a pane left on the old row would be claiming a definition
    * the read did not return.
+   *
+   * The key is the record id when the row has one (`catalogRowKey`), because
+   * `source::name` made two same-named rows select each other.
    */
   const [selected, setSelected] = useState<string>("");
   const catalogKey = useMemo(
-    () => `${counts.total}:${catalog.map((c) => c.name).join("|")}`,
+    () => `${counts.total}:${catalog.map((c) => catalogRowKey(c)).join("|")}`,
     [counts.total, catalog],
   );
   const selectedDef = useMemo(
     () =>
-      catalog.find((c) => `${c.source}::${c.name}` === selected) ??
-      catalog[0] ??
-      null,
+      catalog.find((c) => catalogRowKey(c) === selected) ?? catalog[0] ?? null,
     [catalog, selected],
   );
 
@@ -503,9 +505,9 @@ function CatalogPanel(props: {
       return;
     }
     setSelected((cur) =>
-      catalog.some((c) => `${c.source}::${c.name}` === cur)
+      catalog.some((c) => catalogRowKey(c) === cur)
         ? cur
-        : `${first.source}::${first.name}`,
+        : catalogRowKey(first),
     );
   }, [catalogKey, catalog]);
 
@@ -594,11 +596,11 @@ function CatalogPanel(props: {
                     </div>
                     <div className="space-y-1">
                       {g.items.map((c) => {
-                        const key = `${c.source}::${c.name}`;
+                        const key = catalogRowKey(c);
                         const en = enabledView(c.enabled);
                         const on =
                           selectedDef !== null &&
-                          `${selectedDef.source}::${selectedDef.name}` === key;
+                          catalogRowKey(selectedDef) === key;
                         return (
                           <button
                             key={key}
@@ -638,7 +640,19 @@ function CatalogPanel(props: {
                               )}
                             </div>
                             <p className="text-xs text-muted-foreground truncate mt-0.5">
-                              {rowCapabilityLine(c)}
+                              {/* A managed row has a role and a lifecycle
+                                  state, not a tool allowlist: the capability
+                                  line would read its absent lists as measured
+                                  ones. */}
+                              {c.managed
+                                ? `${c.role || "role not sent"} · ${
+                                    c.state || "state not sent"
+                                  }${
+                                    c.status && c.status !== c.state
+                                      ? ` · ${c.status}`
+                                      : ""
+                                  }`
+                                : rowCapabilityLine(c)}
                             </p>
                           </button>
                         );
@@ -689,15 +703,9 @@ function Chips(props: { values: string[]; tone?: "gray" | "amber" | "blue" }) {
 }
 
 function SubagentDetail({ def }: { def: SubagentDef }) {
-  const [showPrompt, setShowPrompt] = useState(false);
   const { title, fromDisplayName } = titleOf(def);
   const src = sourceMeta(def.source);
   const en = enabledView(def.enabled);
-  const tools = listView(def.tools, "allowlist");
-  const denied = listView(def.disallowedTools, "deny-list");
-  const skills = listView(def.skills, "skills");
-  const prompt = promptDisclosure(def.systemPrompt);
-  const overrides = overridesView(def.configOverrides);
   const conflict = conflictNote(def.conflict);
 
   return (
@@ -746,9 +754,31 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
           part that decides whether a delegation is worth its context cost. */}
       <p className="text-xs mt-3 whitespace-pre-wrap">
         {def.description ||
-          "The server reported no description for this definition."}
+          (def.managed
+            ? "The server sent no objective for this record."
+            : "The server reported no description for this definition.")}
       </p>
 
+      {def.managed ? (
+        <ManagedSubagentDetail def={def} />
+      ) : (
+        <DefinitionDetail def={def} />
+      )}
+    </div>
+  );
+}
+
+/** The retired definition shape: every field the old Gateway sent, or its reason. */
+function DefinitionDetail({ def }: { def: SubagentDef }) {
+  const [showPrompt, setShowPrompt] = useState(false);
+  const tools = listView(def.tools, "allowlist");
+  const denied = listView(def.disallowedTools, "deny-list");
+  const skills = listView(def.skills, "skills");
+  const prompt = promptDisclosure(def.systemPrompt);
+  const overrides = overridesView(def.configOverrides);
+
+  return (
+    <>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
         <Detail
           label="Model"
@@ -844,6 +874,76 @@ function SubagentDetail({ def }: { def: SubagentDef }) {
               {prompt.reason}
             </p>
           )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The detail for one managed-subagent record.
+ *
+ * This route's row is a lifecycle record, not a definition: it carries a role,
+ * a stored state, a nested contract and parent/bot stamps. The definition-only
+ * blocks (tool allowlist, skills, config overrides, admin-gated prompt) are not
+ * part of it, so they are not drawn here with their nulls read as facts.
+ */
+function ManagedSubagentDetail({ def }: { def: SubagentDef }) {
+  const instructions = def.contract?.instructions ?? null;
+  return (
+    <div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
+        <Detail label="Role" value={def.role || "not sent"} />
+        <Detail
+          label="Lifecycle state"
+          value={def.state || "not sent"}
+          note={
+            def.status && def.status !== def.state
+              ? `reported as ${def.status}`
+              : undefined
+          }
+        />
+        <Detail
+          label="Contract timeout"
+          value={limitView(def.contract?.timeoutSeconds ?? null, "s")}
+        />
+        <Detail label="Parent agent" value={def.parentAgentId ?? "not sent"} />
+      </div>
+
+      <div className="mt-4 space-y-3">
+        <div>
+          <p className="text-xs font-semibold">Contract objective</p>
+          <p className="text-xs mt-1 whitespace-pre-wrap">
+            {def.contract?.objective ||
+              "The server sent no objective in the contract."}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs font-semibold">Instructions</p>
+          {instructions === null ? (
+            <p className="text-xs text-muted-foreground mt-1">
+              The server sent no instructions in this contract.
+            </p>
+          ) : instructions.trim() === "" ? (
+            <p className="text-xs text-muted-foreground mt-1">
+              The contract&apos;s instructions are empty.
+            </p>
+          ) : (
+            <pre className="text-xs font-mono whitespace-pre-wrap max-h-72 overflow-y-auto rounded-xl bg-muted/40 p-3 mt-2">
+              {instructions}
+            </pre>
+          )}
+        </div>
+        <div>
+          <p className="text-xs font-semibold">Record</p>
+          <p className="text-xs text-muted-foreground mt-1">
+            id <span className="font-mono">{def.id || "not sent"}</span>
+            {" · "}bot <span className="font-mono">{def.botName ?? "not sent"}</span>
+            {" · "}created{" "}
+            <span className="font-mono">{def.createdAt ?? "not sent"}</span>
+            {" · "}last heartbeat{" "}
+            <span className="font-mono">{def.lastHeartbeatAt ?? "not sent"}</span>
+          </p>
         </div>
       </div>
     </div>

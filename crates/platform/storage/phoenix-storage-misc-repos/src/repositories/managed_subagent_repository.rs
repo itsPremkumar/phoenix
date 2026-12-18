@@ -5,7 +5,10 @@ use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, RecordIdKey, SurrealValue};
 
-use crate::{engine::value, SurrealCoreStore};
+use crate::{
+    engine::{value, Param},
+    SurrealCoreStore,
+};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct ManagedRecord {
@@ -24,6 +27,27 @@ struct ManagedRecord {
     last_heartbeat_at: Option<String>,
     created_at: String,
     updated_at: Option<String>,
+}
+
+/// Which identity a managed-subagent operation addresses.
+///
+/// The record key is owner+name, so an id-addressed operation filters the
+/// canonical `subagent_id` column instead: a scan of one owner's small
+/// subagent table, not a record lookup.
+#[derive(Clone, Copy)]
+enum SubagentKey<'a> {
+    Name(&'a str),
+    Id(&'a str),
+}
+
+impl SubagentKey<'_> {
+    /// The owner-scoped filter fragment and the parameter it binds.
+    fn filter(self) -> (&'static str, Param) {
+        match self {
+            Self::Name(name) => ("name = $key", ("key", value(name.to_owned()))),
+            Self::Id(id) => ("subagent_id = $key", ("key", value(id.to_owned()))),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -64,6 +88,71 @@ impl SurrealManagedSubagentRepository {
     fn now() -> String {
         Utc::now().to_rfc3339()
     }
+    async fn select(&self, key: SubagentKey<'_>) -> Result<Option<ManagedSubagentRow>> {
+        let (filter, binding) = key.filter();
+        let rows: Vec<ManagedRecord> = self
+            .core
+            .engine()
+            .query_with(
+                &format!(
+                    "SELECT * FROM managed_subagent WHERE owner_id = $owner AND {filter} LIMIT 1;"
+                ),
+                vec![("owner", value(self.owner_id.clone())), binding],
+            )
+            .await
+            .map_err(Self::error)?;
+        Ok(rows.into_iter().next().map(Self::row))
+    }
+    async fn update(
+        &self,
+        key: SubagentKey<'_>,
+        assignments: &str,
+        params: Vec<Param>,
+    ) -> Result<bool> {
+        let (filter, binding) = key.filter();
+        let mut bound = vec![
+            ("owner", value(self.owner_id.clone())),
+            ("now", value(Self::now())),
+        ];
+        bound.extend(params);
+        bound.push(binding);
+        let rows: Vec<ManagedRecord> = self
+            .core
+            .engine()
+            .query_with(
+                &format!(
+                    "UPDATE managed_subagent SET {assignments}, updated_at = $now WHERE owner_id = $owner AND {filter} RETURN AFTER;"
+                ),
+                bound,
+            )
+            .await
+            .map_err(Self::error)?;
+        Ok(!rows.is_empty())
+    }
+    async fn set_state_keyed(&self, key: SubagentKey<'_>, state: &str) -> Result<bool> {
+        self.update(key, "state = $state", vec![("state", value(state.to_owned()))])
+            .await
+    }
+    async fn set_checkpoint_keyed(
+        &self,
+        key: SubagentKey<'_>,
+        checkpoint: &str,
+    ) -> Result<bool> {
+        self.update(
+            key,
+            "checkpoint = $checkpoint, last_heartbeat_at = $now",
+            vec![("checkpoint", value(checkpoint.to_owned()))],
+        )
+        .await
+    }
+    async fn set_result_keyed(&self, key: SubagentKey<'_>, result: &str) -> Result<bool> {
+        self.update(
+            key,
+            "result = $result, state = 'completed'",
+            vec![("result", value(result.to_owned()))],
+        )
+        .await
+    }
 }
 
 #[async_trait]
@@ -80,19 +169,10 @@ impl ManagedSubagentRepository for SurrealManagedSubagentRepository {
         ).await.map_err(Self::error)
     }
     async fn get(&self, name: &str) -> Result<Option<ManagedSubagentRow>> {
-        let rows: Vec<ManagedRecord> = self
-            .core
-            .engine()
-            .query_with(
-                "SELECT * FROM managed_subagent WHERE owner_id = $owner AND name = $name LIMIT 1;",
-                vec![
-                    ("owner", value(self.owner_id.clone())),
-                    ("name", value(name.to_owned())),
-                ],
-            )
-            .await
-            .map_err(Self::error)?;
-        Ok(rows.into_iter().next().map(Self::row))
+        self.select(SubagentKey::Name(name)).await
+    }
+    async fn get_by_id(&self, id: &str) -> Result<Option<ManagedSubagentRow>> {
+        self.select(SubagentKey::Id(id)).await
     }
     async fn list(&self) -> Result<Vec<ManagedSubagentRow>> {
         let rows: Vec<ManagedRecord> = self
@@ -107,16 +187,23 @@ impl ManagedSubagentRepository for SurrealManagedSubagentRepository {
         Ok(rows.into_iter().map(Self::row).collect())
     }
     async fn set_state(&self, name: &str, state: &str) -> Result<bool> {
-        let rows: Vec<ManagedRecord> = self.core.engine().query_with("UPDATE managed_subagent SET state = $state, updated_at = $now WHERE owner_id = $owner AND name = $name RETURN AFTER;", vec![("owner", value(self.owner_id.clone())), ("name", value(name.to_owned())), ("state", value(state.to_owned())), ("now", value(Self::now()))]).await.map_err(Self::error)?;
-        Ok(!rows.is_empty())
+        self.set_state_keyed(SubagentKey::Name(name), state).await
+    }
+    async fn set_state_by_id(&self, id: &str, state: &str) -> Result<bool> {
+        self.set_state_keyed(SubagentKey::Id(id), state).await
     }
     async fn set_checkpoint(&self, name: &str, checkpoint: &str) -> Result<bool> {
-        let now = Self::now();
-        let rows: Vec<ManagedRecord> = self.core.engine().query_with("UPDATE managed_subagent SET checkpoint = $checkpoint, last_heartbeat_at = $now, updated_at = $now WHERE owner_id = $owner AND name = $name RETURN AFTER;", vec![("owner", value(self.owner_id.clone())), ("name", value(name.to_owned())), ("checkpoint", value(checkpoint.to_owned())), ("now", value(now))]).await.map_err(Self::error)?;
-        Ok(!rows.is_empty())
+        self.set_checkpoint_keyed(SubagentKey::Name(name), checkpoint)
+            .await
+    }
+    async fn set_checkpoint_by_id(&self, id: &str, checkpoint: &str) -> Result<bool> {
+        self.set_checkpoint_keyed(SubagentKey::Id(id), checkpoint)
+            .await
     }
     async fn set_result(&self, name: &str, result: &str) -> Result<bool> {
-        let rows: Vec<ManagedRecord> = self.core.engine().query_with("UPDATE managed_subagent SET result = $result, state = 'completed', updated_at = $now WHERE owner_id = $owner AND name = $name RETURN AFTER;", vec![("owner", value(self.owner_id.clone())), ("name", value(name.to_owned())), ("result", value(result.to_owned())), ("now", value(Self::now()))]).await.map_err(Self::error)?;
-        Ok(!rows.is_empty())
+        self.set_result_keyed(SubagentKey::Name(name), result).await
+    }
+    async fn set_result_by_id(&self, id: &str, result: &str) -> Result<bool> {
+        self.set_result_keyed(SubagentKey::Id(id), result).await
     }
 }

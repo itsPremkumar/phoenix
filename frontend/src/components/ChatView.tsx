@@ -196,7 +196,7 @@ import {
   readThreadDraft,
   writeThreadDraft,
 } from "@/lib/chat-experience";
-import { ErrorBox } from "@/components/ui";
+import { Btn, ErrorBox } from "@/components/ui";
 import { errMsg, pick, send } from "@/lib/http";
 import {
   Shrink,
@@ -4667,25 +4667,25 @@ export default function ChatView({
                               </div>
                             )}
                             {messages.slice(windowStart).map((msg) => (
-                            <MessageItem
-                              key={msg.id}
-                              message={msg}
-                              onRate={handleRate}
-                              onRegenerate={handleRegenerate}
-                              showRegenerate={
-                                msg.id === lastAssistantId &&
-                                msg.role === "assistant"
-                              }
-                              regenerating={isLoading}
-                              onEdit={handleEditResend}
-                              streaming={
-                                isLoading &&
-                                msg.role === "assistant" &&
-                                msg.id === lastAssistantId
-                              }
-                              searchHit={searchCurrent?.messageId === msg.id}
-                              threadId={activeThreadId}
-                            />
+                              <MessageItem
+                                key={msg.id}
+                                message={msg}
+                                onRate={handleRate}
+                                onRegenerate={handleRegenerate}
+                                showRegenerate={
+                                  msg.id === lastAssistantId &&
+                                  msg.role === "assistant"
+                                }
+                                regenerating={isLoading}
+                                onEdit={handleEditResend}
+                                streaming={
+                                  isLoading &&
+                                  msg.role === "assistant" &&
+                                  msg.id === lastAssistantId
+                                }
+                                searchHit={searchCurrent?.messageId === msg.id}
+                                threadId={activeThreadId}
+                              />
                             ))}
                           </>
                         )}

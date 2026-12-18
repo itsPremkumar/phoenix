@@ -1555,8 +1555,17 @@ async fn authenticate(
         .map(|correlation| correlation.request_id.clone())
         .unwrap_or_default();
     let is_api = path.starts_with("/api/");
+    // The OpenAI-compatible /v1 surface follows the same credential policy as
+    // /api. Everything else (the static shell, the health aliases) is not
+    // credential-gated here.
+    let is_v1 = path == "/v1" || path.starts_with("/v1/");
+    let is_credentialed = is_api || is_v1;
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
     let is_probe = is_unauthenticated_probe_route(&path);
+    // A credential is only required when auth is on or a static API token is
+    // configured. Otherwise an invalid cookie/bearer must not be worse than
+    // presenting none.
+    let credential_required = auth_enabled || !static_token.is_empty();
 
     let cookies = parse_cookies(&headers);
     if cookies.contains_key(auth.cookie_name())
@@ -1596,15 +1605,26 @@ async fn authenticate(
         match auth.resolve(&headers, &cookies).await {
             Ok(principal) => principal,
             Err(error) => {
-                if !is_api || is_preflight || is_probe || is_public_auth_route(&path) {
+                if !is_credentialed
+                    || is_preflight
+                    || is_probe
+                    || is_public_auth_route(&path)
+                {
                     return next.run(request).await;
                 }
-                return unauthorized(&error.public_message(), &path, &request_id);
+                if credential_required {
+                    return unauthorized(&error.public_message(), &path, &request_id);
+                }
+                // Auth is off and no static token is configured, so nothing is
+                // required: a stale or forged credential falls back to the
+                // same principal as presenting none instead of a 401 that
+                // would lock the caller (and the browser UI) out.
+                Principal::local_operator()
             }
         }
     };
 
-    if is_api && !is_preflight {
+    if is_credentialed && !is_preflight {
         if !is_public_auth_route(&path) && !is_probe {
             let authenticated = principal.is_authenticated();
             if auth_enabled && !authenticated {
@@ -2558,13 +2578,13 @@ async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
     Json(phoenix_tools::router::toolsets_json(&state.tools))
 }
 
-async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Json<Value> {
+async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Response {
     let scheduler = state
         .scheduler()
         .scoped_to(&memory_owner_for_principal(&principal));
     match scheduler.list_jobs().await {
-        Ok(jobs) => Json(json!({"data": jobs})),
-        Err(error) => Json(json!({"error": error.public_message()})),
+        Ok(jobs) => Json(json!({"data": jobs})).into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -2573,10 +2593,20 @@ async fn list_scheduled_job_runs(
     principal: Principal,
     Path(job_id): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
-) -> Json<Value> {
+) -> Response {
     let scheduler = state
         .scheduler()
         .scoped_to(&memory_owner_for_principal(&principal));
+    match scheduler.get_job(&job_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return phoenix_api_kernel::api_error_json(
+                StatusCode::NOT_FOUND,
+                format!("scheduled job `{job_id}` not found"),
+            );
+        }
+        Err(error) => return phoenix_error(error),
+    }
     let limit = routes::parity::limit_from(params.get("limit").map(String::as_str));
     match scheduler.list_runs(&job_id, limit).await {
         Ok(runs) => Json(json!({
@@ -2590,32 +2620,46 @@ async fn list_scheduled_job_runs(
                 "run_id": run.run_id,
                 "detail": run.detail,
             })).collect::<Vec<_>>()
-        })),
-        Err(error) => Json(json!({"error": error.public_message()})),
+        }))
+        .into_response(),
+        Err(error) => phoenix_error(error),
     }
+}
+
+/// Read a required, non-empty string field from a JSON body.
+fn required_body_str(body: &Value, field: &str) -> Option<String> {
+    body.get(field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 async fn create_job(
     State(state): State<AppState>,
     principal: Principal,
     body: axum::Json<Value>,
-) -> Json<Value> {
+) -> Response {
+    let Some(prompt) = required_body_str(&body, "prompt") else {
+        return phoenix_api_kernel::api_error_json(
+            StatusCode::BAD_REQUEST,
+            "`prompt` is required and must be a non-empty string",
+        );
+    };
+    let Some(schedule) = required_body_str(&body, "schedule") else {
+        return phoenix_api_kernel::api_error_json(
+            StatusCode::BAD_REQUEST,
+            "`schedule` is required and must be a non-empty string",
+        );
+    };
     let request = phoenix_scheduler::JobRequest {
         name: body
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        prompt: body
-            .get("prompt")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        schedule: body
-            .get("schedule")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        prompt,
+        schedule,
         model: body
             .get("model")
             .and_then(Value::as_str)
@@ -2636,8 +2680,8 @@ async fn create_job(
     let owner = memory_owner_for_principal(&principal);
     let scheduler = state.scheduler().scoped_to(&owner);
     match scheduler.create_job(&request, Some(&owner)).await {
-        Ok(job) => Json(json!({"data": job})),
-        Err(error) => Json(json!({"error": error.public_message()})),
+        Ok(job) => Json(json!({"data": job})).into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -3822,6 +3866,15 @@ async fn get_run(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Runs,
+            phoenix_security::identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "run read permission is required");
+    }
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
@@ -3961,6 +4014,15 @@ async fn stream_run_events(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
+    if !state.auth.allows(
+        &principal,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Runs,
+            phoenix_security::identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "run read permission is required");
+    }
     let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository> = state
         .run_repository
         .as_ref()
@@ -7033,6 +7095,18 @@ async fn join_thread_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
+    // Joining a run - its state, output or event journal - is a run read
+    // whichever representation the caller accepts, so the policy check comes
+    // before the lookup and before the JSON/SSE split.
+    if !state.auth.allows(
+        &principal,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Runs,
+            phoenix_security::identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "run read permission is required");
+    }
     let repository = run_repository_for(&state, &principal);
     let run = match repository.get_run(run_id).await {
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => run,
@@ -7047,15 +7121,6 @@ async fn join_thread_run(
             "output": run.output,
         }))
         .into_response();
-    }
-    if !state.auth.allows(
-        &principal,
-        phoenix_security::identity::Permission::new(
-            phoenix_security::identity::Resource::Runs,
-            phoenix_security::identity::Action::Read,
-        ),
-    ) {
-        return api_error(StatusCode::FORBIDDEN, "run read permission is required");
     }
     let skip = match chat_stream_resume_cursor(&headers) {
         Ok(Some((cursor_run, skip))) if cursor_run == run_id => skip,
@@ -7845,6 +7910,270 @@ mod tests {
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["upcoming"].as_array().map(Vec::len), Some(5));
 
+        // A non-UTC editor timezone is refused instead of silently dropped.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/scheduled-tasks")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"title":"Berlin task","prompt":"p","schedule_type":"cron","schedule_spec":{"cron":"0 9 * * *"},"timezone":"Europe/Berlin"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        // Contradictory schedule components and assistant bindings are
+        // refused, not silently ignored.
+        for body in [
+            r#"{"title":"contradiction","prompt":"p","schedule":"every 60 seconds","schedule_cron":"0 9 * * *"}"#,
+            r#"{"title":"assistant","prompt":"p","schedule":"every 60 seconds","assistant_id":"bot-1"}"#,
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post("/api/scheduled-tasks")
+                        .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+
+        // Unknown and deleted parents 404 on their subresources.
+        for suffix in ["runs", "deliveries", "incidents"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/api/scheduled-tasks/no-such-job/{suffix}"))
+                        .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{suffix}");
+        }
+
+        // The parallel /scheduled-jobs surface validates its body and answers
+        // real error statuses instead of a 200 error envelope.
+        for body in [
+            r#"{}"#,
+            r#"{"prompt":"p"}"#,
+            r#"{"prompt":"p","schedule":"whenever"}"#,
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post("/api/scheduled-jobs")
+                        .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/scheduled-jobs/no-such-job/runs")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        // A PATCH keeps the lifecycle state instead of recreating the job as
+        // active, re-validates the schedule and re-derives next_run_at.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/scheduled-tasks/{created_job_id}/pause"))
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let before = repository
+            .scoped_to(&owner_a_id.to_string())
+            .get_scheduled_job(&created_job_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/scheduled-tasks/{created_job_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"schedule":"0 4 * * 0","model":null}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let after = repository
+            .scoped_to(&owner_a_id.to_string())
+            .get_scheduled_job(&created_job_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after.state,
+            phoenix_storage_surrealdb::scheduled::JobState::Paused,
+            "a schedule edit preserves the lifecycle state"
+        );
+        assert_eq!(after.schedule_kind, "cron");
+        assert!(after.schedule_cron.is_some());
+        assert_ne!(after.next_run_at, before.next_run_at);
+        assert_eq!(after.last_status, before.last_status);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::patch(format!("/api/scheduled-tasks/{created_job_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"schedule":"whenever"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        // A finished job keeps its terminal state; only resume re-arms it.
+        repository
+            .scoped_to(&owner_a_id.to_string())
+            .create_scheduled_job(&create("http-finished", "finished task"))
+            .await
+            .unwrap();
+        repository
+            .scoped_to(&owner_a_id.to_string())
+            .claim_due_occurrence("http-finished", &chrono::Utc::now().to_rfc3339(), None)
+            .await
+            .unwrap()
+            .expect("the finished task is claimed");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::patch("/api/scheduled-tasks/http-finished")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"state":"active"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::patch("/api/scheduled-tasks/http-finished")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"renamed finished"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let finished = repository
+            .scoped_to(&owner_a_id.to_string())
+            .get_scheduled_job("http-finished")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            finished.state,
+            phoenix_storage_surrealdb::scheduled::JobState::Completed
+        );
+        assert_eq!(finished.name, "renamed finished");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/scheduled-tasks/http-finished/resume")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            repository
+                .scoped_to(&owner_a_id.to_string())
+                .get_scheduled_job("http-finished")
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            phoenix_storage_surrealdb::scheduled::JobState::Active,
+            "resume re-arms a recurring finished job"
+        );
+
+        // A failed one-shot is retryable through resume; a successful one is not.
+        let mut failed_once = create("http-failed-once", "failed once");
+        failed_once.schedule = "2026-01-01T00:00:00Z".into();
+        failed_once.schedule_kind = "once".into();
+        failed_once.schedule_instant = Some("2026-01-01T00:00:00Z".into());
+        failed_once.next_run_at = "2026-01-01T00:00:00Z".into();
+        repository
+            .scoped_to(&owner_a_id.to_string())
+            .create_scheduled_job(&failed_once)
+            .await
+            .unwrap();
+        let failed_occurrence = repository
+            .scoped_to(&owner_a_id.to_string())
+            .claim_due_occurrence("http-failed-once", &chrono::Utc::now().to_rfc3339(), None)
+            .await
+            .unwrap()
+            .expect("the one-shot is claimed");
+        repository
+            .scoped_to(&owner_a_id.to_string())
+            .finish_scheduled_run(
+                "http-failed-once",
+                &failed_occurrence.instant,
+                "failed",
+                None,
+                Some("boom"),
+            )
+            .await
+            .unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/scheduled-tasks/http-failed-once/resume")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            repository
+                .scoped_to(&owner_a_id.to_string())
+                .get_scheduled_job("http-failed-once")
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            phoenix_storage_surrealdb::scheduled::JobState::Active,
+            "resume retries a failed one-shot"
+        );
+
         let response = app
             .oneshot(
                 Request::get("/api/scheduled-jobs/http-owner-a/runs")
@@ -7854,7 +8183,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "another owner's job is not visible, so its subresource is not found"
+        );
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
         assert!(!body.contains("run-test"), "run history leaked: {body}");
@@ -9044,6 +9377,52 @@ mod tests {
         assert_eq!(summary["state"], "created");
     }
 
+    /// Reading a run - the JSON summary, the SSE journal, or the detail
+    /// surface - always requires Runs:Read. The join route used to check the
+    /// policy only on its SSE branch, so the JSON summary slipped through.
+    #[tokio::test]
+    async fn run_read_surfaces_enforce_the_runs_read_policy() {
+        let store = isolated_store().await;
+        let thread_id = ThreadId::new();
+        let run_id = RunId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        store.create_run(run_id, thread_id, "policy").await.unwrap();
+        let mut config = Config::default();
+        // A non-empty role table replaces the permissive default policy: an
+        // owner with no grants must not read a run through any representation.
+        config.auth.roles = std::collections::BTreeMap::from([("owner".to_string(), Vec::new())]);
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        for accept in [None, Some("text/event-stream")] {
+            let mut request = Request::get(format!("/api/threads/{thread_id}/runs/{run_id}/join"));
+            if let Some(accept) = accept {
+                request = request.header("accept", accept);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "join accept={accept:?}"
+            );
+        }
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/runs/{run_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
     struct ApiFailingProvider;
     #[async_trait]
     impl ChatProvider for ApiFailingProvider {
@@ -9884,19 +10263,21 @@ mod tests {
             .transition_run_state(run_id, phoenix_core::RunState::Running)
             .await
             .unwrap();
-        store
-            .append_event(&phoenix_storage_surrealdb::EventRow {
-                id: phoenix_core::EventId::new().to_string(),
-                run_id: run_id.to_string(),
-                seq: 0,
-                kind: "replay.test".into(),
-                severity: "info".into(),
-                message: "hello replay".into(),
-                payload: "{}".into(),
-                created_at: chrono::Utc::now().to_rfc3339(),
-            })
-            .await
-            .unwrap();
+        for message in ["hello replay", "second replay"] {
+            store
+                .append_event(&phoenix_storage_surrealdb::EventRow {
+                    id: phoenix_core::EventId::new().to_string(),
+                    run_id: run_id.to_string(),
+                    seq: 0,
+                    kind: "replay.test".into(),
+                    severity: "info".into(),
+                    message: message.into(),
+                    payload: "{}".into(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await
+                .unwrap();
+        }
         store
             .transition_run_state(run_id, phoenix_core::RunState::Completed)
             .await
@@ -9906,11 +10287,13 @@ mod tests {
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
 
+        // The event id is `<run_id>:<seq>`; resuming after seq 1 must deliver
+        // only the second event.
         let response = app
             .clone()
             .oneshot(
                 Request::get(format!("/api/runs/{run_id}/events/stream"))
-                    .header("last-event-id", "3")
+                    .header("last-event-id", format!("{run_id}:1"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -9919,20 +10302,63 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 32 * 1024).await.unwrap();
         let text = String::from_utf8(body.to_vec()).unwrap();
-        assert!(text.contains("hello replay"));
-        assert!(text.contains("id: 4"));
-        assert!(!text.contains("id: 1\n"));
+        assert!(text.contains("second replay"));
+        assert!(text.contains(&format!("id: {run_id}:2")));
+        assert!(!text.contains(&format!("id: {run_id}:1\n")));
 
+        // A cursor minted by a different run must not skip this run's events.
+        let foreign_run = RunId::new();
         let response = app
+            .clone()
             .oneshot(
                 Request::get(format!("/api/runs/{run_id}/events/stream"))
-                    .header("last-event-id", "999")
+                    .header("last-event-id", format!("{foreign_run}:1"))
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/runs/{run_id}/events/stream"))
+                    .header("last-event-id", format!("{run_id}:999"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn run_event_stream_enforces_the_runs_read_policy() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let thread_id = ThreadId::new();
+        let run_id = RunId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        store.create_run(run_id, thread_id, "policy").await.unwrap();
+        let mut config = Config::default();
+        // A non-empty role table replaces the permissive default policy. An
+        // owner with no grants must not read a run stream, exactly like the
+        // sibling run routes.
+        config.auth.roles =
+            std::collections::BTreeMap::from([("owner".to_string(), Vec::new())]);
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/runs/{run_id}/events/stream"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

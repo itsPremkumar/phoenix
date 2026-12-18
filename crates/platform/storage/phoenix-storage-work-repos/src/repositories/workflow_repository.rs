@@ -1,7 +1,7 @@
 use crate::{
-    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanRow, WorkflowQuarantineRow,
-    WorkflowRepository, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow, WorkflowRunUpdate,
-    WorkflowTriggerRow, WorkflowWorktreeRow,
+    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanApprovalOutcome,
+    WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow,
+    WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -13,6 +13,10 @@ use crate::{engine::value, SurrealEngine};
 /// Bounded retries when an unguarded read-modify-write loses the payload
 /// compare-and-set to a concurrent writer. Fenced updates never retry.
 const MAX_RUN_UPDATE_ATTEMPTS: u32 = 8;
+
+/// Bounded retries when a plan approval loses the payload compare-and-set to
+/// a concurrent writer.
+const MAX_PLAN_APPROVE_ATTEMPTS: u32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Envelope {
@@ -262,6 +266,72 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             .await?
             .into_iter()
             .find(|p| p.version == version))
+    }
+    async fn approve_workflow_plan(
+        &self,
+        workflow_id: &str,
+        version: i64,
+        approved_at: &str,
+    ) -> Result<WorkflowPlanApprovalOutcome> {
+        for _ in 0..MAX_PLAN_APPROVE_ATTEMPTS {
+            let rows: Vec<Envelope> = self
+                .engine
+                .query_with(
+                    "SELECT * FROM phoenix_workflow_plan WHERE workflow_id = $workflow AND version = $version LIMIT 1;",
+                    vec![
+                        ("workflow", value(workflow_id.to_owned())),
+                        ("version", value(version)),
+                    ],
+                )
+                .await
+                .map_err(Self::storage)?;
+            let Some(previous) = rows.into_iter().next() else {
+                return Ok(WorkflowPlanApprovalOutcome::NotFound);
+            };
+            let mut plan: WorkflowPlanRow = serde_json::from_str(&previous.payload)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            if plan.state != "draft" {
+                return Ok(WorkflowPlanApprovalOutcome::NotDraft { state: plan.state });
+            }
+            plan.state = "approved".into();
+            plan.approved_at = Some(approved_at.to_owned());
+            let updated = Self::envelope(
+                &plan.id,
+                &plan,
+                Some(plan.workflow_id.clone()),
+                None,
+                Some(plan.created_at.clone()),
+                Some(plan.version),
+                None,
+                None,
+                Some(plan.state.clone()),
+                None,
+                None,
+                None,
+                None,
+            )?;
+            // Compare-and-set on the whole stored payload: an approval never
+            // overwrites content it did not read.
+            let written: Vec<Envelope> = self
+                .engine
+                .query_with(
+                    "UPDATE phoenix_workflow_plan SET payload = $payload, state = $state WHERE record_id = $id AND payload = $previous RETURN AFTER;",
+                    vec![
+                        ("payload", value(updated.payload)),
+                        ("state", value(plan.state.clone())),
+                        ("id", value(plan.id.clone())),
+                        ("previous", value(previous.payload)),
+                    ],
+                )
+                .await
+                .map_err(Self::storage)?;
+            if !written.is_empty() {
+                return Ok(WorkflowPlanApprovalOutcome::Approved(plan));
+            }
+        }
+        Err(PhoenixError::Storage(
+            "the workflow plan kept changing while it was being approved".into(),
+        ))
     }
     async fn insert_workflow_run(&self, r: &WorkflowRunRow) -> Result<()> {
         self.create(

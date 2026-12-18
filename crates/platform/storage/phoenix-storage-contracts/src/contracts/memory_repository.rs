@@ -154,6 +154,15 @@ memory_contract! {
     search_memory_terms(&self, terms: &[String], scope: Option<&str>, limit: usize) -> Vec<MemoryRow>;
     prune_expired_memories(&self) -> usize;
     prune_duplicate_memories(&self) -> usize;
+    clear_owner_memory(&self) -> MemoryClearCounts;
     journal_recall(&self, scope: &str, query: &str, tiers: &[String], hits: &[String]) -> ();
     journal_consolidation(&self, scope: &str, from_tier: &str, to_tier: &str, moved: usize, identifiers: &[String]) -> ();
 }
+
+/// `(tier, rows removed)` pairs returned by
+/// [`MemoryRepository::clear_owner_memory`].
+///
+/// The clear covers every memory tier for the caller's owner - episodic,
+/// semantic, procedural, working and prospective rows plus the local memory
+/// items (with their vectors and relations) - regardless of `scope`.
+pub type MemoryClearCounts = Vec<(String, usize)>;

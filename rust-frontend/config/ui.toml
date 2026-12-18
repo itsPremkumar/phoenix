@@ -1,0 +1,54 @@
+[window]
+title = "Phoenix"
+width = 1400
+height = 900
+min_width = 960
+min_height = 600
+resizable = true
+decorations = true
+
+[api]
+endpoints_file = "config/endpoints.json"
+request_timeout_ms = 30000
+stream_timeout_ms = 300000
+retry_attempts = 3
+retry_backoff_ms = 500
+user_agent = "phoenix-rust-frontend"
+
+[theme]
+default = "phoenix-dark"
+directory = "rust-frontend/config/themes"
+
+[navigation]
+entries = [
+  { id = "chat", label = "Chat", icon = "chat" },
+  { id = "bots", label = "Bots", icon = "bot" },
+  { id = "projects", label = "Projects", icon = "folder" },
+  { id = "kanban", label = "Kanban", icon = "columns" },
+  { id = "workflows", label = "Workflows", icon = "workflow" },
+  { id = "memory", label = "Memory", icon = "memory" },
+  { id = "settings", label = "Settings", icon = "settings" },
+]
+
+[limits]
+max_visible_messages = 200
+markdown_cache_entries = 2000
+toast_capacity = 5
+transcript_search_results = 100
+
+[verification]
+snapshot_dir = "rust-frontend/tests/snapshots"
+script_dir = "rust-frontend/tests/scripts"
+fixture_dir = "rust-frontend/tests/fixtures"
+diagnostic_codes = ["overlap", "clipped_text", "zero_size", "duplicate_id", "unnamed_control", "contrast", "off_screen"]
+mcp_port = 5719
+snapshot_threshold = 0.6
+snapshot_max_failed_pixels = 0
+
+[verification.hardcode]
+paths = ["rust-frontend/crates/ui-sections/src", "rust-frontend/crates/ui-app/src"]
+patterns = ["Color32::from_rgb", "Color32::from_rgba", "#[0-9a-fA-F]{6}", "127\\.0\\.0\\.1:[0-9]+", "http://localhost"]
+allow = []
+
+[readonly]
+paths = ["frontend"]

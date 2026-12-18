@@ -1,5 +1,4 @@
 use std::convert::Infallible;
-use std::sync::OnceLock;
 
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
@@ -9,54 +8,16 @@ use futures_util::StreamExt;
 use phoenix_api_kernel::{
     api_error_json as api_error, AppState, AuthorizedGroupRoom, Principal,
 };
-use phoenix_storage_surrealdb::GroupRow;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::broadcast;
 
+/// Room events are published by the group-chat plugin, which owns every room
+/// writer (HTTP routes, the `group_chat` tool, project-room ingress).
+pub use phoenix_tools::group_chat::live_events::{publish_group_event, publish_named_event};
+
+/// The one room-event hub of this process, owned by the group-chat plugin.
 fn hub() -> &'static broadcast::Sender<Value> {
-    static HUB: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
-    HUB.get_or_init(|| broadcast::channel(512).0)
-}
-
-fn publish(event: Value) {
-    if let Err(error) = hub().send(event) {
-        // No subscriber is not a failure; the live event is simply dropped.
-        tracing::trace!(%error, "no room stream subscriber for the event");
-    }
-}
-
-/// Publish an event for one group room.
-///
-/// The payload carries the immutable room id and the owner as well as the
-/// display name. Names are not unique across owners, so subscribers route on
-/// the id only.
-pub fn publish_group_event(group: &GroupRow, kind: &str, actor: &str, data: Value) {
-    publish(json!({
-        "room": group.name,
-        "room_id": group.id,
-        "owner": group.owner_id,
-        "type": kind,
-        "actor": actor,
-        "at": chrono::Utc::now().to_rfc3339(),
-        "data": data,
-    }));
-}
-
-/// Publish an event for a hub target that is not a group room (for example a
-/// bot).
-///
-/// It deliberately carries no room id, so no group stream ever shows it: a
-/// display name alone is not a tenant boundary.
-pub fn publish_named_event(target: &str, kind: &str, actor: &str, data: Value) {
-    publish(json!({
-        "room": target,
-        "room_id": Value::Null,
-        "owner": Value::Null,
-        "type": kind,
-        "actor": actor,
-        "at": chrono::Utc::now().to_rfc3339(),
-        "data": data,
-    }));
+    phoenix_tools::group_chat::live_events::hub()
 }
 
 pub async fn room_stream(
@@ -103,4 +64,48 @@ pub async fn room_stream(
     Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn room(id: &str) -> phoenix_storage_surrealdb::GroupRow {
+        phoenix_storage_surrealdb::GroupRow {
+            id: id.into(),
+            name: format!("room-{id}"),
+            parent_id: None,
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: Some("owner-1".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    /// The room stream subscribes to the same hub the group-chat plugin
+    /// publishes on. A private hub here would silently starve the stream of
+    /// every bot reply written outside the HTTP routes.
+    #[test]
+    fn the_stream_and_the_plugin_share_one_hub() {
+        let mut rx = hub().subscribe();
+        let target = "grp_shared_hub";
+        publish_group_event(&room(target), "message", "coder", json!({ "id": "m1" }));
+        // Other tests publish on the same process hub; scan for this event.
+        loop {
+            match rx.try_recv() {
+                Ok(event) if event["room_id"] == target => {
+                    assert_eq!(event["type"], "message");
+                    assert_eq!(event["data"]["id"], "m1");
+                    return;
+                }
+                Ok(_) => continue,
+                Err(error) => panic!("the room stream did not receive the plugin event: {error}"),
+            }
+        }
+    }
 }

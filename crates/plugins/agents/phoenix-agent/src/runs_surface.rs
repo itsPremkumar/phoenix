@@ -138,6 +138,37 @@ fn event_json(event: EventRow) -> Value {
         "severity":event.severity,"message":event.message,"payload":payload,"created_at":event.created_at})
 }
 
+/// The SSE event id of the run event stream: `<run_id>:<seq>`.
+///
+/// The run identity is part of the id on purpose. A cursor is only meaningful
+/// for the run whose journal produced it; a bare sequence number from another
+/// run would silently skip this run's events.
+fn run_event_stream_id(run_id: RunId, seq: i64) -> String {
+    format!("{run_id}:{seq}")
+}
+
+/// Parse a resume cursor (`Last-Event-ID` or `X-Phoenix-Event-Cursor`).
+///
+/// Accepts only the `<run_id>:<seq>` form emitted by [`run_event_stream_id`],
+/// and only for the run being observed. Anything else is a client error: a
+/// malformed value, a negative sequence, or a cursor bound to a different run.
+fn parse_run_event_cursor(run_id: RunId, value: &str) -> Result<i64, Response> {
+    let parsed = value.rsplit_once(':').and_then(|(raw_run, seq)| {
+        Some((raw_run.parse::<RunId>().ok()?, seq.parse::<i64>().ok()?))
+    });
+    match parsed {
+        Some((cursor_run, seq)) if cursor_run == run_id && seq >= 0 => Ok(seq),
+        Some((cursor_run, _)) if cursor_run != run_id => Err(surface_error(
+            StatusCode::BAD_REQUEST,
+            "Last-Event-ID does not identify this run",
+        )),
+        _ => Err(surface_error(
+            StatusCode::BAD_REQUEST,
+            "event cursor must be `<run_id>:<event seq>`",
+        )),
+    }
+}
+
 pub async fn run_events_stream_response(
     repository: Arc<dyn RunRepository>,
     run_id: RunId,
@@ -172,14 +203,9 @@ pub async fn run_events_stream_response_with_deadline(
         }
     }
     let cursor = match last_event_id.or(query_cursor) {
-        Some(value) => match value.parse::<i64>() {
-            Ok(cursor) if cursor >= 0 => cursor,
-            _ => {
-                return surface_error(
-                    StatusCode::BAD_REQUEST,
-                    "event cursor must be a non-negative integer",
-                )
-            }
+        Some(value) => match parse_run_event_cursor(run_id, value) {
+            Ok(cursor) => cursor,
+            Err(response) => return response,
         },
         None => 0,
     };
@@ -227,7 +253,10 @@ pub async fn run_events_stream_response_with_deadline(
                     for row in rows {
                         last_sent = row.seq;
                         let data = event_json(row);
-                        match Event::default().id(last_sent.to_string()).json_data(data) {
+                        match Event::default()
+                            .id(run_event_stream_id(run_id, last_sent))
+                            .json_data(data)
+                        {
                             Ok(event) => yield Ok::<Event, std::convert::Infallible>(event),
                             Err(_) => {
                                 yield Ok(Event::default().event("error").data(json!({"message":"event serialization failed","last_seq":last_sent}).to_string()));
@@ -822,7 +851,7 @@ mod tests {
         async fn list_events_after(
             &self,
             _: RunId,
-            _: i64,
+            after_seq: i64,
             _: usize,
         ) -> phoenix_core::Result<Vec<EventRow>> {
             if self
@@ -839,7 +868,10 @@ mod tests {
                 .events
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .clone())
+                .iter()
+                .filter(|event| event.seq > after_seq)
+                .cloned()
+                .collect())
         }
 
         async fn latest_event_seq(&self, _: RunId) -> phoenix_core::Result<i64> {
@@ -1612,6 +1644,67 @@ mod tests {
         )
         .await;
         assert_eq!(negative.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_resume_cursor_is_bound_to_the_run_that_minted_it() {
+        let runs = MockRunRepository::default();
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "completed"));
+        *runs
+            .shared
+            .events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = vec![
+            EventRow {
+                id: "evt_first".to_string(),
+                run_id: run_id.to_string(),
+                seq: 1,
+                kind: "tool.requested".to_string(),
+                severity: "info".to_string(),
+                message: "first".to_string(),
+                payload: "{}".to_string(),
+                created_at: "2026-01-01T00:00:01Z".to_string(),
+            },
+            EventRow {
+                id: "evt_second".to_string(),
+                run_id: run_id.to_string(),
+                seq: 2,
+                kind: "tool.requested".to_string(),
+                severity: "info".to_string(),
+                message: "second".to_string(),
+                payload: "{}".to_string(),
+                created_at: "2026-01-01T00:00:02Z".to_string(),
+            },
+        ];
+        let repository: Arc<dyn RunRepository> = Arc::new(runs);
+
+        // A cursor from this run resumes exactly after it.
+        let response = run_events_stream_response(
+            repository.clone(),
+            run_id,
+            Some(&format!("{run_id}:1")),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            body.contains(&format!("id: {run_id}:2")),
+            "the second event must be replayed: {body:?}"
+        );
+        assert!(
+            !body.contains(&format!("id: {run_id}:1\n")),
+            "the first event was already delivered: {body:?}"
+        );
+
+        // A cursor minted by a different run is refused, never applied.
+        let other_run = RunId::new();
+        let mismatched =
+            run_events_stream_response(repository, run_id, Some(&format!("{other_run}:1")), None)
+                .await;
+        assert_eq!(mismatched.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

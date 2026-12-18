@@ -1547,7 +1547,18 @@ mod tests {
                  CREATE type::record('agent_message', 'message-other-owner') CONTENT { record_id: 'message-other-owner', owner_id: 'other-user', swarm_id: NONE, topic: NONE, from_bot: $elsewhere_record, to_bot: NONE, kind: 'broadcast', content: 'x', payload: '{}', correlation_id: NONE, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now(), group_id: NONE, pinned: false, reply_to: NONE }; \
                  CREATE type::record('thread_agent_roster', 'roster-doomed') CONTENT { record_id: 'roster-doomed', owner_id: 'local-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'doomed', role: NONE, status: 'idle', updated_at: time::now() }; \
                  CREATE type::record('thread_agent_roster', 'roster-keeper') CONTENT { record_id: 'roster-keeper', owner_id: 'local-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'keeper', role: NONE, status: 'idle', updated_at: time::now() }; \
-                 CREATE type::record('thread_agent_roster', 'roster-other-owner') CONTENT { record_id: 'roster-other-owner', owner_id: 'other-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'doomed', role: NONE, status: 'idle', updated_at: time::now() };",
+                 CREATE type::record('thread_agent_roster', 'roster-other-owner') CONTENT { record_id: 'roster-other-owner', owner_id: 'other-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'doomed', role: NONE, status: 'idle', updated_at: time::now() }; \
+                 CREATE type::record('swarm', 'swarm-doomed') CONTENT { record_id: 'swarm-doomed', owner_id: 'local-user', name: 'doomed-swarm', state: 'running', created_at: time::now(), updated_at: time::now() }; \
+                 CREATE type::record('swarm', 'swarm-other') CONTENT { record_id: 'swarm-other', owner_id: 'other-user', name: 'other-swarm', state: 'running', created_at: time::now(), updated_at: time::now() }; \
+                 CREATE type::record('task', 'task-doomed') CONTENT { record_id: 'task-doomed', owner_id: 'local-user', title: 'doomed task', state: 'ready', assigned_bot: $doomed_record, created_at: time::now(), updated_at: time::now() }; \
+                 CREATE type::record('task', 'task-keeper') CONTENT { record_id: 'task-keeper', owner_id: 'local-user', title: 'keeper task', state: 'ready', assigned_bot: $keeper_record, created_at: time::now(), updated_at: time::now() }; \
+                 CREATE type::record('task', 'task-other') CONTENT { record_id: 'task-other', owner_id: 'other-user', title: 'other task', state: 'ready', assigned_bot: $elsewhere_record, created_at: time::now(), updated_at: time::now() }; \
+                 RELATE $doomed_swarm->swarm_member->$doomed_record SET owner_id = 'local-user', kind = 'member', weight = 1, role = 'coder', state = 'active', created_at = time::now(), joined_at = time::now(); \
+                 RELATE $doomed_swarm->swarm_member->$keeper_record SET owner_id = 'local-user', kind = 'member', weight = 1, role = 'coder', state = 'active', created_at = time::now(), joined_at = time::now(); \
+                 RELATE $other_swarm->swarm_member->$elsewhere_record SET owner_id = 'other-user', kind = 'member', weight = 1, role = 'coder', state = 'active', created_at = time::now(), joined_at = time::now(); \
+                 RELATE $doomed_swarm->task_swarm->$doomed_task SET kind = 'assigned', assigned_at = time::now(), assigned_bot = $doomed_record; \
+                 RELATE $doomed_swarm->task_swarm->$keeper_task SET kind = 'assigned', assigned_at = time::now(), assigned_bot = $keeper_record; \
+                 RELATE $other_swarm->task_swarm->$other_task SET kind = 'assigned', assigned_at = time::now(), assigned_bot = $elsewhere_record;",
                 vec![
                     ("doomed_key", value(doomed_id.clone())),
                     ("keeper_key", value(keeper_id.clone())),
@@ -1563,6 +1574,17 @@ mod tests {
                         "elsewhere_record",
                         value(RecordId::new("bot", elsewhere_id.as_str())),
                     ),
+                    (
+                        "doomed_swarm",
+                        value(RecordId::new("swarm", "swarm-doomed")),
+                    ),
+                    (
+                        "other_swarm",
+                        value(RecordId::new("swarm", "swarm-other")),
+                    ),
+                    ("doomed_task", value(RecordId::new("task", "task-doomed"))),
+                    ("keeper_task", value(RecordId::new("task", "task-keeper"))),
+                    ("other_task", value(RecordId::new("task", "task-other"))),
                 ],
             )
             .await
@@ -1763,6 +1785,87 @@ mod tests {
             .await,
             1,
             "another owner's thread roster rows survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM swarm_member WHERE out = {doomed_record} GROUP ALL;")
+            )
+            .await,
+            0,
+            "the deleted bot is gone from every swarm membership"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM swarm_member WHERE in = type::record('swarm', 'swarm-doomed') AND out = {keeper_record} GROUP ALL;")
+            )
+            .await,
+            1,
+            "another bot's swarm membership survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM swarm_member WHERE in = type::record('swarm', 'swarm-other') AND out = {elsewhere_record} GROUP ALL;")
+            )
+            .await,
+            1,
+            "another owner's swarm membership survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM task_swarm WHERE out = type::record('task', 'task-doomed') GROUP ALL;"
+            )
+            .await,
+            0,
+            "the deleted bot's task assignment edge is gone, so the task can be dispatched again"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM task_swarm WHERE out = type::record('task', 'task-keeper') GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's task assignment edge survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM task_swarm WHERE out = type::record('task', 'task-other') GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's task assignment edge survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM task WHERE record_id = 'task-doomed' AND assigned_bot = NONE GROUP ALL;"
+            )
+            .await,
+            1,
+            "the deleted bot is cleared from its task's assignment"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM task WHERE record_id = 'task-keeper' AND assigned_bot = {keeper_record} GROUP ALL;")
+            )
+            .await,
+            1,
+            "another bot's task assignment survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM task WHERE record_id = 'task-other' AND assigned_bot = {elsewhere_record} GROUP ALL;")
+            )
+            .await,
+            1,
+            "another owner's task assignment survives"
         );
     }
 }

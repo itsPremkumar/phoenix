@@ -9,6 +9,9 @@ use crate::domain::{Project, ProjectDecision, ProjectEvent, ProjectLock, Project
 pub struct SurrealProjectStore {
     store: Store,
     projects: Arc<dyn ProjectRepository>,
+    /// Owner every row of a project aggregate is stored under; see
+    /// [`Self::aggregate_projects`].
+    aggregate_owner: String,
     migrated: std::sync::atomic::AtomicBool,
     migrate_lock: tokio::sync::Mutex<()>,
 }
@@ -25,6 +28,7 @@ impl SurrealProjectStore {
         let projects = store.repositories().projects.clone();
         Self {
             store,
+            aggregate_owner: phoenix_storage_surrealdb::configured_owner(),
             projects,
             migrated: std::sync::atomic::AtomicBool::new(false),
             migrate_lock: tokio::sync::Mutex::new(()),
@@ -42,6 +46,19 @@ impl SurrealProjectStore {
                 .clone()
         }
     }
+
+    /// The one owner every row of a project aggregate is stored under.
+    ///
+    /// Project rows are read and written through the caller's owner (the HTTP
+    /// handlers resolve the install owner with `configured_owner()`), while
+    /// crew, decision, event and lock rows have no owner argument of their
+    /// own. Resolving those through the store's construction scope instead
+    /// split one aggregate across two owners whenever the process scope
+    /// differed from the configured owner: the project existed but its crew
+    /// could not be found under it.
+    fn aggregate_projects(&self) -> Arc<dyn ProjectRepository> {
+        self.projects_for(&self.aggregate_owner)
+    }
     pub async fn hydrate(&self) -> Result<()> {
         use std::sync::atomic::Ordering;
         if self.migrated.load(Ordering::Acquire) {
@@ -57,12 +74,14 @@ impl SurrealProjectStore {
                 None => Vec::new(),
             };
             for project in &projects {
-                self.projects.upsert_project(&Self::row(project)).await?;
+                self.aggregate_projects()
+                    .upsert_project(&Self::row(project))
+                    .await?;
             }
             if let Some(raw) = self.store.kv_get(Self::MEMBERS_KEY).await? {
                 let members = Self::decode::<Vec<ProjectMember>>(Self::MEMBERS_KEY, &raw)?;
                 for member in &members {
-                    self.projects
+                    self.aggregate_projects()
                         .put_domain_row("crew", Self::member_json(member))
                         .await?;
                 }
@@ -72,7 +91,9 @@ impl SurrealProjectStore {
                 for decision in &decisions {
                     let value = serde_json::to_value(decision)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    self.projects.put_domain_row("decisions", value).await?;
+                    self.aggregate_projects()
+                        .put_domain_row("decisions", value)
+                        .await?;
                 }
             }
             if let Some(raw) = self.store.kv_get(Self::EVENTS_KEY).await? {
@@ -91,7 +112,7 @@ impl SurrealProjectStore {
                 > = std::collections::HashMap::new();
                 for project_id in project_ids {
                     let ids = self
-                        .projects
+                        .aggregate_projects()
                         .list_domain_rows("events", project_id)
                         .await?
                         .iter()
@@ -112,7 +133,9 @@ impl SurrealProjectStore {
                     }
                     let value = serde_json::to_value(event)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    self.projects.put_domain_row("events", value).await?;
+                    self.aggregate_projects()
+                        .put_domain_row("events", value)
+                        .await?;
                     if let Some(ids) = migrated.get_mut(&event.project_id) {
                         ids.insert(event.id.clone());
                     }
@@ -123,7 +146,9 @@ impl SurrealProjectStore {
                 for lock in &locks {
                     let value = serde_json::to_value(lock)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    self.projects.put_domain_row("locks", value).await?;
+                    self.aggregate_projects()
+                        .put_domain_row("locks", value)
+                        .await?;
                 }
             }
             self.store.kv_set(Self::MIGRATED_KEY, "1").await?;
@@ -299,7 +324,7 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn list_members(&self, project_id: &str) -> Result<Vec<ProjectMember>> {
-        let rows = self.projects.list_domain_rows("crew", project_id).await?;
+        let rows = self.aggregate_projects().list_domain_rows("crew", project_id).await?;
         Ok(rows.into_iter().filter_map(Self::member).collect())
     }
 
@@ -313,7 +338,7 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn save_member(&self, member: &ProjectMember) -> Result<()> {
         self.hydrate().await?;
-        self.projects
+        self.aggregate_projects()
             .put_domain_row("crew", Self::member_json(member))
             .await
     }
@@ -321,7 +346,7 @@ impl ProjectPluginRepository for SurrealProjectStore {
     async fn remove_member(&self, project_id: &str, bot_name: &str) -> Result<bool> {
         self.hydrate().await?;
         let existed = self.get_member(project_id, bot_name).await?.is_some();
-        self.projects
+        self.aggregate_projects()
             .remove_domain_row("crew", project_id, bot_name)
             .await?;
         Ok(existed)
@@ -329,7 +354,7 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn list_decisions(&self, project_id: &str) -> Result<Vec<ProjectDecision>> {
         let rows = self
-            .projects
+            .aggregate_projects()
             .list_domain_rows("decisions", project_id)
             .await?;
         Ok(rows
@@ -342,18 +367,18 @@ impl ProjectPluginRepository for SurrealProjectStore {
         self.hydrate().await?;
         let value = serde_json::to_value(decision)
             .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
-        self.projects.put_domain_row("decisions", value).await
+        self.aggregate_projects().put_domain_row("decisions", value).await
     }
 
     async fn log_event(&self, event: &ProjectEvent) -> Result<()> {
         self.hydrate().await?;
         let value = serde_json::to_value(event)
             .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
-        self.projects.put_domain_row("events", value).await
+        self.aggregate_projects().put_domain_row("events", value).await
     }
 
     async fn list_events(&self, project_id: &str, limit: usize) -> Result<Vec<ProjectEvent>> {
-        let rows = self.projects.list_domain_rows("events", project_id).await?;
+        let rows = self.aggregate_projects().list_domain_rows("events", project_id).await?;
         let mut events: Vec<ProjectEvent> = rows
             .into_iter()
             .filter_map(|value| serde_json::from_value(value).ok())
@@ -364,7 +389,7 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn list_locks(&self, project_id: &str) -> Result<Vec<ProjectLock>> {
-        let rows = self.projects.list_domain_rows("locks", project_id).await?;
+        let rows = self.aggregate_projects().list_domain_rows("locks", project_id).await?;
         Ok(rows
             .into_iter()
             .filter_map(|value| serde_json::from_value(value).ok())
@@ -373,22 +398,30 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn acquire_lock(&self, lock: &ProjectLock) -> Result<()> {
         self.hydrate().await?;
-        for existing in self.list_locks(&lock.project_id).await? {
-            if existing.resource == lock.resource {
-                let _ = self
-                    .projects
-                    .remove_domain_row("locks", &lock.project_id, &existing.id)
-                    .await;
-            }
+        // A resource lock is exclusive. A second acquisition is a conflict
+        // that names the current holder; the held lock is never deleted and
+        // replaced behind the first holder's back.
+        if let Some(held) = self
+            .list_locks(&lock.project_id)
+            .await?
+            .into_iter()
+            .find(|held| held.resource == lock.resource)
+        {
+            return Err(PhoenixError::Conflict(format!(
+                "resource '{}' is already locked by '{}' (lock {}); release it before acquiring",
+                held.resource, held.holder_agent, held.id
+            )));
         }
         let value = serde_json::to_value(lock)
             .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
-        self.projects.put_domain_row("locks", value).await
+        self.aggregate_projects()
+            .put_domain_row("locks", value)
+            .await
     }
 
     async fn release_lock(&self, project_id: &str, lock_id: &str) -> Result<bool> {
         self.hydrate().await?;
-        self.projects
+        self.aggregate_projects()
             .remove_domain_row("locks", project_id, lock_id)
             .await
     }
@@ -418,7 +451,15 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
-        let plugin = SurrealProjectStore::new(store.clone());
+        let plugin = {
+            let _guard = crate::api::handlers::tests::OWNER_ENV_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            SurrealProjectStore::new(store.clone())
+        };
+        // Migration rows land in the same owner scope as every other aggregate
+        // row, which is not necessarily the store's construction scope.
+        let aggregate = plugin.aggregate_projects();
 
         let migrated = Project::new("project-migrated", "Shared Name", "owner-a");
         let blocked = Project::new("project-blocked", "Conflicting Name", "owner-a");
@@ -428,16 +469,14 @@ mod tests {
             .await
             .expect("legacy projects seed");
 
-        // A row owned by this store already holds the second project's unique
-        // (owner, name) key, so its migration write fails halfway through.
+        // A row in the aggregate scope already holds the second project's
+        // unique (owner, name) key, so its migration write fails halfway.
         let conflicting = SurrealProjectStore::row(&Project::new(
             "project-conflict",
             "Conflicting Name",
             "owner-a",
         ));
-        store
-            .repositories()
-            .projects
+        aggregate
             .upsert_project(&conflicting)
             .await
             .expect("conflicting row seeds");
@@ -459,9 +498,7 @@ mod tests {
             "the marker is only written after every row migrates"
         );
 
-        store
-            .repositories()
-            .projects
+        aggregate
             .remove_project("project-conflict")
             .await
             .expect("conflicting row removed");
@@ -478,20 +515,81 @@ mod tests {
                 .as_deref(),
             Some("1")
         );
-        assert!(store
-            .repositories()
-            .projects
+        assert!(aggregate
             .get_project("project-migrated")
             .await
             .expect("migrated project read")
             .is_some());
-        assert!(store
-            .repositories()
-            .projects
+        assert!(aggregate
             .get_project("project-blocked")
             .await
             .expect("migrated project read")
             .is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn crew_rows_follow_the_owner_of_the_project_row() {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
+        // The plugin is opened for a scope that is not the configured owner,
+        // exactly like a process whose store scope and owner config disagree.
+        let unconfigured_scope = format!("owner-unconfigured-{}", uuid::Uuid::now_v7().simple());
+        let (plugin, owner) = {
+            let _guard = crate::api::handlers::tests::OWNER_ENV_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let owner = phoenix_storage_surrealdb::configured_owner();
+            (
+                SurrealProjectStore::new(store.scoped_to(&unconfigured_scope)),
+                owner,
+            )
+        };
+
+        let project = Project::new("project-owner-split", "Split project", owner.as_str());
+        plugin
+            .save_project(&project)
+            .await
+            .expect("the project row saves under its owner");
+        plugin
+            .save_member(&ProjectMember::new(project.id.as_str(), "scout", "worker"))
+            .await
+            .expect("the crew row must live under the project's owner, not the store scope");
+
+        let members = plugin.list_members(&project.id).await.expect("crew read");
+        assert_eq!(members.len(), 1, "the project and its crew share one owner");
+        assert_eq!(members[0].bot_name, "scout");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn acquiring_a_held_lock_conflicts_instead_of_replacing_it() {
+        let store = Store::new(std::path::Path::new(":memory:")).expect("isolated store opens");
+        let plugin = SurrealProjectStore::new(store);
+        let owner = plugin.aggregate_owner.clone();
+        let project = Project::new("project-lock", "Locked project", owner.as_str());
+        plugin
+            .save_project(&project)
+            .await
+            .expect("the project row saves");
+
+        let first = ProjectLock::new("lock-first", project.id.as_str(), "src/main.rs", "alice");
+        plugin
+            .acquire_lock(&first)
+            .await
+            .expect("the first holder acquires the lock");
+
+        let second = ProjectLock::new("lock-second", project.id.as_str(), "src/main.rs", "bob");
+        let error = plugin
+            .acquire_lock(&second)
+            .await
+            .expect_err("a held lock must conflict, not be handed over");
+        assert!(
+            matches!(error, PhoenixError::Conflict(_)),
+            "a held lock is a conflict, got: {error}"
+        );
+
+        let locks = plugin.list_locks(&project.id).await.expect("lock read");
+        assert_eq!(locks.len(), 1, "the second acquisition adds no lock");
+        assert_eq!(locks[0].id, "lock-first");
+        assert_eq!(locks[0].holder_agent, "alice");
     }
 
     #[test]

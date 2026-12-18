@@ -389,6 +389,11 @@ pub async fn acquire_lock(
         .await
     {
         Ok(lock) => (StatusCode::CREATED, Json(lock)).into_response(),
+        Err(err @ phoenix_core::PhoenixError::Conflict(_)) => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": err.to_string()})),
@@ -416,11 +421,13 @@ pub async fn release_lock(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    static OWNER_ENV_LOCK: Mutex<()> = Mutex::new(());
+    /// Serializes tests that change or observe the process owner environment.
+    /// The storage tests construct their store under this lock too.
+    pub(crate) static OWNER_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn project_handlers_resolve_the_configured_owner() {

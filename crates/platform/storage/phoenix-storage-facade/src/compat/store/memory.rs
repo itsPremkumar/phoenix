@@ -1603,6 +1603,9 @@ impl crate::MemoryRepository for Store {
     async fn prune_duplicate_memories(&self) -> phoenix_core::Result<usize> {
         self.repositories.memory.prune_duplicate_memories().await
     }
+    async fn clear_owner_memory(&self) -> phoenix_core::Result<Vec<(String, usize)>> {
+        self.repositories.memory.clear_owner_memory().await
+    }
     async fn journal_recall(
         &self,
         scope: &str,

@@ -390,6 +390,58 @@ pub fn parse_instant(text: &str) -> Result<Schedule, ScheduleError> {
     Err(ScheduleError::NotAnInstant(trimmed.to_string()))
 }
 
+/// The schedule a stored job row represents.
+///
+/// Rows written by the current code carry the parsed fields next to the
+/// display text (`schedule_cron` as JSON, `schedule_interval_seconds`,
+/// `schedule_instant`). Older `job_...` rows only have the text (`0 4 * * 0`,
+/// `every 3600 seconds`) or use the legacy `interval` kind name, so every form
+/// is accepted here. `None` means the stored data cannot be understood.
+pub fn from_stored(
+    kind: &str,
+    text: &str,
+    interval_seconds: Option<i64>,
+    instant: Option<&str>,
+    cron: Option<&str>,
+) -> Option<Schedule> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "cron" => cron_expr_from_stored(cron)
+            .or_else(|| cron_expr_from_text(text))
+            .map(Schedule::Cron),
+        "every" | "interval" => interval_seconds
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| Schedule::Every(Duration::seconds(seconds)))
+            .or_else(|| parse(text).ok()),
+        "once" | "at" | "one-shot" | "one_shot" => instant
+            .and_then(|raw| parse_instant(raw).ok())
+            .or_else(|| parse(text).ok()),
+        _ => parse(text).ok(),
+    }
+}
+
+/// Read a stored cron column: newer rows hold [`CronFields`] JSON, some hold a
+/// JSON string, and older rows hold the raw expression (`0 4 * * 0`).
+fn cron_expr_from_stored(raw: Option<&str>) -> Option<CronExpr> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(fields) = serde_json::from_str::<CronFields>(raw) {
+        return Some(fields.to_expr());
+    }
+    if let Ok(text) = serde_json::from_str::<String>(raw) {
+        return cron_expr_from_text(&text).or_else(|| cron_expr_from_text(raw));
+    }
+    cron_expr_from_text(raw)
+}
+
+fn cron_expr_from_text(text: &str) -> Option<CronExpr> {
+    match parse(text) {
+        Ok(Schedule::Cron(expr)) => Some(expr),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSchedule {
     pub text: String,
@@ -445,6 +497,18 @@ impl Schedule {
 impl CronExpr {
     pub fn to_fields(&self) -> CronFields {
         CronFields {
+            minutes: self.minutes.clone(),
+            hours: self.hours.clone(),
+            days_of_month: self.days_of_month.clone(),
+            months: self.months.clone(),
+            days_of_week: self.days_of_week.clone(),
+        }
+    }
+}
+
+impl CronFields {
+    pub fn to_expr(&self) -> CronExpr {
+        CronExpr {
             minutes: self.minutes.clone(),
             hours: self.hours.clone(),
             days_of_month: self.days_of_month.clone(),
@@ -693,5 +757,50 @@ mod tests {
             schedule.next_after(at("2026-05-31T00:00:00Z")),
             Some(at("2026-06-01T00:00:00Z"))
         );
+    }
+
+    #[test]
+    fn a_stored_cron_is_read_from_fields_text_and_the_display_column() {
+        let from = at("2026-12-17T00:00:00Z");
+        let expected = at("2026-12-20T04:00:00Z");
+
+        // Newer rows: the parsed fields as JSON.
+        let stored = parse("0 4 * * 0").unwrap().to_stored("0 4 * * 0");
+        let cron_json = serde_json::to_string(&stored.cron.unwrap()).unwrap();
+        let schedule = from_stored("cron", "0 4 * * 0", None, None, Some(&cron_json)).unwrap();
+        assert_eq!(schedule.next_after(from), Some(expected));
+
+        // Older rows: the raw expression in `schedule_cron`.
+        let schedule = from_stored("cron", "0 4 * * 0", None, None, Some("0 4 * * 0")).unwrap();
+        assert_eq!(schedule.next_after(from), Some(expected));
+
+        // Older rows: only the display text survives.
+        let schedule = from_stored("cron", "0 4 * * 0", None, None, None).unwrap();
+        assert_eq!(schedule.next_after(from), Some(expected));
+
+        // A JSON string wrapping the expression.
+        let schedule = from_stored("cron", "0 4 * * 0", None, None, Some("\"0 4 * * 0\"")).unwrap();
+        assert_eq!(schedule.next_after(from), Some(expected));
+    }
+
+    #[test]
+    fn a_stored_interval_is_read_from_the_count_or_the_text() {
+        assert_eq!(
+            from_stored("interval", "every 3600 seconds", Some(3600), None, None),
+            Some(Schedule::Every(Duration::hours(1)))
+        );
+        assert_eq!(
+            from_stored("every", "every 2h", None, None, None),
+            Some(Schedule::Every(Duration::hours(2)))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_stored_schedule_is_reported_as_none() {
+        assert_eq!(
+            from_stored("cron", "whenever", None, None, Some("garbage")),
+            None
+        );
+        assert_eq!(from_stored("every", "whenever", None, None, None), None);
     }
 }

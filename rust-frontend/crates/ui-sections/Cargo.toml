@@ -1,0 +1,18 @@
+[package]
+name = "ui-sections"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { workspace = true }
+ui-core = { path = "../ui-core" }
+ui-design = { path = "../ui-design" }
+
+[dev-dependencies]
+egui_kittest = { workspace = true }
+
+[lints]
+workspace = true

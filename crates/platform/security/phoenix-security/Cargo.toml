@@ -10,6 +10,13 @@ license.workspace = true
 name = "bwrap"
 path = "./src/bin/bwrap.rs"
 
+# `harness = false` so `main` runs on the initial thread: the environment
+# hardening under test is only sound before the process spawns threads.
+[[test]]
+name = "premain_hardening"
+path = "tests/premain_hardening.rs"
+harness = false
+
 [dependencies]
 cap-fs-ext.workspace = true
 cap-std.workspace = true

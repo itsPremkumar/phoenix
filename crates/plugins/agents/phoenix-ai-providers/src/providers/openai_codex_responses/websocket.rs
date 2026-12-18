@@ -23,11 +23,8 @@ use crate::providers::openai_codex_responses::session::{session_state, CachedCon
 pub const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 pub(crate) const SESSION_WEBSOCKET_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
 
-#[allow(unused_imports)]
-pub use crate::providers::openai_codex_responses::session::{
-    clear_continuation, close_websocket_sessions, is_websocket_sse_fallback_active,
-    record_request_stats, record_websocket_failure, record_websocket_sse_fallback,
-    schedule_session_websocket_expiry, take_continuation_for,
+use crate::providers::openai_codex_responses::session::{
+    close_websocket_sessions, schedule_session_websocket_expiry,
 };
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;

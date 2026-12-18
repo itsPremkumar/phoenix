@@ -291,7 +291,14 @@ impl BotService {
         self.repo.get_inbox(&bot.id, unread_only, limit).await
     }
 
-    pub async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String> {
+    pub async fn create_bot(&self, mut request: NewBot) -> Result<BotProfile, String> {
+        // Persist the memory scope declaration at creation: a bot that names
+        // none is private to itself (`bot:<id>`), never silently sharing the
+        // operator's workspace memory with every other bot.
+        let (metadata, _added) = crate::scope::memory::with_persisted_memory_scope(
+            request.metadata.take(),
+        );
+        request.metadata = metadata;
         self.repo.create_bot(request).await
     }
 
@@ -1892,11 +1899,20 @@ mod tests {
 
     #[tokio::test]
     async fn an_inbox_read_for_an_unknown_bot_is_not_found() {
-        let service = BotService::new(Arc::new(repo("local", store())));
+        let repository = Arc::new(repo("local", store()));
+        let requested = repository.requested_inbox_ids.clone();
+        let service = BotService::new(repository);
         let error = service.get_inbox("ghost", true, 5).await.unwrap_err();
         assert!(
             error.contains("not found"),
             "the handler maps this to 404: {error}"
+        );
+        assert!(
+            requested
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+            "an unknown bot must be refused before the message store is queried"
         );
     }
 

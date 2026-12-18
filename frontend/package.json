@@ -16,6 +16,7 @@
     "build": "vite build",
     "build:watch": "vite build --watch",
     "check:dist": "node scripts/check-dist-freshness.mjs",
+    "check:bundle": "node scripts/check-bundle-budget.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "typecheck:watch": "tsc --noEmit --watch --preserveWatchOutput",
@@ -28,7 +29,7 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "coverage:phoenix": "bun scripts/phoenix-coverage.mjs",
-    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run check:dist",
+    "verify": "bun run typecheck && bun run test && bun run test:phoenix && bun run test:branding && bun run test:extra && bun run check:dist && bun run check:bundle",
     "verify:release": "bun run verify && bun run test:e2e"
   },
   "overrides": {

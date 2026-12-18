@@ -11,9 +11,10 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::Router;
 use phoenix_storage_surrealdb::{
-    SurrealRepositories, WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanRow,
-    WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
-    WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow, LOCAL_OWNER_SCOPE,
+    SurrealRepositories, WorkflowApprovalCommit, WorkflowApprovalCommitOutcome,
+    WorkflowPlanApprovalOutcome, WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository,
+    WorkflowRow, WorkflowRunEventRow, WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow,
+    WorkflowWorktreeRow, LOCAL_OWNER_SCOPE,
 };
 use serde_json::{json, Value};
 
@@ -617,6 +618,16 @@ impl WorkflowRepository for InterceptingRepository {
         version: i64,
     ) -> CoreResult<Option<WorkflowPlanRow>> {
         self.inner.get_workflow_plan(workflow_id, version).await
+    }
+    async fn approve_workflow_plan(
+        &self,
+        workflow_id: &str,
+        version: i64,
+        approved_at: &str,
+    ) -> CoreResult<WorkflowPlanApprovalOutcome> {
+        self.inner
+            .approve_workflow_plan(workflow_id, version, approved_at)
+            .await
     }
     async fn insert_workflow_run(&self, row: &WorkflowRunRow) -> CoreResult<()> {
         self.inner.insert_workflow_run(row).await

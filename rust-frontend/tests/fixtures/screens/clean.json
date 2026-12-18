@@ -1,0 +1,42 @@
+{
+  "id": "1",
+  "role": "Window",
+  "rect": { "min": { "x": 0.0, "y": 0.0 }, "max": { "x": 800.0, "y": 600.0 } },
+  "children": [
+    {
+      "id": "10",
+      "role": "Tab",
+      "label": "Chat",
+      "rect": { "min": { "x": 8.0, "y": 8.0 }, "max": { "x": 88.0, "y": 32.0 } },
+      "children": []
+    },
+    {
+      "id": "11",
+      "role": "Tab",
+      "label": "Bots",
+      "rect": { "min": { "x": 8.0, "y": 40.0 }, "max": { "x": 88.0, "y": 64.0 } },
+      "children": []
+    },
+    {
+      "id": "20",
+      "role": "GenericContainer",
+      "rect": { "min": { "x": 96.0, "y": 8.0 }, "max": { "x": 416.0, "y": 88.0 } },
+      "children": [
+        {
+          "id": "21",
+          "role": "Label",
+          "value": "Welcome to Phoenix!",
+          "rect": { "min": { "x": 104.0, "y": 16.0 }, "max": { "x": 304.0, "y": 36.0 } },
+          "children": []
+        },
+        {
+          "id": "22",
+          "role": "Button",
+          "label": "Send",
+          "rect": { "min": { "x": 104.0, "y": 48.0 }, "max": { "x": 184.0, "y": 76.0 } },
+          "children": []
+        }
+      ]
+    }
+  ]
+}

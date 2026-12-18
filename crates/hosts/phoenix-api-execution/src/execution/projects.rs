@@ -630,11 +630,16 @@ async fn delete_project(
     Path(project_id): Path<String>,
     principal: Principal,
 ) -> Response {
-    let repository = project_repository(&state, &principal);
-    let Ok(Some(project)) = repository.get_project(&project_id).await else {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
-    match repository.set_project_archived(&project.id, true).await {
+    delete_project_row(project_repository(&state, &principal).as_ref(), &project_id).await
+}
+
+/// `DELETE` removes the project; archiving is the separate `/archive` route.
+///
+/// The repository deletes the project row and its dependent rows in one
+/// transaction, so a partial aggregate cannot survive a failure. A missing
+/// project is a 404, never a silent success.
+async fn delete_project_row(repository: &dyn ProjectRepository, project_id: &str) -> Response {
+    match repository.remove_project(project_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -3443,7 +3448,7 @@ mod project_conversation_tests {
 mod collaboration_command_tests {
     use super::*;
     use async_trait::async_trait;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex, MutexGuard};
 
     /// In-memory [`ProjectRepository`] that can fail one row family's writes on
@@ -3453,6 +3458,7 @@ mod collaboration_command_tests {
     #[derive(Debug, Clone, Default)]
     struct FakeProjectRepository {
         rows: Arc<Mutex<HashMap<(String, String), Value>>>,
+        projects: Arc<Mutex<HashSet<String>>>,
         fail_put: Option<&'static str>,
     }
 
@@ -3466,6 +3472,12 @@ mod collaboration_command_tests {
 
         fn rows(&self) -> MutexGuard<'_, HashMap<(String, String), Value>> {
             self.rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        fn projects(&self) -> MutexGuard<'_, HashSet<String>> {
+            self.projects
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         }
@@ -3507,8 +3519,13 @@ mod collaboration_command_tests {
             Ok(())
         }
 
-        async fn get_project(&self, _id: &str) -> phoenix_core::Result<Option<ProjectRow>> {
-            Ok(None)
+        async fn get_project(&self, id: &str) -> phoenix_core::Result<Option<ProjectRow>> {
+            if !self.projects().contains(id) {
+                return Ok(None);
+            }
+            let mut project = project();
+            project.id = id.to_owned();
+            Ok(Some(project))
         }
 
         async fn get_project_by_name(
@@ -3542,8 +3559,8 @@ mod collaboration_command_tests {
             Ok(false)
         }
 
-        async fn remove_project(&self, _id: &str) -> phoenix_core::Result<bool> {
-            Ok(false)
+        async fn remove_project(&self, id: &str) -> phoenix_core::Result<bool> {
+            Ok(self.projects().remove(id))
         }
 
         async fn list_domain_rows(
@@ -3829,5 +3846,17 @@ mod collaboration_command_tests {
         assert!(repository
             .rows()
             .contains_key(&FakeProjectRepository::key("crew", "p1", "alice")));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_project_and_a_second_delete_is_not_found() {
+        let repository = FakeProjectRepository::default();
+        repository.projects().insert("p1".into());
+        let response = delete_project_row(&repository, "p1").await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        // The row is gone, so the project cannot reappear in the list.
+        assert!(!repository.projects().contains("p1"));
+        let response = delete_project_row(&repository, "p1").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }

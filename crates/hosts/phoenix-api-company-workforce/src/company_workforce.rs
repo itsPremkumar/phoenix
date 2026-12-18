@@ -2,9 +2,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState, ThreadId};
+use phoenix_skills::workspace::{AuthoredSkill, BotSkillWorkspace};
 use phoenix_storage_surrealdb::TaskRepository;
 use phoenix_storage_surrealdb::{
     BotModelConfigRow, BotRoutineRow, BotRow, GoalRow, ManagedSubagentRow, MessageRow,
@@ -73,7 +74,28 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/screen", get(bot_screen_status))
         .route("/api/bots/{bot_id}/screen/takeover", post(bot_screen_takeover))
         .route("/api/bots/{bot_id}/screen/handback", post(bot_screen_handback))
+        .route("/api/bots/{bot_id}/skills", get(bot_skills))
         .route("/api/bots/{bot_id}/skills/distill", post(bot_skill_distill))
+        .route(
+            "/api/bots/{bot_id}/skills/authored/{skill_name}/enable",
+            post(enable_authored_skill),
+        )
+        .route(
+            "/api/bots/{bot_id}/skills/authored/{skill_name}/disable",
+            post(disable_authored_skill),
+        )
+        .route(
+            "/api/bots/{bot_id}/skills/authored/{skill_name}",
+            delete(remove_authored_skill),
+        )
+        .route(
+            "/api/bots/{bot_id}/skills/pending/{proposal_id}/approve",
+            post(approve_authored_skill),
+        )
+        .route(
+            "/api/bots/{bot_id}/skills/pending/{proposal_id}/reject",
+            post(reject_authored_skill),
+        )
         .route("/api/bots/departments", get(bot_departments))
         .route("/api/bots/events", get(bot_events))
         .route("/api/bots/health/overview", get(bot_health_overview))
@@ -4514,6 +4536,42 @@ async fn list_subagents(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
+/// Stores a newly created managed subagent and answers the row that was
+/// actually stored.
+///
+/// The repository is an upsert keyed by owner and name, so a second create for
+/// an existing name used to rewrite the stored row: a fresh id, `active` state
+/// resurrecting a cancelled or completed worker, and empty checkpoint/result -
+/// while `created_at` stayed the old one and the 201 reported values that were
+/// never kept. A duplicate create is a conflict; callers update or adopt the
+/// existing row instead.
+async fn store_new_subagent(state: &AppState, subagent: ManagedSubagentRow) -> Response {
+    let repository = state.managed_subagents();
+    match repository.get(&subagent.name).await {
+        Ok(Some(existing)) => api_error(
+            StatusCode::CONFLICT,
+            &format!(
+                "a subagent named `{}` already exists (id {}); update or adopt it instead of re-creating it",
+                existing.name, existing.id
+            ),
+        ),
+        Ok(None) => match repository.upsert(&subagent).await {
+            Ok(()) => match repository.get(&subagent.name).await {
+                Ok(Some(stored)) => {
+                    (StatusCode::CREATED, Json(subagent_json(&stored))).into_response()
+                }
+                Ok(None) => api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the created subagent was not stored",
+                ),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            },
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        },
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
 async fn create_subagent(
     State(state): State<AppState>,
     Json(body): Json<CreateSubagent>,
@@ -4538,10 +4596,7 @@ async fn create_subagent(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    match state.managed_subagents().upsert(&subagent).await {
-        Ok(()) => (StatusCode::CREATED, Json(subagent_json(&subagent))).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
+    store_new_subagent(&state, subagent).await
 }
 
 async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) -> Response {
@@ -4566,6 +4621,44 @@ async fn get_subagent(State(state): State<AppState>, Path(key): Path<String>) ->
     }
 }
 
+const SUBAGENT_STATES: &[&str] = &[
+    "active",
+    "running",
+    "cancelled",
+    "completed",
+    "failed",
+    "paused",
+];
+
+/// Applies an update request to a stored row, validating every field before
+/// changing any of them.
+///
+/// The handler used to persist role/bot_name first and validate the state
+/// afterwards, so a request the server answered with 422 still had its role
+/// written. A rejected update now leaves the row untouched.
+fn apply_subagent_update(
+    subagent: &mut ManagedSubagentRow,
+    body: UpdateSubagent,
+) -> Result<(), String> {
+    if let Some(state) = body
+        .state
+        .as_deref()
+        .filter(|state| !SUBAGENT_STATES.contains(state))
+    {
+        return Err(format!("unknown subagent state: {state}"));
+    }
+    if let Some(role) = body.role {
+        subagent.role = role;
+    }
+    if let Some(bot_name) = body.bot_name {
+        subagent.bot_name = Some(bot_name);
+    }
+    if let Some(state) = body.state {
+        subagent.state = state;
+    }
+    Ok(())
+}
+
 async fn update_subagent(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -4574,24 +4667,13 @@ async fn update_subagent(
     let Some(mut subagent) = state.managed_subagents().get(&name).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
-    if let Some(role) = body.role {
-        subagent.role = role;
+    if let Err(message) = apply_subagent_update(&mut subagent, body) {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, &message);
     }
-    if let Some(bot_name) = body.bot_name {
-        subagent.bot_name = Some(bot_name);
-    }
+    // One write for every accepted field: state is part of the same row, so a
+    // failed write cannot leave the role changed without the state.
     if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    if let Some(new_state) = body.state {
-        const VALID_STATES: &[&str] = &["active", "running", "cancelled", "completed", "failed", "paused"];
-        if !VALID_STATES.contains(&new_state.as_str()) {
-            return api_error(StatusCode::UNPROCESSABLE_ENTITY, &format!("unknown subagent state: {new_state}"));
-        }
-        if let Err(error) = state.managed_subagents().set_state(&name, &new_state).await {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
-        subagent.state = new_state;
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -4707,10 +4789,7 @@ async fn spawn_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    (StatusCode::CREATED, Json(subagent_json(&subagent))).into_response()
+    store_new_subagent(&state, subagent).await
 }
 
 async fn cancel_subagent(
@@ -5101,13 +5180,17 @@ pub(crate) fn format_distilled_skill_md(
 
 async fn bot_skill_distill(
     State(state): State<AppState>,
+    principal: Principal,
     Path(bot_id): Path<String>,
     Json(body): Json<DistillSkillRequest>,
 ) -> Response {
-    let bot = match resolve_bot_by_id_or_name(&state, &bot_id).await {
-        Ok(Some(bot)) => bot,
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        Err(error) => return phoenix_error(error),
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
     };
     let name = body.skill_name.trim().to_ascii_lowercase();
     if name.is_empty()
@@ -5130,42 +5213,428 @@ async fn bot_skill_distill(
         &body.steps,
         body.evidence.as_deref(),
     );
-    let proposal_id = format!("skprop_{}", uuid::Uuid::now_v7().simple());
-    let proposal = json!({
-        "id": proposal_id,
-        "bot_id": bot.id,
-        "bot_name": bot.name,
-        "skill_name": name,
-        "description": body.description.trim(),
-        "content": content,
-        "state": "pending_review",
-        "created_at": chrono::Utc::now().to_rfc3339(),
-    });
-    let key = "skill.proposals.distilled.v1";
-    let mut proposals: Vec<Value> = state
-        .store
-        .kv_get(key)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    proposals.insert(0, proposal.clone());
-    if let Err(error) = state
-        .store
-        .kv_set(key, &serde_json::to_string(&proposals).unwrap_or_default())
-        .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
+    // The workshop proposal lands in this bot's own workspace, never in a
+    // shared queue: another bot must not see what this one drafted.
+    let reason = format!("distilled in the `{}` bot workshop", bot.name);
+    let staged = match workspace.stage(&name, &content, &reason) {
+        Ok(staged) => staged,
+        Err(error) => return library_error_response(error),
+    };
     (
         StatusCode::CREATED,
         Json(json!({
-            "proposal": proposal,
+            "proposal": {
+                "id": staged.id,
+                "bot_id": bot.id,
+                "bot_name": bot.name,
+                "skill_name": staged.name,
+                "state": "pending_review",
+                "workspace": workspace.root().display().to_string(),
+                "reason": staged.reason,
+                "created_at": staged.created_at,
+            },
             "requires_review": true,
         })),
     )
         .into_response()
+}
+
+fn bot_skills_workspace_root(state: &AppState) -> Option<&std::path::Path> {
+    state
+        .config
+        .security
+        .workspace_roots
+        .first()
+        .map(std::path::PathBuf::as_path)
+}
+
+/// Resolve a bot reference (id or name) inside the caller's owner scope.
+async fn bot_for_owner(
+    state: &AppState,
+    reference: &str,
+    principal: &Principal,
+) -> Result<BotRow, Response> {
+    let owner = memory_owner_for_principal(principal);
+    let bots = state.bots().scoped_to(&owner);
+    if let Some(bot) = bots.get_bot(reference).await.map_err(phoenix_error)? {
+        return Ok(bot);
+    }
+    match bots.get_bot_by_name(reference).await {
+        Ok(Some(bot)) => Ok(bot),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
+        Err(error) => Err(phoenix_error(error)),
+    }
+}
+
+fn bot_workspace(state: &AppState, bot: &BotRow) -> Result<BotSkillWorkspace, Response> {
+    BotSkillWorkspace::resolve(bot_skills_workspace_root(state), &bot.id).map_err(|error| {
+        api_error(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "the skills workspace for bot `{}` cannot be resolved: {error}",
+                bot.name
+            ),
+        )
+    })
+}
+
+fn bot_skill_selection(bot: &BotRow) -> Option<Vec<String>> {
+    phoenix_bot::allowed_skills(&phoenix_bot::profile_from_row(bot))
+}
+
+fn authored_skill_json(skill: &AuthoredSkill) -> Value {
+    json!({
+        "name": skill.name,
+        "state": skill.state.as_str(),
+        "description": skill.description,
+        "path": skill.path,
+    })
+}
+
+fn selected_skill_json(
+    name: &str,
+    catalog: &[phoenix_skills::Skill],
+    installed: &[phoenix_storage_surrealdb::records::skills::SkillRow],
+) -> Value {
+    let discovered = catalog
+        .iter()
+        .find(|skill| skill.name.eq_ignore_ascii_case(name));
+    let row = installed
+        .iter()
+        .find(|row| row.name.eq_ignore_ascii_case(name));
+    let (skill_state, description, path) = match (discovered, row) {
+        (Some(skill), _) => (
+            "enabled",
+            skill.description.clone(),
+            Some(skill.path.display().to_string()),
+        ),
+        // An installed row whose directory is gone is missing, never enabled:
+        // the catalogue cannot hand out a body that is not on disk.
+        (None, Some(row)) => (
+            if row.enabled { "missing" } else { "disabled" },
+            row.description.clone().unwrap_or_default(),
+            row.path.clone(),
+        ),
+        (None, None) => ("missing", String::new(), None),
+    };
+    json!({
+        "name": name,
+        "state": skill_state,
+        "description": description,
+        "path": path,
+        "installed": row.is_some(),
+        "catalog_enabled": row.map(|row| row.enabled),
+    })
+}
+
+fn library_error_response(error: phoenix_skills::LibraryError) -> Response {
+    use phoenix_skills::LibraryError;
+    let detail = error.to_string();
+    let status = match error {
+        LibraryError::NotFound(_) | LibraryError::ArchiveNotFound(_) => StatusCode::NOT_FOUND,
+        LibraryError::AlreadyExists(_) | LibraryError::Pinned(_) | LibraryError::StaleVersion => {
+            StatusCode::CONFLICT
+        }
+        LibraryError::InvalidName | LibraryError::InvalidContent(_) | LibraryError::State(_) => {
+            StatusCode::BAD_REQUEST
+        }
+        LibraryError::NotAgentManaged(_) | LibraryError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    api_error(status, &detail)
+}
+
+async fn patch_bot_skills(
+    state: &AppState,
+    principal: &Principal,
+    bot_id: &str,
+    skills: Vec<String>,
+) -> Result<(), Response> {
+    let owner = memory_owner_for_principal(principal);
+    state
+        .bots()
+        .scoped_to(&owner)
+        .patch_bot(
+            bot_id,
+            phoenix_storage_surrealdb::BotPatch {
+                skills: Some(skills),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await
+        .map(|_| ())
+        .map_err(phoenix_error)
+}
+
+/// `GET /api/bots/{bot}/skills` - the two sections the bot detail Skills tab
+/// renders: catalog skills the bot selected, and skills the bot authored in
+/// its own workspace, each with an honest state.
+async fn bot_skills(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+) -> Response {
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
+    };
+    let selection = bot_skill_selection(&bot);
+    let authored = match workspace.list_authored(selection.as_deref()) {
+        Ok(entries) => entries,
+        Err(error) => return library_error_response(error),
+    };
+    let pending = match workspace.library().pending() {
+        Ok(entries) => entries,
+        Err(error) => return library_error_response(error),
+    };
+    let installed = match state.skills().list_skills().await {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
+    let catalog = phoenix_skills::discover_all(&phoenix_skills::default_skill_dirs(
+        bot_skills_workspace_root(&state),
+    ));
+    // A skill owned by the authored section is not repeated as a catalog
+    // selection; the UI renders it once, under its true owner.
+    let authored_names: std::collections::BTreeSet<String> = authored
+        .iter()
+        .map(|entry| entry.name.to_ascii_lowercase())
+        .collect();
+    let selected = selection.as_ref().map(|names| {
+        names
+            .iter()
+            .filter(|name| !authored_names.contains(&name.to_ascii_lowercase()))
+            .map(|name| selected_skill_json(name, &catalog, &installed))
+            .collect::<Vec<_>>()
+    });
+    Json(json!({
+        "bot_id": bot.id,
+        "bot": bot.name,
+        "workspace": workspace.root().display().to_string(),
+        "unrestricted": selection.is_none(),
+        "selected": selected,
+        "authored": authored.iter().map(authored_skill_json).collect::<Vec<_>>(),
+        "pending": pending
+            .iter()
+            .map(|entry| json!({
+                "id": entry.id,
+                "action": entry.action,
+                "name": entry.name,
+                "reason": entry.reason,
+                "created_at": entry.created_at,
+            }))
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn enable_authored_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((bot_id, skill_name)): Path<(String, String)>,
+) -> Response {
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
+    };
+    let Some(skill) = workspace.find(&skill_name) else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            &format!(
+                "authored skill `{skill_name}` is missing on disk; a missing skill cannot be enabled"
+            ),
+        );
+    };
+    let Some(mut selection) = bot_skill_selection(&bot) else {
+        return Json(json!({
+            "bot_id": bot.id,
+            "skill": skill.name,
+            "enabled": true,
+            "unrestricted": true,
+            "note": "the bot is unrestricted; every authored skill is already loadable",
+        }))
+        .into_response();
+    };
+    if !selection
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(&skill.name))
+    {
+        selection.push(skill.name.clone());
+        selection.sort();
+        selection.dedup();
+        if let Err(response) = patch_bot_skills(&state, &principal, &bot.id, selection.clone()).await
+        {
+            return response;
+        }
+    }
+    Json(json!({
+        "bot_id": bot.id,
+        "skill": skill.name,
+        "enabled": true,
+        "selection": selection,
+    }))
+    .into_response()
+}
+
+async fn disable_authored_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((bot_id, skill_name)): Path<(String, String)>,
+) -> Response {
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
+    };
+    let resolved = match workspace.resolve_name(&skill_name) {
+        Ok(Some(name)) => name,
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                &format!("authored skill `{skill_name}` not found"),
+            )
+        }
+        Err(error) => return library_error_response(error),
+    };
+    let Some(selection) = bot_skill_selection(&bot) else {
+        return api_error(
+            StatusCode::CONFLICT,
+            "the bot is unrestricted; its skill selection is not a list to disable from",
+        );
+    };
+    let filtered: Vec<String> = selection
+        .iter()
+        .filter(|name| !name.eq_ignore_ascii_case(&resolved))
+        .cloned()
+        .collect();
+    if filtered != selection {
+        if let Err(response) = patch_bot_skills(&state, &principal, &bot.id, filtered.clone()).await
+        {
+            return response;
+        }
+    }
+    Json(json!({
+        "bot_id": bot.id,
+        "skill": resolved,
+        "enabled": false,
+        "selection": filtered,
+    }))
+    .into_response()
+}
+
+async fn remove_authored_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((bot_id, skill_name)): Path<(String, String)>,
+) -> Response {
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
+    };
+    let Some(skill) = workspace.find(&skill_name) else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            &format!(
+                "authored skill `{skill_name}` is missing on disk; disable it to drop it from the selection"
+            ),
+        );
+    };
+    let archived = match workspace.archive(&skill.name) {
+        Ok(archived) => archived,
+        Err(error) => return library_error_response(error),
+    };
+    if let Some(selection) = bot_skill_selection(&bot) {
+        let filtered: Vec<String> = selection
+            .iter()
+            .filter(|name| !name.eq_ignore_ascii_case(&skill.name))
+            .cloned()
+            .collect();
+        if filtered != selection {
+            if let Err(response) =
+                patch_bot_skills(&state, &principal, &bot.id, filtered.clone()).await
+            {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!(
+                        "the authored skill was archived ({archived}) but its selection entry could not be removed"
+                    ),
+                );
+            }
+        }
+    }
+    Json(json!({
+        "bot_id": bot.id,
+        "skill": skill.name,
+        "removed": true,
+        "archived": archived,
+    }))
+    .into_response()
+}
+
+async fn approve_authored_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((bot_id, proposal_id)): Path<(String, String)>,
+) -> Response {
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
+    };
+    match workspace.approve(&proposal_id) {
+        Ok(skill) => Json(json!({
+            "bot_id": bot.id,
+            "proposal_id": proposal_id,
+            "approved": true,
+            "name": skill.name,
+            "enabled": false,
+            "note": "enable it to add it to the bot's selection",
+        }))
+        .into_response(),
+        Err(error) => library_error_response(error),
+    }
+}
+
+async fn reject_authored_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((bot_id, proposal_id)): Path<(String, String)>,
+) -> Response {
+    let bot = match bot_for_owner(&state, &bot_id, &principal).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let workspace = match bot_workspace(&state, &bot) {
+        Ok(workspace) => workspace,
+        Err(response) => return response,
+    };
+    match workspace.reject(&proposal_id) {
+        Ok(()) => Json(json!({
+            "bot_id": bot.id,
+            "proposal_id": proposal_id,
+            "rejected": true,
+        }))
+        .into_response(),
+        Err(error) => library_error_response(error),
+    }
 }
 
 #[cfg(test)]
@@ -5506,5 +5975,86 @@ mod bot_surface_honesty_tests {
         );
         assert_eq!(fields["message"]["aliases"][0], json!("content"));
         assert_eq!(fields["to"]["aliases"][0], json!("target"));
+    }
+}
+
+#[cfg(test)]
+mod managed_subagent_tests {
+    use super::*;
+
+    fn row() -> ManagedSubagentRow {
+        ManagedSubagentRow {
+            id: "msub_a".to_owned(),
+            name: "worker-a".to_owned(),
+            role: "coder".to_owned(),
+            objective: Some("build the thing".to_owned()),
+            bot_name: Some("bot-a".to_owned()),
+            parent_run_id: None,
+            state: "cancelled".to_owned(),
+            checkpoint: "{\"step\":3}".to_owned(),
+            result: "{\"done\":true}".to_owned(),
+            last_heartbeat_at: Some("2026-12-17T00:00:00Z".to_owned()),
+            created_at: "2026-12-01T00:00:00Z".to_owned(),
+            updated_at: Some("2026-12-17T00:00:00Z".to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_rejected_update_writes_nothing() {
+        let mut subagent = row();
+        let before = subagent.clone();
+        let error = apply_subagent_update(
+            &mut subagent,
+            UpdateSubagent {
+                role: Some("reviewer".to_owned()),
+                bot_name: Some("bot-b".to_owned()),
+                state: Some("not-a-state".to_owned()),
+            },
+        )
+        .expect_err("an unknown state is rejected");
+        assert!(error.contains("not-a-state"), "{error}");
+        assert_eq!(
+            subagent, before,
+            "the 422 must leave role, bot_name and state untouched"
+        );
+    }
+
+    #[test]
+    fn an_accepted_update_applies_every_field() {
+        let mut subagent = row();
+        apply_subagent_update(
+            &mut subagent,
+            UpdateSubagent {
+                role: Some("reviewer".to_owned()),
+                bot_name: Some("bot-b".to_owned()),
+                state: Some("active".to_owned()),
+            },
+        )
+        .expect("every field is valid");
+        assert_eq!(subagent.role, "reviewer");
+        assert_eq!(subagent.bot_name.as_deref(), Some("bot-b"));
+        // The identity, checkpoint and result survive the update.
+        assert_eq!(subagent.id, "msub_a");
+        assert_eq!(subagent.checkpoint, "{\"step\":3}");
+        assert_eq!(subagent.result, "{\"done\":true}");
+        assert_eq!(subagent.created_at, "2026-12-01T00:00:00Z");
+        assert_eq!(subagent.state, "active");
+    }
+
+    #[test]
+    fn every_declared_state_is_accepted() {
+        for state in SUBAGENT_STATES {
+            let mut subagent = row();
+            apply_subagent_update(
+                &mut subagent,
+                UpdateSubagent {
+                    role: None,
+                    bot_name: None,
+                    state: Some((*state).to_owned()),
+                },
+            )
+            .unwrap_or_else(|error| panic!("{state} is declared valid: {error}"));
+            assert_eq!(subagent.state, *state);
+        }
     }
 }

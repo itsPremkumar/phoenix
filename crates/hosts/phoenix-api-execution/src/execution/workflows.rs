@@ -7,8 +7,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_storage_surrealdb::{
-    WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
-    WorkflowRunUpdate, WorkflowTriggerRow, WorkflowWorktreeRow,
+    WorkflowPlanApprovalOutcome, WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow,
+    WorkflowRunEventRow, WorkflowRunRow, WorkflowRunUpdate, WorkflowTriggerRow,
+    WorkflowWorktreeRow,
 };
 
 use phoenix_api_kernel::AppState;
@@ -46,6 +47,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/workflows/{workflow_id}/plans/{version}/diff",
             get(plan_diff),
+        )
+        .route(
+            "/api/workflows/{workflow_id}/plans/{version}/approve",
+            post(approve_plan),
         )
         .route("/api/workflows/runs/{run_id}", get(get_run))
         .route("/api/workflows/runs/{run_id}/step", post(step_run))
@@ -323,6 +328,34 @@ async fn plan_diff(
         "previous": serde_json::from_str::<Value>(&other_graph).unwrap_or(Value::Null),
     }))
     .into_response()
+}
+
+/// Approve one draft plan version so a normal Start can resolve it.
+///
+/// Approval is a one-way transition: only a draft is approved, and a plan
+/// that is already approved is refused instead of being re-stamped. Plans are
+/// immutable versions, so an approval always refers to the exact graph the
+/// admitted run pins.
+async fn approve_plan(
+    State(state): State<AppState>,
+    Path((workflow_id, version)): Path<(String, i64)>,
+) -> Response {
+    let approved_at = chrono::Utc::now().to_rfc3339();
+    match state
+        .workflows()
+        .approve_workflow_plan(&workflow_id, version, &approved_at)
+        .await
+    {
+        Ok(WorkflowPlanApprovalOutcome::Approved(plan)) => Json(plan_json(&plan)).into_response(),
+        Ok(WorkflowPlanApprovalOutcome::NotFound) => {
+            api_error(StatusCode::NOT_FOUND, "plan version not found")
+        }
+        Ok(WorkflowPlanApprovalOutcome::NotDraft { state: current }) => api_error(
+            StatusCode::CONFLICT,
+            format!("plan version {version} is `{current}`; only a draft can be approved"),
+        ),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
 }
 
 async fn list_runs(State(state): State<AppState>, Query(query): Query<RunsQuery>) -> Response {

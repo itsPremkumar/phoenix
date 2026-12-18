@@ -85,7 +85,10 @@ const RUNTIME_TABS: ReadonlyArray<{ id: RuntimeTab; label: string }> = [
 /** Canonical config sections grouped by the domain they configure. */
 const MODELS_SECTION_IDS = ["model_catalog", "operator_selections", "plugin_enablement"] as const;
 const WORKSPACE_SECTION_IDS = ["workspace_settings"] as const;
-const SAFETY_SECTION_IDS = ["security", "limits"] as const;
+// `security` and `limits` are boot-config subsections, not runtime-config
+// sections: the Gateway's `Section::ALL` has no such rows and PUT rejects
+// them. The safety tab explains that instead of offering editors that cannot
+// save.
 
 /** The tab's label, shared by the tablist and its panel's accessible name. */
 function tabLabel(id: RuntimeTab): string {
@@ -152,11 +155,7 @@ export function RuntimeConfigSection() {
 
   const rows = configValue ? runtimeSectionRows(configValue) : [];
   const rowsIn = (ids: readonly string[]) => rows.filter((row) => ids.includes(row.id));
-  const groupedIds = new Set<string>([
-    ...MODELS_SECTION_IDS,
-    ...WORKSPACE_SECTION_IDS,
-    ...SAFETY_SECTION_IDS,
-  ]);
+  const groupedIds = new Set<string>([...MODELS_SECTION_IDS, ...WORKSPACE_SECTION_IDS]);
   const otherRows = rows.filter((row) => !groupedIds.has(row.id));
 
   const reloadFromDisk = async () => {
@@ -167,8 +166,10 @@ export function RuntimeConfigSection() {
     try {
       const result = await reloadRuntimeConfig();
       if (result.applied === false) {
+        // The Gateway's own reason, verbatim.
         setReloadError(
-          "The Gateway did not apply the reload; the running configuration is unchanged. Check the server log for the rejection reason.",
+          result.reason ??
+            "The Gateway did not apply the reload and did not say why; the running configuration is unchanged.",
         );
         return;
       }
@@ -273,7 +274,11 @@ export function RuntimeConfigSection() {
             </TabPanel>
 
             <TabPanel id="safety" active={tab === "safety"}>
-              {rowsIn(SAFETY_SECTION_IDS).map(sectionEditor)}
+              <p className="text-xs italic text-muted-foreground" data-runtime-note="safety">
+                Security and limits are not runtime-config sections: the Gateway stores no rows
+                for them and rejects writes to those names. They are configured in the server
+                configuration file, not here.
+              </p>
             </TabPanel>
 
             <TabPanel id="other" active={tab === "other"}>
@@ -331,6 +336,10 @@ function SectionEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // The Gateway's verdict on the last write: `false` means stored but not
+  // live, and the note is its own explanation, rendered verbatim.
+  const [applied, setApplied] = useState<boolean | null>(entry?.applied ?? null);
+  const [serverNote, setServerNote] = useState<string | null>(entry?.note ?? null);
 
   const parsed = useMemo(() => parseConfigEditorText(text), [text]);
   const dirty = parsed.ok && entry?.hasValue === true && !configValuesEqual(parsed.value, baseline);
@@ -361,7 +370,11 @@ function SectionEditor({
         setBaseline(parsed.value);
       }
       setVersion(next.version);
-      setNotice("Saved.");
+      setApplied(next.applied);
+      setServerNote(next.note);
+      // A stored-but-not-live write is not "Saved." in the sense the operator
+      // cares about; the status line below carries the Gateway's note.
+      setNotice(next.applied === false ? null : "Saved.");
       onSaved(next);
     } catch (err) {
       setError(configSaveFailure(err));
@@ -381,7 +394,8 @@ function SectionEditor({
           <Badge tone="amber">not reported</Badge>
         </header>
         <p className="mt-1 text-xs text-muted-foreground">
-          The Gateway did not report this section, so there is nothing to edit here.
+          The Gateway did not report this section, so there is nothing to edit here. This page edits
+          sections the Gateway already stores; it does not create them.
         </p>
       </section>
     );
@@ -420,6 +434,9 @@ function SectionEditor({
                 setText(event.target.value);
                 setNotice(null);
                 setError(null);
+                // The verdict belonged to the previous text.
+                setApplied(null);
+                setServerNote(null);
               }}
               spellCheck={false}
               aria-label={`${label} JSON value`}
@@ -442,8 +459,23 @@ function SectionEditor({
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
               {saving ? "Saving" : "Save section"}
             </Btn>
-            <span className={`text-xs ${!parsed.ok ? "text-destructive" : dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
-              {!parsed.ok ? "Invalid JSON — this text is not saved" : dirty ? "Unsaved changes" : "In sync with the Gateway"}
+            <span
+              className={`text-xs ${
+                !parsed.ok
+                  ? "text-destructive"
+                  : dirty || applied === false
+                    ? "text-agent-status-attention"
+                    : "text-muted-foreground"
+              }`}
+              data-save-status={!parsed.ok ? "invalid" : dirty ? "dirty" : applied === false ? "stored" : "synced"}
+            >
+              {!parsed.ok
+                ? "Invalid JSON — this text is not saved"
+                : dirty
+                  ? "Unsaved changes"
+                  : applied === false
+                    ? `Stored, not applied: ${serverNote ?? "the Gateway did not report why"}`
+                    : "In sync with the Gateway"}
             </span>
           </div>
 
@@ -506,6 +538,8 @@ function UiDefaultsCard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [applied, setApplied] = useState<boolean | null>(entry?.applied ?? null);
+  const [serverNote, setServerNote] = useState<string | null>(entry?.note ?? null);
 
   useEffect(() => {
     let alive = true;
@@ -586,7 +620,13 @@ function UiDefaultsCard({
         mergeUiDefaults(entry.value, edited),
         entry.version,
       );
-      setNotice("UI defaults saved.");
+      setNotice(
+        next.applied === false
+          ? `Stored, not applied: ${next.note ?? "the Gateway did not report why"}`
+          : "UI defaults saved.",
+      );
+      setApplied(next.applied);
+      setServerNote(next.note);
       onSaved(next);
     } catch (err) {
       setError(configSaveFailure(err));
@@ -721,12 +761,14 @@ function UiDefaultsCard({
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
           {saving ? "Saving" : "Save UI defaults"}
         </Btn>
-        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
+        <span className={`text-xs ${dirty || applied === false ? "text-agent-status-attention" : "text-muted-foreground"}`}>
           {entry === null
             ? "Nothing to save: the Gateway did not report workspace_settings"
             : dirty
               ? "Unsaved changes"
-              : "In sync with the Gateway"}
+              : applied === false
+                ? `Stored, not applied: ${serverNote ?? "the Gateway did not report why"}`
+                : "In sync with the Gateway"}
         </span>
       </div>
 

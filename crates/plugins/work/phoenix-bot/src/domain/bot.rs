@@ -45,9 +45,23 @@ pub struct BotTransitionRequest {
 }
 
 impl BotProfile {
-    pub fn memory_scope(&self) -> String {
+    /// The scope declaration the profile carries, if any.
+    pub fn declared_memory_scope(&self) -> Option<String> {
         self.metadata_string("memory_scope")
-            .unwrap_or_else(|| "workspace".to_string())
+    }
+
+    /// The effective declaration: the profile's own, or the private default
+    /// (`bot`) that [`crate::scope::BotMemoryScope::scope_key`] expands with
+    /// this bot's id. It is never the operator's workspace scope unless the
+    /// profile explicitly says so.
+    pub fn memory_scope(&self) -> String {
+        self.declared_memory_scope()
+            .unwrap_or_else(|| crate::scope::BotMemoryScope::DEFAULT_DECLARED.to_string())
+    }
+
+    /// The effective memory scope of this bot, resolved to its storage key.
+    pub fn memory_scope_key(&self) -> String {
+        crate::scope::BotMemoryScope::parse(&self.memory_scope()).scope_key(&self.id)
     }
 
     pub fn mcp_servers(&self) -> Vec<String> {

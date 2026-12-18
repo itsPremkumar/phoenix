@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod adapters;
+pub mod bindings;
 pub mod discord_slack;
 pub mod governor;
 pub mod manager;
@@ -8,6 +9,7 @@ pub mod router;
 pub mod routes;
 pub mod telegram;
 
+pub use bindings::{BindingError, BotBindings, BotChannelBinding};
 pub use governor::{RateGovernor, RateLimit};
 pub use manager::{
     ChannelConfig, ChannelError, ChannelHealth, ChannelManager, ChannelPrincipal, ChannelTarget,

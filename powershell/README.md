@@ -9,7 +9,7 @@ Canonical implementations for migrated PowerShell entry points, shared modules, 
 |---|---|---|
 | `entrypoints/` | 1 | Public commands (filenames unchanged): `setup.ps1`, `install.ps1`, `install-surrealdb.ps1`, `package-windows.ps1`, `start.ps1`, `dev-backend.ps1` |
 | `shared/` | 1–2 | Reusable modules dot-sourced by entry points. `Phoenix.Config.ps1` is canonical; Wave 2 modules are `Phoenix.Console.ps1`, `Phoenix.Build.ps1`, `Phoenix.Process.ps1`, `Phoenix.Toml.ps1`, `Phoenix.DotEnv.ps1`, `Phoenix.Frontend.ps1`, `Phoenix.Repo.ps1`, `Phoenix.Surreal.ps1` (9 shared files total) |
-| `build/` | 2 | `build-fast.ps1`, `build-production.ps1`, `deploy-production.ps1`, `install-rust-tools.ps1`, `generate-endpoint-env.ps1`, plus `Enable-Cranelift.ps1`, `Enable-Nextest.ps1`, `Enable-RustOptimization.ps1`, `Enable-Sccache.ps1` |
+| `build/` | 2 | `build-fast.ps1`, `build-production.ps1`, `clean-dev-artifacts.ps1`, `deploy-production.ps1`, `install-rust-tools.ps1`, `generate-endpoint-env.ps1`, plus `Enable-Cranelift.ps1`, `Enable-Nextest.ps1`, `Enable-RustOptimization.ps1`, `Enable-Sccache.ps1` |
 | `dev/` | 2 | `dev-web.ps1` |
 | `runtime/` | 2 | `tray.ps1`, `backup-db.ps1`, `container-engine.ps1` |
 | `qa/gates/` | 3 | Drift (`check-endpoint-drift.ps1`, `check-parity-drift.ps1`), format (`check-rust-format.ps1`, `qa-plugin-format.ps1`), reachability (`qa-plugin-reachability.ps1`), delete (`qa-delete-gate.ps1`), mirror (`qa-mirror-manifest.ps1`), `qa-surrealql-validate.ps1`, `verify-hardcodes.ps1`, `verify-production.ps1` |
@@ -67,6 +67,29 @@ the selected one. Check the reported location and size in the enabled shell.
 Do not stop a shared server or reset shared counters during other builds.
 Use the explicit enable command to inspect the development server because
 an unconfigured shell may report statistics for a different server.
+
+### Cargo disk usage
+
+Preview the dev/test artifact cleanup after all Cargo and rustc processes have
+finished:
+
+```powershell
+pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1
+```
+
+The script asks Cargo for the effective target directory and runs `cargo clean`
+in dry-run mode by default. Review the listed files before applying cleanup. If
+the target is outside the checkout, the actual cleanup also requires an explicit
+shared-target acknowledgement:
+
+```powershell
+pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1 -Apply -AcknowledgeSharedTarget -Confirm:$false
+```
+
+This removes generated dev/test build artifacts from Cargo's `debug` output
+directory. It does not remove source files or feature definitions; the next build
+will need to compile the selected targets again. Do not run it alongside a Cargo
+build, test, editor check, or watcher.
 
 ### 1. Verify the scripts
 

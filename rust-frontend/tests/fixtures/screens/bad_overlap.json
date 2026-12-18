@@ -1,0 +1,21 @@
+{
+  "id": "1",
+  "role": "Window",
+  "rect": { "min": { "x": 0.0, "y": 0.0 }, "max": { "x": 800.0, "y": 600.0 } },
+  "children": [
+    {
+      "id": "10",
+      "role": "Button",
+      "label": "Save",
+      "rect": { "min": { "x": 16.0, "y": 16.0 }, "max": { "x": 136.0, "y": 48.0 } },
+      "children": []
+    },
+    {
+      "id": "11",
+      "role": "Button",
+      "label": "Cancel",
+      "rect": { "min": { "x": 96.0, "y": 32.0 }, "max": { "x": 216.0, "y": 64.0 } },
+      "children": []
+    }
+  ]
+}

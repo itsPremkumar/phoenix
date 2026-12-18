@@ -667,6 +667,10 @@ fn public_batch_summary(mut body: Value) -> Value {
                     "succeeded",
                     "failed",
                     "cancelled",
+                    // A cancelled item stays `cancelling` until its work stops,
+                    // so a cancelling batch used to lose those items from the
+                    // counts and no longer sum to total_items.
+                    "cancelling",
                 ];
                 let mut counts = serde_json::Map::new();
                 for status in statuses {
@@ -3085,6 +3089,23 @@ mod tests {
         assert_eq!(detailed["result"], "01234567");
         assert_eq!(detailed["result_truncated"], true);
         assert!(detailed.get("prompt").is_none());
+    }
+
+    #[test]
+    fn a_cancelling_batch_summary_accounts_for_every_item() {
+        let summary = public_batch_summary(json!({
+            "id": "batch-a",
+            "items": [
+                {"id": "item-a", "status": "cancelling"},
+                {"id": "item-b", "status": "succeeded"},
+                {"id": "item-c", "status": "failed"}
+            ]
+        }));
+        assert_eq!(summary["total_items"], 3);
+        assert_eq!(summary["counts"]["cancelling"], 1);
+        let counts = summary["counts"].as_object().expect("counts is an object");
+        let counted: u64 = counts.values().filter_map(Value::as_u64).sum();
+        assert_eq!(counted, 3, "counts must sum to total_items: {counts:?}");
     }
 
     #[test]

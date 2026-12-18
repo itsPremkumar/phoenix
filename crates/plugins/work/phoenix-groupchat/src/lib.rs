@@ -2,6 +2,7 @@
 pub mod bot_turns;
 pub mod event_ingress;
 pub mod group_chat;
+pub mod live_events;
 pub mod project_context;
 pub use bot_turns::*;
 pub use event_ingress::*;

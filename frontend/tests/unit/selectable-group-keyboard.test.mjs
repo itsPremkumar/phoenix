@@ -24,10 +24,16 @@ mkdirSync(OUT_DIR, { recursive: true });
 const a11yUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
   "export function useFocusTrap() {} export function useScrollLock() {}"
 )}`;
+// ui.tsx renders the shared tab pill from primitives/Tabs; this suite only
+// drives SelectableGroup, so the import only has to resolve.
+const tabsUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
+  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }"
+)}`;
 const specifiers = {
   react: resolveUrl("react"),
   "react/jsx-runtime": resolveUrl("react/jsx-runtime"),
   "@/lib/a11y": a11yUrl,
+  "./primitives/Tabs": tabsUrl,
 };
 
 let code = ts.transpileModule(read("../../src/components/ui.tsx"), {

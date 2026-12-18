@@ -22,6 +22,28 @@ pub enum WatchEvent {
     },
 }
 
+impl WatchEvent {
+    /// The conversation this event belongs to.
+    ///
+    /// The harness publishes every conversation on one process-global channel,
+    /// so a subscriber watching one conversation must drop the events whose id
+    /// does not match its own - otherwise it receives other conversations'
+    /// document contents.
+    pub fn conversation_id(&self) -> &str {
+        match self {
+            Self::Doc {
+                conversation_id, ..
+            }
+            | Self::Entry {
+                conversation_id, ..
+            }
+            | Self::Snapshot {
+                conversation_id, ..
+            } => conversation_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchCloseReason {
@@ -48,4 +70,32 @@ pub struct StreamEvent {
     pub conversation_id: String,
     pub kind: StreamEventKind,
     pub payload: Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entry::EntryData;
+    use serde_json::json;
+
+    #[test]
+    fn every_variant_reports_its_conversation() {
+        let doc = WatchEvent::Doc {
+            conversation_id: "c1".into(),
+            kind: "agent".into(),
+            version: 1,
+            data: json!({}),
+        };
+        let entry = WatchEvent::Entry {
+            conversation_id: "c2".into(),
+            entry: Entry::new(Entry::USER, EntryData::Reset { note: None }, 0),
+        };
+        let snapshot = WatchEvent::Snapshot {
+            conversation_id: "c3".into(),
+            docs: Vec::new(),
+        };
+        assert_eq!(doc.conversation_id(), "c1");
+        assert_eq!(entry.conversation_id(), "c2");
+        assert_eq!(snapshot.conversation_id(), "c3");
+    }
 }

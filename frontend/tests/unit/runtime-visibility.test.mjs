@@ -85,12 +85,18 @@ const A11Y_URL = toDataUrl(
 const USE_NOTICE_URL = toDataUrl(
   "export function useNoticeTimer(setNotice) { return { flash: (m) => setNotice(m), clear: () => setNotice(null) }; }",
 );
+// ui.tsx renders the shared tab pill from primitives/Tabs; these panels do not
+// exercise the strip, so the import only has to resolve.
+const TABS_URL = toDataUrl(
+  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
+);
 const reactRewrites = (code) =>
   code
     .replace(/from "react\/jsx-runtime"/g, `from "${resolveUrl("react/jsx-runtime")}"`)
     .replace(/from "react"/g, `from "${resolveUrl("react")}"`)
     .replace(/from "@\/lib\/a11y"/g, `from "${A11Y_URL}"`)
-    .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`);
+    .replace(/from "@\/lib\/use-notice"/g, `from "${USE_NOTICE_URL}"`)
+    .replace(/from "\.\/primitives\/Tabs"/g, `from "${TABS_URL}"`);
 const LUCIDE = pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href;
 
 const { createElement } = await import(resolveUrl("react"));

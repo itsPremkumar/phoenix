@@ -714,6 +714,12 @@ impl crate::GroupGraphRepository for Store {
             .list_group_messages(group_id, limit)
             .await
     }
+    async fn count_group_messages(&self, group_id: &str) -> phoenix_core::Result<usize> {
+        self.repositories
+            .group_graph
+            .count_group_messages(group_id)
+            .await
+    }
     async fn get_group_message_for_owner(
         &self,
         id: &str,

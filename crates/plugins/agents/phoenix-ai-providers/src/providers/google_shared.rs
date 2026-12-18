@@ -4,9 +4,6 @@ use crate::providers::transform_messages::transform_messages_with_normalizer;
 use crate::types::{AssistantContent, Context, Model, ModelExt, StopReason, ThinkingBudgets, Tool};
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
-#[allow(unused_imports)]
-pub use crate::providers::google_stream::GoogleStreamState;
-
 pub const API_GOOGLE_GENERATIVE_AI: &str = "google-generative-ai";
 pub const API_GOOGLE_VERTEX: &str = "google-vertex";
 

@@ -368,4 +368,89 @@ mod tests {
         assert!(normalize_bot_name(&"x".repeat(65)).is_err());
         assert!(normalize_bot_name(&"x".repeat(64)).is_ok());
     }
+
+    // Exhaustive property tests over the SwarmState transition table. The
+    // variant list names every state; adding one means extending it.
+
+    const ALL_SWARM_STATES: [SwarmState; 10] = [
+        SwarmState::Planning,
+        SwarmState::Running,
+        SwarmState::Paused,
+        SwarmState::Aggregating,
+        SwarmState::Completed,
+        SwarmState::Failed,
+        SwarmState::PartialSuccess,
+        SwarmState::Cancelled,
+        SwarmState::BudgetExhausted,
+        SwarmState::Stalled,
+    ];
+
+    #[test]
+    fn swarm_state_terminal_states_have_no_successors() {
+        for state in ALL_SWARM_STATES {
+            if state.is_terminal() {
+                assert!(
+                    state.allowed_targets().is_empty(),
+                    "terminal swarm state `{}` still has successors: {:?}",
+                    state.as_str(),
+                    state.allowed_targets()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn swarm_state_every_live_state_has_an_exit() {
+        for state in ALL_SWARM_STATES {
+            if !state.is_terminal() {
+                assert!(
+                    !state.allowed_targets().is_empty(),
+                    "live swarm state `{}` is a dead end",
+                    state.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn swarm_state_parse_and_display_round_trip() {
+        for state in ALL_SWARM_STATES {
+            assert_eq!(
+                SwarmState::parse(state.as_str()),
+                Some(state),
+                "swarm state `{}` must round-trip through parse",
+                state.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn swarm_state_can_transition_to_agrees_with_the_table() {
+        for from in ALL_SWARM_STATES {
+            for to in ALL_SWARM_STATES {
+                assert_eq!(
+                    from.can_transition_to(to),
+                    from.allowed_targets().contains(&to),
+                    "swarm transition {} -> {} disagrees with allowed_targets",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn swarm_state_transition_to_accepts_exactly_the_table() {
+        for from in ALL_SWARM_STATES {
+            for to in ALL_SWARM_STATES {
+                assert_eq!(
+                    from.transition_to(to).is_ok(),
+                    from.can_transition_to(to),
+                    "swarm transition {} -> {} disagrees with can_transition_to",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
 }

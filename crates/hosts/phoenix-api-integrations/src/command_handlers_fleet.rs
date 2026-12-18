@@ -556,12 +556,6 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
                 json!({ "name": name, "routine": routine.name, "delivered": delivered.id }),
             );
         }
-        crate::routes::collaboration::live::publish_named_event(
-            name,
-            "routine",
-            "scheduler",
-            json!({ "routine": routine.name, "message_id": delivered.id }),
-        );
         return ok(
             "bot:routines",
             format!("Routine '{}' queued for '{name}' (message {})", routine.name, delivered.id),

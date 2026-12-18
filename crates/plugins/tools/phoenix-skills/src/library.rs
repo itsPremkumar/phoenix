@@ -3,7 +3,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -430,10 +430,34 @@ impl SkillLibrary {
         write_state(&root, &state)
     }
 
+    /// Names this library's ledger knows, including skills whose `SKILL.md`
+    /// no longer exists on disk. A recorded name absent from [`Self::list`] is
+    /// a missing skill, not an absent one.
+    pub fn recorded_names(&self) -> Result<BTreeSet<String>, LibraryError> {
+        let mut names = BTreeSet::new();
+        for root in self.roots() {
+            names.extend(read_state(root)?.skills.into_keys());
+        }
+        Ok(names)
+    }
+
     pub fn archive(&self, name: &str) -> Result<String, LibraryError> {
+        self.archive_with(name, true)
+    }
+
+    /// Archive `name` even when the agent did not create it.
+    ///
+    /// A per-bot workspace owns every skill under its root, so the
+    /// agent-managed gate that protects the shared library does not apply
+    /// there; pinned skills are still refused.
+    pub fn archive_owned(&self, name: &str) -> Result<String, LibraryError> {
+        self.archive_with(name, false)
+    }
+
+    fn archive_with(&self, name: &str, require_managed: bool) -> Result<String, LibraryError> {
         let (root, file) = self.find_file(name)?;
         let mut state = read_state(&root)?;
-        if !state.skills.get(name).is_some_and(|s| s.agent_created) {
+        if require_managed && !state.skills.get(name).is_some_and(|s| s.agent_created) {
             return Err(LibraryError::NotAgentManaged(name.into()));
         }
         if state.skills.get(name).is_some_and(|s| s.pinned) {

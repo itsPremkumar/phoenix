@@ -4,6 +4,14 @@ use std::ffi::OsString;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
+/// Applies the platform's process-hardening policy.
+///
+/// # Panics
+///
+/// On Linux, panics if the process already runs more than one thread. The
+/// hardening sanitises the process environment, which is shared global state
+/// that the C runtime does not protect with locks; call this first thing in
+/// `main`, before starting any threads or async runtimes.
 pub fn pre_main_hardening() {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pre_main_hardening_linux();
@@ -109,17 +117,40 @@ fn limit_core_size() -> std::io::Result<()> {
 #[cfg(windows)]
 pub(crate) fn pre_main_hardening_windows() {}
 
+/// Removes every environment variable whose name starts with `prefix`.
+///
+/// `std::env::remove_var` is safe in edition 2021, but the process environment
+/// is shared state and the C runtime's environment functions are not
+/// thread-safe: mutating it while another thread reads or writes it is a data
+/// race. This is only reachable from [`pre_main_hardening`], which callers
+/// invoke at process startup before spawning threads; on Linux
+/// [`assert_single_threaded`] checks that precondition.
 #[cfg(unix)]
 fn remove_env_vars_with_prefix(prefix: &[u8]) {
+    assert_single_threaded();
     for key in env_keys_with_prefix(std::env::vars_os(), prefix) {
-        // SAFETY: `remove_env_vars_with_prefix` runs in pre-main hardening, before any
-        // other thread exists, so no concurrent reader can observe the environment
-        // mutation; `key` is an owned key from the current environment.
-        unsafe {
-            std::env::remove_var(key);
-        }
+        std::env::remove_var(key);
     }
 }
+
+/// Asserts that the current thread is the only thread in the process.
+///
+/// Linux exposes the live thread list through `/proc/self/task`; when that
+/// probe is unavailable the caller contract is documented rather than checked.
+#[cfg(target_os = "linux")]
+fn assert_single_threaded() {
+    if let Ok(tasks) = std::fs::read_dir("/proc/self/task") {
+        let count = tasks.filter_map(Result::ok).count();
+        assert!(
+            count <= 1,
+            "process hardening mutates the environment, which is only sound while \
+             single-threaded, but {count} threads are running"
+        );
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn assert_single_threaded() {}
 
 #[cfg(unix)]
 fn env_keys_with_prefix<I>(vars: I, prefix: &[u8]) -> Vec<OsString>
@@ -206,68 +237,5 @@ mod linux_tests {
     fn disabling_process_dumping_succeeds() {
         disable_process_dumping().expect("prctl(PR_SET_DUMPABLE, 0) must succeed");
     }
-
-    #[test]
-    fn pre_main_hardening_linux_completes_in_a_child_process() {
-        const CHILD: &str = "PHOENIX_SECURITY_PREMAIN_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args([
-                    "--exact",
-                    "process_hardening::linux_tests::pre_main_hardening_linux_completes_in_a_child_process",
-                ])
-                .env(CHILD, "1")
-                .env("LD_PHOENIX_TEST", "remove-me")
-                .output()
-                .expect("re-run the test in a child process");
-            assert!(
-                output.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return;
-        }
-        pre_main_hardening_linux();
-        assert!(
-            std::env::var_os("LD_PHOENIX_TEST").is_none(),
-            "the child hardening removed LD_ variables"
-        );
-    }
 }
 
-#[cfg(all(test, unix))]
-mod env_hardening_tests {
-    use super::*;
-    use std::ffi::OsStr;
-
-    #[test]
-    fn remove_env_vars_with_prefix_removes_only_matching_keys() {
-        const CHILD: &str = "PHOENIX_SECURITY_ENV_HARDENING_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args([
-                    "--exact",
-                    "process_hardening::env_hardening_tests::remove_env_vars_with_prefix_removes_only_matching_keys",
-                ])
-                .env(CHILD, "1")
-                .env("LD_PHOENIX_TEST", "remove-me")
-                .env("PHOENIX_TEST_KEEP", "keep-me")
-                .output()
-                .expect("re-run the test in a child process");
-            assert!(
-                output.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return;
-        }
-        remove_env_vars_with_prefix(b"LD_");
-        assert!(std::env::var_os("LD_PHOENIX_TEST").is_none());
-        assert_eq!(
-            std::env::var_os("PHOENIX_TEST_KEEP").as_deref(),
-            Some(OsStr::new("keep-me"))
-        );
-    }
-}

@@ -48,6 +48,11 @@ impl GroupRecord {
 }
 
 #[derive(Debug, Clone, SurrealValue)]
+struct CountRecord {
+    count: i64,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
 struct ParentRecord {
     id: RecordId,
     group_id: String,
@@ -939,10 +944,14 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     ) -> Result<Vec<GroupMessageRow>> {
         let owner = self.message_owner(group_id).await?;
         let limit = if limit == usize::MAX { 1_000_000 } else { limit };
+        // Newest page, returned oldest-first. A bounded read is the tail of the
+        // transcript: its last row is the newest message, so a read cursor or
+        // "read up to here" marker derived from it points at the latest
+        // message instead of message #N of an old page.
         let rows: Vec<MessageDocument> = self
             .engine
             .query_with(
-                "SELECT * FROM agent_message WHERE owner_id = $owner AND group_id = $group ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                "SELECT * FROM (SELECT * FROM agent_message WHERE owner_id = $owner AND group_id = $group ORDER BY created_at DESC, record_id DESC LIMIT $limit) ORDER BY created_at ASC, record_id ASC;",
                 vec![
                     ("owner", crate::engine::value(owner)),
                     ("group", crate::engine::value(group_id.to_owned())),
@@ -952,6 +961,25 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             .await
             .map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::message_row).collect())
+    }
+
+    async fn count_group_messages(&self, group_id: &str) -> Result<usize> {
+        let owner = self.message_owner(group_id).await?;
+        let rows: Vec<CountRecord> = self
+            .engine
+            .query_with(
+                "SELECT count() AS count FROM agent_message WHERE owner_id = $owner AND group_id = $group GROUP ALL;",
+                vec![
+                    ("owner", crate::engine::value(owner)),
+                    ("group", crate::engine::value(group_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows
+            .first()
+            .map(|row| usize::try_from(row.count).unwrap_or_default())
+            .unwrap_or_default())
     }
 
     async fn get_group_message_for_owner(
@@ -2053,5 +2081,56 @@ mod tests {
             .await
             .unwrap();
         assert!(global.is_some());
+    }
+
+    /// A bounded group read is the newest page, oldest-first, and the count is
+    /// the full total. Returning the oldest page instead would pin the
+    /// transcript (and any read cursor derived from it) to the start of the
+    /// room forever.
+    #[tokio::test]
+    async fn a_bounded_group_read_is_the_newest_page_and_the_count_is_the_total() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealGroupGraphRepository::new(engine.clone(), "owner-a");
+        seed_group_for_owner(&engine, "room", "owner-a", "room").await;
+        for (id, created_at) in [
+            ("m1", "2026-01-01T00:00:01Z"),
+            ("m2", "2026-01-01T00:00:02Z"),
+            ("m3", "2026-01-01T00:00:03Z"),
+        ] {
+            repository
+                .insert_group_message(&GroupMessageRow {
+                    id: id.into(),
+                    group_id: "room".into(),
+                    from_bot: "operator".into(),
+                    to_bot: None,
+                    kind: "note".into(),
+                    content: format!("body {id}"),
+                    payload: "{}".into(),
+                    correlation_id: None,
+                    reply_to: None,
+                    status: "unread".into(),
+                    pinned: false,
+                    read_at: None,
+                    acked_at: None,
+                    created_at: created_at.into(),
+                })
+                .await
+                .unwrap();
+        }
+
+        let page = repository.list_group_messages("room", 2).await.unwrap();
+        assert_eq!(
+            page.iter().map(|message| message.id.as_str()).collect::<Vec<_>>(),
+            vec!["m2", "m3"],
+            "a bounded read must be the newest page, still oldest-first"
+        );
+        assert_eq!(repository.count_group_messages("room").await.unwrap(), 3);
+
+        let all = repository
+            .list_group_messages("room", usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all.last().map(|message| message.id.as_str()), Some("m3"));
     }
 }

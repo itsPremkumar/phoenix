@@ -47,6 +47,133 @@ struct ScheduledRunRecord {
     detail: Option<String>,
 }
 
+/// The definition values one atomic scheduled-job update writes. Cloned per
+/// transaction attempt, so every field is owned.
+#[derive(Clone)]
+struct ScheduledJobDefinition {
+    job_key: RecordId,
+    owner_id: Option<String>,
+    name: String,
+    prompt: String,
+    schedule: String,
+    schedule_kind: String,
+    schedule_interval_seconds: Option<i64>,
+    schedule_instant: Option<Datetime>,
+    schedule_cron: Option<String>,
+    next_run_at: Datetime,
+    model: Option<String>,
+    provider: Option<String>,
+    workdir: Option<String>,
+    context_from: Option<String>,
+    state: Option<String>,
+}
+
+fn query_error(error: impl std::fmt::Display) -> crate::SurrealError {
+    crate::SurrealError::Query(error.to_string())
+}
+
+impl ScheduledJobDefinition {
+    fn build(
+        id: &str,
+        job: &NewScheduledJob,
+        state: Option<JobState>,
+        owner_id: Option<String>,
+    ) -> Result<Self> {
+        Ok(Self {
+            job_key: SurrealScheduledJobRepository::id("scheduled_job", id),
+            owner_id,
+            name: job.name.clone(),
+            prompt: job.prompt.clone(),
+            schedule: job.schedule.clone(),
+            schedule_kind: job.schedule_kind.clone(),
+            schedule_interval_seconds: job.schedule_interval_seconds,
+            schedule_instant: job
+                .schedule_instant
+                .as_deref()
+                .map(|raw| SurrealScheduledJobRepository::timestamp(raw, "schedule instant"))
+                .transpose()?,
+            schedule_cron: job.schedule_cron.clone(),
+            next_run_at: SurrealScheduledJobRepository::timestamp(&job.next_run_at, "next run")?,
+            model: job.model.clone(),
+            provider: job.provider.clone(),
+            workdir: job.workdir.clone(),
+            context_from: job.context_from.clone(),
+            state: state.map(|state| state.as_str().to_owned()),
+        })
+    }
+
+    async fn apply(
+        self,
+        transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    ) -> std::result::Result<Option<ScheduledJobRecord>, crate::SurrealError> {
+        let mut response = transaction
+            .query("SELECT * FROM $id;")
+            .bind(("id", value(self.job_key.clone())))
+            .await
+            .map_err(query_error)?
+            .check()
+            .map_err(query_error)?;
+        let jobs: Vec<ScheduledJobRecord> = response.take(0).map_err(query_error)?;
+        let Some(existing) = jobs.into_iter().next() else {
+            return Ok(None);
+        };
+        if self
+            .owner_id
+            .as_ref()
+            .is_some_and(|owner| existing.owner_id.as_deref() != Some(owner))
+        {
+            return Ok(None);
+        }
+        let mut statement = String::from(
+            "UPDATE $id SET name = $name, prompt = $prompt, \
+             schedule = $schedule, schedule_kind = $kind, \
+             schedule_interval_seconds = $interval, \
+             schedule_instant = $instant, schedule_cron = $cron, \
+             next_run_at = $next, model = $model, provider = $provider, \
+             workdir = $workdir, context_from = $context, \
+             updated_at = time::now()",
+        );
+        if self.state.is_some() {
+            statement.push_str(", state = $state");
+        }
+        if self.owner_id.is_some() {
+            statement.push_str(" WHERE owner_id = $owner");
+        }
+        statement.push_str(" RETURN AFTER;");
+        let mut query = transaction
+            .query(statement)
+            .bind(("id", value(self.job_key)))
+            .bind(("name", value(self.name)))
+            .bind(("prompt", value(self.prompt)))
+            .bind(("schedule", value(self.schedule)))
+            .bind(("kind", value(self.schedule_kind)))
+            .bind((
+                "interval",
+                crate::engine::optional(self.schedule_interval_seconds),
+            ))
+            .bind(("instant", crate::engine::optional(self.schedule_instant)))
+            .bind(("cron", crate::engine::optional(self.schedule_cron)))
+            .bind(("next", value(self.next_run_at)))
+            .bind(("model", crate::engine::optional(self.model)))
+            .bind(("provider", crate::engine::optional(self.provider)))
+            .bind(("workdir", crate::engine::optional(self.workdir)))
+            .bind(("context", crate::engine::optional(self.context_from)));
+        if let Some(state) = self.state {
+            query = query.bind(("state", value(state)));
+        }
+        if let Some(owner) = self.owner_id {
+            query = query.bind(("owner", value(owner)));
+        }
+        let mut response = query
+            .await
+            .map_err(query_error)?
+            .check()
+            .map_err(query_error)?;
+        let rows: Vec<ScheduledJobRecord> = response.take(0).map_err(query_error)?;
+        Ok(rows.into_iter().next())
+    }
+}
+
 #[derive(Clone)]
 pub struct SurrealScheduledJobRepository {
     engine: SurrealEngine,
@@ -321,6 +448,27 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
             });
         }
         Ok(())
+    }
+
+    async fn update_scheduled_job(
+        &self,
+        id: &str,
+        job: &NewScheduledJob,
+        state: Option<JobState>,
+    ) -> Result<Option<ScheduledJob>> {
+        let definition = ScheduledJobDefinition::build(id, job, state, self.owner_id.clone())?;
+        let outcome = self
+            .engine
+            .transaction_with_retry(move || {
+                let definition = definition.clone();
+                move |transaction| {
+                    let definition = definition.clone();
+                    Box::pin(async move { definition.apply(transaction).await })
+                }
+            })
+            .await
+            .map_err(Self::error)?;
+        Ok(outcome.map(Self::job_row))
     }
 
     async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool> {
@@ -1313,6 +1461,135 @@ mod tests {
                 .unwrap(),
             0,
             "an interrupted run is not interrupted twice"
+        );
+    }
+
+    #[tokio::test]
+    async fn updating_a_job_replaces_its_definition_and_keeps_history() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+        let original = job("job-update", "every", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&original).await.unwrap();
+        let claimed = repository
+            .claim_due_occurrence(
+                &original.id,
+                "2026-01-01T09:00:00Z",
+                Some("2026-01-01T09:05:00Z"),
+            )
+            .await
+            .unwrap()
+            .expect("the due occurrence is claimed");
+        repository
+            .finish_scheduled_run(&original.id, &claimed.instant, "ok", None, Some("done"))
+            .await
+            .unwrap();
+
+        let mut replacement = original.clone();
+        replacement.name = "renamed".into();
+        replacement.schedule = "0 4 * * 0".into();
+        replacement.schedule_kind = "cron".into();
+        replacement.schedule_interval_seconds = None;
+        replacement.schedule_cron = Some("0 4 * * 0".into());
+        replacement.next_run_at = "2026-02-01T04:00:00Z".into();
+        replacement.model = Some("model-x".into());
+        let updated = repository
+            .update_scheduled_job(&original.id, &replacement, Some(JobState::Paused))
+            .await
+            .unwrap()
+            .expect("the job is updated");
+        assert_eq!(updated.name, "renamed");
+        assert_eq!(updated.schedule_kind, "cron");
+        assert_eq!(updated.schedule_cron.as_deref(), Some("0 4 * * 0"));
+        assert_eq!(updated.schedule_interval_seconds, None);
+        assert_eq!(updated.next_run_at, "2026-02-01T04:00:00Z");
+        assert_eq!(updated.state, JobState::Paused);
+        assert_eq!(updated.model.as_deref(), Some("model-x"));
+        assert_eq!(
+            updated.last_status.as_deref(),
+            Some("ok"),
+            "the denormalised run columns are preserved"
+        );
+        assert_eq!(
+            repository
+                .list_scheduled_runs(&original.id, 10)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "run history is untouched"
+        );
+
+        // An explicit clear removes an optional column.
+        replacement.model = None;
+        let cleared = repository
+            .update_scheduled_job(&original.id, &replacement, None)
+            .await
+            .unwrap()
+            .expect("the job is updated");
+        assert_eq!(cleared.model, None);
+    }
+
+    #[tokio::test]
+    async fn a_field_only_update_keeps_a_finished_jobs_terminal_state() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+        let finished = job("job-finished", "once", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&finished).await.unwrap();
+        repository
+            .claim_due_occurrence(&finished.id, "2026-01-01T09:00:00Z", None)
+            .await
+            .unwrap()
+            .expect("the one-shot occurrence is claimed");
+        assert_eq!(
+            repository
+                .get_scheduled_job(&finished.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            JobState::Completed
+        );
+
+        // No state is requested, so the terminal state survives the edit; the
+        // handler owns the rule that a finished job never changes state.
+        let mut replacement = finished.clone();
+        replacement.name = "edited".into();
+        let updated = repository
+            .update_scheduled_job(&finished.id, &replacement, None)
+            .await
+            .unwrap()
+            .expect("the job is updated");
+        assert_eq!(updated.name, "edited");
+        assert_eq!(updated.state, JobState::Completed);
+    }
+
+    #[tokio::test]
+    async fn updating_a_job_outside_the_owner_scope_is_not_found() {
+        let engine = SurrealEngine::open_isolated().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+        let mut owned = job("job-scope-update", "every", "2026-01-01T09:00:00Z");
+        owned.owner_id = Some("owner-a".into());
+        repository
+            .scoped_to("owner-a")
+            .create_scheduled_job(&owned)
+            .await
+            .unwrap();
+        let mut replacement = owned.clone();
+        replacement.name = "hijacked".into();
+        assert!(repository
+            .scoped_to("owner-b")
+            .update_scheduled_job(&owned.id, &replacement, None)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            repository
+                .get_scheduled_job(&owned.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "job job-scope-update"
         );
     }
 }

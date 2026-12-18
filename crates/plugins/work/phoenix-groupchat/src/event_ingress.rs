@@ -204,6 +204,7 @@ pub async fn ingress_project_room_event(
     let message = system_message(event, &room);
     store.insert_message(&message).await?;
     store.append_event(&event_row(event, &room, &event_id)).await?;
+    crate::live_events::publish_group_message(&room, &message);
     Ok(ProjectRoomEventOutcome::Appended {
         room_id: room.id,
         event_id,
@@ -491,6 +492,33 @@ mod tests {
         .await
         .expect_err("an empty event key must be rejected");
         assert!(matches!(error, PhoenixError::Invalid(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_ingested_entry_is_published_to_the_room_stream() {
+        let store = FakeStore {
+            rooms: vec![room("grp_project", Some("prj_1"), Some("owner-1"))],
+            ..FakeStore::default()
+        };
+        let mut rx = crate::live_events::hub().subscribe();
+        let outcome = ingress_project_room_event(&store, &event())
+            .await
+            .expect("ingress");
+        let ProjectRoomEventOutcome::Appended { message_id, .. } = outcome else {
+            panic!("expected an appended entry");
+        };
+        // Other tests publish on the same process hub; scan for this message.
+        loop {
+            match rx.try_recv() {
+                Ok(value) if value["data"]["id"] == message_id.as_str() => {
+                    assert_eq!(value["type"], "message");
+                    assert_eq!(value["actor"], SYSTEM_ACTOR);
+                    return;
+                }
+                Ok(_) => continue,
+                Err(error) => panic!("the ingress entry was not published: {error}"),
+            }
+        }
     }
 
     #[test]

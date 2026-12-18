@@ -225,6 +225,7 @@ async fn list_skills(State(state): State<AppState>) -> Response {
             .find(|entry| entry.skill_name == skill.name)
             .map(|entry| entry.count)
             .unwrap_or(0);
+        let installed_row = installed.iter().find(|row| row.name == skill.name);
         data.push(json!({
             "name": skill.name,
             "description": skill.description,
@@ -232,8 +233,8 @@ async fn list_skills(State(state): State<AppState>) -> Response {
             "pinned": pinned.contains(&skill.name),
             "usage": count,
             "source": format!("{:?}", skill.source),
-            "installed": installed.iter().any(|row| row.name == skill.name),
-            "enabled": installed.iter().any(|row| row.name == skill.name),
+            "installed": installed_row.is_some(),
+            "enabled": installed_row.is_some_and(|row| row.enabled),
         }));
     }
     for row in &installed {
@@ -251,7 +252,7 @@ async fn list_skills(State(state): State<AppState>) -> Response {
                 "usage": 0,
                 "source": "installed",
                 "installed": true,
-                "enabled": true,
+                "enabled": row.enabled,
                 "missing": true,
             }));
         }
@@ -321,7 +322,17 @@ async fn update_skill(
     Json(body): Json<Value>,
 ) -> Response {
     let discovered = discover(&state);
-    if !discovered.iter().any(|skill| skill.name == skill_name) {
+    let installed = match state.skills().list_skills().await {
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
+    // The catalogue lists both discovered skills and installed rows whose
+    // directory is missing on disk (`missing: true`). Accept every name the
+    // list shows: restricting this to discovered names made the toggle 404
+    // for the rows it rendered as enabled.
+    let discovered_skill = discovered.iter().find(|skill| skill.name == skill_name);
+    let is_installed = installed.iter().any(|row| row.name == skill_name);
+    if discovered_skill.is_none() && !is_installed {
         return api_error(StatusCode::NOT_FOUND, "skill not found");
     }
     let description = body.get("description").and_then(Value::as_str);
@@ -339,16 +350,8 @@ async fn update_skill(
     // the field (which used to reset the toggle on the next reload).
     let mut enabled = false;
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
-        let installed = match state.skills().list_skills().await {
-            Ok(rows) => rows,
-            Err(error) => { return skills_error_response(error) }
-        };
-        let is_installed = installed.iter().any(|row| row.name == skill_name);
         let result = if requested && !is_installed {
-            let path = discovered
-                .iter()
-                .find(|skill| skill.name == skill_name)
-                .and_then(|skill| skill.path.to_str());
+            let path = discovered_skill.and_then(|skill| skill.path.to_str());
             let desc = description.unwrap_or("");
             state
                 .skills()
@@ -375,15 +378,24 @@ async fn update_skill(
 
 async fn reload(State(state): State<AppState>, principal: phoenix_security::identity::Principal) -> Response {
     let discovered = discover(&state);
+    let installed = match state.skills().list_skills().await {
+        Ok(rows) => rows,
+        Err(error) => return skills_error_response(error),
+    };
     let mut registered = 0usize;
     let owner = principal.id.to_string();
     let unification = &state.store.repositories().unification;
     for skill in &discovered {
-        if state
-            .skills()
-            .register_skill(&skill.name, &skill.description, skill.path.to_str())
-            .await
-            .is_ok()
+        // Disabling a skill removes its installed row, so re-registering every
+        // discovered skill here silently re-enabled all of them. Reload only
+        // refreshes skills the catalogue already knows about; enabling a new
+        // one stays an explicit toggle action.
+        if installed.iter().any(|row| row.name == skill.name)
+            && state
+                .skills()
+                .register_skill(&skill.name, &skill.description, skill.path.to_str())
+                .await
+                .is_ok()
         {
             registered += 1;
         }
@@ -879,10 +891,18 @@ async fn put_custom(
     if body.body.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the body must not be empty");
     }
-    let _ = state
+    // Both writes below used to be discarded, so the handler answered 201
+    // even when the skill row or its search document was never written.
+    if let Err(error) = state
         .skills()
         .register_skill(&skill_name, body.description.as_deref().unwrap_or(""), None)
-        .await;
+        .await
+    {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the skill row could not be written: {error}"),
+        );
+    }
     let version = state
         .skills()
         .next_skill_version(&skill_name)
@@ -900,7 +920,7 @@ async fn put_custom(
     if let Err(error) = state.skills().insert_skill_revision(&revision).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state
+    if let Err(error) = state
         .store
         .repositories()
         .unification
@@ -913,13 +933,40 @@ async fn put_custom(
             "custom",
             None,
         )
-        .await;
+        .await
+    {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the skill revision was saved but its search document could not be indexed: {error}"),
+        );
+    }
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
 }
 
-async fn delete_custom(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
-    match state.skills().remove_skill(&skill_name).await {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+async fn delete_custom(
+    State(state): State<AppState>,
+    principal: phoenix_security::identity::Principal,
+    Path(skill_name): Path<String>,
+) -> Response {
+    match state.skills().purge_skill(&skill_name).await {
+        Ok(true) => {
+            // The row is the parent of the tier, revision, pin, usage and graph
+            // rows (purged above) and of the indexed search document, which
+            // would otherwise keep returning the deleted skill.
+            if let Err(error) = state
+                .store
+                .repositories()
+                .unification
+                .delete_skill_doc(&principal.id.to_string(), &skill_name)
+                .await
+            {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("the skill was deleted but its search document could not be removed: {error}"),
+                );
+            }
+            (StatusCode::NO_CONTENT).into_response()
+        }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "skill not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }

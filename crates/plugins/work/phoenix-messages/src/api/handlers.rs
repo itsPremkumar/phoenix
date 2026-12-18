@@ -4,6 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use phoenix_core::PhoenixError;
 use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::json;
@@ -148,6 +149,11 @@ pub async fn create_group(
     let service = scoped_service(&state, &caller.0);
     match service.create_room(&body.name, body.members).await {
         Ok(room) => (StatusCode::CREATED, Json(room)).into_response(),
+        Err(err @ PhoenixError::Conflict(_)) => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": err.to_string()})),

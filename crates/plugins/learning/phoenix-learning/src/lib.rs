@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod bot_ledger;
 pub mod curator;
 pub mod graph;
 pub mod learn;
@@ -9,6 +10,10 @@ mod plugin;
 pub mod store;
 mod workspace_graph;
 
+pub use bot_ledger::{
+    BotLearningLedger, BotLedgerError, LearningProposal, LearningRevision, ProposalEvaluation,
+    ProposalState,
+};
 pub use curator::{Curator, CuratorConfig, CuratorError, CuratorReport, SkillState};
 pub use graph::{
     build_learning_graph, LearningEdge, LearningGraph, LearningNode, MemoryCard, NodeKind,

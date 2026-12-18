@@ -1,6 +1,3 @@
-#[allow(unused_imports)]
-pub use phoenix_provider_types::formats::openai as contract;
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 

@@ -17,7 +17,7 @@ async fn a_tenant_cannot_read_or_write_another_owners_room() {
 
     let room = format!("owner-room-{}", uuid::Uuid::now_v7().simple());
     alice
-        .save_room(&GroupRoom::new(&room, Vec::new()))
+        .create_room(&GroupRoom::new(&room, Vec::new()))
         .await
         .expect("alice creates the room");
     let message = ChatMessage::new("msg-1", "alice", "alice-only", "note").in_room(&room);

@@ -1077,6 +1077,9 @@ impl crate::SkillRepository for Store {
     async fn remove_skill(&self, name: &str) -> phoenix_core::Result<bool> {
         self.repositories.skills.remove_skill(name).await
     }
+    async fn purge_skill(&self, name: &str) -> phoenix_core::Result<bool> {
+        self.repositories.skills.purge_skill(name).await
+    }
     async fn get_skill_tier(
         &self,
         skill_name: &str,

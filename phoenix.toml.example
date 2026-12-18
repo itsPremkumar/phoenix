@@ -137,6 +137,7 @@ database = "phoenix"
 # live_open_timeout_ms = 10000
 # live_reconnect_attempts = 6
 # websocket_max_message_bytes = 67108864
+# websocket_channel_capacity = 64   # bound concurrent client request routing
 # retention_event_days = 90          # append-only event tables
 # retention_message_days = 365
 # prune_max_per_table = 10000

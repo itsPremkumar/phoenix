@@ -55,11 +55,20 @@ pub trait GroupGraphRepository: Send + Sync {
     async fn list_group_members(&self, group_id: &str) -> Result<Vec<GroupMemberRow>>;
     async fn is_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool>;
     async fn insert_group_message(&self, message: &GroupMessageRow) -> Result<()>;
+    /// The newest `limit` messages of a group, oldest first.
+    ///
+    /// A bounded read is a page of the *end* of the transcript, not the start:
+    /// the last element is the newest message, so a read cursor or "read up to
+    /// here" marker derived from the page points at the latest message. The
+    /// returned rows stay in chronological order for transcripts.
     async fn list_group_messages(
         &self,
         group_id: &str,
         limit: usize,
     ) -> Result<Vec<GroupMessageRow>>;
+
+    /// Total messages stored in a group, independent of any page limit.
+    async fn count_group_messages(&self, group_id: &str) -> Result<usize>;
 
     /// Owner-scoped message operations are REQUIRED, with no default shim.
     /// A default that discards `owner_id`/`bot_name` and forwards to an

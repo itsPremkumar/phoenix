@@ -7266,6 +7266,7 @@ dependencies = [
  "phoenix-orchestrator",
  "phoenix-sandbox",
  "phoenix-security",
+ "phoenix-skills",
  "phoenix-storage-surrealdb",
  "phoenix-workforce",
  "serde",

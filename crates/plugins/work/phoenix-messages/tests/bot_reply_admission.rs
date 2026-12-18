@@ -14,7 +14,7 @@ async fn replaying_a_bot_reply_admission_persists_exactly_one_message() {
     );
     let room = format!("admission-room-{}", uuid::Uuid::now_v7().simple());
     store
-        .save_room(&GroupRoom::new(&room, Vec::new()))
+        .create_room(&GroupRoom::new(&room, Vec::new()))
         .await
         .expect("create the room");
 

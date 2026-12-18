@@ -212,8 +212,9 @@ impl ConversationHandle {
             .doc(&self.id, DOC_INBOX)
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        let mut unsettled = Vec::new();
         for item in inbox.items {
-            let _ = self
+            match self
                 .harness
                 .settle_submission(
                     &item.submission_id,
@@ -223,8 +224,17 @@ impl ConversationHandle {
                     },
                     ctx,
                 )
-                .await;
+                .await
+            {
+                Ok(()) => {}
+                // A submission that no longer exists cannot be stranded Pending.
+                Err(HarnessError::SubmissionNotFound(_)) => {}
+                Err(_) => unsettled.push(item),
+            }
         }
+        // Clear only the inbox entries whose submissions actually settled.
+        // Dropping an unsettled one would leave it Pending forever with no
+        // retry, so it stays queued for a later drain or reset instead.
         self.harness
             .commit(
                 Box::new({
@@ -233,7 +243,7 @@ impl ConversationHandle {
                         tx.doc_set(
                             &id,
                             DOC_INBOX,
-                            serde_json::to_value(InboxDoc::default()).expect("inbox"),
+                            serde_json::to_value(InboxDoc { items: unsettled }).expect("inbox"),
                         );
                         Ok(())
                     }
@@ -305,9 +315,35 @@ impl ConversationHandle {
         (entries, docs)
     }
 
-    pub fn watch(&self) -> tokio::sync::broadcast::Receiver<crate::watch::WatchEvent> {
+    /// Live events for this conversation, filtered from the process-global
+    /// harness feed.
+    ///
+    /// The stream ends when the harness closes. Events dropped because this
+    /// subscriber fell behind are skipped silently; a caller that must notice
+    /// the gap should use the SSE surface, which emits a `resync` frame.
+    pub fn watch(
+        &self,
+    ) -> impl futures_util::Stream<Item = crate::watch::WatchEvent> + Send + 'static {
+        let conversation_id = self.id.clone();
         let (_, _, rx) = self.harness.watch(&self.id);
-        rx
+        futures_util::stream::unfold(
+            (rx, conversation_id),
+            |(mut rx, conversation_id)| async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(event) if event.conversation_id() == conversation_id => {
+                            return Some((event, (rx, conversation_id)));
+                        }
+                        // Another conversation's event is never this subscriber's.
+                        Ok(_) => continue,
+                        // A lagged receiver missed events; the next delivered event
+                        // still belongs to this conversation, so keep draining.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                    }
+                }
+            },
+        )
     }
 
     pub fn usage(&self) -> crate::doc::UsageDoc {
@@ -390,4 +426,181 @@ fn is_builtin_entry_kind(kind: &str) -> bool {
             | Entry::RESET
             | Entry::COMPACTION
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commit::CommitBatch;
+    use crate::error::StorageError;
+    use crate::harness::HarnessOptions;
+    use crate::memory::MemoryStorage;
+    use crate::storage::{
+        CommittedRecord, OwnershipLease, SessionSnapshot, StorageBackend, StorageCaps,
+    };
+    use std::sync::atomic::Ordering;
+
+    /// A memory backend that can fail the next submission settlement, so a
+    /// reset that cannot settle an inbox submission is reproducible without a
+    /// live store.
+    #[derive(Default)]
+    struct FlakyStorage {
+        inner: MemoryStorage,
+        fail_settlement: std::sync::atomic::AtomicBool,
+    }
+
+    impl FlakyStorage {
+        fn fail_next_settlement(&self) {
+            self.fail_settlement.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for FlakyStorage {
+        async fn commit(&self, batch: CommitBatch, ctx: &Ctx) -> Result<Seq, StorageError> {
+            let settles_a_submission = batch
+                .submissions
+                .iter()
+                .any(|submission| matches!(submission.status, SubmissionStatus::Unanswered { .. }));
+            if settles_a_submission && self.fail_settlement.swap(false, Ordering::SeqCst) {
+                return Err(StorageError::Backend("injected settle failure".into()));
+            }
+            self.inner.commit(batch, ctx).await
+        }
+
+        async fn load(&self, ctx: &Ctx) -> Result<SessionSnapshot, StorageError> {
+            self.inner.load(ctx).await
+        }
+
+        async fn tail(
+            &self,
+            since: Seq,
+            limit: usize,
+            ctx: &Ctx,
+        ) -> Result<Vec<CommittedRecord>, StorageError> {
+            self.inner.tail(since, limit, ctx).await
+        }
+
+        async fn try_acquire_ownership(
+            &self,
+            owner: &str,
+            ttl_ms: u64,
+            ctx: &Ctx,
+        ) -> Result<OwnershipLease, StorageError> {
+            self.inner.try_acquire_ownership(owner, ttl_ms, ctx).await
+        }
+
+        async fn refresh_ownership(
+            &self,
+            owner: &str,
+            ttl_ms: u64,
+            ctx: &Ctx,
+        ) -> Result<OwnershipLease, StorageError> {
+            self.inner.refresh_ownership(owner, ttl_ms, ctx).await
+        }
+
+        async fn release_ownership(&self, owner: &str, ctx: &Ctx) -> Result<(), StorageError> {
+            self.inner.release_ownership(owner, ctx).await
+        }
+
+        fn capabilities(&self) -> StorageCaps {
+            self.inner.capabilities()
+        }
+    }
+
+    async fn seeded_harness() -> (Arc<FlakyStorage>, Arc<Harness>, ConversationHandle, String) {
+        let ctx = Ctx::new();
+        let storage = Arc::new(FlakyStorage::default());
+        let harness = Harness::open(storage.clone(), HarnessOptions::default(), &ctx)
+            .await
+            .expect("the harness opens on memory storage");
+        let conversation = harness
+            .create_conversation(Ownership::conversation("reset-test"), None, &ctx)
+            .await
+            .expect("the conversation is created");
+        let conversation_id = conversation.id().to_owned();
+        let submission_id = "submission-reset-test".to_owned();
+        let inbox_submission_id = submission_id.clone();
+        let submission = Submission {
+            id: submission_id.clone(),
+            conversation_id: conversation_id.clone(),
+            request_id: None,
+            payload: SubmissionPayload::Input {
+                content: "queued before the reset".into(),
+                attachments: Vec::new(),
+            },
+            status: SubmissionStatus::Pending,
+            trace: None,
+            created_at: harness.clock().now(),
+        };
+        harness
+            .commit(
+                Box::new(move |tx: &mut Tx| {
+                    tx.upsert_submission(submission);
+                    tx.doc_set(
+                        &conversation_id,
+                        DOC_INBOX,
+                        serde_json::json!({"items":[{"submission_id":inbox_submission_id,"mode":"steer"}]}),
+                    );
+                    Ok(())
+                }),
+                &ctx,
+            )
+            .await
+            .expect("the pending inbox submission is seeded");
+        (storage, harness, conversation, submission_id)
+    }
+
+    #[tokio::test]
+    async fn reset_keeps_inbox_items_whose_submission_could_not_settle() {
+        let ctx = Ctx::new();
+        let (storage, harness, conversation, submission_id) = seeded_harness().await;
+
+        // The reset entry commits, then the submission settle fails.
+        storage.fail_next_settlement();
+        conversation
+            .reset(None, &ctx)
+            .await
+            .expect("the reset itself completes");
+
+        let inbox: InboxDoc = harness
+            .doc(conversation.id(), DOC_INBOX)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .expect("the inbox doc exists");
+        assert_eq!(
+            inbox.items.len(),
+            1,
+            "an unsettled inbox item is not discarded"
+        );
+        assert_eq!(inbox.items[0].submission_id, submission_id);
+        assert_eq!(
+            harness
+                .submission(&submission_id)
+                .expect("the submission still exists")
+                .status,
+            SubmissionStatus::Pending,
+            "the submission is still retryable instead of stranded"
+        );
+
+        // A later reset settles it and clears the inbox.
+        conversation
+            .reset(None, &ctx)
+            .await
+            .expect("the retry completes");
+        let inbox: InboxDoc = harness
+            .doc(conversation.id(), DOC_INBOX)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .expect("the inbox doc exists");
+        assert!(inbox.items.is_empty());
+        assert_eq!(
+            harness
+                .submission(&submission_id)
+                .expect("the submission still exists")
+                .status,
+            SubmissionStatus::Unanswered {
+                reason: UnansweredReason::Reset,
+                detail: None,
+            }
+        );
+    }
 }

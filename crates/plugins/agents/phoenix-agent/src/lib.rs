@@ -1359,9 +1359,12 @@ impl AgentRunner {
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
             apply_subagent_preset_limits(&mut runner.config, &preset)?;
         }
-        if plan.memory_scope.is_private() {
-            runner.scoped_memory_scope = Some(plan.memory_scope.scope_key(&bot.id));
-        }
+        // Every parsed variant is the turn's memory scope: `bot` resolves to
+        // `bot:<id>`, `project:<id>` and `shared:<name>` stay as declared, and
+        // an undeclared bot is private to itself. Falling back to the
+        // operator's workspace scope here silently shared one memory between
+        // bots (MEMM-1), so no variant is ever downgraded.
+        runner.scoped_memory_scope = Some(plan.memory_scope.scope_key(&bot.id));
         Ok(runner)
     }
 

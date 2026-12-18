@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::Router;
-use phoenix_storage_surrealdb::{
-    SurrealRepositories, WorkflowPlanRow, WorkflowRunRow, LOCAL_OWNER_SCOPE,
-};
+use phoenix_storage_surrealdb::{SurrealRepositories, WorkflowRunRow, LOCAL_OWNER_SCOPE};
 use serde_json::{json, Value};
 
 mod support {
@@ -126,27 +124,17 @@ impl Fixture {
             .expect("plan version")
     }
 
-    /// Insert an approved plan directly: the workflow API has no plan
-    /// approval route yet, so a test that needs an approved plan writes the
-    /// durable record the approval flow would write.
-    async fn insert_approved_plan(&self, workflow_id: &str, version: i64, graph: Value) {
-        let now = chrono::Utc::now().to_rfc3339();
-        let plan = WorkflowPlanRow {
-            id: format!("wpl_{}", uuid::Uuid::now_v7().simple()),
-            workflow_id: workflow_id.to_string(),
-            version,
-            graph: graph.to_string(),
-            criteria: "[]".into(),
-            state: "approved".into(),
-            author: None,
-            created_at: now.clone(),
-            approved_at: Some(now),
-        };
-        self.repositories
-            .workflows
-            .insert_workflow_plan(&plan)
-            .await
-            .expect("insert the approved plan");
+    /// Approve a plan version through the API, the way an operator does.
+    async fn approve_plan(&self, workflow_id: &str, version: i64) -> Value {
+        let response = request(
+            &self.app,
+            "POST",
+            &format!("/api/workflows/{workflow_id}/plans/{version}/approve"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response_json(response).await
     }
 
     async fn start_run(&self, workflow_id: &str, plan_version: Option<i64>) -> Value {
@@ -395,13 +383,16 @@ async fn starting_without_a_version_pins_the_latest_approved_plan() {
             .await,
         1
     );
-    fixture
-        .insert_approved_plan(
-            &workflow,
-            2,
-            json!({"nodes": {"approved": {"type": "pass"}}, "edges": []}),
-        )
-        .await;
+    assert_eq!(
+        fixture
+            .create_plan(
+                &workflow,
+                json!({"nodes": {"approved": {"type": "pass"}}, "edges": []})
+            )
+            .await,
+        2
+    );
+    fixture.approve_plan(&workflow, 2).await;
     let run = fixture.start_run(&workflow, None).await;
     assert_eq!(run["plan_version"], json!(2));
     let run_id = run["id"].as_str().expect("run id").to_string();
@@ -409,6 +400,67 @@ async fn starting_without_a_version_pins_the_latest_approved_plan() {
     let results = fixture.results(&run_id).await;
     assert!(results.get("approved").is_some(), "{results}");
     assert!(results.get("draft").is_none(), "{results}");
+    fixture.cleanup().await;
+}
+
+/// LIF3-1: a draft plan approved through the API becomes the plan a plain
+/// Start resolves, and the admitted run executes it. Approval is one-way:
+/// an approved version is never silently re-stamped.
+#[tokio::test]
+async fn an_approved_plan_can_be_started_without_a_version() {
+    let fixture = fixture_without_dispatch().await;
+    let workflow = fixture
+        .create_workflow(json!({"nodes": {"current": {"type": "pass"}}, "edges": []}))
+        .await;
+    let version = fixture
+        .create_plan(
+            &workflow,
+            json!({"nodes": {"approved": {"type": "pass"}}, "edges": []}),
+        )
+        .await;
+
+    // A draft is not executable by default.
+    let refused = request(
+        &fixture.app,
+        "POST",
+        "/api/workflows/runs",
+        Some(json!({"workflow_id": workflow})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    let approved = fixture.approve_plan(&workflow, version).await;
+    assert_eq!(approved["state"], json!("approved"));
+    assert!(approved["approved_at"].is_string(), "{approved}");
+
+    // Approval is not repeatable: the same version is never re-stamped.
+    let again = request(
+        &fixture.app,
+        "POST",
+        &format!("/api/workflows/{workflow}/plans/{version}/approve"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+
+    // An unknown version is a 404, not a silent no-op.
+    let unknown = request(
+        &fixture.app,
+        "POST",
+        &format!("/api/workflows/{workflow}/plans/{}/approve", version + 1),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    // The plain Start now resolves the approved plan and runs it.
+    let run = fixture.start_run(&workflow, None).await;
+    assert_eq!(run["plan_version"], json!(version));
+    let run_id = run["id"].as_str().expect("run id").to_string();
+    assert_eq!(fixture.executor.advance_run(&run_id).await, "completed");
+    let results = fixture.results(&run_id).await;
+    assert!(results.get("approved").is_some(), "{results}");
+    assert!(results.get("current").is_none(), "{results}");
     fixture.cleanup().await;
 }
 

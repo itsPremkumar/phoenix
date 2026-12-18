@@ -29,10 +29,15 @@ evidence exists in the repo; `PARTIAL` means groundwork exists without recorded 
   `[profile.release.package."*"] opt-level = 1, codegen-units = 16`
 - Per-crate caps: `surrealdb` opt 0; `phoenix-storage-surrealdb` opt 0 / cgu 16;
   `phoenix-api` opt 0 / cgu 64; `phoenix-supervisor` and `phoenix-cli` opt 1 / cgu 16
-- `[profile.fast]` (opt 2, incremental). The root manifest sets dev incremental true,
-  but the repository `.cargo/config.toml` overrides both dev and test to
-  `incremental = false` and `debug = 0`; the repository values are effective for this checkout.
-  dev `panic = "abort"`, sparse crates.io index, rust-lld on windows-msvc
+- `[profile.fast]` (opt 2, incremental). The tracked root manifest sets dev
+  `incremental = true` and `debug = "line-tables-only"`; test already sets
+  `debug = 0`. Cargo config profile values override manifest values, so this
+  checkout's local `.cargo/config.toml` currently applies `incremental = false`
+  and `debug = 0` to dev/test. That config edit is uncommitted and absent from
+  other checkouts sharing `C:\phx-t`. Move the disk policy into the tracked
+  manifest, remove the redundant local profile tables, and verify the compiler
+  flags. The dev profile also uses `panic = "abort"`, sparse crates.io, and
+  rust-lld on windows-msvc.
 - Session-only sccache scripts (`powershell/build/Enable-Sccache.ps1`,
   `Verify-Sccache.ps1`): measured 112s -> 24.5s warm (135 hits / 0 misses, 2026-12-15)
 
@@ -125,13 +130,38 @@ evidence exists in the repo; `PARTIAL` means groundwork exists without recorded 
   harness (`phoenix-memory-retrieval/src/retrieval/benchmark.rs`)
 
 ### Required
-1. **Connection pooling:** `SurrealEngine` holds one shared `Surreal<Any>`; add pool sizing
-   to `ConnectionTuning` (`phoenix-surreal-engine/src/config.rs`) and verify under load.
+1. **Bound client request buffering:** SurrealDB Rust SDK 4.1.0 exposes
+   `Connect::with_capacity` to bound its remote request channels and WebSocket response
+   routing map; the default is unbounded. Add a validated setting to
+   `ConnectionTuning` and verify bounded backpressure on the isolated server. A separate
+   multi-connection pool is not justified: cloned SDK clients share a physical connection
+   and are designed for concurrent requests. See the official
+   [Rust concurrency guidance](https://surrealdb.com/docs/reference/rust/concepts/concurrency).
 2. **Benchmark harness:** no criterion/divan targets exist anywhere; add storage hot-path
    benches and fill `PHOENIX_PERFORMANCE_BASELINE.md` (currently empty).
 3. HNSW tuning: all indexes use defaults (no M/EFC/ef); benchmark recall vs latency per
    workload before changing.
-4. Extend EXPLAIN coverage to new repositories; keep the no-TableScan assertion.
+4. **Batch goal-plan writes:** `SurrealCoreStore::apply_goal_task_plan` and
+   `apply_goal_task_plan_and_approve_swarm_revision` await a transaction query for each
+   task, dependency edge, route, and (during reconciliation) task deletion. Current
+   bounds permit 64 tasks, 50 parents per task, and 512 routes. The acyclic graph check
+   caps a valid 64-task plan at 1,925 dependency edges (the raw per-task bound is 3,200),
+   still enough for thousands of transaction query round trips. SurrealDB 4.1's Rust
+   transaction handle sends each awaited query separately; use bounded arrays and
+   server-side `FOR` loops, then verify persisted graph, rollback, and query count against
+   an isolated external server before keeping the change.
+5. Extend EXPLAIN coverage to new repositories; keep the no-TableScan assertion.
+6. **Batch session summaries:** `SurrealSessionSearchRepository::summaries` currently
+   calls `thread_summary` once per hit before deduplicating; each call reads the thread,
+   counts its messages, and fetches its latest message. A 1,000-message read can therefore
+   issue up to 3,000 summary queries, and browse can repeat the same pattern for hundreds
+   of threads. Aggregate message counts/latest timestamps by `thread_id`, fetch the
+   owner-scoped thread rows in bounded batches, and assert query-count plus output
+   equivalence through the isolated external-store test.
+7. **Bound scroll reads:** scroll mode currently loads up to 100,000 full messages to return
+   a window of at most 201. Fetch the owner-scoped anchor, then request only the bounded
+   before/after windows using `message_thread_owner_created`; verify anchor inclusion,
+   ordering, query plans, and bounded result size against the isolated external store.
 
 ---
 
@@ -161,7 +191,8 @@ upgrade/restore drill, packaging unverified).
 2. **Verify the P0 fixes** - integrated workspace gates + live gateway scenarios. This is
    the actual release blocker.
 3. **Finish PA-10 multimodal/computer gating** - the only path to a genuinely lean binary.
-4. **Low-risk wins:** frontend virtualization + compression; connection pooling; HNSW tuning.
+4. **Low-risk wins:** backend query batching, bounded SDK request buffering, and measured
+   HNSW tuning. Keep frontend changes out of this backend/storage work.
 5. **Re-measure and ratchet:** record results in `PHOENIX_PERFORMANCE_BASELINE.md` and fail
    CI on >10% p99 regression.
 
@@ -206,10 +237,14 @@ working-tree changes and stage only files authored by the optimization work.
 The 90.51 GiB `debug\deps` contains 41.75 GiB of `.rlib`, 30.32 GiB of `.rmeta`,
 9.98 GiB of `.pdb`, and 8.09 GiB of `.exe` artifacts. The root workspace has 168
 packages (`cargo metadata --no-deps`). There is no repository-local `target` folder.
-The `debug\incremental` directory had no files at measurement time, so it was not
-the cause of the existing footprint. `.cargo/config.toml` now disables incremental
-state for dev/test direct builds as well; this is preventive and does not reclaim
-the existing 93 GiB. The Phoenix sccache wrapper remains the repeat-build reuse path.
+The `debug\incremental` directory had no files at measurement time, so it did not
+explain the existing footprint snapshot. The later local `.cargo/config.toml`
+override applies only to this checkout; other checkouts sharing `C:\phx-t` still
+use the tracked manifest's `incremental = true`, and a rustc command from one of
+them included `-C incremental=C:\phx-t\debug\incremental`. Put the disk policy in
+the tracked manifest and verify compiler flags in a subsequent build. This is
+preventive and does not explain or reclaim the existing 93 GiB by itself. The
+Phoenix sccache wrapper remains the measured repeat-build reuse path.
 
 Current `debug\deps` files grouped by last-write date: Dec 18 = 46.43 GiB / 23,498
 files; Dec 17 = 14.37 GiB / 5,763; Dec 16 = 24.57 GiB / 13,132; Dec 15 = 5.18
@@ -248,11 +283,14 @@ rate or attributing it to one build command.
    this can also remove debug artifacts produced by other workspaces. The default
    `cargo clean` removes the entire target directory; see the
    [Cargo clean reference](https://doc.rust-lang.org/cargo/commands/cargo-clean.html).
-4. **Prevent unmeasured churn:** keep the short target path and `debug = 0`; dev/test
-   incremental state is now disabled. This avoids a second compiler cache layer,
-   though direct builds without sccache may recompile more after edits. Use focused
-   crate checks during iteration and the required full feature matrix at integration
-   gates. Track `C:\phx-t` size daily for at least three days, including profile,
+4. **Prevent unmeasured churn:** put the desired `debug = 0` and
+   `incremental = false` settings in the tracked root manifest so every worktree
+   uses them, remove the redundant local profile tables, verify the resulting
+   rustc flags, and compare a cold check plus a repeat check. Turning incremental
+   off reduces that cache layer but can increase recompilation after edits when
+   sccache is unavailable. Use focused crate checks during iteration and the
+   required full feature matrix at integration gates. Track `C:\phx-t` size daily
+   for at least three days, including profile,
    command, target, exit code, and before/after size. Then separate independently
    cleaned workspace targets only if measurements show cross-workspace artifact
    buildup outweighs the duplicated dependency cache.

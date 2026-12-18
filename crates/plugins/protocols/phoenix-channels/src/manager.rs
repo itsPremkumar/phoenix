@@ -7,6 +7,7 @@ use phoenix_core::{PhoenixError, Result, ThreadId};
 use phoenix_storage_surrealdb::Store;
 use serde::{Deserialize, Serialize};
 
+use crate::bindings::{BindingError, BotBindings, BotChannelBinding};
 use crate::governor::{RateGovernor, RateLimit};
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
 
@@ -167,6 +168,7 @@ pub struct ChannelManager {
     adapters: HashMap<String, Arc<dyn ChannelAdapter>>,
     configs: HashMap<String, ChannelConfig>,
     governor: std::sync::Mutex<RateGovernor>,
+    bindings: BotBindings,
 }
 
 impl ChannelManager {
@@ -176,6 +178,7 @@ impl ChannelManager {
             adapters: HashMap::new(),
             configs: HashMap::new(),
             governor: std::sync::Mutex::new(RateGovernor::default()),
+            bindings: BotBindings::default(),
         }
     }
 
@@ -236,6 +239,53 @@ impl ChannelManager {
     pub fn unregister(&mut self, channel: &str) -> bool {
         self.configs.remove(channel);
         self.adapters.remove(channel).is_some()
+    }
+
+    /// Bind an external channel identity to a bot.
+    ///
+    /// An identity belongs to at most one bot: a second bot's bind is refused
+    /// instead of silently stealing the delivery. Returns whether a binding
+    /// was created.
+    pub fn bind_bot(&mut self, binding: BotChannelBinding) -> Result<bool, BindingError> {
+        self.bindings.bind(binding)
+    }
+
+    /// Remove one identity from a bot. Another bot cannot unbind it.
+    pub fn unbind_bot(&mut self, bot_id: &str, channel: &str, external_id: &str) -> bool {
+        self.bindings.unbind(bot_id, channel, external_id)
+    }
+
+    /// The bot that owns an external identity, if any.
+    pub fn bound_bot(&self, channel: &str, external_id: &str) -> Option<&str> {
+        self.bindings.owner(channel, external_id)
+    }
+
+    /// Every identity the bot owns.
+    pub fn bot_bindings(&self, bot_id: &str) -> Vec<BotChannelBinding> {
+        self.bindings.bindings_for(bot_id)
+    }
+
+    /// Remove every binding a bot holds and unregister each live adapter that
+    /// no remaining bot needs.
+    ///
+    /// A disconnect that only flips a durable ledger row leaves the adapter in
+    /// the registry, so delivery continues until the next restart. This is the
+    /// in-process half: once the last bot on a channel is gone, the adapter
+    /// leaves the registry and queued entries fail as "not configured".
+    pub fn disconnect_bot(&mut self, bot_id: &str) -> Vec<BotChannelBinding> {
+        let removed = self.bindings.remove_bot(bot_id);
+        let mut channels: Vec<&str> = removed
+            .iter()
+            .map(|binding| binding.channel.as_str())
+            .collect();
+        channels.sort_unstable();
+        channels.dedup();
+        for channel in channels {
+            if !self.bindings.has_channel(channel) {
+                self.unregister(channel);
+            }
+        }
+        removed
     }
 
     pub fn store(&self) -> &Store {
@@ -304,6 +354,16 @@ impl ChannelManager {
             return false;
         }
         respond_to.should_answer(message)
+    }
+
+    /// The bot that owns an inbound message's channel identity.
+    pub fn route_inbound(&self, message: &InboundMessage) -> Option<&str> {
+        self.bindings.owner(&message.channel, &message.chat_id)
+    }
+
+    /// Whether this bot is the one that should answer the message.
+    pub fn should_answer_for_bot(&self, bot_id: &str, message: &InboundMessage) -> bool {
+        self.route_inbound(message) == Some(bot_id) && self.should_answer(&message.channel, message)
     }
 
     pub async fn resolve_thread(
@@ -433,6 +493,37 @@ impl ChannelManager {
         self.deliver_with_governor(&adapter, target, message).await
     }
 
+    /// Deliver on behalf of a bot.
+    ///
+    /// The target identity must be bound to the bot: a bot without a binding
+    /// sends nothing, and a bot never delivers another bot's traffic.
+    pub async fn deliver_for_bot(
+        &self,
+        bot_id: &str,
+        target: &ChannelTarget,
+        message: &OutboundMessage,
+    ) -> std::result::Result<DeliveryReceipt, ChannelError> {
+        match self.bindings.owner(&target.channel, &target.chat_id) {
+            Some(owner) if owner == bot_id => {}
+            Some(_) => {
+                return Err(ChannelError::Refused {
+                    channel: target.channel.clone(),
+                    reason: "the target identity is bound to another bot".to_string(),
+                })
+            }
+            None => {
+                return Err(ChannelError::Refused {
+                    channel: target.channel.clone(),
+                    reason: format!("the bot {bot_id:?} has no binding for this target"),
+                })
+            }
+        }
+        let adapter = self
+            .adapter(&target.channel)
+            .ok_or_else(|| ChannelError::NotConfigured(target.channel.clone()))?;
+        self.deliver_with_governor(&adapter, target, message).await
+    }
+
     pub async fn record_inbound(
         &self,
         message: &InboundMessage,
@@ -465,7 +556,6 @@ pub fn retry_backoff(attempts: i64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_core::RiskLevel;
 
     struct FakeAdapter;
 
@@ -630,5 +720,190 @@ mod tests {
         assert_eq!(retry_backoff(1).as_secs(), 60);
         assert_eq!(retry_backoff(2).as_secs(), 120);
         assert!(retry_backoff(20).as_secs() <= 3600);
+    }
+
+    struct RecordingAdapter {
+        delivered: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl RecordingAdapter {
+        fn new() -> Self {
+            Self {
+                delivered: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn delivered(&self) -> Vec<String> {
+            match self.delivered.lock() {
+                Ok(log) => log.clone(),
+                Err(poisoned) => poisoned.into_inner().clone(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ChannelAdapter for RecordingAdapter {
+        fn id(&self) -> &'static str {
+            "fake"
+        }
+        fn display_name(&self) -> &'static str {
+            "Recording fake"
+        }
+        async fn health(&self) -> ChannelHealth {
+            ChannelHealth::Ok
+        }
+        async fn deliver(
+            &self,
+            target: &ChannelTarget,
+            _message: &OutboundMessage,
+        ) -> std::result::Result<DeliveryReceipt, ChannelError> {
+            match self.delivered.lock() {
+                Ok(mut log) => log.push(target.key()),
+                Err(poisoned) => poisoned.into_inner().push(target.key()),
+            }
+            Ok(DeliveryReceipt {
+                message_id: None,
+                timestamp: None,
+            })
+        }
+    }
+
+    fn recording_manager() -> (ChannelManager, std::sync::Arc<RecordingAdapter>) {
+        let mut manager = ChannelManager::new(
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).expect("store"),
+        );
+        let adapter = std::sync::Arc::new(RecordingAdapter::new());
+        manager.register(
+            adapter.clone(),
+            ChannelConfig {
+                enabled: true,
+                allowed_users: vec!["u1".into()],
+                respond_to: Some("auto".into()),
+                ..ChannelConfig::default()
+            },
+        );
+        (manager, adapter)
+    }
+
+    fn a_text() -> OutboundMessage {
+        OutboundMessage::Text {
+            text: "hello".into(),
+        }
+    }
+
+    #[test]
+    fn a_delivery_reaches_only_the_bot_that_owns_the_identity() {
+        let (mut manager, adapter) = recording_manager();
+        manager
+            .bind_bot(BotChannelBinding::new("bot-a", "fake", "c1"))
+            .expect("bind a");
+        manager
+            .bind_bot(BotChannelBinding::new("bot-b", "fake", "c2"))
+            .expect("bind b");
+
+        crate::futures_block_on(manager.deliver_for_bot(
+            "bot-a",
+            &ChannelTarget::new("fake", "c1"),
+            &a_text(),
+        ))
+        .expect("bot a delivers on its own identity");
+        assert_eq!(adapter.delivered(), vec!["fake:c1".to_string()]);
+
+        let refused = crate::futures_block_on(manager.deliver_for_bot(
+            "bot-b",
+            &ChannelTarget::new("fake", "c1"),
+            &a_text(),
+        ));
+        assert!(
+            matches!(refused, Err(ChannelError::Refused { .. })),
+            "bot b must never receive bot a's delivery: {refused:?}"
+        );
+        assert_eq!(
+            adapter.delivered(),
+            vec!["fake:c1".to_string()],
+            "the refused delivery must not reach any adapter"
+        );
+
+        crate::futures_block_on(manager.deliver_for_bot(
+            "bot-b",
+            &ChannelTarget::new("fake", "c2"),
+            &a_text(),
+        ))
+        .expect("bot b delivers on its own identity");
+        assert_eq!(
+            adapter.delivered(),
+            vec!["fake:c1".to_string(), "fake:c2".to_string()]
+        );
+    }
+
+    #[test]
+    fn unbinding_a_bot_stops_its_delivery() {
+        let (mut manager, adapter) = recording_manager();
+        manager
+            .bind_bot(BotChannelBinding::new("bot-a", "fake", "c1"))
+            .expect("bind a");
+        assert!(manager.unbind_bot("bot-a", "fake", "c1"));
+        let refused = crate::futures_block_on(manager.deliver_for_bot(
+            "bot-a",
+            &ChannelTarget::new("fake", "c1"),
+            &a_text(),
+        ));
+        assert!(matches!(refused, Err(ChannelError::Refused { .. })));
+        assert!(adapter.delivered().is_empty());
+        assert!(!manager.unbind_bot("bot-a", "fake", "c1"));
+    }
+
+    #[test]
+    fn a_bot_cannot_claim_or_unbind_another_bots_identity() {
+        let (mut manager, _adapter) = recording_manager();
+        manager
+            .bind_bot(BotChannelBinding::new("bot-a", "fake", "c1"))
+            .expect("bind a");
+        assert!(manager
+            .bind_bot(BotChannelBinding::new("bot-b", "fake", "c1"))
+            .is_err());
+        assert!(!manager.unbind_bot("bot-b", "fake", "c1"));
+        assert_eq!(manager.bound_bot("fake", "c1"), Some("bot-a"));
+    }
+
+    #[test]
+    fn an_inbound_message_is_answered_by_its_owning_bot_only() {
+        let (mut manager, _adapter) = recording_manager();
+        manager
+            .bind_bot(BotChannelBinding::new("bot-a", "fake", "c1"))
+            .expect("bind a");
+        manager
+            .bind_bot(BotChannelBinding::new("bot-b", "fake", "c2"))
+            .expect("bind b");
+        let on_c1 = inbound("u1", true, false);
+        let on_c2 = InboundMessage {
+            chat_id: "c2".into(),
+            ..inbound("u1", true, false)
+        };
+        assert!(manager.should_answer_for_bot("bot-a", &on_c1));
+        assert!(!manager.should_answer_for_bot("bot-b", &on_c1));
+        assert!(manager.should_answer_for_bot("bot-b", &on_c2));
+        assert!(!manager.should_answer_for_bot("bot-a", &on_c2));
+    }
+
+    #[test]
+    fn disconnecting_the_last_bot_unregisters_the_live_adapter() {
+        let (mut manager, _adapter) = recording_manager();
+        manager
+            .bind_bot(BotChannelBinding::new("bot-a", "fake", "c1"))
+            .expect("bind a");
+        manager
+            .bind_bot(BotChannelBinding::new("bot-b", "fake", "c2"))
+            .expect("bind b");
+        assert_eq!(manager.disconnect_bot("bot-a").len(), 1);
+        assert!(
+            manager.adapter("fake").is_some(),
+            "the adapter stays while another bot still has a binding"
+        );
+        assert_eq!(manager.disconnect_bot("bot-b").len(), 1);
+        assert!(
+            manager.adapter("fake").is_none(),
+            "the last disconnect must unregister the live adapter, not wait for a restart"
+        );
     }
 }

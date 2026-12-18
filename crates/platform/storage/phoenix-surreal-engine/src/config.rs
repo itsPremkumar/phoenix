@@ -2,6 +2,11 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+const MIN_WEBSOCKET_CHANNEL_CAPACITY: usize = 1;
+const DEFAULT_WEBSOCKET_CHANNEL_CAPACITY: usize = 64;
+// Keep configuration overrides finite even when the endpoint is unreachable.
+const MAX_WEBSOCKET_CHANNEL_CAPACITY: usize = 4_096;
+
 /// Client-side connection, query and retention tuning.
 ///
 /// Every value has a documented default and is validated by
@@ -36,6 +41,10 @@ pub struct ConnectionTuning {
     pub live_reconnect_attempts: u32,
     /// Maximum size of one WebSocket message on the client connection.
     pub websocket_max_message_bytes: usize,
+    /// Maximum number of pending WebSocket requests retained by the client.
+    /// Lower values apply backpressure sooner; the default supports ordinary
+    /// concurrent Phoenix database calls without an unbounded response map.
+    pub websocket_channel_capacity: usize,
     /// Retention window for append-only event tables.
     pub retention_event_days: u64,
     /// Retention window for message tables.
@@ -58,6 +67,7 @@ impl Default for ConnectionTuning {
             live_open_timeout_ms: 10_000,
             live_reconnect_attempts: 6,
             websocket_max_message_bytes: 64 << 20,
+            websocket_channel_capacity: DEFAULT_WEBSOCKET_CHANNEL_CAPACITY,
             retention_event_days: 90,
             retention_message_days: 365,
             prune_max_per_table: 10_000,
@@ -87,9 +97,7 @@ impl ConnectionTuning {
         }
         if self.connect_retry_base_ms == 0 || self.connect_retry_base_ms > self.connect_retry_max_ms
         {
-            return Err(
-                "connect_retry_base_ms must be in 1..=connect_retry_max_ms".to_string(),
-            );
+            return Err("connect_retry_base_ms must be in 1..=connect_retry_max_ms".to_string());
         }
         if self.max_conflict_attempts == 0 {
             return Err("max_conflict_attempts must be at least one".into());
@@ -102,6 +110,13 @@ impl ConnectionTuning {
         }
         if self.websocket_max_message_bytes == 0 {
             return Err("websocket_max_message_bytes must be greater than zero".into());
+        }
+        if !(MIN_WEBSOCKET_CHANNEL_CAPACITY..=MAX_WEBSOCKET_CHANNEL_CAPACITY)
+            .contains(&self.websocket_channel_capacity)
+        {
+            return Err(format!(
+                "websocket_channel_capacity must be in {MIN_WEBSOCKET_CHANNEL_CAPACITY}..={MAX_WEBSOCKET_CHANNEL_CAPACITY}"
+            ));
         }
         if self.retention_event_days == 0 || self.retention_message_days == 0 {
             return Err("retention windows must be at least one day".into());
@@ -262,7 +277,9 @@ impl SurrealEndpoint {
     pub fn from_environment() -> Option<Self> {
         if let Ok(raw) = std::env::var("PHOENIX_SURREAL_ENDPOINT") {
             if !raw.trim().is_empty() {
-                return Some(Self::Remote { url: raw.trim().to_string() });
+                return Some(Self::Remote {
+                    url: raw.trim().to_string(),
+                });
             }
         }
         if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
@@ -292,7 +309,9 @@ impl SurrealEndpoint {
             .get("surreal")
             .and_then(serde_json::Value::as_u64)
             .filter(|port| (1..=65535).contains(port))?;
-        Some(Self::Remote { url: format!("ws://{host}:{port}") })
+        Some(Self::Remote {
+            url: format!("ws://{host}:{port}"),
+        })
     }
 
     pub fn as_url(&self) -> String {
@@ -388,9 +407,9 @@ fn resolve_reference(raw: &str) -> Result<String, String> {
         Err(phoenix_security::SecretError::MissingEnv(name)) => Err(format!(
             "the environment variable {name} is not set or is empty"
         )),
-        Err(phoenix_security::SecretError::File { path, message }) => Err(format!(
-            "the secret file {path} cannot be read: {message}"
-        )),
+        Err(phoenix_security::SecretError::File { path, message }) => {
+            Err(format!("the secret file {path} cannot be read: {message}"))
+        }
         Err(phoenix_security::SecretError::EmptyFile(path)) => {
             Err(format!("the secret file {path} is empty"))
         }
@@ -431,7 +450,11 @@ fn validate_remote_url(raw: &str, has_username: bool) -> Result<(), String> {
     let loopback = url.host_str() == Some("localhost")
         || url
             .host_str()
-            .and_then(|host| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+            .and_then(|host| {
+                host.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .ok()
+            })
             .is_some_and(|ip| ip.is_loopback());
     if !loopback && (url.scheme() != "wss" || !has_username) {
         return Err("non-loopback SurrealDB connections require TLS and credentials".into());
@@ -583,10 +606,16 @@ impl SurrealConfig {
             let loopback = parsed.host_str() == Some("localhost")
                 || parsed
                     .host_str()
-                    .and_then(|host| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+                    .and_then(|host| {
+                        host.trim_matches(['[', ']'])
+                            .parse::<std::net::IpAddr>()
+                            .ok()
+                    })
                     .is_some_and(|ip| ip.is_loopback());
             if !loopback && (parsed.scheme() != "wss" || self.username.is_none()) {
-                return Err("non-loopback SurrealDB connections require TLS and credentials".into());
+                return Err(
+                    "non-loopback SurrealDB connections require TLS and credentials".into(),
+                );
             }
         }
         for (name, raw) in [("namespace", &self.namespace), ("database", &self.database)] {
@@ -631,7 +660,9 @@ mod tests {
 
     fn remote_config(url: &str) -> SurrealConfig {
         SurrealConfig {
-            endpoint: SurrealEndpoint::Remote { url: url.to_string() },
+            endpoint: SurrealEndpoint::Remote {
+                url: url.to_string(),
+            },
             namespace: "phoenix".into(),
             database: "phoenix".into(),
             username: None,
@@ -642,8 +673,12 @@ mod tests {
 
     #[test]
     fn validate_enforces_the_endpoint_rules_for_deserialized_configs() {
-        assert!(remote_config("ws://db.example.com:8000").validate().is_err());
-        assert!(remote_config("ws://root:secret@127.0.0.1:8000").validate().is_err());
+        assert!(remote_config("ws://db.example.com:8000")
+            .validate()
+            .is_err());
+        assert!(remote_config("ws://root:secret@127.0.0.1:8000")
+            .validate()
+            .is_err());
         assert!(remote_config("ws://127.0.0.1:8000").validate().is_ok());
         let mut secure = remote_config("wss://db.example.com:8000");
         secure.username = Some("root".into());
@@ -837,6 +872,7 @@ mod tests {
         assert_eq!(tuning.live_open_timeout_ms, 10_000);
         assert_eq!(tuning.live_reconnect_attempts, 6);
         assert_eq!(tuning.websocket_max_message_bytes, 64 << 20);
+        assert_eq!(tuning.websocket_channel_capacity, 64);
         assert_eq!(tuning.retention_event_days, 90);
         assert_eq!(tuning.retention_message_days, 365);
         assert_eq!(tuning.prune_max_per_table, 10_000);
@@ -856,6 +892,7 @@ mod tests {
             live_open_timeout_ms: 4_444,
             live_reconnect_attempts: 2,
             websocket_max_message_bytes: 1 << 20,
+            websocket_channel_capacity: 128,
             retention_event_days: 30,
             retention_message_days: 60,
             prune_max_per_table: 42,
@@ -879,23 +916,99 @@ mod tests {
     fn invalid_tuning_values_fail_closed() {
         let valid = ConnectionTuning::default();
         assert!(valid.validate().is_ok());
-        let cases: [(&str, ConnectionTuning); 10] = [
-            ("query timeout", ConnectionTuning { query_timeout_ms: 0, ..valid }),
-            ("slow threshold zero", ConnectionTuning { slow_query_threshold_ms: 0, ..valid }),
+        let cases: [(&str, ConnectionTuning); 13] = [
+            (
+                "query timeout",
+                ConnectionTuning {
+                    query_timeout_ms: 0,
+                    ..valid
+                },
+            ),
+            (
+                "slow threshold zero",
+                ConnectionTuning {
+                    slow_query_threshold_ms: 0,
+                    ..valid
+                },
+            ),
             (
                 "slow threshold above the timeout",
-                ConnectionTuning { slow_query_threshold_ms: valid.query_timeout_ms + 1, ..valid },
+                ConnectionTuning {
+                    slow_query_threshold_ms: valid.query_timeout_ms + 1,
+                    ..valid
+                },
             ),
-            ("health timeout", ConnectionTuning { health_check_timeout_ms: 0, ..valid }),
-            ("local attempts", ConnectionTuning { connect_attempts_local: 0, ..valid }),
-            ("remote attempts", ConnectionTuning { connect_attempts_remote: 0, ..valid }),
+            (
+                "health timeout",
+                ConnectionTuning {
+                    health_check_timeout_ms: 0,
+                    ..valid
+                },
+            ),
+            (
+                "local attempts",
+                ConnectionTuning {
+                    connect_attempts_local: 0,
+                    ..valid
+                },
+            ),
+            (
+                "remote attempts",
+                ConnectionTuning {
+                    connect_attempts_remote: 0,
+                    ..valid
+                },
+            ),
             (
                 "retry range",
-                ConnectionTuning { connect_retry_base_ms: 2_000, connect_retry_max_ms: 1_000, ..valid },
+                ConnectionTuning {
+                    connect_retry_base_ms: 2_000,
+                    connect_retry_max_ms: 1_000,
+                    ..valid
+                },
             ),
-            ("conflict attempts", ConnectionTuning { max_conflict_attempts: 0, ..valid }),
-            ("retention", ConnectionTuning { retention_event_days: 0, ..valid }),
-            ("prune bound", ConnectionTuning { prune_max_per_table: 0, ..valid }),
+            (
+                "conflict attempts",
+                ConnectionTuning {
+                    max_conflict_attempts: 0,
+                    ..valid
+                },
+            ),
+            (
+                "websocket message size",
+                ConnectionTuning {
+                    websocket_max_message_bytes: 0,
+                    ..valid
+                },
+            ),
+            (
+                "websocket channel capacity lower bound",
+                ConnectionTuning {
+                    websocket_channel_capacity: 0,
+                    ..valid
+                },
+            ),
+            (
+                "websocket channel capacity upper bound",
+                ConnectionTuning {
+                    websocket_channel_capacity: MAX_WEBSOCKET_CHANNEL_CAPACITY + 1,
+                    ..valid
+                },
+            ),
+            (
+                "retention",
+                ConnectionTuning {
+                    retention_event_days: 0,
+                    ..valid
+                },
+            ),
+            (
+                "prune bound",
+                ConnectionTuning {
+                    prune_max_per_table: 0,
+                    ..valid
+                },
+            ),
         ];
         for (label, tuning) in cases {
             assert!(tuning.validate().is_err(), "{label} must fail closed");

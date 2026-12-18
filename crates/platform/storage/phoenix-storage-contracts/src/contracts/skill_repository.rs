@@ -13,6 +13,10 @@ pub trait SkillRepository: Send + Sync {
         -> Result<()>;
     async fn update_skill_description(&self, name: &str, description: &str) -> Result<bool>;
     async fn remove_skill(&self, name: &str) -> Result<bool>;
+    /// Deletes a skill and the rows that hang off it (tier, revisions, pins,
+    /// usage and graph edges). This is the destructive delete; use
+    /// [`Self::remove_skill`] to only disable a skill.
+    async fn purge_skill(&self, name: &str) -> Result<bool>;
     async fn get_skill_tier(&self, skill_name: &str) -> Result<Option<SkillTierRow>>;
     async fn set_skill_tier(
         &self,

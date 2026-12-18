@@ -80,11 +80,17 @@ const dataUrl = (code) =>
 const a11yUrl = dataUrl(
   "export function useFocusTrap() {} export function useScrollLock() {}",
 );
+// ui.tsx renders the shared tab pill from primitives/Tabs; this suite does not
+// exercise the strip, so the import only has to resolve.
+const tabsUrl = dataUrl(
+  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
+);
 
 const uiUrl = dataUrl(
   transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
+    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
     .replace(
       /from\s+"react\/jsx-runtime"/,
       `from "${resolveUrl("react/jsx-runtime")}"`,

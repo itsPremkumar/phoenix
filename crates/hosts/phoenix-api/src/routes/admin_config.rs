@@ -24,7 +24,8 @@ use phoenix_config::runtime_config::Section;
 use phoenix_core::PhoenixError;
 use phoenix_security::identity::{Principal, Role};
 use phoenix_storage_surrealdb::{
-    redact_secrets_in_value, RuntimeConfigRepository, RuntimeConfigRow,
+    redact_secrets_in_value, redact_secrets_keeping_redacted, RuntimeConfigRepository,
+    RuntimeConfigRow,
 };
 
 use crate::AppState;
@@ -206,7 +207,16 @@ async fn put_section_with(
             );
         }
     }
-    let redacted = redact_secrets_in_value(&body.value);
+    // Redact, but keep a value the caller already shows as `[REDACTED]`: the
+    // editor got it from this API and writing it back would destroy the real
+    // stored value.
+    let redacted = redact_secrets_keeping_redacted(
+        &body.value,
+        current
+            .as_ref()
+            .map(|row| &row.value)
+            .unwrap_or(&Value::Null),
+    );
     let actor = principal.id.to_string();
     match repository
         .put_runtime_config(
@@ -636,6 +646,94 @@ mod tests {
             .expect("row was stored");
         assert_eq!(stored.value["api_key"], REDACTED_SECRET);
         assert!(!stored.value.to_string().contains("sk-live-123"));
+    }
+
+    #[tokio::test]
+    async fn token_measurements_round_trip_unchanged() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+        let response = put_section_with(
+            &repository,
+            &principal,
+            "model_catalog",
+            PutSectionBody {
+                value: json!({
+                    "max_tokens": 4096,
+                    "max_output_tokens": 8192,
+                    "token_budget": 100_000,
+                    "tokenizer": "cl100k_base",
+                    "access_token": "tok-live-123",
+                }),
+                expected_version: None,
+            },
+        )
+        .await;
+        let (status, body) = body_json(response).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["value"]["max_tokens"], 4096);
+        assert_eq!(body["value"]["max_output_tokens"], 8192);
+        assert_eq!(body["value"]["token_budget"], 100_000);
+        assert_eq!(body["value"]["tokenizer"], "cl100k_base");
+        // A token credential is still redacted.
+        assert_eq!(body["value"]["access_token"], REDACTED_SECRET);
+        assert!(!body.to_string().contains("tok-live-123"));
+
+        let stored = repository
+            .stored(
+                &crate::memory_owner_for_principal(&principal),
+                "model_catalog",
+            )
+            .expect("row was stored");
+        assert_eq!(stored.value["max_tokens"], 4096);
+        assert_eq!(stored.value["max_output_tokens"], 8192);
+        assert_eq!(stored.value["token_budget"], 100_000);
+        assert_eq!(stored.value["tokenizer"], "cl100k_base");
+        assert_eq!(stored.value["access_token"], REDACTED_SECRET);
+    }
+
+    #[tokio::test]
+    async fn a_redacted_placeholder_never_overwrites_the_stored_value() {
+        let repository = FakeRuntimeConfigRepository::default();
+        let principal = owner();
+        let scope = crate::memory_owner_for_principal(&principal);
+        // A row written before redaction: the real credential is still there.
+        repository.rows.lock().unwrap().insert(
+            format!("{scope}:model_catalog"),
+            row(
+                &scope,
+                "model_catalog",
+                json!({"api_key": "sk-legacy", "max_tokens": 10}),
+                1,
+            ),
+        );
+
+        let response = put_section_with(
+            &repository,
+            &principal,
+            "model_catalog",
+            PutSectionBody {
+                value: json!({
+                    "api_key": REDACTED_SECRET,
+                    "max_tokens": 20,
+                    "note": REDACTED_SECRET,
+                }),
+                expected_version: Some(1),
+            },
+        )
+        .await;
+        let (status, body) = body_json(response).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["value"]["max_tokens"], 20);
+        assert_eq!(body["value"]["api_key"], REDACTED_SECRET);
+        // A placeholder with nothing stored behind it is dropped, not stored.
+        assert!(body["value"].get("note").is_none(), "{body}");
+
+        let stored = repository.stored(&scope, "model_catalog").expect("row was stored");
+        assert_eq!(stored.value["api_key"], "sk-legacy", "the placeholder kept the stored credential");
+        assert_eq!(stored.value["max_tokens"], 20);
+        assert!(stored.value.get("note").is_none(), "{}", stored.value);
     }
 
     #[tokio::test]

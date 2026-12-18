@@ -217,6 +217,25 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_skill_doc returned no row".into()))
     }
 
+    /// Removes the indexed document for one owner's skill. Returns the number
+    /// of documents deleted (zero when the skill was never indexed).
+    pub async fn delete_skill_doc(&self, owner_id: &str, slug: &str) -> Result<usize> {
+        let mut response = self
+            .engine
+            .db()
+            .query(
+                "DELETE skill_doc WHERE owner_id = $owner_id AND slug = $slug RETURN BEFORE;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("slug", value(slug)))
+            .await
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let rows: Vec<SkillDocRecord> = response
+            .take(0)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        Ok(rows.len())
+    }
+
     pub async fn get_skill_doc(
         &self,
         owner_id: &str,

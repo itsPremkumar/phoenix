@@ -243,8 +243,8 @@ pub async fn decide_approval(
 mod tests {
     use super::*;
     use phoenix_storage_surrealdb::{
-        WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunRow, WorkflowTriggerRow,
-        WorkflowWorktreeRow,
+        WorkflowPlanApprovalOutcome, WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow,
+        WorkflowRunRow, WorkflowTriggerRow, WorkflowWorktreeRow,
     };
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -389,6 +389,14 @@ mod tests {
             _workflow_id: &str,
             _version: i64,
         ) -> Result<Option<WorkflowPlanRow>> {
+            unmodelled()
+        }
+        async fn approve_workflow_plan(
+            &self,
+            _workflow_id: &str,
+            _version: i64,
+            _approved_at: &str,
+        ) -> Result<WorkflowPlanApprovalOutcome> {
             unmodelled()
         }
         async fn insert_workflow_run(&self, row: &WorkflowRunRow) -> Result<()> {

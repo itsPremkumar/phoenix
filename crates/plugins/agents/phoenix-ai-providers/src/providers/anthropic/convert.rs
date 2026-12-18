@@ -1,6 +1,3 @@
-#[allow(unused_imports)]
-pub use phoenix_provider_types::formats::anthropic as contract;
-
 use serde_json::{json, Map, Value};
 
 use crate::providers::anthropic::{get_anthropic_compat, to_claude_code_name, CacheControl};

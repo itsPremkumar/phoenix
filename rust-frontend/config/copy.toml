@@ -1,0 +1,34 @@
+# Every user-visible string in the rust frontend lives here.
+#
+# Nested tables are flattened to dotted keys at load time, so `[chat] send`
+# is read as `chat.send`. The catalog test enforces non-empty values, and the
+# `nav.*` keys must stay in step with `[navigation]` in `config/ui.toml`.
+
+[app]
+title = "Phoenix"
+
+[nav]
+chat = "Chat"
+bots = "Bots"
+projects = "Projects"
+kanban = "Kanban"
+workflows = "Workflows"
+memory = "Memory"
+settings = "Settings"
+
+[chat]
+send = "Send"
+stop = "Stop"
+empty = "Welcome to Phoenix!"
+placeholder = "Ask anything • / for commands • @ to tag a bot"
+
+[state]
+loading = "Loading…"
+offline = "Offline"
+
+[section]
+placeholder = "This section is being built."
+missing = "This section is not registered."
+
+[error]
+config = "The frontend configuration could not be loaded."

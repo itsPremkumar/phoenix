@@ -156,7 +156,16 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let token = state.session_token(&headers);
     let revoked = match token {
-        Some(token) => state.auth.logout(&token).await.unwrap_or(false),
+        Some(token) => match state.auth.logout(&token).await {
+            Ok(revoked) => revoked,
+            Err(error) => {
+                // The token is a credential: never log it. Keep the cookie so
+                // the caller can retry instead of being told a still-valid
+                // session was ended.
+                tracing::error!(%error, "session logout could not revoke the token");
+                return auth_error(error);
+            }
+        },
         None => false,
     };
     let mut response = Json(json!({"revoked": revoked})).into_response();

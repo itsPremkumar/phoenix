@@ -240,4 +240,25 @@ mod tests {
         profile.paused_reason = Some("operator pause".into());
         assert!(!is_dispatchable(&profile));
     }
+
+    #[test]
+    fn a_bot_without_a_declared_scope_plans_the_private_default() {
+        let plan = plan_for(&profile("coder", ""), &[], None);
+        assert_eq!(plan.memory_scope, BotMemoryScope::Bot);
+        assert_eq!(plan.memory_scope.scope_key("bot-1"), "bot:bot-1");
+    }
+
+    #[test]
+    fn every_declared_scope_reaches_the_plan() {
+        for (declared, expected) in [
+            ("bot", BotMemoryScope::Bot),
+            ("project:alpha", BotMemoryScope::Project("alpha".into())),
+            ("shared:research", BotMemoryScope::Shared("research".into())),
+            ("workspace", BotMemoryScope::Workspace),
+        ] {
+            let mut profile = self::profile("coder", "");
+            profile.metadata = Some(serde_json::json!({"memory_scope": declared}));
+            assert_eq!(plan_for(&profile, &[], None).memory_scope, expected);
+        }
+    }
 }

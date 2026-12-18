@@ -620,3 +620,26 @@ pub(crate) async fn delete_bot_section(
         Err(error) => roster_error_response(&error),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The inbox contract: an unknown bot is a typed 404, never a 500, while a
+    /// real message-store failure keeps its 500 instead of being masked as
+    /// "not found".
+    #[test]
+    fn an_unknown_bot_inbox_read_is_404_and_a_store_failure_is_500() {
+        let unknown = not_found_or_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "bot not found: ghost",
+        );
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+        let failure = not_found_or_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the message store is unavailable",
+        );
+        assert_eq!(failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}

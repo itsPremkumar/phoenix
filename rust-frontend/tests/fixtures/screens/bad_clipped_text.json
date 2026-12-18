@@ -1,0 +1,21 @@
+{
+  "id": "1",
+  "role": "Window",
+  "rect": { "min": { "x": 0.0, "y": 0.0 }, "max": { "x": 800.0, "y": 600.0 } },
+  "children": [
+    {
+      "id": "20",
+      "role": "GenericContainer",
+      "rect": { "min": { "x": 16.0, "y": 16.0 }, "max": { "x": 136.0, "y": 40.0 } },
+      "children": [
+        {
+          "id": "21",
+          "role": "Label",
+          "value": "A label that is much wider than the container holding it",
+          "rect": { "min": { "x": 16.0, "y": 16.0 }, "max": { "x": 436.0, "y": 40.0 } },
+          "children": []
+        }
+      ]
+    }
+  ]
+}

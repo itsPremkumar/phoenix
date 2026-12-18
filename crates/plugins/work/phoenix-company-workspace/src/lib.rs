@@ -3881,8 +3881,24 @@ impl CompanyWorkspace {
             .save_company(&company)
             .await
             .map_err(storage)?;
+        let employment_count = company.employments.len();
+        let mut persisted_employments = 0usize;
         for employment in &company.employments {
-            let _ = self.repository.hire_employee(employment).await;
+            self.repository
+                .hire_employee(employment)
+                .await
+                .map_err(|error| {
+                    tracing::error!(
+                        company = %company_id,
+                        persisted = persisted_employments,
+                        total = employment_count,
+                        employment = %employment.employment_id,
+                        %error,
+                        "company import could not persist an employment; reporting failure instead of imported"
+                    );
+                    storage(error)
+                })?;
+            persisted_employments += 1;
         }
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -3931,7 +3947,13 @@ impl CompanyWorkspace {
                 autonomy_tier: Some(policy.autonomy_tier.clone()),
             })
             .await?;
-        let _ = self.set_policy(&company.company_id, SYSTEM, policy);
+        if let Err(error) = self.set_policy(&company.company_id, SYSTEM, policy) {
+            tracing::error!(
+                company = %company.company_id,
+                %error,
+                "company clone could not apply the source policy; the clone keeps the default policy"
+            );
+        }
         self.push_audit(
             &company.company_id,
             SYSTEM,
@@ -4386,5 +4408,72 @@ mod tests {
         assert_eq!(contribution.plugin_id(), WorkspacePlugin::ID);
         assert_eq!(contribution.namespace(), namespace);
         assert!(contribution.required());
+    }
+
+    /// Behaves like the in-memory repository but refuses every employment
+    /// write, so an import cannot silently claim it persisted the roster.
+    struct RefusingEmploymentRepository {
+        inner: InMemoryCompanyRepository,
+    }
+
+    #[async_trait::async_trait]
+    impl CompanyPluginRepository for RefusingEmploymentRepository {
+        async fn list_companies(&self) -> phoenix_core::Result<Vec<CompanySpec>> {
+            self.inner.list_companies().await
+        }
+        async fn get_company(&self, id_or_slug: &str) -> phoenix_core::Result<Option<CompanySpec>> {
+            self.inner.get_company(id_or_slug).await
+        }
+        async fn save_company(&self, company: &CompanySpec) -> phoenix_core::Result<()> {
+            self.inner.save_company(company).await
+        }
+        async fn delete_company(&self, id_or_slug: &str) -> phoenix_core::Result<bool> {
+            self.inner.delete_company(id_or_slug).await
+        }
+        async fn list_employees(&self, company_id: &str) -> phoenix_core::Result<Vec<Employment>> {
+            self.inner.list_employees(company_id).await
+        }
+        async fn hire_employee(&self, _employment: &Employment) -> phoenix_core::Result<()> {
+            Err(phoenix_core::PhoenixError::Storage(
+                "the employment write was refused".into(),
+            ))
+        }
+        async fn list_directives(
+            &self,
+            company_id: &str,
+        ) -> phoenix_core::Result<Vec<ApexDirective>> {
+            self.inner.list_directives(company_id).await
+        }
+        async fn save_directive(&self, directive: &ApexDirective) -> phoenix_core::Result<()> {
+            self.inner.save_directive(directive).await
+        }
+        async fn list_releases(
+            &self,
+            company_id: &str,
+        ) -> phoenix_core::Result<Vec<ReleaseTracker>> {
+            self.inner.list_releases(company_id).await
+        }
+        async fn save_release(&self, release: &ReleaseTracker) -> phoenix_core::Result<()> {
+            self.inner.save_release(release).await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_import_that_cannot_persist_employments_reports_failure() {
+        let source = CompanyWorkspace::new(Arc::new(InMemoryCompanyRepository::new()));
+        let company = source.provision(provision_request()).await.unwrap();
+        let bundle = source.export(&company.company_id).await.unwrap();
+
+        let target = CompanyWorkspace::new(Arc::new(RefusingEmploymentRepository {
+            inner: InMemoryCompanyRepository::new(),
+        }));
+        let error = target
+            .import(bundle)
+            .await
+            .expect_err("the import must not claim success for employments it did not persist");
+        assert!(
+            error.to_string().contains("employment write was refused"),
+            "the storage failure reaches the caller: {error}"
+        );
     }
 }

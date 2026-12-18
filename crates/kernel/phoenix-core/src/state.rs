@@ -368,4 +368,255 @@ mod tests {
         assert!(!TaskState::Failed.is_success());
         assert!(TaskState::Failed.transition_to(TaskState::Running).is_err());
     }
+
+    // Exhaustive property tests over the shared state vocabulary. Each list
+    // names every variant so the properties below are checked over the whole
+    // enum, not a sample. Adding a variant means extending the matching list.
+
+    const ALL_RUN_STATES: [RunState; 13] = [
+        RunState::Created,
+        RunState::Planning,
+        RunState::AwaitingApproval,
+        RunState::Ready,
+        RunState::Running,
+        RunState::WaitingDependency,
+        RunState::WaitingTool,
+        RunState::Verifying,
+        RunState::Retrying,
+        RunState::Paused,
+        RunState::Completed,
+        RunState::Failed,
+        RunState::Cancelled,
+    ];
+
+    const ALL_TASK_STATES: [TaskState; 11] = [
+        TaskState::Pending,
+        TaskState::Ready,
+        TaskState::Running,
+        TaskState::WaitingDependency,
+        TaskState::Retrying,
+        TaskState::Verifying,
+        TaskState::Completed,
+        TaskState::Failed,
+        TaskState::Cancelled,
+        TaskState::Skipped,
+        TaskState::Blocked,
+    ];
+
+    const ALL_GOAL_STATES: [GoalState; 7] = [
+        GoalState::Draft,
+        GoalState::Planning,
+        GoalState::Active,
+        GoalState::Paused,
+        GoalState::Completed,
+        GoalState::Failed,
+        GoalState::Cancelled,
+    ];
+
+    #[test]
+    fn run_state_terminal_states_have_no_successors() {
+        for state in ALL_RUN_STATES {
+            if state.is_terminal() {
+                assert!(
+                    state.allowed_targets().is_empty(),
+                    "terminal run state `{}` still has successors: {:?}",
+                    state.as_str(),
+                    state.allowed_targets()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn run_state_every_live_state_has_an_exit() {
+        for state in ALL_RUN_STATES {
+            if !state.is_terminal() {
+                assert!(
+                    !state.allowed_targets().is_empty(),
+                    "live run state `{}` is a dead end",
+                    state.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn run_state_parse_and_display_round_trip() {
+        for state in ALL_RUN_STATES {
+            assert_eq!(
+                RunState::parse(state.as_str()),
+                Some(state),
+                "run state `{}` must round-trip through parse",
+                state.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn run_state_can_transition_to_agrees_with_the_table() {
+        for from in ALL_RUN_STATES {
+            for to in ALL_RUN_STATES {
+                assert_eq!(
+                    from.can_transition_to(to),
+                    from.allowed_targets().contains(&to),
+                    "run transition {} -> {} disagrees with allowed_targets",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn run_state_transition_to_accepts_exactly_the_table() {
+        for from in ALL_RUN_STATES {
+            for to in ALL_RUN_STATES {
+                assert_eq!(
+                    from.transition_to(to).is_ok(),
+                    from.can_transition_to(to),
+                    "run transition {} -> {} disagrees with can_transition_to",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_state_terminal_states_have_no_successors() {
+        for state in ALL_TASK_STATES {
+            if state.is_terminal() {
+                assert!(
+                    state.allowed_targets().is_empty(),
+                    "terminal task state `{}` still has successors: {:?}",
+                    state.as_str(),
+                    state.allowed_targets()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_state_every_live_state_has_an_exit() {
+        for state in ALL_TASK_STATES {
+            if !state.is_terminal() {
+                assert!(
+                    !state.allowed_targets().is_empty(),
+                    "live task state `{}` is a dead end",
+                    state.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_state_parse_and_display_round_trip() {
+        for state in ALL_TASK_STATES {
+            assert_eq!(
+                TaskState::parse(state.as_str()),
+                Some(state),
+                "task state `{}` must round-trip through parse",
+                state.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn task_state_can_transition_to_agrees_with_the_table() {
+        for from in ALL_TASK_STATES {
+            for to in ALL_TASK_STATES {
+                assert_eq!(
+                    from.can_transition_to(to),
+                    from.allowed_targets().contains(&to),
+                    "task transition {} -> {} disagrees with allowed_targets",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_state_transition_to_accepts_exactly_the_table() {
+        for from in ALL_TASK_STATES {
+            for to in ALL_TASK_STATES {
+                assert_eq!(
+                    from.transition_to(to).is_ok(),
+                    from.can_transition_to(to),
+                    "task transition {} -> {} disagrees with can_transition_to",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn goal_state_terminal_states_have_no_successors() {
+        for state in ALL_GOAL_STATES {
+            if state.is_terminal() {
+                assert!(
+                    state.allowed_targets().is_empty(),
+                    "terminal goal state `{}` still has successors: {:?}",
+                    state.as_str(),
+                    state.allowed_targets()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn goal_state_every_live_state_has_an_exit() {
+        for state in ALL_GOAL_STATES {
+            if !state.is_terminal() {
+                assert!(
+                    !state.allowed_targets().is_empty(),
+                    "live goal state `{}` is a dead end",
+                    state.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn goal_state_parse_and_display_round_trip() {
+        for state in ALL_GOAL_STATES {
+            assert_eq!(
+                GoalState::parse(state.as_str()),
+                Some(state),
+                "goal state `{}` must round-trip through parse",
+                state.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn goal_state_can_transition_to_agrees_with_the_table() {
+        for from in ALL_GOAL_STATES {
+            for to in ALL_GOAL_STATES {
+                assert_eq!(
+                    from.can_transition_to(to),
+                    from.allowed_targets().contains(&to),
+                    "goal transition {} -> {} disagrees with allowed_targets",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn goal_state_transition_to_accepts_exactly_the_table() {
+        for from in ALL_GOAL_STATES {
+            for to in ALL_GOAL_STATES {
+                assert_eq!(
+                    from.transition_to(to).is_ok(),
+                    from.can_transition_to(to),
+                    "goal transition {} -> {} disagrees with can_transition_to",
+                    from.as_str(),
+                    to.as_str()
+                );
+            }
+        }
+    }
 }

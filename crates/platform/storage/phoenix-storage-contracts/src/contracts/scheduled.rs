@@ -149,6 +149,30 @@ pub trait ScheduledJobRepository: Send + Sync {
     ) -> Result<ScheduledJobPage>;
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;
     async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()>;
+    /// Atomically replace a job's editable definition and, when `state` is
+    /// set, its lifecycle state. `job.id` selects the row; the repository's
+    /// owner scope decides authorization. Run history, deliveries and
+    /// incidents keyed by the job id are untouched, and `last_run_at` /
+    /// `last_status` are preserved. Returns the row after the update, or
+    /// `None` when the job does not exist in scope.
+    ///
+    /// The whole change is one transaction: a failed write leaves the
+    /// previous row intact. Lifecycle rules (a finished job does not change
+    /// state again) belong to the caller, exactly as they do for
+    /// [`Self::set_scheduled_job_state`]. The default implementation reports
+    /// the capability as unavailable so repositories without mutable job rows
+    /// keep compiling.
+    async fn update_scheduled_job(
+        &self,
+        id: &str,
+        job: &NewScheduledJob,
+        state: Option<JobState>,
+    ) -> Result<Option<ScheduledJob>> {
+        let _ = (id, job, state);
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "this scheduled-job repository does not support updates".into(),
+        ))
+    }
     async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool>;
     async fn remove_scheduled_job(&self, id: &str) -> Result<bool>;
     async fn claim_due_occurrence(

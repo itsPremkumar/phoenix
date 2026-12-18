@@ -345,6 +345,16 @@ test("every swarm verb is locked while one swarm request is in flight", () => {
   assert.doesNotMatch(verbs, /disabled=\{busy\}/);
   // Only the acting swarm says it is working.
   assert.match(verbs, /\{busy \? "Working…" : SWARM_ACTION_LABEL\[a\]\}/);
+  // A verb on a non-acting swarm says why it is locked, rather than looking
+  // like an enabled control that does nothing.
+  assert.match(verbs, /Another swarm's request is still in flight/);
+  // The Abandon control goes through the same guard, so it is locked too.
+  const abandon = component.slice(
+    component.indexOf("Abandon"),
+    component.indexOf("swarmActions(s.status).map"),
+  );
+  assert.ok(abandon.length > 0, "the Abandon control is present");
+  assert.match(abandon, /disabled=\{locked\}/);
 });
 
 test("the work board discloses its 12-card cap and can show the rest", () => {
@@ -360,5 +370,72 @@ test("the work board discloses its 12-card cap and can show the rest", () => {
   );
   assert.match(component, /Show all \$\{col\.items\.length\} cards \(12 shown\)/);
   assert.match(component, /"Show the first 12"/);
+  // The disclosure only appears past the cap: a column of exactly 12 has
+  // nothing hidden, so it must not offer to show more.
+  assert.match(component, /col\.items\.length > 12 && \(/);
+});
+
+// ── UX6-5: the agent inbox must not turn a failed read into a zero ─────────
+
+test("the agent inbox never renders a failed or loading read as a zero or an empty state", () => {
+  const start = component.indexOf("function InboxPanel");
+  assert.ok(start > 0, "InboxPanel is present");
+  const inbox = component.slice(start);
+
+  // A count is a measurement: "(…)" while reading, "(?)" after a failure -
+  // never "(0)", which claims the server reported an empty list.
+  assert.match(inbox, /Who's in this chat \(\{readCount\(roster\)\}\)/);
+  assert.match(inbox, /Inbox: \{who\} \(\{readCount\(msgs\)\}\)/);
+
+  // A failed roster read keeps its reason on screen and can be retried.
+  assert.match(inbox, /loading=\{roster\.status === "loading"\}/);
+  assert.match(inbox, /error=\{roster\.status === "error"/);
+  assert.match(inbox, /onRetry=\{loadRoster\}/);
+
+  // Same for the mailbox: failure stays failure, with a retry for that agent.
+  assert.match(inbox, /error=\{msgs\.status === "error"/);
+  assert.match(inbox, /onRetry=\{\(\) => loadInbox\(who\)\}/);
+
+  // "Nobody registered yet" and "No messages" are claims about a SUCCESSFUL
+  // read that returned nothing - only reachable through a measured empty.
+  assert.match(inbox, /empty=\{roster\.status === "ready" && roster\.value\.length === 0\}/);
+  assert.match(inbox, /empty=\{msgs\.status === "ready" && msgs\.value\.length === 0\}/);
+});
+
+// ── UX6-7: a failed group-room read must not stick without a retry ─────────
+
+test("a failed group-room read stays a failure, offers Retry, and a later success clears it", () => {
+  const start = component.indexOf("const loadGroupMessages = async");
+  const end = component.indexOf("const tabCount");
+  assert.ok(start > 0 && end > start, "the group room read block is present");
+  const block = component.slice(start, end);
+
+  // One read path serves the first open and every retry.
+  assert.match(block, /const loadGroupMessages = async \(name: string\)/);
+  // A null (failed) read is not "loaded": reopening asks the server again
+  // instead of leaving the room stuck on the old error.
+  assert.match(block, /groupMsgs\[name\] == null/);
+  // A success writes the list AND clears the failure that preceded it.
+  assert.match(block, /setGroupMsgError\(\(prev\) => \(\{ \.\.\.prev, \[name\]: null \}\)\)/);
+  // The error branch is actionable, not just red text.
+  assert.match(component, /onClick=\{\(\) => void loadGroupMessages\(g\.name\)\}/);
+});
+
+// ── UX6-15: one card move locks every arrow, and says why ──────────────────
+
+test("the work board locks every card's arrows while one move is saving, and says why", () => {
+  const start = component.indexOf("function KanbanBoard");
+  const end = component.indexOf("function InboxPanel");
+  assert.ok(start > 0 && end > start, "KanbanBoard is present");
+  const board = component.slice(start, end);
+
+  // `move` refuses every second press (`if (busyCard) return;`), so an arrow
+  // left enabled on another card would silently drop the click.
+  assert.match(board, /if \(busyCard\) return;/);
+  assert.match(board, /const locked = busyCard !== null;/);
+  assert.match(board, /disabled=\{!back \|\| locked\}/);
+  assert.match(board, /disabled=\{!fwd \|\| locked\}/);
+  // The lock is explained, not just applied.
+  assert.match(board, /Another card's move is still saving/);
 });
 

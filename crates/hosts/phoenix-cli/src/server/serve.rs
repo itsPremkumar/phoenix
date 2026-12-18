@@ -115,16 +115,110 @@ async fn run_bounded<T>(
 /// call; cap the fan-out so a busy room cannot exhaust provider connections.
 const MAX_CONCURRENT_MENTION_REPLIES: usize = 4;
 
+/// Result of [`run_admitted`]. The variants keep "never admitted" and "timed
+/// out" distinguishable so a caller can log the real failure class instead of
+/// collapsing both into `None`.
+#[derive(Debug, PartialEq, Eq)]
+enum AdmittedCall<T> {
+    Ran(T),
+    NotAdmitted,
+    TimedOut,
+}
+
 /// Run `work` only after admission (at most the semaphore's permits at once)
-/// and bound it by `timeout`. `None` means the call was not admitted or timed
-/// out; callers fall back to their non-model reply.
+/// and bound it by `timeout`.
 async fn run_admitted<T>(
     admission: Arc<tokio::sync::Semaphore>,
     timeout: Duration,
     work: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    let _permit = admission.acquire_owned().await.ok()?;
-    tokio::time::timeout(timeout, work).await.ok()
+) -> AdmittedCall<T> {
+    let Ok(_permit) = admission.acquire_owned().await else {
+        return AdmittedCall::NotAdmitted;
+    };
+    match tokio::time::timeout(timeout, work).await {
+        Ok(value) => AdmittedCall::Ran(value),
+        Err(_) => AdmittedCall::TimedOut,
+    }
+}
+
+/// Why a mention reply fell back to a non-model answer. A closed set so the
+/// WARN log and the room-visible fallback name the same failure instead of
+/// claiming the mention is being processed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MentionFailure {
+    NoModel,
+    NotAdmitted,
+    TimedOut,
+    Provider,
+    EmptyResponse,
+}
+
+impl MentionFailure {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NoModel => "no_model",
+            Self::NotAdmitted => "not_admitted",
+            Self::TimedOut => "timeout",
+            Self::Provider => "provider_error",
+            Self::EmptyResponse => "empty_response",
+        }
+    }
+
+    fn room_reason(self) -> &'static str {
+        match self {
+            Self::NoModel => "no model is configured",
+            Self::NotAdmitted => "the reply could not be admitted",
+            Self::TimedOut => "the model call timed out",
+            Self::Provider => "the model call failed",
+            Self::EmptyResponse => "the model returned no text",
+        }
+    }
+}
+
+/// The provider an error names, when it carries one. Kept pure so the WARN
+/// field contract is testable without a live router.
+fn provider_of(error: &phoenix_core::PhoenixError) -> &str {
+    match error {
+        phoenix_core::PhoenixError::Provider { provider, .. }
+        | phoenix_core::PhoenixError::RateLimited { provider, .. } => provider.as_str(),
+        _ => "unresolved",
+    }
+}
+
+/// Log a mention that produced no model answer. The message content is never
+/// logged; the ids and the failure class are enough to correlate the event.
+fn log_mention_failure(
+    failure: MentionFailure,
+    error: Option<&phoenix_core::PhoenixError>,
+    model_id: &str,
+    room: &str,
+    bot: &str,
+    message_id: &str,
+) {
+    let provider = error.map_or("unresolved", provider_of);
+    let error_class = error.map_or("none", |error| error.class().as_str());
+    let error_text = error.map_or_else(String::new, ToString::to_string);
+    tracing::warn!(
+        provider,
+        model = model_id,
+        room,
+        bot,
+        message = message_id,
+        failure = failure.as_str(),
+        error_class,
+        error = %error_text,
+        "mention reply produced no model answer; posting an honest fallback"
+    );
+}
+
+/// The room-visible answer when the model call did not produce text. It must
+/// never claim the mention is being processed: nothing is running once this
+/// reply is posted.
+fn mention_fallback_reply(sender: &str, persona: &str, failure: MentionFailure) -> String {
+    format!(
+        "@{sender} {persona} could not answer this mention: {}. Nothing is running in the background.",
+        failure.room_reason()
+    )
 }
 
 /// Restart reason for a terminated collaboration watcher, if any. Kept pure
@@ -559,12 +653,21 @@ async fn run_startup(
                 use phoenix_messages::MessagesPluginRepository;
                 let id = format!("msg-{}", uuid::Uuid::new_v4());
                 let msg = phoenix_messages::ChatMessage::new(&id, &s, &c, "system").in_room(&r);
-                let _ = repo.save_message(&msg).await;
-                tracing::info!(
-                    room = %r,
-                    sender = %s,
-                    "dispatched cross-plugin message notification"
-                );
+                match repo.save_message(&msg).await {
+                    Ok(()) => tracing::info!(
+                        room = %r,
+                        sender = %s,
+                        message = %id,
+                        "dispatched cross-plugin message notification"
+                    ),
+                    Err(error) => tracing::error!(
+                        room = %r,
+                        sender = %s,
+                        message = %id,
+                        %error,
+                        "could not persist the cross-plugin message notification"
+                    ),
+                }
             });
         });
     let bot_repo = Arc::new(
@@ -595,7 +698,18 @@ async fn run_startup(
                     .unwrap_or_else(|| bot.clone());
                 let model_id = router.default_model().unwrap_or_default().to_string();
                 let mut reply_text = String::new();
-                if !model_id.is_empty() {
+                let mut failure = None;
+                if model_id.is_empty() {
+                    failure = Some(MentionFailure::NoModel);
+                    log_mention_failure(
+                        MentionFailure::NoModel,
+                        None,
+                        &model_id,
+                        &room,
+                        &bot,
+                        &dispatch.message_id,
+                    );
+                } else {
                     let prompt = format!(
                         "You are specialist bot {persona} in room #{room}. {sender} mentioned you with:\n\"{content}\"\n\nWrite a concise, helpful response (under 100 words)."
                     );
@@ -604,20 +718,64 @@ async fn run_startup(
                         vec![phoenix_core::Message::user(prompt)],
                     )
                     .with_max_tokens(512);
-                    if let Some(Ok(resp)) = run_admitted(
+                    match run_admitted(
                         admission,
                         mention_timeout,
                         router.complete_auxiliary(&req, Some(model_id.as_str())),
                     )
                     .await
                     {
-                        reply_text = resp.content.trim().to_string();
+                        AdmittedCall::Ran(Ok(resp)) => {
+                            reply_text = resp.content.trim().to_string();
+                            if reply_text.is_empty() {
+                                failure = Some(MentionFailure::EmptyResponse);
+                                log_mention_failure(
+                                    MentionFailure::EmptyResponse,
+                                    None,
+                                    &model_id,
+                                    &room,
+                                    &bot,
+                                    &dispatch.message_id,
+                                );
+                            }
+                        }
+                        AdmittedCall::Ran(Err(error)) => {
+                            log_mention_failure(
+                                MentionFailure::Provider,
+                                Some(&error),
+                                &model_id,
+                                &room,
+                                &bot,
+                                &dispatch.message_id,
+                            );
+                            failure = Some(MentionFailure::Provider);
+                        }
+                        AdmittedCall::TimedOut => {
+                            log_mention_failure(
+                                MentionFailure::TimedOut,
+                                None,
+                                &model_id,
+                                &room,
+                                &bot,
+                                &dispatch.message_id,
+                            );
+                            failure = Some(MentionFailure::TimedOut);
+                        }
+                        AdmittedCall::NotAdmitted => {
+                            log_mention_failure(
+                                MentionFailure::NotAdmitted,
+                                None,
+                                &model_id,
+                                &room,
+                                &bot,
+                                &dispatch.message_id,
+                            );
+                            failure = Some(MentionFailure::NotAdmitted);
+                        }
                     }
                 }
-                if reply_text.is_empty() {
-                    reply_text = format!(
-                        "@{sender} Acknowledged by {persona}: processing \"{content}\" in #{room}."
-                    );
+                if let Some(failure) = failure {
+                    reply_text = mention_fallback_reply(&sender, &persona, failure);
                 }
                 let msg = phoenix_messages::ChatMessage::new("pending", &bot, &reply_text, "bot_reply")
                     .in_room(&room);
@@ -2267,6 +2425,43 @@ fn spawn_cron_scheduler(
 
 const SCHEDULED_JOB_DETAIL_BYTES: usize = 2_000;
 
+/// Record a claimed occurrence's terminal outcome. A failed write leaves the
+/// occurrence in flight (reconciliation later marks it interrupted), so the
+/// failure is logged with the job, occurrence, outcome and run id instead of
+/// being discarded.
+async fn finish_scheduled_occurrence(
+    scheduler: &phoenix_scheduler::Scheduler,
+    job_id: &str,
+    occurrence: &str,
+    outcome: &str,
+    run_id: Option<&str>,
+    detail: &str,
+) {
+    if let Err(error) = scheduler
+        .finish(job_id, occurrence, outcome, run_id, Some(detail))
+        .await
+    {
+        log_scheduled_finish_failure(job_id, occurrence, outcome, run_id, &error);
+    }
+}
+
+fn log_scheduled_finish_failure(
+    job_id: &str,
+    occurrence: &str,
+    outcome: &str,
+    run_id: Option<&str>,
+    error: &phoenix_core::PhoenixError,
+) {
+    tracing::error!(
+        job = job_id,
+        occurrence,
+        outcome,
+        run_id = run_id.unwrap_or("none"),
+        %error,
+        "the scheduled-jobs worker could not record the occurrence outcome; the occurrence stays in flight until reconciliation"
+    );
+}
+
 fn spawn_scheduled_jobs_worker(
     scheduler: phoenix_scheduler::Scheduler,
     agent: phoenix_agent::AgentRunner,
@@ -2330,9 +2525,15 @@ fn spawn_scheduled_jobs_worker(
                                         let detail =
                                             format!("could not build the job prompt: {error}");
                                         tracing::warn!(job = %job.id, %error, "scheduled job prompt build failed");
-                                        let _ = scheduler
-                                            .finish(&job.id, &occurrence.instant, "failed", None, Some(detail.as_str()))
-                                            .await;
+                                        finish_scheduled_occurrence(
+                                            &scheduler,
+                                            &job.id,
+                                            &occurrence.instant,
+                                            "failed",
+                                            None,
+                                            &detail,
+                                        )
+                                        .await;
                                         continue;
                                     }
                                 };
@@ -2348,9 +2549,15 @@ fn spawn_scheduled_jobs_worker(
                                 .await
                                 {
                                     tracing::warn!(job = %job.id, %error, "scheduled job thread could not be created");
-                                    let _ = scheduler
-                                        .finish(&job.id, &occurrence.instant, "failed", None, Some(error.as_str()))
-                                        .await;
+                                    finish_scheduled_occurrence(
+                                        &scheduler,
+                                        &job.id,
+                                        &occurrence.instant,
+                                        "failed",
+                                        None,
+                                        error.as_str(),
+                                    )
+                                    .await;
                                     continue;
                                 }
                                 let turn_cancellation = tokio_util::sync::CancellationToken::new();
@@ -2409,15 +2616,15 @@ fn spawn_scheduled_jobs_worker(
                                 } else {
                                     tracing::warn!(job = %job.id, outcome, "scheduled job turn did not complete successfully");
                                 }
-                                let _ = scheduler
-                                    .finish(
-                                        &job.id,
-                                        &occurrence.instant,
-                                        outcome,
-                                        run_id.as_deref(),
-                                        Some(bounded_text(&detail, SCHEDULED_JOB_DETAIL_BYTES).as_str()),
-                                    )
-                                    .await;
+                                finish_scheduled_occurrence(
+                                    &scheduler,
+                                    &job.id,
+                                    &occurrence.instant,
+                                    outcome,
+                                    run_id.as_deref(),
+                                    &bounded_text(&detail, SCHEDULED_JOB_DETAIL_BYTES),
+                                )
+                                .await;
                                 if outcome == "interrupted" {
                                     break;
                                 }
@@ -4231,11 +4438,98 @@ mod bounded_work_tests {
             std::future::pending::<u8>(),
         )
         .await;
-        assert_eq!(result, None);
+        assert_eq!(result, AdmittedCall::TimedOut);
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "the mention call is bounded"
         );
+    }
+
+    #[tokio::test]
+    async fn a_closed_admission_queue_is_not_reported_as_a_timeout() {
+        let admission = Arc::new(tokio::sync::Semaphore::new(1));
+        admission.close();
+        let result = run_admitted(admission, Duration::from_secs(30), async { 7u8 }).await;
+        assert_eq!(result, AdmittedCall::NotAdmitted);
+    }
+
+    #[tokio::test]
+    async fn a_provider_error_is_preserved_for_the_caller() {
+        let admission = Arc::new(tokio::sync::Semaphore::new(1));
+        let result = run_admitted(admission, Duration::from_secs(30), async {
+            Err::<u8, phoenix_core::PhoenixError>(phoenix_core::PhoenixError::provider(
+                "acme",
+                "upstream exploded",
+            ))
+        })
+        .await;
+        match result {
+            AdmittedCall::Ran(Err(error)) => {
+                assert_eq!(error.class(), phoenix_core::ErrorClass::Provider);
+                assert_eq!(provider_of(&error), "acme");
+            }
+            other => panic!("the provider error must reach the caller, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_mention_fallback_never_claims_processing() {
+        for failure in [
+            MentionFailure::NoModel,
+            MentionFailure::NotAdmitted,
+            MentionFailure::TimedOut,
+            MentionFailure::Provider,
+            MentionFailure::EmptyResponse,
+        ] {
+            let reply = mention_fallback_reply("Ada", "Iris (engineer)", failure);
+            assert!(reply.contains("could not answer"), "{reply}");
+            assert!(!reply.contains("Acknowledged"), "{reply}");
+            assert!(!reply.contains("processing"), "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_failed_mention_log_names_the_context_and_failure_class() {
+        let error = phoenix_core::PhoenixError::provider("acme", "upstream exploded");
+        let events = phoenix_observability::capture(|| {
+            log_mention_failure(
+                MentionFailure::Provider,
+                Some(&error),
+                "model-x",
+                "room-1",
+                "bot-7",
+                "msg-3",
+            );
+        });
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].level, tracing::Level::WARN);
+        assert_eq!(events[0].fields["provider"], "acme");
+        assert_eq!(events[0].fields["model"], "model-x");
+        assert_eq!(events[0].fields["room"], "room-1");
+        assert_eq!(events[0].fields["bot"], "bot-7");
+        assert_eq!(events[0].fields["message"], "msg-3");
+        assert_eq!(events[0].fields["failure"], "provider_error");
+        assert_eq!(events[0].fields["error_class"], "provider");
+    }
+
+    #[test]
+    fn a_failed_scheduled_finish_log_names_the_occurrence_and_outcome() {
+        let error = phoenix_core::PhoenixError::Storage("write failed".into());
+        let events = phoenix_observability::capture(|| {
+            log_scheduled_finish_failure(
+                "job-1",
+                "2026-12-18T10:00:00Z",
+                "succeeded",
+                Some("run-9"),
+                &error,
+            );
+        });
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].level, tracing::Level::ERROR);
+        assert_eq!(events[0].fields["job"], "job-1");
+        assert_eq!(events[0].fields["occurrence"], "2026-12-18T10:00:00Z");
+        assert_eq!(events[0].fields["outcome"], "succeeded");
+        assert_eq!(events[0].fields["run_id"], "run-9");
     }
 
     #[tokio::test]
@@ -4256,7 +4550,7 @@ mod bounded_work_tests {
             "the second call must wait for admission"
         );
         drop(held);
-        assert_eq!(waiting.await.expect("task"), Some(7));
+        assert_eq!(waiting.await.expect("task"), AdmittedCall::Ran(7));
     }
 
     #[tokio::test]

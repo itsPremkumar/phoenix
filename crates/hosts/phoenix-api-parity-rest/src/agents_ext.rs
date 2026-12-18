@@ -277,6 +277,41 @@ async fn check_definitions(
     }))
 }
 
+/// Whether a failed create lost the `UNIQUE(owner, name)` race.
+///
+/// The SurrealDB repository surfaces an index violation as a storage error
+/// whose message names the conflicting index ("already contains" / "unique");
+/// some callers pre-check and return an `Invalid` "already exists" instead.
+/// Matching here turns both into a 409 rather than the 500 the generic
+/// `map_error` would produce.
+fn is_duplicate_bot_error(error: &PhoenixError) -> bool {
+    match error {
+        PhoenixError::Invalid(message) => message.contains("already exists"),
+        PhoenixError::Conflict(_) => true,
+        PhoenixError::Storage(message) => {
+            let message = message.to_ascii_lowercase();
+            message.contains("already contains") || message.contains("unique")
+        }
+        _ => false,
+    }
+}
+
+/// The 409 body for an occupied name, naming the way out when the occupant is
+/// an archived row: `DELETE /api/agents/{name}` purges it.
+async fn name_taken(state: &AppState, principal: &Principal, name: &str) -> Response {
+    let archived = match bot_repository(state, principal).get_bot_by_name(name).await {
+        Ok(Some(bot)) => bot.archived_at.is_some() || bot.state == "archived",
+        _ => false,
+    };
+    if archived {
+        conflict(format!(
+            "agent `{name}` is archived; DELETE /api/agents/{name} frees the name before re-creating it"
+        ))
+    } else {
+        conflict(format!("agent definition `{name}` already exists"))
+    }
+}
+
 async fn create_definition(
     State(state): State<AppState>,
     principal: Principal,
@@ -427,8 +462,8 @@ async fn create_definition(
             Ok(response) => created(response),
             Err(error) => map_error(error),
         },
-        Err(PhoenixError::Invalid(message)) if message.contains("already exists") => {
-            conflict(format!("agent definition `{normalized}` already exists"))
+        Err(error) if is_duplicate_bot_error(&error) => {
+            name_taken(&state, &principal, &normalized).await
         }
         Err(error) => map_error(error),
     }
@@ -662,16 +697,17 @@ async fn delete_definition(
     let name = normalized_name(&name);
     let repository = bot_repository(&state, &principal);
     match repository.get_bot_by_name(&name).await {
-        Ok(Some(bot)) if is_custom_agent(&bot) && bot.archived_at.is_none() => {
+        // DELETE is a delete: the row and its name-keyed dependents go, so the
+        // name is free afterwards. Archiving kept the UNIQUE(owner, name) row
+        // behind with no unarchive route, which made the name unusable.
+        // Archived rows are purged too - that is the way out of an archive.
+        Ok(Some(bot)) if is_custom_agent(&bot) => {
             match repository
-                .archive_bot(
-                    &bot.id,
-                    "custom agent deleted through management API",
-                    &crate::memory_owner_for_principal(&principal),
-                )
+                .delete_bot(&bot.id, &crate::memory_owner_for_principal(&principal))
                 .await
             {
-                Ok(_) => ok(json!({"name": name, "deleted": true, "archived": true})),
+                Ok(true) => ok(json!({"name": name, "deleted": true})),
+                Ok(false) => not_found(format!("agent definition `{name}`")),
                 Err(error) => map_error(error),
             }
         }
@@ -732,5 +768,40 @@ async fn legacy_update(
             ok(record_json(&record))
         }
         Err(response) => response,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_index_failures_are_name_conflicts_not_server_errors() {
+        // The repository surfaces the UNIQUE(owner, name) violation as a
+        // storage error naming the index.
+        assert!(is_duplicate_bot_error(&PhoenixError::Storage(
+            "Database index `bot_owner_name` already contains [owner, coder]".into()
+        )));
+        assert!(is_duplicate_bot_error(&PhoenixError::Storage(
+            "the unique index rejected the row".into()
+        )));
+        // A caller that pre-checks reports it as invalid input.
+        assert!(is_duplicate_bot_error(&PhoenixError::Invalid(
+            "bot `coder` already exists".into()
+        )));
+        assert!(is_duplicate_bot_error(&PhoenixError::Conflict(
+            "name taken".into()
+        )));
+        // Unrelated failures stay server errors.
+        assert!(!is_duplicate_bot_error(&PhoenixError::Storage(
+            "connection reset by peer".into()
+        )));
+        assert!(!is_duplicate_bot_error(&PhoenixError::NotFound {
+            entity: "bot",
+            id: "coder".into(),
+        }));
+        assert!(!is_duplicate_bot_error(&PhoenixError::Invalid(
+            "`name` must be 1-64 characters".into()
+        )));
     }
 }

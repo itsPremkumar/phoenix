@@ -17,7 +17,7 @@ export type { StatusBadgeProps } from "./StatusBadge";
 export { StatusDot } from "./StatusDot";
 export type { StatusDotProps, StatusDotStatus } from "./StatusDot";
 
-export { Tabs } from "./Tabs";
+export { Tabs, TabCount } from "./Tabs";
 export type { TabItem, TabsProps } from "./Tabs";
 
 export { Toolbar } from "./Toolbar";

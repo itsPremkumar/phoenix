@@ -75,7 +75,9 @@ impl MessagesService {
 
     pub async fn create_room(&self, name: &str, members: Vec<String>) -> Result<GroupRoom> {
         let room = GroupRoom::new(name, members);
-        self.repository.save_room(&room).await?;
+        // Insert-only: a duplicate name conflicts instead of rewriting the
+        // existing room's status or membership.
+        self.repository.create_room(&room).await?;
 
         let act = RoomActivity::new(
             name,

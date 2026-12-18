@@ -7,6 +7,7 @@ pub mod bundled;
 mod library;
 pub mod scoring;
 pub mod trust;
+pub mod workspace;
 
 pub use activation::{ActivationBlock, ActivationCriteria, ActivationError};
 pub use bundled::{bundled_names, bundled_skills, bundled_skills_with_rejects, is_bundled_path};
@@ -94,6 +95,8 @@ pub enum SkillError {
     Io(#[from] std::io::Error),
     #[error("invalid skill manifest: {0}")]
     Invalid(String),
+    #[error("invalid bot id for a skills workspace: `{0}`")]
+    InvalidBotId(String),
 }
 
 fn unquote(value: &str) -> String {
@@ -116,7 +119,11 @@ pub fn discover_skills(dirs: &[PathBuf]) -> Vec<Skill> {
             },
         })
         .collect();
-    discover_skills_in(&roots, &SkillTrustPolicy::standard())
+    discover_roots(
+        &roots,
+        &SkillTrustPolicy::standard(),
+        Some(workspace::BOT_SKILLS_DIR),
+    )
 }
 
 pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
@@ -134,6 +141,14 @@ pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
 }
 
 pub fn discover_skills_in(roots: &[SkillRoot], policy: &SkillTrustPolicy) -> Vec<Skill> {
+    discover_roots(roots, policy, None)
+}
+
+fn discover_roots(
+    roots: &[SkillRoot],
+    policy: &SkillTrustPolicy,
+    reserved_top_level: Option<&str>,
+) -> Vec<Skill> {
     let mut skills: Vec<Skill> = Vec::new();
     let mut remaining_entries = MAX_DISCOVERY_ENTRIES;
     for root in roots {
@@ -147,6 +162,7 @@ pub fn discover_skills_in(roots: &[SkillRoot], policy: &SkillTrustPolicy) -> Vec
             0,
             &mut remaining_entries,
             &mut skills,
+            reserved_top_level,
         );
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -167,6 +183,7 @@ fn walk_dir(
     depth: usize,
     remaining_entries: &mut usize,
     out: &mut Vec<Skill>,
+    reserved_top_level: Option<&str>,
 ) {
     if depth > MAX_DISCOVERY_DEPTH || *remaining_entries == 0 {
         return;
@@ -197,10 +214,15 @@ fn walk_dir(
         }
         let path = entry.path();
         if path.is_dir() {
-            if path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with('.'))
+            let reserved = depth == 0
+                && reserved_top_level.is_some_and(|reserved| {
+                    path.file_name().and_then(|name| name.to_str()) == Some(reserved)
+                });
+            if reserved
+                || path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with('.'))
             {
                 continue;
             }
@@ -210,7 +232,15 @@ fn walk_dir(
                     out.push(skill);
                 }
             } else {
-                walk_dir(&path, source, policy, depth + 1, remaining_entries, out);
+                walk_dir(
+                    &path,
+                    source,
+                    policy,
+                    depth + 1,
+                    remaining_entries,
+                    out,
+                    None,
+                );
             }
         } else if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md")
             && regular_file(&path)

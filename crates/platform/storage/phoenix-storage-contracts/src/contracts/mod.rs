@@ -247,7 +247,8 @@ pub use self::rsi::RecordedPrediction;
 pub use self::run_repository::RunRepository;
 pub use self::runtime_config::{RuntimeConfigAuditRow, RuntimeConfigRow};
 pub use self::runtime_config_repository::{
-    redact_secrets_in_value, RuntimeConfigRepository, REDACTED_SECRET,
+    redact_secrets_in_value, redact_secrets_keeping_redacted, RuntimeConfigRepository,
+    REDACTED_SECRET,
 };
 pub use self::scheduled::{
     drain_scheduled_jobs, ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob,
@@ -284,7 +285,8 @@ pub use self::workflow::{
     WorkflowTriggerRow, WorkflowWorktreeRow,
 };
 pub use self::workflow_repository::{
-    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowRepository, WorkflowRunUpdate,
+    WorkflowApprovalCommit, WorkflowApprovalCommitOutcome, WorkflowPlanApprovalOutcome,
+    WorkflowRepository, WorkflowRunUpdate,
 };
 pub use self::workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,

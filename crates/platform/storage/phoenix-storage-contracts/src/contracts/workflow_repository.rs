@@ -52,6 +52,17 @@ pub struct WorkflowApprovalCommit<'a> {
     pub update: WorkflowRunUpdate<'a>,
 }
 
+/// What a plan approval did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowPlanApprovalOutcome {
+    /// The draft plan was approved and stamped with the approval time.
+    Approved(WorkflowPlanRow),
+    /// No plan with that workflow id and version exists.
+    NotFound,
+    /// The plan is not a draft; its stored state was left untouched.
+    NotDraft { state: String },
+}
+
 /// What an atomic approval commit did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowApprovalCommitOutcome {
@@ -85,6 +96,16 @@ pub trait WorkflowRepository: Send + Sync {
         workflow_id: &str,
         version: i64,
     ) -> Result<Option<WorkflowPlanRow>>;
+    /// Approve one draft plan version: flip its state to `approved` and
+    /// stamp `approved_at` in one compare-and-set on the stored row. A plan
+    /// that is no longer a draft is refused instead of being re-stamped, so
+    /// an approval always refers to the exact content that was read.
+    async fn approve_workflow_plan(
+        &self,
+        workflow_id: &str,
+        version: i64,
+        approved_at: &str,
+    ) -> Result<WorkflowPlanApprovalOutcome>;
     async fn insert_workflow_run(&self, row: &WorkflowRunRow) -> Result<()>;
     async fn get_workflow_run(&self, id: &str) -> Result<Option<WorkflowRunRow>>;
     async fn list_workflow_runs(

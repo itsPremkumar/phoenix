@@ -25,6 +25,11 @@
  * server's terminal frame (the swarm reached a final verdict, or the server's
  * observation window closed). `onError` carries the real reason so the caller
  * can disclose why it stopped streaming instead of going quiet.
+ *
+ * A resubscription resumes from the last frame id this module saw for the
+ * swarm (`Last-Event-ID`), so a reconnect does not replay the journal. The
+ * server's `error` frame is a real failure, not a change: it is surfaced
+ * through `onError` with the server's message.
  */
 
 import { apiFetch } from "./api-client";
@@ -44,9 +49,45 @@ export interface SwarmEventStreamHandle {
   close: () => void;
 }
 
-/** One SSE frame is an `event: end` terminal declaration. */
-function isEndFrame(frame: string): boolean {
-  return frame.split("\n").some((line) => line.startsWith("event:") && line.slice(6).trim() === "end");
+/**
+ * Last delivered event id per swarm. Kept across subscriptions so the next
+ * connection for the same swarm can send `Last-Event-ID` and resume instead of
+ * replaying up to the server's whole window. Cleared when the server ends the
+ * stream (a terminal swarm has nothing to resume).
+ */
+const resumeCursors = new Map<string, string>();
+
+/** One SSE frame split into the fields this client uses. */
+interface SseFrame {
+  event: string | null;
+  id: string | null;
+  data: string;
+}
+
+function parseFrame(frame: string): SseFrame {
+  let event: string | null = null;
+  let id: string | null = null;
+  const data: string[] = [];
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("id:")) id = line.slice(3).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  }
+  return { event, id, data: data.join("\n") };
+}
+
+/** The server's `error` frame carries `{message}`; anything else is shown as-is. */
+function errorReason(data: string): string {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (parsed && typeof parsed === "object" && "message" in parsed) {
+      const message = (parsed as { message?: unknown }).message;
+      if (typeof message === "string" && message.trim()) return message;
+    }
+  } catch {
+    // Not JSON: fall through and disclose the raw frame body.
+  }
+  return data.trim() || "the swarm event stream reported an error";
 }
 
 export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStreamHandlers): SwarmEventStreamHandle {
@@ -65,8 +106,12 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
 
   void (async () => {
     let response: Response;
+    const cursor = resumeCursors.get(swarmId);
     try {
-      response = await apiFetch(`/swarms/${encodeURIComponent(swarmId)}/events/stream`, { signal: controller.signal });
+      response = await apiFetch(`/swarms/${encodeURIComponent(swarmId)}/events/stream`, {
+        signal: controller.signal,
+        ...(cursor ? { headers: { "Last-Event-ID": cursor } } : {}),
+      });
     } catch (err) {
       fail(errMsg(err));
       return;
@@ -87,11 +132,18 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
         buffer += decoder.decode(value, { stream: true });
         let boundary = buffer.indexOf("\n\n");
         while (boundary !== -1) {
-          const frame = buffer.slice(0, boundary);
+          const frame = parseFrame(buffer.slice(0, boundary));
           buffer = buffer.slice(boundary + 2);
-          if (isEndFrame(frame)) {
+          if (frame.id) resumeCursors.set(swarmId, frame.id);
+          if (frame.event === "end") {
+            // Terminal: a later subscription for this swarm must start fresh.
+            resumeCursors.delete(swarmId);
             close();
             handlers.onEnd();
+            return;
+          }
+          if (frame.event === "error") {
+            fail(errorReason(frame.data));
             return;
           }
           handlers.onEvent();
@@ -103,8 +155,8 @@ export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStream
       return;
     }
     // Clean EOF without an `end` frame: the server closed the observation
-    // window (its own timeout). Treat it like `end` — the caller re-reads and
-    // decides whether anything is still refreshable.
+    // window (its own timeout). Treat it like `end` for the caller's decision,
+    // but keep the cursor: a resubscribe resumes where this window stopped.
     if (!closed) {
       close();
       handlers.onEnd();

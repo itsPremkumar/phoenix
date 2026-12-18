@@ -1,11 +1,440 @@
 use phoenix_core::{Budget, EventId, GoalId, RunId, TaskId, ThreadId};
 use phoenix_storage_surrealdb::engine::value;
+use phoenix_storage_surrealdb::repositories::core::GoalTaskPlanApproval;
 use phoenix_storage_surrealdb::{
-    BotSpec, EventRow, GoalRow, SurrealRepositories, SwarmBudget, SwarmSpec, SwarmStrategy,
-    TaskRow, UsageRecord,
+    BotSpec, EventRow, GoalRecord, GoalRow, SurrealCoreStore, SurrealRepositories, SwarmBudget,
+    SwarmSpec, SwarmStrategy, TaskRecord, TaskRow, UsageRecord,
 };
 use serde_json::json;
-use surrealdb::types::RecordId;
+use std::error::Error;
+use surrealdb::types::{Datetime, RecordId};
+
+fn task_plan_row(owner_id: &str, goal_id: &str, task_id: &str, now: Datetime) -> TaskRecord {
+    TaskRecord {
+        id: RecordId::new("task", task_id),
+        record_id: task_id.to_string(),
+        owner_id: owner_id.to_string(),
+        goal_id: Some(RecordId::new("goal", goal_id)),
+        parent_id: None,
+        title: format!("task {task_id}"),
+        description: None,
+        state: "pending".into(),
+        role: None,
+        priority: 0,
+        acceptance: None,
+        lease_owner: None,
+        lease_expires: None,
+        attempt: 0,
+        max_attempts: 1,
+        model: None,
+        result: None,
+        error: None,
+        started_at: None,
+        ended_at: None,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        assigned_bot: None,
+        cancel_requested: false,
+        owner_agent: None,
+        board_id: String::new(),
+        column_id: String::new(),
+        project_id: None,
+        project_name: None,
+        company_id: None,
+        blocked_reason: None,
+        evidence: None,
+        deadline: None,
+        progress: None,
+        payload: None,
+        created_at: now.clone(),
+        updated_at: now,
+    }
+}
+
+fn statement_count(repositories: &SurrealRepositories, kind: &str) -> u64 {
+    repositories
+        .engine
+        .query_latency_snapshot()
+        .iter()
+        .filter(|row| row.statement_kind == kind)
+        .map(|row| row.count)
+        .sum()
+}
+
+#[tokio::test]
+async fn applying_goal_plan_batches_tasks_dependencies_and_routes() -> Result<(), Box<dyn Error>> {
+    let repositories = SurrealRepositories::open_isolated("alice").await?;
+    let core = SurrealCoreStore::new(repositories.engine.clone());
+    let owner_id = "alice";
+    let goal_id = "batched-goal-plan";
+    let now = Datetime::now();
+    core.create_goal(&GoalRecord {
+        id: RecordId::new("goal", goal_id),
+        record_id: goal_id.to_string(),
+        owner_id: owner_id.to_string(),
+        title: "batched goal plan".into(),
+        description: None,
+        state: "planning".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: now.clone(),
+        updated_at: now.clone(),
+    })
+    .await?;
+
+    let task_a = "batch-task-a";
+    let task_b = "batch-task-b";
+    let task_c = "batch-task-c";
+    let tasks = vec![
+        task_plan_row(owner_id, goal_id, task_a, now.clone()),
+        task_plan_row(owner_id, goal_id, task_b, now.clone()),
+        task_plan_row(owner_id, goal_id, task_c, now.clone()),
+    ];
+    let dependencies = vec![
+        (task_b.to_string(), vec![task_a.to_string()]),
+        (task_c.to_string(), vec![task_b.to_string()]),
+    ];
+    let routes = vec![
+        (
+            task_a.to_string(),
+            task_b.to_string(),
+            r#"{"success":true}"#.to_string(),
+        ),
+        (
+            task_b.to_string(),
+            task_c.to_string(),
+            r#"{"success":true}"#.to_string(),
+        ),
+    ];
+
+    let before_for = statement_count(&repositories, "for");
+    let before_transactions = repositories.engine.transactions_started();
+    core.apply_goal_task_plan(owner_id, goal_id, "{}", &tasks, &dependencies, &routes)
+        .await?;
+    assert_eq!(
+        statement_count(&repositories, "for").saturating_sub(before_for),
+        3
+    );
+    assert_eq!(
+        repositories
+            .engine
+            .transactions_started()
+            .saturating_sub(before_transactions),
+        1
+    );
+
+    let parent = core
+        .get_task_for_owner(task_a, owner_id)
+        .await?
+        .ok_or_else(|| std::io::Error::other("plan omitted its prerequisite task"))?;
+    let dependent = core
+        .get_task_for_owner(task_b, owner_id)
+        .await?
+        .ok_or_else(|| std::io::Error::other("plan omitted its dependent task"))?;
+    assert_eq!(parent.state, "pending");
+    assert_eq!(dependent.state, "waiting_dependency");
+    assert_eq!(core.task_dependencies(task_b).await?.len(), 1);
+    assert_eq!(
+        core.list_goal_task_dependency_edges_for_owner(goal_id, owner_id)
+            .await?
+            .len(),
+        2
+    );
+    let stored_routes = core
+        .list_goal_task_routes_for_owner(goal_id, owner_id)
+        .await?;
+    assert_eq!(stored_routes.len(), 2);
+    assert!(stored_routes.iter().all(|route| !route.resolved));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approving_swarm_plan_batches_replacement_rows_and_edges() -> Result<(), Box<dyn Error>> {
+    let repositories = SurrealRepositories::open_isolated("alice").await?;
+    let core = SurrealCoreStore::new(repositories.engine.clone());
+    let owner_id = "alice";
+    let goal_id = GoalId::new();
+    let goal_key = goal_id.to_string();
+    let now = Datetime::now();
+    core.create_goal(&GoalRecord {
+        id: RecordId::new("goal", goal_key.as_str()),
+        record_id: goal_key.clone(),
+        owner_id: owner_id.to_string(),
+        title: "approved batched plan".into(),
+        description: None,
+        state: "planning".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: now.clone(),
+        updated_at: now.clone(),
+    })
+    .await?;
+    let swarm = repositories
+        .swarms
+        .create_swarm(SwarmSpec {
+            goal_id,
+            strategy: SwarmStrategy::GoalDag,
+            name: None,
+            max_concurrency: 1,
+            budget: None,
+            plan_summary: None,
+            members: &[],
+            actor: "fixture",
+        })
+        .await?;
+
+    let task_a = "approved-task-a";
+    let task_b = "approved-task-b";
+    let task_c = "approved-task-c";
+    let tasks = vec![
+        task_plan_row(owner_id, &goal_key, task_a, now.clone()),
+        task_plan_row(owner_id, &goal_key, task_b, now.clone()),
+        task_plan_row(owner_id, &goal_key, task_c, now),
+    ];
+    let dependencies = vec![
+        (task_b.to_string(), vec![task_a.to_string()]),
+        (task_c.to_string(), vec![task_b.to_string()]),
+    ];
+    let routes = vec![
+        (
+            task_a.to_string(),
+            task_b.to_string(),
+            r#"{"success":true}"#.to_string(),
+        ),
+        (
+            task_b.to_string(),
+            task_c.to_string(),
+            r#"{"success":true}"#.to_string(),
+        ),
+    ];
+    let plan_json = json!({
+        "task_ids": {
+            "first": task_a,
+            "second": task_b,
+            "third": task_c,
+        }
+    })
+    .to_string();
+    let revision = repositories
+        .swarms
+        .propose_swarm_plan(&swarm.id, 0, &plan_json, "batched plan", "fixture")
+        .await?;
+    let before_for = statement_count(&repositories, "for");
+    let before_transactions = repositories.engine.transactions_started();
+    core.apply_goal_task_plan_and_approve_swarm_revision(GoalTaskPlanApproval {
+        owner_id,
+        goal_id: &goal_key,
+        swarm_id: &swarm.id,
+        revision_id: &revision.id,
+        reviewer: "fixture-reviewer",
+        note: None,
+        plan_json: &plan_json,
+        tasks: &tasks,
+        dependencies: &dependencies,
+        routes: &routes,
+    })
+    .await?;
+    assert_eq!(
+        statement_count(&repositories, "for").saturating_sub(before_for),
+        3
+    );
+    assert_eq!(
+        repositories
+            .engine
+            .transactions_started()
+            .saturating_sub(before_transactions),
+        1
+    );
+
+    let approved_revisions = repositories
+        .swarms
+        .list_swarm_plan_revisions(&swarm.id, 10)
+        .await?;
+    assert!(approved_revisions
+        .iter()
+        .any(|row| row.id == revision.id && row.state == "approved"));
+    assert_eq!(core.task_dependencies(task_b).await?.len(), 1);
+    assert_eq!(
+        core.list_goal_task_routes_for_owner(&goal_key, owner_id)
+            .await?
+            .len(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_plan_replacement_rolls_back_before_batched_retry() -> Result<(), Box<dyn Error>> {
+    let repositories = SurrealRepositories::open_isolated("alice").await?;
+    let core = SurrealCoreStore::new(repositories.engine.clone());
+    let owner_id = "alice";
+    let goal_id = GoalId::new();
+    let goal_key = goal_id.to_string();
+    let now = Datetime::now();
+    core.create_goal(&GoalRecord {
+        id: RecordId::new("goal", goal_key.as_str()),
+        record_id: goal_key.clone(),
+        owner_id: owner_id.to_string(),
+        title: "plan replacement rollback".into(),
+        description: None,
+        state: "planning".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: now.clone(),
+        updated_at: now.clone(),
+    })
+    .await?;
+    let swarm = repositories
+        .swarms
+        .create_swarm(SwarmSpec {
+            goal_id,
+            strategy: SwarmStrategy::GoalDag,
+            name: None,
+            max_concurrency: 1,
+            budget: None,
+            plan_summary: None,
+            members: &[],
+            actor: "fixture",
+        })
+        .await?;
+
+    let old_task_a = "rollback-old-task-a";
+    let old_task_b = "rollback-old-task-b";
+    let initial_tasks = vec![
+        task_plan_row(owner_id, &goal_key, old_task_a, now.clone()),
+        task_plan_row(owner_id, &goal_key, old_task_b, now.clone()),
+    ];
+    let initial_dependencies = vec![(old_task_b.to_string(), vec![old_task_a.to_string()])];
+    let no_routes = Vec::new();
+    let initial_plan = json!({
+        "task_ids": {
+            "first": old_task_a,
+            "second": old_task_b,
+        }
+    })
+    .to_string();
+    let initial_revision = repositories
+        .swarms
+        .propose_swarm_plan(&swarm.id, 0, &initial_plan, "initial plan", "fixture")
+        .await?;
+    core.apply_goal_task_plan_and_approve_swarm_revision(GoalTaskPlanApproval {
+        owner_id,
+        goal_id: &goal_key,
+        swarm_id: &swarm.id,
+        revision_id: &initial_revision.id,
+        reviewer: "fixture-reviewer",
+        note: None,
+        plan_json: &initial_plan,
+        tasks: &initial_tasks,
+        dependencies: &initial_dependencies,
+        routes: &no_routes,
+    })
+    .await?;
+
+    let new_task_a = "rollback-new-task-a";
+    let new_task_b = "rollback-new-task-b";
+    let replacement_tasks = vec![
+        task_plan_row(owner_id, &goal_key, new_task_a, now.clone()),
+        task_plan_row(owner_id, &goal_key, new_task_b, now),
+    ];
+    let replacement_dependencies = vec![(new_task_b.to_string(), vec![new_task_a.to_string()])];
+    let replacement_plan = json!({
+        "task_ids": {
+            "first": new_task_a,
+            "second": new_task_b,
+        }
+    })
+    .to_string();
+    let revision = repositories
+        .swarms
+        .propose_swarm_plan(
+            &swarm.id,
+            1,
+            &replacement_plan,
+            "replacement plan",
+            "fixture",
+        )
+        .await?;
+    let invalid_plan = json!({ "task_ids": { "first": "different-task" } }).to_string();
+    let rejected = core
+        .apply_goal_task_plan_and_approve_swarm_revision(GoalTaskPlanApproval {
+            owner_id,
+            goal_id: &goal_key,
+            swarm_id: &swarm.id,
+            revision_id: &revision.id,
+            reviewer: "fixture-reviewer",
+            note: None,
+            plan_json: &invalid_plan,
+            tasks: &replacement_tasks,
+            dependencies: &replacement_dependencies,
+            routes: &no_routes,
+        })
+        .await;
+    assert!(rejected.is_err());
+    assert!(core
+        .get_task_for_owner(old_task_a, owner_id)
+        .await?
+        .is_some());
+    assert!(core
+        .get_task_for_owner(old_task_b, owner_id)
+        .await?
+        .is_some());
+    assert_eq!(core.task_dependencies(old_task_b).await?.len(), 1);
+    assert!(repositories
+        .swarms
+        .list_swarm_plan_revisions(&swarm.id, 10)
+        .await?
+        .iter()
+        .any(|row| row.id == revision.id && row.state == "pending"));
+
+    let before_for = statement_count(&repositories, "for");
+    let before_transactions = repositories.engine.transactions_started();
+    core.apply_goal_task_plan_and_approve_swarm_revision(GoalTaskPlanApproval {
+        owner_id,
+        goal_id: &goal_key,
+        swarm_id: &swarm.id,
+        revision_id: &revision.id,
+        reviewer: "fixture-reviewer",
+        note: None,
+        plan_json: &replacement_plan,
+        tasks: &replacement_tasks,
+        dependencies: &replacement_dependencies,
+        routes: &no_routes,
+    })
+    .await?;
+    assert_eq!(
+        statement_count(&repositories, "for").saturating_sub(before_for),
+        2
+    );
+    assert_eq!(
+        repositories
+            .engine
+            .transactions_started()
+            .saturating_sub(before_transactions),
+        1
+    );
+    assert!(core
+        .get_task_for_owner(old_task_a, owner_id)
+        .await?
+        .is_none());
+    assert!(core
+        .get_task_for_owner(old_task_b, owner_id)
+        .await?
+        .is_none());
+    assert!(core
+        .get_task_for_owner(new_task_a, owner_id)
+        .await?
+        .is_some());
+    assert_eq!(core.task_dependencies(new_task_b).await?.len(), 1);
+    Ok(())
+}
 
 async fn goal(repositories: &SurrealRepositories, budget: Option<Budget>) -> GoalId {
     let id = GoalId::new();

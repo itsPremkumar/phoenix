@@ -3387,6 +3387,53 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         Ok(removed)
     }
 
+    async fn clear_owner_memory(&self) -> phoenix_core::Result<Vec<(String, usize)>> {
+        #[derive(Debug, Deserialize, SurrealValue)]
+        struct TierCount {
+            total: i64,
+        }
+
+        let owner = self.repository_owner()?;
+        let mut cleared = Vec::new();
+        // Every tier table carries owner_id, so deleting by owner (instead of
+        // the single `workspace` scope) is what a full clear means. The
+        // repository is owner-scoped by the caller, so this never crosses
+        // tenants. The table names are fixed literals below, never input.
+        for (tier, table) in [
+            ("episodic", "memory_episodic"),
+            ("semantic", "memory_semantic"),
+            ("procedural", "memory_procedural"),
+            ("working", "memory_working"),
+            ("prospective", "memory_prospective"),
+            ("items", "memory_item"),
+            ("vectors", "memory_vector"),
+            ("relations", "memory_rel"),
+        ] {
+            // `RETURN BEFORE` would ship every deleted record (including
+            // embeddings) back just to count it, so count first and delete.
+            // A concurrent writer can shift the reported number; it cannot
+            // narrow what is deleted, which stays owner-wide.
+            let counts: Vec<TierCount> = self
+                .engine
+                .query_with(
+                    &format!("SELECT count() AS total FROM {table} WHERE owner_id = $owner GROUP ALL;"),
+                    vec![("owner", value(owner))],
+                )
+                .await?;
+            self.engine
+                .execute_with(
+                    &format!("DELETE {table} WHERE owner_id = $owner;"),
+                    vec![("owner", value(owner))],
+                )
+                .await?;
+            let removed = counts
+                .first()
+                .map_or(0, |row| usize::try_from(row.total.max(0)).unwrap_or(0));
+            cleared.push((tier.to_string(), removed));
+        }
+        Ok(cleared)
+    }
+
     async fn failure_counts(&self) -> phoenix_core::Result<Vec<(String, usize)>> {
         #[derive(Debug, Deserialize, SurrealValue)]
         struct FailureCount {

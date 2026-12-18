@@ -228,6 +228,18 @@ function textOf(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
+/**
+ * The count a read can honestly display.
+ *
+ * A list seeded to `[]` renders "(0)" while the request is in flight and again
+ * after it failed - a measured-empty claim the server never made. Only a ready
+ * read has a number: a read in flight is "…", a failed one is "?".
+ */
+function readCount(state: ReadState<unknown[]>): string {
+  if (state.status === "ready") return String(state.value.length);
+  return state.status === "loading" ? "…" : "?";
+}
+
 function numberField(row: Record<string, unknown> | null | undefined, key: string): number | null {
   const value = row?.[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -1506,20 +1518,30 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
     }
   };
 
+  /**
+   * Read one room's messages. The first open and every Retry take this same
+   * path, so a retry cannot drift from what the initial read did.
+   */
+  const loadGroupMessages = async (name: string) => {
+    // Clear the old failure first: a success below must not leave it on screen,
+    // and a second failure replaces it with its own reason.
+    setGroupMsgError((prev) => ({ ...prev, [name]: null }));
+    try {
+      const ms = await groupMessages(name);
+      setGroupMsgs((prev) => ({ ...prev, [name]: ms }));
+    } catch (e) {
+      // A failed read is NOT an empty room: say so, with the server's reason.
+      setGroupMsgError((prev) => ({ ...prev, [name]: errMsg(e) }));
+      setGroupMsgs((prev) => ({ ...prev, [name]: null }));
+    }
+  };
+
   const openMessages = async (name: string) => {
     const isOpen = openGroup === name;
     setOpenGroup(isOpen ? null : name);
-    if (!isOpen && groupMsgs[name] === undefined) {
-      try {
-        const ms = await groupMessages(name);
-        setGroupMsgs((prev) => ({ ...prev, [name]: ms }));
-        setGroupMsgError((prev) => ({ ...prev, [name]: null }));
-      } catch (e) {
-        // A failed read is NOT an empty room: say so, with the server's reason.
-        setGroupMsgError((prev) => ({ ...prev, [name]: errMsg(e) }));
-        setGroupMsgs((prev) => ({ ...prev, [name]: null }));
-      }
-    }
+    // `null` is a failed read, not a loaded one: reopening asks again instead
+    // of leaving the room stuck on the old error with no way back.
+    if (!isOpen && groupMsgs[name] == null) await loadGroupMessages(name);
   };
 
   /**
@@ -1657,15 +1679,27 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                           explicit: undefined = not read yet, null = the read
                           produced no list, [] = the room is genuinely quiet. */}
                       {groupMsgError[g.name] ? (
-                        <p className="text-xs text-destructive">
-                          Could not read this room&apos;s messages — {groupMsgError[g.name]}
-                        </p>
+                        <div className="space-y-1">
+                          <p className="text-xs text-destructive">
+                            Could not read this room&apos;s messages — {groupMsgError[g.name]}
+                          </p>
+                          <Btn variant="ghost" onClick={() => void loadGroupMessages(g.name)}>
+                            <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+                          </Btn>
+                        </div>
                       ) : loaded == null ? (
-                        <p className="text-xs text-muted-foreground">
-                          {loaded === undefined
-                            ? "Loading messages…"
-                            : "Messages unavailable — the Gateway did not return this room's history."}
-                        </p>
+                        <div className="space-y-1">
+                          <p className="text-xs text-muted-foreground">
+                            {loaded === undefined
+                              ? "Loading messages…"
+                              : "Messages unavailable — the Gateway did not return this room's history."}
+                          </p>
+                          {loaded === null && (
+                            <Btn variant="ghost" onClick={() => void loadGroupMessages(g.name)}>
+                              <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+                            </Btn>
+                          )}
+                        </div>
                       ) : loaded.length === 0 ? (
                         <p className="text-xs text-muted-foreground">No messages yet — say hello below.</p>
                       ) : (
@@ -1685,6 +1719,8 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                       onSent={async () => {
                         const ms = await groupMessages(g.name);
                         setGroupMsgs((p) => ({ ...p, [g.name]: ms }));
+                        // A successful send+re-read also clears an earlier failure.
+                        setGroupMsgError((p) => ({ ...p, [g.name]: null }));
                       }}
                     />
                     <div className="flex gap-2">
@@ -2653,6 +2689,11 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
     { id: UNMAPPED_COLUMN_ID, label: "Other statuses", hint: "Not shown in the columns above", items: other },
   ].filter((c) => c.items.length > 0 || c.id !== UNMAPPED_COLUMN_ID);
 
+  // `move` accepts one request at a time, so every arrow on every card is
+  // locked while one move saves. A per-card lock left the other cards looking
+  // enabled while their clicks were silently dropped by the guard.
+  const locked = busyCard !== null;
+
   return (
     <div className="rounded-2xl border border-border/60 bg-card p-4">
       <div className="flex items-center gap-2 mb-3">
@@ -2665,6 +2706,11 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
             </span>
           )}
         </p>
+        {locked && (
+          <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
+            <CircleSlash className="size-3" aria-hidden="true" /> Another card's move is still saving; all moves are locked.
+          </span>
+        )}
         <Btn variant="ghost" onClick={load}>
           <RefreshCw className="size-3.5" aria-hidden="true" /> Refresh
         </Btn>
@@ -2679,6 +2725,9 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                 const fwd = nextKanbanStatus(t.status, 1);
                 const busy = busyCard === t.id;
                 const label = t.title || t.id || "(untitled card)";
+                // Another card's save holds the single-move guard; an arrow that
+                // looked enabled here would drop its click, so it says why.
+                const lockedReason = locked && !busy ? "Another card's move is still saving" : null;
                 return (
                 <div key={t.id} className="rounded-lg bg-card border border-border/60 p-2">
                   <p className="text-xs font-medium leading-snug">{label}</p>
@@ -2701,20 +2750,20 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                     <button
                       type="button"
                       onClick={() => move(t, -1)}
-                      disabled={!back || busy}
+                      disabled={!back || locked}
                       className="p-0.5 rounded bg-muted hover:bg-muted/70 disabled:opacity-30"
-                      title={back ? `Move "${label}" back to ${kanbanStatusLabel(back) ?? back}` : "This card is in the first column the board shows"}
-                      aria-label={back ? `Move ${label} back to ${kanbanStatusLabel(back) ?? back}` : `Move ${label} back — not available`}
+                      title={lockedReason ?? (back ? `Move "${label}" back to ${kanbanStatusLabel(back) ?? back}` : "This card is in the first column the board shows")}
+                      aria-label={lockedReason ? `Move ${label} back — ${lockedReason}` : back ? `Move ${label} back to ${kanbanStatusLabel(back) ?? back}` : `Move ${label} back — not available`}
                     >
                       <ChevronLeft className="size-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={() => move(t, 1)}
-                      disabled={!fwd || busy}
+                      disabled={!fwd || locked}
                       className="p-0.5 rounded bg-muted hover:bg-muted/70 disabled:opacity-30"
-                      title={fwd ? `Move "${label}" forward to ${kanbanStatusLabel(fwd) ?? fwd}` : "This card is in the last column the board shows, or its stage is not one the board can move"}
-                      aria-label={fwd ? `Move ${label} forward to ${kanbanStatusLabel(fwd) ?? fwd}` : `Move ${label} forward — not available`}
+                      title={lockedReason ?? (fwd ? `Move "${label}" forward to ${kanbanStatusLabel(fwd) ?? fwd}` : "This card is in the last column the board shows, or its stage is not one the board can move")}
+                      aria-label={lockedReason ? `Move ${label} forward — ${lockedReason}` : fwd ? `Move ${label} forward to ${kanbanStatusLabel(fwd) ?? fwd}` : `Move ${label} forward — not available`}
                     >
                       <ChevronRight className="size-3.5" aria-hidden="true" />
                     </button>
@@ -2749,9 +2798,12 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
 }
 
 function InboxPanel(props: { threadId: string | null; onError: (m: string) => void }) {
-  const [roster, setRoster] = useState<RosterAgent[]>([]);
+  // Both lists are reads, not facts: an array seeded to [] rendered "(0)" and
+  // "Nobody registered yet" / "No messages" while loading and after a failure
+  // - a measured-empty claim the server never made.
+  const [roster, setRoster] = useState<ReadState<RosterAgent[]>>({ status: "loading" });
   const [who, setWho] = useState("");
-  const [msgs, setMsgs] = useState<InboxMessage[]>([]);
+  const [msgs, setMsgs] = useState<ReadState<InboxMessage[]>>({ status: "loading" });
   const [showRegister, setShowRegister] = useState(false);
   const [regName, setRegName] = useState("");
   const [sendTo, setSendTo] = useState("");
@@ -2759,28 +2811,32 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
 
   const loadRoster = async () => {
     if (!props.threadId) return;
+    setRoster({ status: "loading" });
     try {
       const r = await fetchRoster(props.threadId);
-      setRoster(r);
+      setRoster({ status: "ready", value: r });
       const first = r[0];
       if (!who && first) setWho(first.name);
     } catch (e) {
+      setRoster({ status: "error", reason: errMsg(e) });
       props.onError(errMsg(e));
     }
   };
 
   const loadInbox = async (agent: string) => {
     if (!props.threadId || !agent) return;
+    setMsgs({ status: "loading" });
     try {
-      setMsgs(await fetchInbox(props.threadId, agent));
+      setMsgs({ status: "ready", value: await fetchInbox(props.threadId, agent) });
     } catch (e) {
+      setMsgs({ status: "error", reason: errMsg(e) });
       props.onError(errMsg(e));
     }
   };
 
   useEffect(() => {
-    setRoster([]);
-    setMsgs([]);
+    setRoster({ status: "loading" });
+    setMsgs({ status: "loading" });
     setWho("");
     loadRoster();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2791,11 +2847,15 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     if (!who || !threadId) return;
     let live = true;
     void (async () => {
+      setMsgs({ status: "loading" });
       try {
         const result = await fetchInbox(threadId, who);
-        if (live) setMsgs(result);
+        if (live) setMsgs({ status: "ready", value: result });
       } catch (e) {
-        if (live) props.onError(errMsg(e));
+        if (live) {
+          setMsgs({ status: "error", reason: errMsg(e) });
+          props.onError(errMsg(e));
+        }
       }
     })();
     return () => { live = false; };
@@ -2806,11 +2866,14 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
     return <EmptyState title="Pick a chat first" hint="The agent inbox lives inside a conversation." />;
   }
 
+  // The roster is a read: only a ready one has names to offer.
+  const agents = roster.status === "ready" ? roster.value : [];
+
   return (
     <div className="space-y-2">
       <div className="rounded-2xl border border-border/60 bg-card p-4">
         <div className="flex items-center gap-2 mb-2">
-          <p className="text-xs font-semibold flex-1">Who's in this chat ({roster.length})</p>
+          <p className="text-xs font-semibold flex-1">Who's in this chat ({readCount(roster)})</p>
           <Btn variant="ghost" onClick={loadRoster}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
@@ -2824,39 +2887,47 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
             <Btn onClick={() => regName.trim() && props.threadId && registerRosterAgent(props.threadId, regName.trim()).then(() => { setRegName(""); setShowRegister(false); loadRoster(); }).catch((e) => props.onError(errMsg(e)))}>Add</Btn>
           </div>
         )}
-        {roster.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Nobody registered yet — add the agents working here.</p>
-        ) : (
+        <StateBoundary
+          loading={roster.status === "loading"}
+          error={roster.status === "error" ? `The bot roster could not be read: ${roster.reason}` : null}
+          onRetry={loadRoster}
+          empty={roster.status === "ready" && roster.value.length === 0}
+          emptyState={<p className="text-xs text-muted-foreground">Nobody registered yet — add the agents working here.</p>}
+        >
           <div className="flex gap-1.5 flex-wrap">
-            {roster.map((a) => (
+            {agents.map((a) => (
               <button key={a.name} type="button" onClick={() => setWho(a.name)} className={`text-xs px-2.5 py-1.5 rounded-lg border font-medium ${who === a.name ? "border-primary bg-primary/10 text-primary" : "border-border/70 text-muted-foreground hover:text-foreground"}`}>
                 {a.name} — {a.status}
               </button>
             ))}
           </div>
-        )}
+        </StateBoundary>
       </div>
 
       {who && (
         <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
-          <p className="text-xs font-semibold">Inbox: {who} ({msgs.length})</p>
+          <p className="text-xs font-semibold">Inbox: {who} ({readCount(msgs)})</p>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
-            {msgs.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No messages — write one below.</p>
-            ) : (
-              msgs.slice(-20).map((m) => (
+            <StateBoundary
+              loading={msgs.status === "loading"}
+              error={msgs.status === "error" ? `The inbox could not be read: ${msgs.reason}` : null}
+              onRetry={() => loadInbox(who)}
+              empty={msgs.status === "ready" && msgs.value.length === 0}
+              emptyState={<p className="text-xs text-muted-foreground">No messages — write one below.</p>}
+            >
+              {msgs.status === "ready" && msgs.value.slice(-20).map((m) => (
                 <div key={m.id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
                   <span className="font-semibold">{m.from || "?"} → {m.to || "all"}: </span>
                   {m.content.slice(0, 500)}
                   {rowStamp(m.createdAt)}
                 </div>
-              ))
-            )}
+              ))}
+            </StateBoundary>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <select value={sendTo} onChange={(e) => setSendTo(e.target.value)} className={`${inputCls} sm:max-w-40`} aria-label="Send to">
               <option value="">Everyone</option>
-              {roster.filter((a) => a.name !== who).map((a) => (
+              {agents.filter((a) => a.name !== who).map((a) => (
                 <option key={a.name} value={a.name}>{a.name}</option>
               ))}
             </select>

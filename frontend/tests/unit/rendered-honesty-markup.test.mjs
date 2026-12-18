@@ -81,6 +81,14 @@ const a11yStubUrl = stub(
   "export function useFocusTrap() {} export function useScrollLock() {}",
 );
 
+// ui.tsx renders the shared tab pill from primitives/Tabs. The stub file for
+// ui lives under src/lib, where the relative import cannot resolve, so point it
+// at an explicit stub - this suite never exercises the strip.
+const tabsStubUrl = stub(
+  "tabs",
+  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
+);
+
 // ChannelsSection opens with the shared page patterns from the
 // `@/components/patterns` barrel. The real patterns have their own behaviour
 // suite (`page-patterns.test.mjs`); this stub renders the slots the section
@@ -200,6 +208,7 @@ function loadComponent(rel, extraRewrites = {}) {
       // resolve a path alias from a file-backed module, and the whole suite
       // dies with ERR_MODULE_NOT_FOUND before any assertion runs.
       .replace(/from "@\/lib\/a11y"/g, `from "${a11yStubUrl}"`)
+      .replace(/from "\.\/primitives\/Tabs"/g, `from "${tabsStubUrl}"`)
       .replace(/from "@\/lib\/utils"/g, JSON.stringify(stub("utils", `
 export function cn(...parts) { return parts.filter(Boolean).join(" "); }
 `)));

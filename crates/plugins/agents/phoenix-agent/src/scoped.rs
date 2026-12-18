@@ -719,7 +719,393 @@ mod tests {
         let mut third = request(&repositories, directory.path()).await;
         third.bot = Some(plain.id.clone());
         let plain_scoped = runner.scope_for_host_turn(&third).await.unwrap();
-        assert_ne!(plain_scoped.memory_scope(), format!("bot:{}", plain.id));
+        assert_eq!(
+            plain_scoped.memory_scope(),
+            format!("bot:{}", plain.id),
+            "an undeclared bot is private to itself, never silently workspace-scoped"
+        );
+    }
+
+    async fn bot_with_metadata(
+        repositories: &SurrealRepositories,
+        name: &str,
+        metadata: Option<serde_json::Value>,
+    ) -> phoenix_storage_surrealdb::BotRow {
+        repositories
+            .bots
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name,
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: metadata.as_ref(),
+                actor: "operator",
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn specialized_for(
+        runner: &AgentRunner,
+        repositories: &SurrealRepositories,
+        root: &std::path::Path,
+        bot: &phoenix_storage_surrealdb::BotRow,
+    ) -> AgentRunner {
+        let mut turn = request(repositories, root).await;
+        turn.bot = Some(bot.id.clone());
+        runner.scope_for_host_turn(&turn).await.unwrap()
+    }
+
+    /// MEMM-1: `project:<id>` and `shared:<name>` parsed but were never applied
+    /// (only the private variant was), so those bots silently read and wrote
+    /// the workspace scope. Every variant must reach the runner.
+    #[tokio::test]
+    async fn every_declared_memory_scope_variant_is_applied_to_the_turn() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        let cases: [(Option<&str>, Option<&str>); 5] = [
+            (None, None),
+            (Some("bot"), None),
+            (Some("project:alpha"), Some("project:alpha")),
+            (Some("shared:research"), Some("shared:research")),
+            (Some("workspace"), Some("workspace")),
+        ];
+        for (index, (declared, expected)) in cases.into_iter().enumerate() {
+            let metadata = declared
+                .map(|scope| serde_json::json!({"memory_scope": scope}));
+            let bot =
+                bot_with_metadata(&repositories, &format!("variant-bot-{index}"), metadata).await;
+            let scoped = specialized_for(&runner, &repositories, directory.path(), &bot).await;
+            let expected_key = expected
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("bot:{}", bot.id));
+            assert_eq!(
+                scoped.memory_scope(),
+                expected_key,
+                "declared {declared:?} must never be downgraded to another scope"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_codeword_written_in_one_bot_scope_is_invisible_to_another_and_recalled_by_its_owner(
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        let alpha = bot_with_metadata(
+            &repositories,
+            "codeword-alpha",
+            Some(serde_json::json!({"memory_scope": "project:alpha"})),
+        )
+        .await;
+        let beta = bot_with_metadata(
+            &repositories,
+            "codeword-beta",
+            Some(serde_json::json!({"memory_scope": "project:beta"})),
+        )
+        .await;
+        let alpha_turn = specialized_for(&runner, &repositories, directory.path(), &alpha).await;
+        let beta_turn = specialized_for(&runner, &repositories, directory.path(), &beta).await;
+        assert_eq!(alpha_turn.memory_scope(), "project:alpha");
+        assert_eq!(beta_turn.memory_scope(), "project:beta");
+
+        let memory = alpha_turn
+            .memory
+            .as_ref()
+            .expect("the fixture mounts a memory service");
+        memory
+            .remember(
+                phoenix_memory::MemoryType::Semantic,
+                alpha_turn.memory_scope(),
+                "ALPHA-CODEWORD-42",
+            )
+            .await
+            .unwrap();
+
+        let recalled = memory
+            .list_all(alpha_turn.memory_scope(), 10)
+            .await
+            .unwrap();
+        assert!(
+            recalled
+                .iter()
+                .any(|item| item.content.contains("ALPHA-CODEWORD-42")),
+            "the owning bot recalls its own codeword: {recalled:?}"
+        );
+        let leaked = memory.list_all(beta_turn.memory_scope(), 10).await.unwrap();
+        assert!(
+            leaked
+                .iter()
+                .all(|item| !item.content.contains("ALPHA-CODEWORD-42")),
+            "bot B must never see bot A's codeword: {leaked:?}"
+        );
+        let searched = memory
+            .search("ALPHA-CODEWORD-42", Some(beta_turn.memory_scope()), 10)
+            .await
+            .unwrap();
+        assert!(
+            searched.is_empty(),
+            "recall under bot B must not return bot A's codeword: {searched:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bots_memory_scope_survives_a_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        let declared = bot_with_metadata(
+            &repositories,
+            "reloaded-scope-bot",
+            Some(serde_json::json!({"memory_scope": "project:alpha"})),
+        )
+        .await;
+        let before = specialized_for(&runner, &repositories, directory.path(), &declared).await;
+        let reloaded = repositories
+            .bots
+            .get_bot(&declared.id)
+            .await
+            .unwrap()
+            .expect("the bot is still stored");
+        let after = specialized_for(&runner, &repositories, directory.path(), &reloaded).await;
+        assert_eq!(before.memory_scope(), after.memory_scope());
+        assert_eq!(after.memory_scope(), "project:alpha");
+
+        let plain =
+            bot_with_metadata(&repositories, "reloaded-default-bot", None).await;
+        let before = specialized_for(&runner, &repositories, directory.path(), &plain).await;
+        let reloaded = repositories
+            .bots
+            .get_bot(&plain.id)
+            .await
+            .unwrap()
+            .expect("the bot is still stored");
+        let after = specialized_for(&runner, &repositories, directory.path(), &reloaded).await;
+        assert_eq!(before.memory_scope(), format!("bot:{}", plain.id));
+        assert_eq!(after.memory_scope(), before.memory_scope());
+    }
+
+    #[tokio::test]
+    async fn a_bot_turn_never_shares_the_operator_scope() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        let bot = bot_with_metadata(&repositories, "operator-isolation-bot", None).await;
+        let turn = specialized_for(&runner, &repositories, directory.path(), &bot).await;
+        let memory = turn.memory.as_ref().expect("the fixture mounts a memory service");
+        memory
+            .remember(
+                phoenix_memory::MemoryType::Semantic,
+                "workspace",
+                "OPERATOR-CODEWORD-7",
+            )
+            .await
+            .unwrap();
+        memory
+            .remember(
+                phoenix_memory::MemoryType::Semantic,
+                turn.memory_scope(),
+                "BOT-CODEWORD-9",
+            )
+            .await
+            .unwrap();
+
+        let bot_view = memory.list_all(turn.memory_scope(), 50).await.unwrap();
+        assert!(
+            bot_view
+                .iter()
+                .all(|item| !item.content.contains("OPERATOR-CODEWORD-7")),
+            "the bot's scope must not include the operator's memory: {bot_view:?}"
+        );
+        let operator_view = memory.list_all("workspace", 50).await.unwrap();
+        assert!(
+            operator_view
+                .iter()
+                .any(|item| item.content.contains("OPERATOR-CODEWORD-7")),
+            "the operator's scope keeps its own memory: {operator_view:?}"
+        );
+        assert!(
+            operator_view
+                .iter()
+                .all(|item| !item.content.contains("BOT-CODEWORD-9")),
+            "the bot's writes must not land in the operator's scope: {operator_view:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn clearing_one_bot_scope_leaves_every_other_scope_intact() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        let alpha = bot_with_metadata(
+            &repositories,
+            "clear-alpha",
+            Some(serde_json::json!({"memory_scope": "project:alpha"})),
+        )
+        .await;
+        let beta = bot_with_metadata(
+            &repositories,
+            "clear-beta",
+            Some(serde_json::json!({"memory_scope": "project:beta"})),
+        )
+        .await;
+        let alpha_turn = specialized_for(&runner, &repositories, directory.path(), &alpha).await;
+        let beta_turn = specialized_for(&runner, &repositories, directory.path(), &beta).await;
+        let memory = alpha_turn
+            .memory
+            .as_ref()
+            .expect("the fixture mounts a memory service");
+        for (scope, content) in [
+            (alpha_turn.memory_scope(), "ALPHA-TO-CLEAR"),
+            (beta_turn.memory_scope(), "BETA-TO-KEEP"),
+            ("workspace", "OPERATOR-TO-KEEP"),
+        ] {
+            memory
+                .remember(phoenix_memory::MemoryType::Semantic, scope, content)
+                .await
+                .unwrap();
+        }
+
+        let cleared = memory.clear_scope(alpha_turn.memory_scope()).await.unwrap();
+        assert!(
+            cleared
+                .iter()
+                .any(|(tier, count)| tier == "items" && *count >= 1),
+            "the clear reports what it measured: {cleared:?}"
+        );
+        assert!(
+            memory
+                .list_all(alpha_turn.memory_scope(), 10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "the cleared scope is empty"
+        );
+        assert!(
+            memory
+                .list_all(beta_turn.memory_scope(), 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.content.contains("BETA-TO-KEEP")),
+            "another bot's scope is untouched"
+        );
+        assert!(
+            memory
+                .list_all("workspace", 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.content.contains("OPERATOR-TO-KEEP")),
+            "the operator's scope is untouched"
+        );
+    }
+
+    async fn memory_key_for_bot(
+        runner: &AgentRunner,
+        repositories: &SurrealRepositories,
+        directory: &std::path::Path,
+        name: &str,
+        declared: Option<&str>,
+    ) -> String {
+        let metadata = declared.map(|scope| serde_json::json!({ "memory_scope": scope }));
+        let bot = repositories
+            .bots
+            .create_bot(phoenix_storage_surrealdb::BotSpec {
+                name,
+                display_name: None,
+                role: "coder",
+                soul: None,
+                model: None,
+                department: None,
+                capabilities: &[],
+                toolsets: &[],
+                skills: &[],
+                budget: None,
+                max_concurrency: 1,
+                metadata: metadata.as_ref(),
+                actor: "operator",
+            })
+            .await
+            .unwrap();
+        let mut turn = request(repositories, directory).await;
+        turn.bot = Some(bot.id);
+        runner
+            .scope_for_host_turn(&turn)
+            .await
+            .unwrap()
+            .memory_scope()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn declared_project_and_shared_scopes_are_never_downgraded_to_workspace() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+
+        let project_alpha = memory_key_for_bot(
+            &runner,
+            &repositories,
+            directory.path(),
+            "project-alpha-bot",
+            Some("project:alpha"),
+        )
+        .await;
+        let project_beta = memory_key_for_bot(
+            &runner,
+            &repositories,
+            directory.path(),
+            "project-beta-bot",
+            Some("project:beta"),
+        )
+        .await;
+        let shared_research = memory_key_for_bot(
+            &runner,
+            &repositories,
+            directory.path(),
+            "shared-research-bot",
+            Some("shared:research"),
+        )
+        .await;
+        let shared_research_twin = memory_key_for_bot(
+            &runner,
+            &repositories,
+            directory.path(),
+            "shared-research-twin",
+            Some("shared:research"),
+        )
+        .await;
+        let workspace = memory_key_for_bot(
+            &runner,
+            &repositories,
+            directory.path(),
+            "plain-memory-bot",
+            None,
+        )
+        .await;
+
+        assert_eq!(project_alpha, "project:alpha");
+        assert_eq!(project_beta, "project:beta");
+        assert_eq!(shared_research, "shared:research");
+        assert_eq!(
+            shared_research_twin, "shared:research",
+            "the same shared:<name> is shared on purpose"
+        );
+        assert_ne!(
+            workspace, "workspace",
+            "a bot that declares nothing is private to itself, never the operator scope"
+        );
+        assert!(
+            workspace.starts_with("bot:"),
+            "the private default is keyed by the bot id: {workspace}"
+        );
+        assert_ne!(project_alpha, project_beta);
+        assert_ne!(project_alpha, shared_research);
+        assert_ne!(project_beta, shared_research);
     }
 
     #[tokio::test]

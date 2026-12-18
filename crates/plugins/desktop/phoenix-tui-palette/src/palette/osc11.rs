@@ -1,9 +1,7 @@
 pub const OSC11_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(120);
 
-#[cfg_attr(not(unix), allow(dead_code))]
 const OSC11_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
 
-#[cfg_attr(not(unix), allow(dead_code))]
 #[must_use]
 pub fn parse_osc11_reply(reply: &str) -> Option<(u8, u8, u8)> {
     if let Some(idx) = reply.find("rgb:") {
@@ -15,7 +13,6 @@ pub fn parse_osc11_reply(reply: &str) -> Option<(u8, u8, u8)> {
     None
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 fn parse_slash_separated(spec: &str) -> Option<(u8, u8, u8)> {
     let spec: String = spec
         .chars()
@@ -31,7 +28,6 @@ fn parse_slash_separated(spec: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 fn parse_hash_hex(spec: &str) -> Option<(u8, u8, u8)> {
     let digits: String = spec.chars().take_while(char::is_ascii_hexdigit).collect();
     if !digits.len().is_multiple_of(3) || digits.is_empty() || digits.len() > 12 {
@@ -44,7 +40,6 @@ fn parse_hash_hex(spec: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 fn scale_hex_channel(digits: &str) -> Option<u8> {
     if digits.is_empty() || digits.len() > 4 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -70,6 +65,7 @@ pub fn query_terminal_csi(query: &[u8], timeout: std::time::Duration) -> Option<
     query_terminal_inner(query, timeout, true)
 }
 
+#[cfg(any(unix, test))]
 const MAX_REPLY_BYTES: usize = 128;
 
 pub const MAX_CARRIED_BYTES: usize = 4096;
@@ -77,7 +73,6 @@ pub const MAX_CARRIED_BYTES: usize = 4096;
 static CARRIED_TYPE_AHEAD: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 static CONSUMED_UNREPLAYABLE: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub fn carry_typed_ahead(bytes: &[u8]) {
     if bytes.is_empty() {
         return;
@@ -117,7 +112,7 @@ pub fn take_consumed_unreplayable() -> Vec<u8> {
         .unwrap_or_default()
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProbeStep {
     Continue,
@@ -126,7 +121,7 @@ pub(crate) enum ProbeStep {
     Overflow,
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg(any(unix, test))]
 #[derive(Debug)]
 pub(crate) struct ProbeSplit<'a> {
     introducer: &'a [u8],
@@ -137,7 +132,7 @@ pub(crate) struct ProbeSplit<'a> {
     in_reply: bool,
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg(any(unix, test))]
 impl<'a> ProbeSplit<'a> {
     pub(crate) fn for_query(query: &'a [u8], stop_at_csi_final: bool) -> Self {
         Self {

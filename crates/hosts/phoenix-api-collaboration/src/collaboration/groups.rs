@@ -5,7 +5,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use phoenix_core::{BotState, PhoenixError, TaskState};
@@ -379,8 +379,10 @@ async fn list_groups(
         },
         _ => None,
     };
-    // Fetch this owner's rooms and apply the same root/child filter the
-    // removed unscoped `list_groups` used to apply in its query.
+    // Fetch this owner's rooms and filter by parent only when the caller asked
+    // for one. A bare list is every room, subgroups included: the Messages
+    // workspace matches its flat conversation list against this, so dropping
+    // children here made whole branches disappear.
     let fetch = limit.saturating_mul(4).clamp(1, 10_000);
     let groups = match state.groups().list_groups_for_owner(&owner, fetch).await {
         Ok(groups) => groups,
@@ -390,13 +392,16 @@ async fn list_groups(
         .into_iter()
         .filter(|group| match parent.as_deref() {
             Some(id) => group.parent_id.as_deref() == Some(id),
-            None => group.parent_id.is_none(),
+            None => true,
         })
         .take(limit)
         .collect();
     let mut list = Vec::new();
     for group in &groups {
-        list.push(group_list_row(&state, group).await);
+        match group_list_row(&state, group).await {
+            Ok(row) => list.push(row),
+            Err(response) => return response,
+        }
     }
     Json(group_list_envelope(list)).into_response()
 }
@@ -466,28 +471,38 @@ async fn get_group(State(state): State<AppState>, principal: Principal, Path(nam
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
+    let members = match state.groups().list_group_members(&group.id).await {
+        Ok(members) => members,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
     let member_names = members
         .iter()
         .map(|m| m.bot_name.clone())
         .collect::<Vec<_>>();
-    let messages = state
-        .groups()
-        .list_group_messages(&group.id, 100)
-        .await
-        .unwrap_or_default();
+    let messages = match state.groups().list_group_messages(&group.id, 100).await {
+        Ok(messages) => messages,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
+    // The transcript above is the newest 100 messages, so its length is not
+    // the room total; read the count separately instead of echoing the page.
+    let message_count = match state.groups().count_group_messages(&group.id).await {
+        Ok(count) => count,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
     let message_views: Vec<Value> = messages.iter().map(message_json).collect();
     let mut obj = group_json(&group);
     if let Value::Object(ref mut map) = obj {
         map.insert("members".into(), json!(member_names));
         map.insert("status".into(), json!(group.state));
         map.insert("messages".into(), json!(message_views.clone()));
-        map.insert("recent_messages".into(), json!(message_views.clone()));
-        map.insert("message_count".into(), json!(message_views.len()));
+        map.insert("recent_messages".into(), json!(message_views));
+        map.insert("message_count".into(), json!(message_count));
     }
     Json(obj).into_response()
 }
@@ -512,13 +527,14 @@ async fn group_tree(
     let owner = phoenix_api_kernel::memory_owner_for_principal(&principal);
     match state.groups().list_groups_for_owner(&owner, 1000).await {
         Ok(groups) => {
-            let mut nodes = Vec::new();
-            for group in &groups {
-                if group.parent_id.is_none() {
-                    nodes.push(node_json(&state, group, &owner).await);
-                }
-            }
-            Json(json!({"data": nodes})).into_response()
+            let nodes = tree_nodes(&groups);
+            Json(json!({
+                "ok": true,
+                "nodes": nodes.clone(),
+                "data": nodes,
+                "count": groups.len(),
+            }))
+            .into_response()
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -532,7 +548,10 @@ async fn list_by_project(
         Ok(groups) => {
             let mut list = Vec::new();
             for group in &groups {
-                list.push(group_list_row(&state, group).await);
+                match group_list_row(&state, group).await {
+                    Ok(row) => list.push(row),
+                    Err(response) => return response,
+                }
             }
             Json(group_list_envelope(list)).into_response()
         }
@@ -547,13 +566,17 @@ async fn list_by_project(
 /// same question at different scopes, so they must publish the same row shape.
 /// A second mapping for the project-scoped list is how the Messages tab ended
 /// up asking for `rooms` from an endpoint that only ever sent bare `data`.
-async fn group_list_row(state: &AppState, group: &GroupRow) -> Value {
+async fn group_list_row(state: &AppState, group: &GroupRow) -> Result<Value, Response> {
     let mut obj = group_json(group);
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
+    let members = match state.groups().list_group_members(&group.id).await {
+        Ok(members) => members,
+        Err(error) => {
+            return Err(api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &error.to_string(),
+            ))
+        }
+    };
     let member_names = members
         .iter()
         .map(|m| m.bot_name.clone())
@@ -562,7 +585,7 @@ async fn group_list_row(state: &AppState, group: &GroupRow) -> Value {
         map.insert("members".into(), json!(member_names));
         map.insert("status".into(), json!(group.state));
     }
-    obj
+    Ok(obj)
 }
 
 /// The room-list envelope shared by `GET /api/groups` and
@@ -664,16 +687,18 @@ async fn get_roster(State(state): State<AppState>, principal: Principal, Path(na
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
-    let presence = state
-        .groups()
-        .list_group_presence(&group.id)
-        .await
-        .unwrap_or_default();
+    let members = match state.groups().list_group_members(&group.id).await {
+        Ok(members) => members,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
+    let presence = match state.groups().list_group_presence(&group.id).await {
+        Ok(presence) => presence,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
     let direct_names = members
         .iter()
         .map(|m| m.bot_name.clone())
@@ -1965,11 +1990,12 @@ async fn message_thread(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let messages = state
-        .groups()
-        .list_group_messages(&group.id, 1000)
-        .await
-        .unwrap_or_default();
+    let messages = match state.groups().list_group_messages(&group.id, 1000).await {
+        Ok(messages) => messages,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
     let mut thread = Vec::new();
     let mut frontier = vec![message_id.clone()];
     while let Some(id) = frontier.pop() {
@@ -2033,6 +2059,18 @@ async fn forward_message(
     if let Err(error) = state.groups().insert_group_message(&forwarded).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    let forwarded_data = json!({
+        "id": forwarded.id,
+        "content": forwarded.content,
+        "kind": forwarded.kind,
+        "reply_to": forwarded.reply_to,
+    });
+    crate::collaboration::live::publish_group_event(
+        &group,
+        "message",
+        &forwarded.from_bot,
+        forwarded_data,
+    );
     if let Some(target_name) = target {
         // Secondary name lookup: keep the forward target inside the caller's
         // owner scope instead of resolving a same-named group from another tenant.
@@ -2057,7 +2095,25 @@ async fn forward_message(
                 acked_at: None,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
-            let _ = state.groups().insert_group_message(&copy).await;
+            match state.groups().insert_group_message(&copy).await {
+                Ok(()) => {
+                    let copy_data = json!({
+                        "id": copy.id,
+                        "content": copy.content,
+                        "kind": copy.kind,
+                        "reply_to": copy.reply_to,
+                    });
+                    crate::collaboration::live::publish_group_event(
+                        &target_group,
+                        "message",
+                        &copy.from_bot,
+                        copy_data,
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(%error, group = %target_group.id, "could not copy the forwarded message");
+                }
+            }
         }
     }
     (StatusCode::CREATED, Json(message_json(&forwarded))).into_response()
@@ -2069,11 +2125,12 @@ async fn pinned_messages(State(state): State<AppState>, principal: Principal, Pa
         Ok(group) => group,
         Err(response) => return response,
     };
-    let messages = state
-        .groups()
-        .list_group_messages(&group.id, 1000)
-        .await
-        .unwrap_or_default();
+    let messages = match state.groups().list_group_messages(&group.id, 1000).await {
+        Ok(messages) => messages,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
     let data = messages
         .iter()
         .filter(|message| message.pinned)
@@ -2088,11 +2145,12 @@ async fn unread_count(State(state): State<AppState>, principal: Principal, Path(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let count = state
-        .groups()
-        .count_group_unread(&group.id, "operator")
-        .await
-        .unwrap_or(0);
+    let count = match state.groups().count_group_unread(&group.id, "operator").await {
+        Ok(count) => count,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
     Json(json!({"unread": count})).into_response()
 }
 
@@ -2199,54 +2257,161 @@ async fn list_activity(
         Err(response) => return response,
     };
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    let activity = state
+    let bot_filter = query
+        .bot
+        .as_deref()
+        .map(str::trim)
+        .filter(|bot| !bot.is_empty());
+    let activity = match state
         .groups()
-        .list_group_activity(&group.id, query.bot.as_deref(), limit)
+        .list_group_activity(&group.id, bot_filter, limit)
         .await
-        .unwrap_or_default();
-    let members = state
-        .groups()
-        .list_group_members(&group.id)
-        .await
-        .unwrap_or_default();
+    {
+        Ok(activity) => activity,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
+    let members = match state.groups().list_group_members(&group.id).await {
+        Ok(members) => members,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
+    let presence = match state.groups().list_group_presence(&group.id).await {
+        Ok(presence) => presence,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
+    let claims = match state.groups().list_group_claims(&group.id).await {
+        Ok(claims) => claims,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
+    };
+
     let member_names = members
         .iter()
-        .map(|m| m.bot_name.clone())
+        .map(|member| member.bot_name.clone())
         .collect::<Vec<_>>();
-    let count = member_names.len();
-    let agents: Vec<Value> = member_names
+    let active_members = members
         .iter()
-        .map(|n| {
-            json!({
-                "bot_name": n,
-                "activity": "idle",
-                "detail": "Ready for multi-agent collaboration",
-                "tone": "ok",
-                "since": Value::Null,
-                "run_id": Value::Null,
-                "claim_ids": Vec::<String>::new(),
-                "held_paths": Vec::<String>::new(),
-                "health": "healthy",
-                "last_heartbeat_at": Value::Null,
-                "attributed_by": "roster_match",
-                "evidence": Value::Null,
-            })
+        .filter(|member| member.state == "active")
+        .map(|member| member.bot_name.clone())
+        .collect::<HashSet<_>>();
+    let live_claims = claims
+        .iter()
+        .filter(|claim| claim.state != "released")
+        .collect::<Vec<_>>();
+
+    // The same union `/coordination` reports: active members plus anyone
+    // holding a live claim. Nothing here is assumed to be present.
+    let mut bots = active_members.iter().cloned().collect::<Vec<_>>();
+    for claim in &live_claims {
+        if !bots.contains(&claim.bot_name) {
+            bots.push(claim.bot_name.clone());
+        }
+    }
+    bots.sort();
+    bots.dedup();
+    let effective_members = bots.clone();
+    if let Some(bot) = bot_filter {
+        bots.retain(|candidate| candidate == bot);
+    }
+
+    let now = now_seconds();
+    let presence_by_bot = presence
+        .iter()
+        .map(|row| (row.bot_name.as_str(), row))
+        .collect::<HashMap<_, _>>();
+    let mut agents = bots
+        .iter()
+        .map(|bot| {
+            let held = live_claims
+                .iter()
+                .copied()
+                .filter(|claim| claim.bot_name == *bot)
+                .collect::<Vec<_>>();
+            measured_agent_json(
+                bot,
+                &group.name,
+                presence_by_bot.get(bot.as_str()).copied(),
+                &held,
+                now,
+            )
         })
-        .collect();
+        .collect::<Vec<_>>();
+    // Urgent rows survive the page cap: a crashed bot must never be dropped
+    // just because its name sorts late.
+    agents.sort_by(|a, b| {
+        let rank = |agent: &Value| {
+            urgency_rank(agent.get("activity").and_then(Value::as_str).unwrap_or("unknown"))
+        };
+        let name = |agent: &Value| {
+            agent
+                .get("bot_name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        rank(a).cmp(&rank(b)).then_with(|| name(a).cmp(&name(b)))
+    });
+    agents.truncate(limit);
+
+    let mut by_activity = BTreeMap::<String, usize>::new();
+    let mut by_tone = BTreeMap::<String, usize>::new();
+    let mut activity_by_bot = BTreeMap::<String, String>::new();
+    for agent in &agents {
+        let activity = agent
+            .get("activity")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        let tone = agent
+            .get("tone")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        *by_activity.entry(activity.clone()).or_default() += 1;
+        *by_tone.entry(tone).or_default() += 1;
+        if let Some(bot) = agent.get("bot_name").and_then(Value::as_str) {
+            activity_by_bot.insert(bot.to_owned(), activity);
+        }
+    }
+
+    let visible_claims = live_claims
+        .iter()
+        .copied()
+        .filter(|claim| bot_filter.is_none_or(|bot| claim.bot_name == bot))
+        .collect::<Vec<_>>();
+    let claims_json = claims
+        .iter()
+        .filter(|claim| bot_filter.is_none_or(|bot| claim.bot_name == bot))
+        .map(|claim| activity_claim_json(claim))
+        .collect::<Vec<_>>();
+    let orphaned = visible_claims
+        .iter()
+        .filter(|claim| !active_members.contains(&claim.bot_name))
+        .map(|claim| activity_claim_json(claim))
+        .collect::<Vec<_>>();
+    let conflicts = claim_conflicts(&visible_claims, &activity_by_bot);
+
+    let count = agents.len();
     Json(json!({
         "room": group.name,
         "agents": agents,
         "count": count,
-        "by_activity": { "idle": count },
-        "by_tone": { "ok": count },
-        "claims": Vec::<Value>::new(),
-        "live_claim_count": 0,
-        "conflicts": Vec::<Value>::new(),
-        "orphaned": Vec::<Value>::new(),
-        "members": member_names.clone(),
-        "direct_count": count,
-        "effective_members": member_names,
-        "effective_count": count,
+        "by_activity": by_activity,
+        "by_tone": by_tone,
+        "claims": claims_json,
+        "live_claim_count": visible_claims.len(),
+        "conflicts": conflicts,
+        "orphaned": orphaned,
+        "members": member_names,
+        "direct_count": active_members.len(),
+        "effective_members": effective_members.clone(),
+        "effective_count": effective_members.len(),
         "data": activity.iter().map(activity_json).collect::<Vec<_>>(),
     }))
     .into_response()
@@ -2274,6 +2439,242 @@ async fn activity_for_bot(
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
+}
+
+/// Map a recorded presence word to the activity vocabulary the messages UI
+/// renders. Mirrors `group_coordination::activity_from_presence`; the two must
+/// speak the same words until the mapping has one owner.
+fn activity_from_presence(status: &str) -> &'static str {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "working" | "busy" | "running" => "working",
+        "idle" | "online" | "ready" | "available" => "idle",
+        "blocked" | "waiting" | "waiting_approval" | "paused" => "blocked",
+        "unresponsive" | "stale" | "stalled" => "unresponsive",
+        "crashed" | "dead" => "crashed",
+        "offline" | "sleeping" | "away" => "offline",
+        _ => "unknown",
+    }
+}
+
+fn tone_of_activity(activity: &str) -> &'static str {
+    match activity {
+        "working" => "busy",
+        "idle" => "ok",
+        "blocked" | "unresponsive" => "warn",
+        "crashed" => "bad",
+        "offline" => "off",
+        _ => "unknown",
+    }
+}
+
+/// Health is a separate axis from activity: only words Phoenix records as a
+/// health verdict are reported, everything else stays null.
+fn health_from_presence(status: &str) -> Option<&'static str> {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "healthy" => Some("healthy"),
+        "stale" => Some("stale"),
+        "stalled" => Some("stalled"),
+        "sleeping" => Some("sleeping"),
+        "dead" => Some("dead"),
+        _ => None,
+    }
+}
+
+/// Most-urgent-first rank, matching the frontend's `urgencyRank`, so a page cap
+/// never hides a crashed bot behind idle ones.
+fn urgency_rank(activity: &str) -> u8 {
+    match activity {
+        "crashed" => 0,
+        "unresponsive" => 1,
+        "blocked" => 2,
+        "working" => 3,
+        "unknown" => 4,
+        "idle" => 5,
+        "offline" => 6,
+        _ => 7,
+    }
+}
+
+fn rfc3339_seconds(value: &str) -> Option<f64> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|at| at.timestamp_millis() as f64 / 1000.0)
+}
+
+fn now_seconds() -> f64 {
+    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
+}
+
+/// One bot's activity, derived only from what the room recorded: a presence
+/// row and live resource claims. Nothing measured reads `unknown` - never
+/// `idle` or `healthy`, which are verdicts the room never gave.
+fn measured_agent_json(
+    bot: &str,
+    room: &str,
+    presence: Option<&GroupPresenceRow>,
+    held: &[&phoenix_storage_surrealdb::GroupClaimRow],
+    now: f64,
+) -> Value {
+    let recorded = presence.map(|row| row.status.clone());
+    let mapped = recorded
+        .as_deref()
+        .map(activity_from_presence)
+        .unwrap_or("unknown");
+    let (activity, source, reason) = match mapped {
+        "crashed" => ("crashed", "health", "presence_crashed"),
+        "unresponsive" => ("unresponsive", "heartbeat", "presence_unresponsive"),
+        "blocked" => ("blocked", "heartbeat", "presence_blocked"),
+        "offline" => ("offline", "heartbeat", "presence_offline"),
+        "working" => ("working", "heartbeat", "presence_working"),
+        _ if !held.is_empty() => ("working", "claim", "holds_live_claim"),
+        "idle" => ("idle", "heartbeat", "presence_idle"),
+        _ if recorded.is_some() => ("unknown", "heartbeat", "unmapped_presence_status"),
+        _ => ("unknown", "absent", "no_activity_evidence"),
+    };
+    let heartbeat_at = presence.and_then(|row| rfc3339_seconds(&row.last_seen_at));
+    let since = held
+        .iter()
+        .filter_map(|claim| rfc3339_seconds(&claim.claimed_at))
+        .fold(heartbeat_at, |current, value| match current {
+            Some(existing) => Some(existing.max(value)),
+            None => Some(value),
+        });
+    let claim_ids = held.iter().map(|claim| claim.id.clone()).collect::<Vec<_>>();
+    let held_paths = held
+        .iter()
+        .map(|claim| claim.resource.clone())
+        .collect::<Vec<_>>();
+    let attributed_by = match source {
+        "claim" => "claim",
+        "heartbeat" | "health" => "heartbeat",
+        _ => "unattributed",
+    };
+    let detail = match reason {
+        "holds_live_claim" => format!("holding {} live claim(s) in {room}", held.len()),
+        "presence_crashed" => "presence records this bot as crashed".to_owned(),
+        "presence_blocked" => "presence records this bot as blocked".to_owned(),
+        "presence_unresponsive" => "presence records this bot as unresponsive".to_owned(),
+        "presence_offline" => "presence records this bot as offline".to_owned(),
+        "presence_idle" => "presence records this bot as idle".to_owned(),
+        "presence_working" => "presence records this bot as working".to_owned(),
+        "unmapped_presence_status" => format!(
+            "presence recorded the unrecognised status `{}`",
+            recorded.as_deref().unwrap_or_default()
+        ),
+        _ => "no presence row and no claim in this room".to_owned(),
+    };
+    let health = recorded.as_deref().and_then(health_from_presence);
+    json!({
+        "bot_name": bot,
+        "activity": activity,
+        "detail": detail,
+        "tone": tone_of_activity(activity),
+        "since": since,
+        "run_id": Value::Null,
+        "claim_ids": claim_ids,
+        "held_paths": held_paths,
+        "health": health,
+        "recorded_status": recorded,
+        "last_heartbeat_at": heartbeat_at,
+        "seconds_since_heartbeat": heartbeat_at.map(|at| (now - at).max(0.0)),
+        "attributed_by": attributed_by,
+        "room_name": room,
+        "evidence": {
+            "source": source,
+            "reason": reason,
+            "detail": detail,
+            "run": Value::Null,
+            "last_heartbeat_at": heartbeat_at,
+            "seconds_since_heartbeat": heartbeat_at.map(|at| (now - at).max(0.0)),
+        },
+    })
+}
+
+/// One group claim in the shape the activity panel reads (`WorkClaim`).
+/// Fields the group claim store does not record stay null instead of being
+/// filled with a plausible default.
+fn activity_claim_json(claim: &phoenix_storage_surrealdb::GroupClaimRow) -> Value {
+    json!({
+        "claim_id": claim.id,
+        "id": claim.id,
+        "holder": claim.bot_name,
+        "bot_name": claim.bot_name,
+        "subject": claim.resource,
+        "resource": claim.resource,
+        "kind": Value::Null,
+        "intent": Value::Null,
+        "state": claim.state,
+        "live": claim.state != "released",
+        "detail": claim.detail,
+        "created_at": claim.claimed_at,
+        "claimed_at": claim.claimed_at,
+        "released_at": claim.released_at,
+        "orphaned_at": Value::Null,
+    })
+}
+
+/// True when one resource is the other or a path prefix of it. The group claim
+/// store keeps one row per resource, so exact duplicates cannot exist, but a
+/// directory claim and a file claim under it can.
+fn resources_overlap(first: &str, second: &str) -> bool {
+    let first = first.trim_end_matches('/');
+    let second = second.trim_end_matches('/');
+    first == second
+        || first
+            .strip_prefix(second)
+            .is_some_and(|rest| rest.starts_with('/'))
+        || second
+            .strip_prefix(first)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn claim_conflicts(
+    live: &[&phoenix_storage_surrealdb::GroupClaimRow],
+    activity_by_bot: &BTreeMap<String, String>,
+) -> Vec<Value> {
+    let mut conflicts = Vec::new();
+    for (index, first) in live.iter().enumerate() {
+        for second in live.iter().skip(index + 1) {
+            if first.bot_name == second.bot_name
+                || !resources_overlap(&first.resource, &second.resource)
+            {
+                continue;
+            }
+            let mut holders = vec![first.bot_name.clone(), second.bot_name.clone()];
+            holders.sort();
+            holders.dedup();
+            let states = holders
+                .iter()
+                .map(|holder| {
+                    (
+                        holder.clone(),
+                        activity_by_bot
+                            .get(holder)
+                            .cloned()
+                            .unwrap_or_else(|| "unknown".to_owned()),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            let dead = holders
+                .iter()
+                .find(|holder| states.get(holder.as_str()).map(String::as_str) == Some("crashed"));
+            conflicts.push(json!({
+                "subject": format!("{} + {}", first.resource, second.resource),
+                "kind": "resource",
+                "holders": holders,
+                "claim_ids": [first.id, second.id],
+                "reasons": [first.detail, second.detail],
+                "states": states,
+                "reclaimable": dead.is_some(),
+                "dead_holder": dead,
+                "detail": format!(
+                    "{} and {} overlap on {} and {}",
+                    holders[0], holders[1], first.resource, second.resource
+                ),
+            }));
+        }
+    }
+    conflicts
 }
 
 async fn heartbeat(
@@ -3226,21 +3627,106 @@ async fn resolve(state: &AppState, name: &str, owner: &str) -> Result<GroupRow, 
     }
 }
 
-async fn node_json(state: &AppState, group: &GroupRow, owner: &str) -> Value {
-    let children = state
-        .groups()
-        .list_groups_for_owner(owner, 1000)
-        .await
-        .unwrap_or_default()
-        .into_iter()
+/// The flat `/tree` payload: every owned room exactly once, ordered by path.
+fn tree_nodes(groups: &[GroupRow]) -> Vec<Value> {
+    let mut nodes = groups
+        .iter()
+        .map(|group| node_json(group, groups, &mut Vec::new()))
+        .collect::<Vec<_>>();
+    nodes.sort_by(|a, b| {
+        let path = |node: &Value| {
+            node.pointer("/scope/path")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        path(a).cmp(&path(b))
+    });
+    nodes
+}
+
+/// One `/tree` node.
+///
+/// Shape (a stable contract for the Messages workspace and the War Room
+/// picker):
+/// - top level: the stored room fields (`id`/`room_id`, `name`, `state`, ...),
+/// - `scope`: the nesting facts a client must not recompute - `room_id`,
+///   `parents` (visibility edges; today the stored `parent_id`),
+///   `authority_parent`, `path`, `depth`, `state`, `children` (direct child
+///   ids),
+/// - `children`: the same node shape for every direct child, recursively,
+/// - `child_ids` / `child_count`: the direct children by id and their number.
+///
+/// The endpoint carries every room in its flat `nodes` list, so a client can
+/// rebuild the forest from `scope.parents` alone; nested `children` is for
+/// clients that walk the tree. Only measured facts are emitted: relay policy
+/// fields are absent rather than defaulted, and a client applies its own
+/// defaults.
+fn node_json(group: &GroupRow, groups: &[GroupRow], ancestors: &mut Vec<String>) -> Value {
+    let (path, depth) = room_path(group, groups);
+    let children = groups
+        .iter()
         .filter(|child| child.parent_id.as_deref() == Some(group.id.as_str()))
         .collect::<Vec<_>>();
-    let mut node = group_json(&group);
-    node["children"] = json!(children
+    let child_ids = children
         .iter()
-        .map(|child| group_json(child))
-        .collect::<Vec<_>>());
+        .map(|child| child.id.clone())
+        .collect::<Vec<_>>();
+    ancestors.push(group.id.clone());
+    let mut child_nodes = Vec::new();
+    for child in &children {
+        if ancestors.contains(&child.id) {
+            continue;
+        }
+        child_nodes.push(node_json(child, groups, ancestors));
+    }
+    ancestors.pop();
+    let parents = group.parent_id.iter().cloned().collect::<Vec<_>>();
+    let mut node = group_json(group);
+    if let Value::Object(ref mut map) = node {
+        map.insert(
+            "scope".into(),
+            json!({
+                "room_id": group.id,
+                "parents": parents,
+                "authority_parent": group.parent_id,
+                "path": path,
+                "depth": depth,
+                "state": group.state,
+                "children": child_ids,
+            }),
+        );
+        map.insert("children".into(), json!(child_nodes));
+        map.insert("child_ids".into(), json!(child_ids));
+        map.insert("child_count".into(), json!(child_ids.len()));
+    }
     node
+}
+
+/// The room's path from its root and its depth.
+///
+/// Derived within the listed forest: a parent that is not in the list is not
+/// invented, the room reads as a root. A parent cycle stops instead of
+/// recursing forever.
+fn room_path(group: &GroupRow, groups: &[GroupRow]) -> (String, usize) {
+    let mut names = vec![group.name.clone()];
+    let mut seen = HashSet::new();
+    seen.insert(group.id.as_str());
+    let mut current = group.parent_id.as_deref();
+    let mut depth = 0usize;
+    while let Some(parent_id) = current {
+        if !seen.insert(parent_id) {
+            break;
+        }
+        let Some(parent) = groups.iter().find(|candidate| candidate.id == parent_id) else {
+            break;
+        };
+        names.push(parent.name.clone());
+        current = parent.parent_id.as_deref();
+        depth += 1;
+    }
+    names.reverse();
+    (names.join("/"), depth)
 }
 
 fn group_json(group: &GroupRow) -> Value {
@@ -3654,7 +4140,9 @@ const ROOM_TEMPLATES: &[RoomTemplate] = &[
     RoomTemplate {
         key: "pipeline",
         name: "Delivery pipeline",
-        description: "coder ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ reviewer ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ QA handoffs for one project. Card moves mirror here.",
+        // Plain UTF-8: this literal used to be mojibake (UTF-8 read back as
+        // Windows-1252), which the UI rendered as "coder Ã¢... reviewer".
+        description: "coder → reviewer → QA handoffs for one project. Card moves mirror here.",
         suggested_members: &["coder", "reviewer", "qa"],
         broadcast: false,
     },
@@ -3759,6 +4247,13 @@ struct EscalateRequest {
     from: Option<String>,
 }
 
+/// Prefix of a stored escalation message, as plain UTF-8.
+///
+/// The old literal was double-encoded mojibake. Rows already stored keep
+/// their mojibake: this constant only fixes messages written from now on and
+/// nothing rewrites history.
+const ESCALATION_PREFIX: &str = "⛔ ESCALATION";
+
 async fn escalate_room(
     State(state): State<AppState>,
     principal: Principal,
@@ -3781,7 +4276,7 @@ async fn escalate_room(
         from_bot: from.clone(),
         to_bot: None,
         kind: "escalation".into(),
-        content: format!("ÃƒÂ¢Ã¢â‚¬ÂºÃ¢â‚¬Â ESCALATION: {subject}"),
+        content: format!("{ESCALATION_PREFIX}: {subject}"),
         payload: json!({ "subject": subject, "escalated_at": chrono::Utc::now().to_rfc3339() })
             .to_string(),
         correlation_id: None,
@@ -3955,6 +4450,139 @@ mod room_list_envelope_tests {
         assert_eq!(body["rooms"], body["data"]);
         assert_eq!(body["groups"], body["data"]);
         assert_eq!(body["count"], json!(2));
+    }
+}
+
+#[cfg(test)]
+mod measured_activity_tests {
+    use super::{
+        measured_agent_json, tree_nodes, ESCALATION_PREFIX, ROOM_TEMPLATES,
+    };
+    use phoenix_storage_surrealdb::{GroupClaimRow, GroupPresenceRow, GroupRow};
+    use serde_json::{json, Value};
+
+    fn room(id: &str, name: &str, parent: Option<&str>) -> GroupRow {
+        GroupRow {
+            id: id.into(),
+            name: name.into(),
+            parent_id: parent.map(str::to_owned),
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: Some("owner-a".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        }
+    }
+
+    fn presence(bot: &str, status: &str) -> GroupPresenceRow {
+        GroupPresenceRow {
+            group_id: "room".into(),
+            bot_name: bot.into(),
+            status: status.into(),
+            note: None,
+            last_seen_at: "2026-01-01T00:00:05Z".into(),
+        }
+    }
+
+    fn claim(id: &str, bot: &str, resource: &str) -> GroupClaimRow {
+        GroupClaimRow {
+            id: id.into(),
+            group_id: "room".into(),
+            bot_name: bot.into(),
+            resource: resource.into(),
+            detail: None,
+            state: "held".into(),
+            claimed_at: "2026-01-01T00:00:03Z".into(),
+            released_at: None,
+        }
+    }
+
+    /// A silent member is `unknown`, never `idle` or `healthy`: the room
+    /// measured nothing, so the row may not claim a verdict.
+    #[test]
+    fn a_bot_with_no_evidence_is_unknown_not_idle_or_healthy() {
+        let agent = measured_agent_json("coder", "room", None, &[], 0.0);
+        assert_eq!(agent["activity"], "unknown");
+        assert_eq!(agent["tone"], "unknown");
+        assert_eq!(agent["health"], Value::Null);
+        assert_eq!(agent["attributed_by"], "unattributed");
+        assert_eq!(agent["evidence"]["reason"], "no_activity_evidence");
+    }
+
+    #[test]
+    fn presence_and_claims_are_the_only_sources_of_activity() {
+        let recorded = presence("coder", "working");
+        let agent = measured_agent_json("coder", "room", Some(&recorded), &[], 0.0);
+        assert_eq!(agent["activity"], "working");
+        assert_eq!(agent["tone"], "busy");
+        assert_eq!(agent["last_heartbeat_at"], json!(1_767_225_605.0));
+
+        let held = claim("gclm_1", "coder", "src/lib.rs");
+        let agent = measured_agent_json("coder", "room", None, &[&held], 0.0);
+        assert_eq!(agent["activity"], "working");
+        assert_eq!(agent["attributed_by"], "claim");
+        assert_eq!(agent["held_paths"], json!(["src/lib.rs"]));
+
+        let recorded = presence("coder", "idle");
+        let agent = measured_agent_json("coder", "room", Some(&recorded), &[], 0.0);
+        assert_eq!(agent["activity"], "idle");
+        assert_eq!(agent["health"], Value::Null, "idle is not a health verdict");
+    }
+
+    /// Every room is in the flat list once, and each node carries the scope
+    /// the client builds the forest from plus its nested children.
+    #[test]
+    fn a_tree_node_carries_scope_and_nested_children() {
+        let groups = vec![
+            room("root", "community", None),
+            room("child", "backend", Some("root")),
+            room("grandchild", "api", Some("child")),
+        ];
+        let nodes = tree_nodes(&groups);
+        assert_eq!(nodes.len(), 3, "every room is in the flat list");
+        let api = nodes
+            .iter()
+            .find(|node| node["room_id"] == "grandchild")
+            .expect("grandchild node");
+        assert_eq!(api["scope"]["parents"], json!(["child"]));
+        assert_eq!(api["scope"]["authority_parent"], "child");
+        assert_eq!(api["scope"]["path"], "community/backend/api");
+        assert_eq!(api["scope"]["depth"], 2);
+        assert_eq!(api["scope"]["state"], "active");
+
+        let root = nodes
+            .iter()
+            .find(|node| node["room_id"] == "root")
+            .expect("root node");
+        assert_eq!(root["child_count"], 1);
+        assert_eq!(root["children"][0]["room_id"], "child");
+        assert_eq!(root["children"][0]["children"][0]["room_id"], "grandchild");
+    }
+
+    #[test]
+    fn a_parent_cycle_is_bounded() {
+        let groups = vec![room("a", "a", Some("b")), room("b", "b", Some("a"))];
+        let nodes = tree_nodes(&groups);
+        assert_eq!(nodes.len(), 2);
+    }
+
+    /// The two literals that used to be mojibake. Only new writes are fixed;
+    /// stored rows are not repaired.
+    #[test]
+    fn the_template_and_escalation_text_is_plain_utf8() {
+        let pipeline = ROOM_TEMPLATES
+            .iter()
+            .find(|template| template.key == "pipeline")
+            .expect("pipeline template");
+        assert_eq!(
+            pipeline.description,
+            "coder → reviewer → QA handoffs for one project. Card moves mirror here."
+        );
+        assert_eq!(ESCALATION_PREFIX, "⛔ ESCALATION");
+        assert!(!format!("{ESCALATION_PREFIX}: subject").contains('Ã'));
     }
 }
 

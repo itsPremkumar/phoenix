@@ -18,7 +18,10 @@
  *     sanitiser on read, and provider-key rows are reduced to ref/status/
  *     added_at, so an echoed `key` field never reaches the UI.
  *   - **Nothing secret is sent back.** Every write payload is sanitised again,
- *     so a key-shaped field cannot round-trip even if a broken server echoed one.
+ *     so a key-shaped field cannot round-trip even if a broken server echoed
+ *     one. A `[REDACTED]` placeholder is the one exception: it is not a
+ *     secret, and the server restores the stored value it stands for instead
+ *     of the save overwriting it.
  *   - **A new provider key is write-only.** It is accepted as an argument, sent
  *     once, and never copied into the parsed receipt.
  *
@@ -41,7 +44,14 @@ export interface RuntimeSectionDefinition {
   hint: string;
 }
 
-/** Display order and plain-language purpose of the known sections. */
+/**
+ * Display order and plain-language purpose of the known sections.
+ *
+ * This is the Gateway's real catalog (`phoenix_config::runtime_config::Section::ALL`):
+ * a section not listed here is not accepted by `PUT /admin/config/{section}`.
+ * `security` and `limits` are not runtime-config sections; they are
+ * subsections of the boot `Config` and have no stored row.
+ */
 export const RUNTIME_CONFIG_SECTIONS: readonly RuntimeSectionDefinition[] = [
   {
     id: "model_catalog",
@@ -63,16 +73,6 @@ export const RUNTIME_CONFIG_SECTIONS: readonly RuntimeSectionDefinition[] = [
     label: "Workspace",
     hint: "Server, scheduler, database-client and workspace behaviour.",
   },
-  {
-    id: "security",
-    label: "Security",
-    hint: "CORS, tokens, query limits and redaction policy.",
-  },
-  {
-    id: "limits",
-    label: "Limits",
-    hint: "Timeouts, body sizes and other request bounds.",
-  },
 ];
 
 export function runtimeSectionLabel(id: string): string {
@@ -81,21 +81,71 @@ export function runtimeSectionLabel(id: string): string {
 
 /* ── Secret hygiene ─────────────────────────────────────────────────────── */
 
+/** What a redacted value looks like on the wire (`REDACTED_SECRET` in Rust). */
+export const REDACTED_PLACEHOLDER = "[REDACTED]";
+
+/** Components that always name a credential, wherever they appear. */
+const SECRET_COMPONENTS = new Set([
+  "secret",
+  "password",
+  "passwd",
+  "credential",
+  "credentials",
+  "authorization",
+  "bearer",
+  "apikey",
+]);
+
+/** Components that qualify a `key`/`keys` component as a credential. */
+const KEY_QUALIFIERS = new Set(["api", "private", "access", "signing", "encryption", "master", "auth"]);
+
 /**
- * Field names that carry a credential. `key_env`, `key_id` and `key_name` are
- * deliberately exempt: they name where a key lives, they are not the key.
- * The policy is the one `bot-access-settings.ts` publishes.
+ * Split a field name into lower-case components: camelCase becomes
+ * `camel_case`, `-` becomes `_`, empty segments are dropped.
+ */
+function fieldComponents(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/-/g, "_")
+    .split("_")
+    .filter((component) => component.length > 0);
+}
+
+/**
+ * Field names that carry a credential.
+ *
+ * The same rule as `is_secret_key` in `phoenix-storage-contracts`
+ * (`runtime_config_repository.rs`), so a value this client keeps is a value
+ * the server keeps:
+ *
+ * - `secret`, `password`, `passwd`, `credential(s)`, `authorization`,
+ *   `bearer` or `apikey` as a component marks a credential anywhere;
+ * - `token` marks one only as the LAST component (`token`, `access_token`,
+ *   `refresh_token`) - `max_tokens`, `token_budget`, `tokenizer` and
+ *   `token_count` are measurements, not credentials;
+ * - `key` marks one when it is the whole name or paired with `api`,
+ *   `private`, `access`, `signing`, `encryption`, `master` or `auth`;
+ * - a name whose last component is `env`, `id` or `name` points at a
+ *   credential (`key_env`, `api_key_env`, `token_id`); it is not one.
  */
 export function isSecretFieldName(name: string): boolean {
-  const normalized = name.toLowerCase();
-  if (normalized === "key_env" || normalized === "key_id" || normalized === "key_name") return false;
-  return (
-    normalized === "key" ||
-    normalized === "auth" ||
-    /(^|_)(api_?key|secret|token|password|passwd|credential|credentials|authorization|bearer)($|_)/.test(
-      normalized,
-    )
-  );
+  const components = fieldComponents(name);
+  const last = components[components.length - 1];
+  if (!last) return false;
+  if (last === "env" || last === "id" || last === "name") return false;
+  if (components.some((component) => SECRET_COMPONENTS.has(component))) return true;
+  if (components.some((component, index) => component === "api" && components[index + 1] === "key")) {
+    return true;
+  }
+  if (last === "token") return true;
+  if (
+    (last === "key" || last === "keys") &&
+    components.slice(0, -1).some((component) => KEY_QUALIFIERS.has(component))
+  ) {
+    return true;
+  }
+  return components.length === 1 && components[0] === "key";
 }
 
 /** A value that looks like a raw provider key, whatever field it hides in. */
@@ -126,7 +176,13 @@ export function sanitizeConfigValue(value: unknown, depth = 0): unknown {
   }
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(record)) {
-    if (isSecretFieldName(key)) continue;
+    if (isSecretFieldName(key)) {
+      // A placeholder is not a secret: keep it so the server can restore the
+      // stored value instead of the save erasing it. Anything else under a
+      // credential-shaped name is dropped and never sent.
+      if (entry === REDACTED_PLACEHOLDER) out[key] = entry;
+      continue;
+    }
     const clean = sanitizeConfigValue(entry, depth + 1);
     if (clean !== undefined) out[key] = clean;
   }
@@ -146,6 +202,10 @@ export interface RuntimeConfigEntry {
   version: number | null;
   source: string | null;
   updatedAt: string | null;
+  /** Whether a write is live; null = the Gateway did not report it. */
+  applied: boolean | null;
+  /** The Gateway's own note about the write, verbatim. */
+  note: string | null;
 }
 
 export interface RuntimeConfig {
@@ -192,6 +252,8 @@ export function normalizeRuntimeConfigEntry(section: string, raw: unknown): Runt
       version: null,
       source: null,
       updatedAt: null,
+      applied: null,
+      note: null,
     };
   }
   const hasValueField = "value" in record;
@@ -214,6 +276,8 @@ export function normalizeRuntimeConfigEntry(section: string, raw: unknown): Runt
     version: optNum(record.version, { coerce: true }),
     source: sourceText(record.source ?? record.origin),
     updatedAt: updatedAtText(record.updated_at ?? record.updatedAt),
+    applied: typeof record.applied === "boolean" ? record.applied : null,
+    note: optStr(record.note),
   };
 }
 
@@ -704,6 +768,8 @@ export interface RuntimeConfigReload {
   /** null = the Gateway did not report whether the reload applied. */
   applied: boolean | null;
   version: number | null;
+  /** The Gateway's own explanation, verbatim; null when it sent none. */
+  reason: string | null;
 }
 
 export function normalizeReloadResult(body: unknown): RuntimeConfigReload {
@@ -711,6 +777,7 @@ export function normalizeReloadResult(body: unknown): RuntimeConfigReload {
   return {
     applied: record !== null && typeof record.applied === "boolean" ? record.applied : null,
     version: optNum(record?.version, { coerce: true }),
+    reason: record === null ? null : optStr(record.reason),
   };
 }
 

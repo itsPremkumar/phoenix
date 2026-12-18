@@ -5,9 +5,6 @@
 //! through `crate::providers::usage_guard`. Canonical wire types live in
 //! `phoenix_provider_formats`; this module remains the compatibility facade.
 
-#[allow(unused_imports)]
-pub use phoenix_provider_types::formats::openai as contract;
-
 use serde_json::{json, Map, Value};
 
 use crate::models::canonical_cost::{

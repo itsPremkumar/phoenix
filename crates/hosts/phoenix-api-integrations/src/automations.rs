@@ -237,8 +237,13 @@ async fn update(
     Path(id): Path<String>,
     Json(body): Json<UpdateBody>,
 ) -> Response {
-    let Some(mut job) = state.automations.get(&id).await.unwrap_or(None) else {
-        return api_error(StatusCode::NOT_FOUND, "automation not found");
+    let mut job = match state.automations.get(&id).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "automation not found"),
+        Err(error) => {
+            tracing::error!(automation = %id, %error, "could not read the automation before updating it");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
     };
     if let Some(name) = body.name {
         job.name = name;

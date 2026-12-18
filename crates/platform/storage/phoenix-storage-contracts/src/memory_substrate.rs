@@ -2877,7 +2877,7 @@ impl MemorySubstrate {
     pub async fn list_records_for_service(
         &self,
         owner: &str,
-        workspace: Option<&str>,
+        scope: Option<&str>,
         state: Option<&str>,
         limit: usize,
     ) -> SurrealResult<Vec<MemoryRecord>> {
@@ -2886,12 +2886,7 @@ impl MemorySubstrate {
                 "memory read requires a non-blank owner".into(),
             ));
         }
-        if owner.trim().is_empty() {
-            return Err(SurrealError::Record(
-                "memory read requires a non-blank owner".into(),
-            ));
-        }
-        let filters = Self::service_record_filters(workspace, state);
+        let filters = Self::service_record_filters(scope, state);
         let statement = format!(
             "SELECT {RECORD_PROJECTION} FROM memory_item WHERE {filters} \
              ORDER BY updated_at DESC LIMIT $limit;"
@@ -2903,8 +2898,8 @@ impl MemorySubstrate {
                 vec![
                     ("owner", value(owner)),
                     (
-                        "workspace",
-                        optional(workspace.filter(|value| !value.trim().is_empty())),
+                        "scope",
+                        optional(scope.filter(|value| !value.trim().is_empty())),
                     ),
                     (
                         "state",
@@ -2922,7 +2917,7 @@ impl MemorySubstrate {
     pub async fn count_records_for_service(
         &self,
         owner: &str,
-        workspace: Option<&str>,
+        scope: Option<&str>,
         state: Option<&str>,
     ) -> SurrealResult<usize> {
         if owner.trim().is_empty() {
@@ -2935,7 +2930,7 @@ impl MemorySubstrate {
             #[serde(default)]
             total: Option<i64>,
         }
-        let filters = Self::service_record_filters(workspace, state);
+        let filters = Self::service_record_filters(scope, state);
         let statement =
             format!("SELECT count() AS total FROM memory_item WHERE {filters} GROUP ALL;");
         let rows: Vec<serde_json::Value> = self
@@ -2945,8 +2940,8 @@ impl MemorySubstrate {
                 vec![
                     ("owner", value(owner)),
                     (
-                        "workspace",
-                        optional(workspace.filter(|value| !value.trim().is_empty())),
+                        "scope",
+                        optional(scope.filter(|value| !value.trim().is_empty())),
                     ),
                     (
                         "state",
@@ -2964,10 +2959,16 @@ impl MemorySubstrate {
     }
 
     /// The WHERE clause shared by the service-facing memory read and count.
-    fn service_record_filters(workspace: Option<&str>, state: Option<&str>) -> String {
+    ///
+    /// It filters the record's `scope` - the memory isolation key - and never
+    /// the `workspace` column: records written through the service carry the
+    /// real scope in `scope` while `workspace` may hold the legacy default, so
+    /// a workspace filter listed and counted a different set than
+    /// `list_typed`/`count_memory_records_by_kind` (MEMM-2).
+    fn service_record_filters(scope: Option<&str>, state: Option<&str>) -> String {
         let mut filters = String::from("owner_id = $owner");
-        if workspace.is_some_and(|value| !value.trim().is_empty()) {
-            filters.push_str(" AND workspace = $workspace");
+        if scope.is_some_and(|value| !value.trim().is_empty()) {
+            filters.push_str(" AND scope = $scope");
         }
         if state.is_some_and(|value| !value.trim().is_empty()) {
             filters.push_str(" AND state = $state");
@@ -3483,6 +3484,22 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MEMM-2: the service-facing read and count must filter the record's
+    /// `scope` (the memory isolation key), never the `workspace` column - the
+    /// two disagreed and `/api/memory/records?scope=` listed a different set
+    /// than the status counts.
+    #[test]
+    fn the_service_record_filters_use_the_memory_scope() {
+        let scoped = MemorySubstrate::service_record_filters(Some("bot:alpha"), Some("active"));
+        assert!(scoped.contains("scope = $scope"), "{scoped}");
+        assert!(!scoped.contains("workspace"), "{scoped}");
+        assert!(scoped.contains("state = $state"), "{scoped}");
+
+        let unscoped = MemorySubstrate::service_record_filters(None, None);
+        assert!(!unscoped.contains("scope = $scope"), "{unscoped}");
+        assert!(!unscoped.contains("state = $state"), "{unscoped}");
+    }
 
     /// Regression (logic audit L4): the consolidation expiry sweep reads only
     /// `expires_at`; substrate records kept the retention deadline solely in
