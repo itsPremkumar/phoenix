@@ -413,6 +413,7 @@ const MIGRATION_FILES: &[MigrationFile] = &[
     MigrationFile { version: 115, name: "0115_swarm_tables", content: include_str!("../migrations/0115_swarm_tables.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 116, name: "0116_evolution_decision_audit", content: include_str!("../migrations/0116_evolution_decision_audit.surql"), kind: MigrationKind::Base },
     MigrationFile { version: 117, name: "0117_reapply_deferred_schema_ddl", content: include_str!("../migrations/0117_reapply_deferred_schema_ddl.surql"), kind: MigrationKind::Base },
+    MigrationFile { version: 118, name: "0118_plan_revision_unique", content: include_str!("../migrations/0118_plan_revision_unique.surql"), kind: MigrationKind::Base },
 ];
 
 /// Server-scoped permission overrides, applied only by remote engines.
@@ -1066,7 +1067,8 @@ mod tests {
     /// the 0112 memory_fact schemafull repair, the 0113 memory_item
     /// defaults backfill, the three 0114 subagent plus three 0115 swarm
     /// table groups, the 0116 evolution decision audit columns and the three
-    /// 0117 reissued-DDL groups) plus one
+    /// 0117 reissued-DDL groups, plus the 0118 plan revision unique index)
+    /// plus one
     /// server-permissions
     /// group. The generated re-baseline adds eight narrow
     /// UPDATE groups to `migrations()` but is not part of `migration_statements()`.
@@ -1076,7 +1078,7 @@ mod tests {
     /// into the unconditional boot set.
     #[test]
     fn migration_statement_counts_are_stable() {
-        assert_eq!(migration_statements().len(), 250);
+        assert_eq!(migration_statements().len(), 251);
         assert_eq!(substrate_statements().len(), 5);
         assert_eq!(server_permissions_statements().len(), 1);
         let staged: usize = CONSOLIDATION_MIGRATION_FILES
@@ -1147,7 +1149,7 @@ mod tests {
         assert_eq!(
             versions,
             (1..=REBASELINE_MIGRATION_VERSION)
-                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117])
+                .chain([99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118])
                 .collect::<Vec<_>>()
         );
         for (left, right) in first.iter().zip(second.iter()) {
@@ -1197,11 +1199,11 @@ mod tests {
         assert_eq!(reapply.version, 117);
         assert_eq!(reapply.kind, MigrationKind::Base);
         assert_eq!(reapply.statements.len(), 3, "one group per reissued source group");
-        assert_eq!(latest_base_migration_version(), 117);
+        assert_eq!(latest_base_migration_version(), 118);
         assert_eq!(
             versions.last().copied(),
-            Some(117),
-            "117 is the highest boot migration"
+            Some(118),
+            "0118 is the highest boot migration; 0117 stays embedded"
         );
         assert!(
             versions.contains(&99),
@@ -1341,6 +1343,39 @@ mod tests {
             )
         );
         assert_eq!(crate::schema::SCHEMA_REVISION, latest_base_migration_version());
+    }
+
+    #[test]
+    fn plan_revision_unique_migration_is_embedded_and_pinned() {
+        // 0118 makes (owner, goal, revision_no) unique so a concurrent
+        // proposal can never persist a duplicate revision number, and adds the
+        // per-goal guard row that serializes concurrent applies. It is
+        // append-only: a later schema change belongs in a new migration.
+        let all = migrations(OwnerConfig::defaults());
+        let migration = all
+            .iter()
+            .find(|migration| migration.version == 118)
+            .expect("the plan revision unique migration exists");
+        assert_eq!(migration.name, "0118_plan_revision_unique");
+        assert_eq!(migration.statements.len(), 1);
+        let statement = &migration.statements[0];
+        assert!(statement.contains("REMOVE INDEX IF EXISTS plan_revision_goal ON plan_revision;"));
+        assert!(statement.contains(
+            "DEFINE INDEX IF NOT EXISTS plan_revision_goal_unique ON TABLE plan_revision \
+             FIELDS owner_id, goal_id, revision_no UNIQUE;"
+        ));
+        assert!(statement
+            .contains("DEFINE TABLE IF NOT EXISTS plan_revision_guard SCHEMAFULL PERMISSIONS NONE;"));
+        assert!(statement.contains(
+            "DEFINE FIELD IF NOT EXISTS record_id ON TABLE plan_revision_guard TYPE string;"
+        ));
+        assert!(statement.contains(
+            "DEFINE FIELD IF NOT EXISTS updated_at ON TABLE plan_revision_guard TYPE datetime;"
+        ));
+        assert_eq!(
+            migration.checksum,
+            "b003df996ea82c32efa5257e5668e5495ffaa2dc12020af72da5c00245a210fc"
+        );
     }
 
     #[test]
@@ -2445,7 +2480,7 @@ mod tests {
         // reviewed exceptions so the exact-count guarantee stays, and require
         // an explicit NONE posture for each: nothing may keep SurrealDB's
         // implicit FULL default.
-        const NOT_RESTATED_BY_0109: [&str; 14] = [
+        const NOT_RESTATED_BY_0109: [&str; 15] = [
             "bot_roster",
             "bot_section",
             "migration_attestation",
@@ -2460,6 +2495,7 @@ mod tests {
             "phoenix_swarm_note",
             "phoenix_swarm_proposal",
             "phoenix_swarm_schema_version",
+            "plan_revision_guard",
         ];
         assert_eq!(
             definitions.len(),

@@ -3272,13 +3272,13 @@ mod tests {
         );
     }
 
-    /// A database one release behind (through 116) must boot without executing
+    /// A database one release behind (through 117) must boot without executing
     /// any data backfill: the reviewed UPDATE groups stay recorded as pending
-    /// and 0117's reissued DDL applies exactly once.
+    /// and 0118's additive DDL applies exactly once.
     #[tokio::test]
     async fn a_database_at_the_previous_ledger_version_boots_without_running_data_backfills() {
         let engine = bootstrapped_uninitialized_engine().await;
-        apply_migrations_through(&engine, 116, false).await;
+        apply_migrations_through(&engine, 117, false).await;
 
         let pending_before = backfill_rows(&engine).await;
         assert_eq!(
@@ -3300,16 +3300,16 @@ mod tests {
             .expect("a boot from the previous ledger version succeeds");
 
         let status = engine.migration_status().await.expect("status is readable");
-        assert!(status.drift.is_none(), "0117 is an append-only addition");
+        assert!(status.drift.is_none(), "0118 is an append-only addition");
         assert_eq!(
             status.database_latest(),
-            117,
+            118,
             "the boot applies the new DDL migration"
         );
         assert_eq!(
             backfill_rows(&engine).await,
             pending_before,
-            "applying 0117 neither runs nor rewrites a deferred data group"
+            "applying 0118 neither runs nor rewrites a deferred data group"
         );
 
         // A second boot is a no-op: neither the version ledger nor the
@@ -3543,7 +3543,7 @@ mod tests {
         assert!(status.drift.is_none());
         assert!(status.pending.is_empty());
         assert!(status.pending_data_backfills.is_empty());
-        assert_eq!(status.database_latest(), 117);
+        assert_eq!(status.database_latest(), 118);
         assert_eq!(
             status.applied.len(),
             migrations::migrations(resolve_owner_values().as_config()).len()
