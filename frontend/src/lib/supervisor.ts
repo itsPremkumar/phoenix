@@ -171,9 +171,10 @@ export async function getSentinelReports(): Promise<SentinelReports> {
 }
 
 /**
- * POST /autonomy/sentinel/run — run one real pass on the gateway.
- * `auto_heal` is always sent: false = observe-only (default), true = a
- * requested repair pass.
+ * POST /autonomy/sentinel/run — run one observe-only pass on the gateway.
+ * `auto_heal` is always sent: false = observe-only (the only mode the server
+ * runs), true is refused with 422 ("no repair, verification or revert"), so a
+ * caller must never read this as a repair pass.
  */
 export async function runSentinelPass(autoHeal = false): Promise<SentinelReport> {
   const d = await send<Record<string, unknown>>("/autonomy/sentinel/run", "POST", {

@@ -1,7 +1,8 @@
 "use client";
 import { useNoticeTimer } from "@/lib/use-notice";
 
-// SentinelSection — the autonomous repair loop, finally readable.
+// SentinelSection — the Sentinel plane, finally readable: what it observed,
+// and what a human still has to decide. It repairs nothing.
 //
 // Every number on this page comes from the Sentinel routes in the Rust host
 // (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
@@ -11,7 +12,8 @@ import { useNoticeTimer } from "@/lib/use-notice";
 //   GET  /sentinel/escalations         — human handoffs (ledger records)
 //   GET  /sentinel/reports             — the pass ledger records
 //   GET  /sentinel/signals             — the signal ledger records
-//   POST /sentinel/run                 — one real pass (auto_heal always sent)
+//   POST /sentinel/run                 — one observe-only pass (auto_heal=false;
+//                                        the server refuses true with 422)
 //   POST /sentinel/escalations/{id}/acknowledge | /resolve  — admin decisions
 //
 // The ground rules this page is built on:
@@ -93,8 +95,8 @@ const TAB_IDS: SentinelTab[] = ["overview", "kinds", "handoffs", "passes", "sign
  *
  * Every panel stays mounted and is only hidden when inactive: each panel owns
  * an independent read that must fire on page open exactly as it always has,
- * and in-progress state (a repair-mode toggle, a pending handoff decision, an
- * observed signal list) must survive a tab switch.
+ * and in-progress state (a pending handoff decision, an observed signal list)
+ * must survive a tab switch.
  */
 function SentinelTabPanel({
   id,
@@ -136,7 +138,7 @@ export function SentinelSection() {
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6">
         <PageHeader
           title="Sentinel"
-          description="The autonomous repair loop: what it observed, what it repaired, what a human still has to decide. Every value below is read from the Sentinel ledger, never simulated."
+          description="The Sentinel plane: what it observed, and what a human still has to decide. This server runs observe-only passes — it repairs nothing. Every value below is read from the Sentinel ledger, never simulated."
           actions={
             <Btn variant="ghost" onClick={() => setRefreshKey((key) => key + 1)}>
               <RefreshCw className="size-3.5" /> Refresh
@@ -380,7 +382,8 @@ function KindRegistryPanel(props: { refreshKey: number }) {
               />
               <p className="text-xs text-agent-ink-secondary">
                 Repair registration is not part of this read, so this panel does not say whether a
-                repair exists for a kind. A pass reports what it actually repaired.
+                repair exists for a kind. This server runs observe-only passes: a pass reports what
+                it actually observed, never a repair.
               </p>
             </div>
           ) : null}
@@ -568,7 +571,6 @@ function HandoffPanel(props: { refreshKey: number; onNotice: (message: string) =
 /* ══ Pass controls ═════════════════════════════════════════════════════ */
 
 function PassControls(props: { onNotice: (message: string) => void; onRan: () => void }) {
-  const [autoHeal, setAutoHeal] = useState(false);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [report, setReport] = useState<SentinelPassReport | null>(null);
@@ -577,9 +579,9 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
     setRunning(true);
     setRunError(null);
     try {
-      // auto_heal is ALWAYS sent explicitly; omission is never a way to
-      // request a repair pass.
-      const result = await runSentinelPass(autoHeal);
+      // auto_heal is ALWAYS sent explicitly, and always false: the server
+      // refuses true with 422, so omission would only hide which pass ran.
+      const result = await runSentinelPass(false);
       setReport(result);
       props.onNotice(
         `Sentinel pass finished: ${result.signals === null ? "signals not reported" : `${result.signals} signal(s)`}, ${result.escalations === null ? "escalations not reported" : `${result.escalations} escalation(s)`}.`,
@@ -598,34 +600,24 @@ function PassControls(props: { onNotice: (message: string) => void; onRan: () =>
   return (
     <SettingsCard
       title="Run one pass"
-      description="Starts one real pass on a worker thread; it is journaled at the same choke point the supervisor loop uses."
+      description="Starts one observe-only pass on a worker thread; it is journaled at the same choke point the supervisor loop uses."
     >
-      <SettingsRow label="Repair mode" description="off by default — observe-only">
-        <label className="flex items-center gap-1.5 text-xs">
-          <input
-            type="checkbox"
-            checked={autoHeal}
-            onChange={(e) => setAutoHeal(e.target.checked)}
-            className="size-3.5"
-          />
-          <span>repair</span>
-        </label>
-      </SettingsRow>
-      <SettingsRow label={autoHeal ? "Run repair pass" : "Run observe pass"} description="POST /api/autonomy/sentinel/run">
+      <SettingsRow label="Run Sentinel pass (observe-only)" description="POST /api/autonomy/sentinel/run with auto_heal=false">
         <Btn
           disabled={running}
           onClick={runPass}
-          ariaLabel={`${running ? "Running" : autoHeal ? "Run repair pass" : "Run observe pass"}: POST /api/autonomy/sentinel/run - runs on a worker thread and is journaled at the same choke point the supervisor loop uses`}
+          ariaLabel={`${running ? "Running" : "Run Sentinel pass"}: POST /api/autonomy/sentinel/run with auto_heal=false - runs observe-only on a worker thread and is journaled at the same choke point the supervisor loop uses. The server refuses auto_heal=true with 422; there is no repair mode.`}
         >
-          <Activity className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
+          <Activity className="size-3.5" /> {running ? "Running…" : "Run Sentinel pass (observe-only)"}
         </Btn>
       </SettingsRow>
       <div className="space-y-2 py-3">
         <p className="text-xs text-agent-ink-secondary">
-          Safety model: a repair pass checkpoints the files it is about to touch, applies a bounded set of
-          verified fixes, re-runs the checks and reverts anything that comes back red before it may commit.
-          An unknown signal kind is escalated, never guessed at. An observe pass registers no repair
-          strategy at all, so every signal it meets is escalated.
+          Safety model: this server runs observe-only Sentinel passes. A pass reads the declared
+          sources, records what it found and raises a handoff for every high-severity signal.
+          It performs no repair, verification or revert: a request with auto_heal=true is refused
+          with 422 rather than run as an observe pass.
+          An unknown signal kind is escalated, never guessed at.
         </p>
         {runError && <ErrorBox message={`Sentinel pass failed: ${runError}`} onRetry={() => setRunError(null)} />}
         {report && (

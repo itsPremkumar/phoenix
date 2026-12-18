@@ -286,6 +286,37 @@ test("a decision maps the returned record and names its state", async () => {
   assert.match(decision.note, /acknowledged/);
 });
 
+test("the resolve note the operator typed reaches the server", async () => {
+  // The Rust route persists an optional note (trimmed, <= 2000 chars). The
+  // client used to post `{}` after validating the note, so the operator's
+  // sentence was silently dropped.
+  respond(() => ({ id: "escalation_03", state: "resolved", body: {} }));
+  await sentinel.resolveSentinelEscalation("escalation_03", "  Restarted the worker.  ");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].path, "/autonomy/sentinel/escalations/escalation_03/resolve");
+  assert.deepEqual(calls[0].payload, { note: "Restarted the worker." }, "the note is sent, trimmed as the server trims it");
+});
+
+test("acknowledge sends no note, and an over-long note is refused before any call", async () => {
+  respond(() => ({ id: "escalation_04", state: "acknowledged", body: {} }));
+  await sentinel.acknowledgeSentinelEscalation("escalation_04");
+  assert.deepEqual(calls[0].payload, {}, "acknowledge carries no note");
+
+  calls.length = 0;
+  await assert.rejects(
+    () => sentinel.resolveSentinelEscalation("escalation_04", "x".repeat(2001)),
+    /2000/,
+  );
+  assert.equal(calls.length, 0, "an over-long note is refused before it is sent");
+
+  // The server counts characters (Unicode scalars), not UTF-16 units: 2000
+  // astral-plane code points are within the bound even though they are 4000
+  // UTF-16 units long.
+  respond(() => ({ id: "escalation_04", state: "resolved", body: {} }));
+  await sentinel.resolveSentinelEscalation("escalation_04", "😀".repeat(2000));
+  assert.equal([...calls[0].payload.note].length, 2000);
+});
+
 test("a refused decision keeps the server's own words", () => {
   // `errMsg` paraphrases a 403, which is right for an incidental read and
   // wrong for the answer to a deliberate write.
@@ -388,16 +419,33 @@ test("the run result reads the created record's body, not flat RunReport fields"
   assert.match(section, /finished \{report\.finished_at \?\? "not reported"\}/);
 });
 
-test("the repair pass is opt-in per click and defaults to observe", () => {
-  assert.match(section, /useState\(false\)/);
-  assert.match(section, /onChange=\{\(e\) => setAutoHeal\(e\.target\.checked\)\}/);
-  assert.match(section, /await runSentinelPass\(autoHeal\)/);
+test("no repair control is offered: the server refuses auto_heal and runs observe-only", () => {
+  // POST /sentinel/run answers 422 for auto_heal=true: "this server runs
+  // observe-only Sentinel passes and performs no repair, verification or
+  // revert". A toggle that can only produce that refusal is not a mode, so
+  // the panel offers no repair control and always runs the observe pass.
+  assert.doesNotMatch(section, /Run repair pass/);
+  assert.doesNotMatch(section, /Repair mode/);
+  assert.doesNotMatch(section, /setAutoHeal/);
+  assert.match(section, /Run Sentinel pass \(observe-only\)/);
+  assert.match(section, /await runSentinelPass\(false\)/);
 });
 
-test("the safety model is stated beside the control that engages it", () => {
-  assert.match(section, /reverts anything that comes back red/);
+test("the safety model states observe-only: no repair, verification or revert", () => {
+  assert.match(section, /performs no repair, verification or revert/);
   assert.match(section, /escalated, never guessed at/);
-  assert.match(section, /An observe pass registers no repair\s+strategy at all/);
+  // The old paragraph promised a checkpoint/bounded-fix/verify/revert cycle
+  // the server does not have.
+  assert.doesNotMatch(section, /checkpoints the files/);
+  assert.doesNotMatch(section, /reverts anything that comes back red/);
+  assert.doesNotMatch(section, /An observe pass registers no repair\s+strategy at all/);
+});
+
+test("the page never claims a repair happened", () => {
+  assert.doesNotMatch(section, /autonomous repair loop/i);
+  assert.doesNotMatch(section, /what it repaired/);
+  assert.doesNotMatch(section, /reports what it actually repaired/);
+  assert.match(section, /observe-only/);
 });
 
 /* ── Signals: same ledger-record shape ───────────────────────────────── */

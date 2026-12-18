@@ -332,25 +332,39 @@ export async function acknowledgeSentinelEscalation(escalationId: string): Promi
   return decideEscalation(escalationId, "acknowledge", "acknowledged");
 }
 
+/** The server's own bound for a resolution note (`RESOLUTION_NOTE_MAX_CHARS`). */
+export const MAX_RESOLUTION_NOTE_CHARS = 2000;
+
 /**
  * POST /sentinel/escalations/{id}/resolve — record the human decision.
- * Admin-only; the note is bounded where the server bounds it.
+ * Admin-only; the note is sent with the request, trimmed and bounded the way
+ * the server trims and bounds it.
  */
 export async function resolveSentinelEscalation(escalationId: string, note = ""): Promise<SentinelEscalationDecision> {
-  if (note.length > 2000) throw new Error("resolution note must be <= 2000 characters");
-  return decideEscalation(escalationId, "resolve", "resolved");
+  const trimmed = note.trim();
+  // The server counts characters (Unicode scalar values) after trimming.
+  // `[...s]` counts the same unit; `s.length` counts UTF-16 code units and
+  // would refuse a note the server accepts (2000 astral code points are 4000
+  // code units).
+  if ([...trimmed].length > MAX_RESOLUTION_NOTE_CHARS) {
+    throw new Error(`resolution note must be <= ${MAX_RESOLUTION_NOTE_CHARS} characters`);
+  }
+  return decideEscalation(escalationId, "resolve", "resolved", trimmed);
 }
 
 async function decideEscalation(
   escalationId: string,
   verb: "acknowledge" | "resolve",
   expectedState: string,
+  note = "",
 ): Promise<SentinelEscalationDecision> {
+  // The note belongs to resolve only; acknowledge carries no body fields.
+  const payload: Record<string, unknown> = verb === "resolve" ? { note } : {};
   const d =
     (await send<Record<string, unknown>>(
       `/autonomy/sentinel/escalations/${encodeURIComponent(escalationId)}/${verb}`,
       "POST",
-      {},
+      payload,
     )) ?? {};
   const record = isRecord(d.escalation) ? d.escalation : d;
   const escalation = toEscalation(record);

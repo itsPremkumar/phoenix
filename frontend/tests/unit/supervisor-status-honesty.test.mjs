@@ -9,9 +9,11 @@
 // routes answer capability-ledger records whose real fields live under
 // `body`; reading the flat wrapper left every count blank and every row empty.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
+const source = readFileSync(new URL("../../src/lib/supervisor.ts", import.meta.url), "utf8");
 const httpUrl = controllableHttpStubUrl();
 const supervisor = await import(moduleUrl("supervisor", { stubs: { "./http": httpUrl } }));
 const { setHttpHandler } = await import(httpUrl);
@@ -129,6 +131,15 @@ test("a signal record is read from its body: kind, severity, subject, detail, re
   assert.equal(signal.detail, "state is failed");
   assert.equal(signal.report_id, "report_1");
   assert.equal(signal.at, "2026-12-18T02:00:00Z");
+});
+
+test("the run pass is described as observe-only: the server refuses a repair", () => {
+  // POST /sentinel/run refuses auto_heal=true with 422 ("observe-only; no
+  // repair, verification or revert"). The client docs must not call it a
+  // repair pass.
+  assert.doesNotMatch(source, /requested repair pass/);
+  assert.match(source, /refuse[sd]?/);
+  assert.match(source, /observe-only/);
 });
 
 test("a run pass returns the report record it really created", async () => {
