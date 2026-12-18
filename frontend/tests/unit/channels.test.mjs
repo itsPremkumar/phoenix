@@ -294,9 +294,30 @@ test("the channels probe reports a dead gateway as down, not as a healthy subsys
   assert.match(src, /runProbe\(\s*"channels"/);
   assert.match(src, /async \(\) => channelStatus\(\)/);
   assert.doesNotMatch(src, /channelStatus\(\)\s*\.catch\(\s*\(\)\s*=>\s*\[\]/);
-  // ChannelsSection's catch is the surface that must become reachable again.
+  // ChannelsSection's failure surface must stay reachable: the single shared
+  // catch this used to pin became a per-domain record, and a rejection still
+  // travels into it rather than being pre-caught back into an empty list.
   const section = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(section, /catch \(e\) \{\s*\n\s*setError\(errMsg\(e\)\)/);
+  assert.match(section, /errMsg\(/);
+  assert.doesNotMatch(section, /\.catch\(\s*\(\)\s*=>\s*\[\]/);
+});
+
+test("one failed channel read does not blank the other three tabs", () => {
+  // Four independent domains share one page. A single Promise.all made any
+  // rejection blank every tab; each read now settles on its own and records
+  // its own reason, so a dead roster route cannot hide a healthy Lark status.
+  const section = read("../../src/components/sections/ChannelsSection.tsx");
+  assert.match(
+    section,
+    /Promise\.allSettled\(\[\s*channelStatus\(\),\s*listProviders\(\),\s*listConnections\(\),\s*larkStatus\(\),?\s*\]\)/,
+    "the four reads settle independently",
+  );
+  assert.doesNotMatch(section, /Promise\.all\(\[/, "one rejection must not reject the group");
+  assert.match(section, /failed\.roster = errMsg\(c\.reason\)/);
+  assert.match(section, /failed\.apps = errMsg\(p\.reason\)/);
+  assert.match(section, /failed\.links = errMsg\(con\.reason\)/);
+  assert.match(section, /failed\.lark = errMsg\(l\.reason\)/);
+  assert.match(section, /readErrors\[opts\.domain\]/);
 });
 
 /* ── runtime credentials: the catalog's field specs and the POST ──────────

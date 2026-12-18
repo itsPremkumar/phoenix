@@ -168,7 +168,12 @@ test("the war room view wires every lifecycle write", () => {
   for (const call of ["createWarRoom(", "contributeToWarRoom(", "closeWarRoom("]) {
     assert.ok(view.includes(call), `missing lifecycle call: ${call}`);
   }
-  assert.match(view, /window\.confirm\(/, "closing must ask before it writes");
+  assert.doesNotMatch(
+    view,
+    /window\.confirm\(/,
+    "a native blocking confirm is not the app's confirmation standard",
+  );
+  assert.match(view, /<ConfirmDialog/, "closing is confirmed through the shared dialog");
   assert.match(view, /closeRoomConfirmation\(/, "the confirm must name the room and consequence");
 });
 

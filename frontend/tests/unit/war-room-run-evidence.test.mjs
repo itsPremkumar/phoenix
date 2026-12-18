@@ -197,6 +197,16 @@ export function StateBoundary() { return null; }
 `
 );
 
+// The close confirmation renders through the shared dialog; this harness only
+// reads the element tree, so a null component keeps the contract without the
+// dialog's focus/a11y hooks (none of which exist outside a browser).
+const confirmDialogRef = emit(
+  "confirm-dialog",
+  `
+export function ConfirmDialog() { return null; }
+`
+);
+
 const componentRef = emit(
   "WarRoomRunsSection",
   compile("../../src/components/sections/WarRoomRunsSection.tsx", {
@@ -208,6 +218,7 @@ const componentRef = emit(
       "@/lib/war-room": warRoomRef,
       "@/components/ui": uiRef,
       "@/components/patterns": patternsRef,
+      "@/components/primitives/overlays/ConfirmDialog": confirmDialogRef,
       "@/lib/http": httpRef,
     },
   })

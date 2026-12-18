@@ -306,9 +306,14 @@ function ApexToggle({
   const [pending, setPending] = useState<boolean | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [profile, setProfile] = useState<ApexProfile>("assist");
+  /** Bumped by the error state's Retry; the read effect depends on it. */
+  const [modeReadAttempt, setModeReadAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    // A retry clears the previous failure before its own read starts, so the
+    // panel shows the skeleton rather than the stale error while it runs.
+    setLoadError(null);
     (async () => {
       try {
         const next = await fetchApexMode();
@@ -334,7 +339,7 @@ function ApexToggle({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [modeReadAttempt]);
 
   const toggle = async (nextEnabled: boolean) => {
     if (pending !== null) return;
@@ -377,7 +382,7 @@ function ApexToggle({
           <strong>not known</strong>. This is not the same as off.
         </p>
         <p className="font-mono text-xs text-agent-status-attention">{loadError}</p>
-        <Btn onClick={() => window.location.reload()}>Retry</Btn>
+        <Btn onClick={() => setModeReadAttempt((attempt) => attempt + 1)}>Retry</Btn>
       </div>
     );
   }
@@ -409,7 +414,7 @@ function ApexToggle({
               aria-label="Profile to enable"
               className="rounded-md border border-border bg-transparent px-2 py-1 text-sm"
               value={profile}
-              disabled={busy}
+              disabled={busy !== null || on}
               onChange={(event) =>
                 setProfile(event.target.value as ApexProfile)
               }
@@ -445,9 +450,11 @@ function ApexToggle({
           className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention"
         >
           <span>
-            {on ? "APEX is using" : "Turning on will use"} {profile}, but the
-            contract preview shows {previewProfile}. Review the selected
-            profile's authority and limits before proceeding.
+            {on
+              ? `APEX is on; the selected profile applies the next time APEX is enabled: ${profile}.`
+              : `Turning on will use ${profile}.`}{" "}
+            The contract preview shows {previewProfile}. Review the selected
+            profile&apos;s authority and limits before proceeding.
           </span>
           <Btn
             variant="ghost"
@@ -1506,7 +1513,8 @@ export function ApexSection() {
   const [previewProfile, setPreviewProfile] =
     useState<ApexProfile>("autonomous");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** Which header verb (or the dispatch form) is in flight; null when idle. */
+  const [busy, setBusy] = useState<"cycle" | "sweep" | "dispatch" | null>(null);
   /** `/mode` failed, so no session block is being shown — say which. */
   const [subjectError, setSubjectError] = useState<string | null>(null);
   /**
@@ -1566,7 +1574,7 @@ export function ApexSection() {
 
   const runCycle = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusy("cycle");
     setError(null);
     try {
       // Resolved at click time: a session created since the panel loaded must
@@ -1595,13 +1603,13 @@ export function ApexSection() {
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   const sweepExecutive = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusy("sweep");
     setError(null);
     try {
       const report = await sweepApexExecutive();
@@ -1614,7 +1622,7 @@ export function ApexSection() {
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
@@ -1633,7 +1641,7 @@ export function ApexSection() {
       setError("Set positive whole-number limits for tokens, tool calls, and runtime.");
       return;
     }
-    setBusy(true);
+    setBusy("dispatch");
     setError(null);
     setDispatchNotice(null);
     try {
@@ -1699,7 +1707,7 @@ export function ApexSection() {
       setReloadKey((key) => key + 1);
       await refresh();
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
@@ -1725,11 +1733,11 @@ export function ApexSection() {
           description="Autopilot: one objective in, strategy decided, engines do the work, verification decides whether it is done"
           actions={
             <>
-              <Btn onClick={runCycle} disabled={busy}>
-                {busy ? "Running…" : "Run one cycle"}
+              <Btn onClick={runCycle} disabled={busy !== null}>
+                {busy === "cycle" ? "Running…" : "Run one cycle"}
               </Btn>
-              <Btn onClick={sweepExecutive} disabled={busy}>
-                {busy ? "Sweeping…" : "Sweep all sessions"}
+              <Btn onClick={sweepExecutive} disabled={busy !== null}>
+                {busy === "sweep" ? "Sweeping…" : "Sweep all sessions"}
               </Btn>
               <Btn onClick={refresh}>Refresh</Btn>
             </>
@@ -1865,9 +1873,9 @@ export function ApexSection() {
                       </fieldset>
                       <Btn
                         onClick={createAndDispatch}
-                        disabled={busy || !objective.trim() || !criteriaText.trim()}
+                        disabled={busy !== null || !objective.trim() || !criteriaText.trim()}
                       >
-                        {busy ? "Dispatching…" : "Create and dispatch"}
+                        {busy === "dispatch" ? "Dispatching…" : "Create and dispatch"}
                       </Btn>
                     </div>
                   </SettingsCard>

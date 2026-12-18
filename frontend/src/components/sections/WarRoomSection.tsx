@@ -105,7 +105,8 @@ export function WarRoomSection() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** A failed action and its own retry, so Try again repeats the action, not a re-read. */
+  const [actionError, setActionError] = useState<{ message: string; retry: () => void } | null>(null);
   // One entry per section whose read failed, keyed by section. This is the
   // shape that replaces a single `setError`: six routes, six independent
   // outcomes, so one 404 cannot blank a tab that answered perfectly well.
@@ -138,7 +139,7 @@ export function WarRoomSection() {
    */
   const loadAll = async () => {
     setLoading(true);
-    setError(null);
+    setActionError(null);
     setSectionErrors({});
 
     const [tel, hier, rfcList, treas, pipeline, rels] = await Promise.allSettled([
@@ -186,12 +187,13 @@ export function WarRoomSection() {
 
   const handleHeartbeat = async () => {
     setActionLoading(true);
+    setActionError(null);
     try {
       const res = await triggerEnterpriseHeartbeat();
       if (res.telemetry) setTelemetry(res.telemetry);
       await loadAll();
     } catch (e) {
-      setError(errMsg(e));
+      setActionError({ message: errMsg(e), retry: () => void handleHeartbeat() });
     } finally {
       setActionLoading(false);
     }
@@ -199,12 +201,13 @@ export function WarRoomSection() {
 
   const handleStepDAG = async (sprintId: string) => {
     setActionLoading(true);
+    setActionError(null);
     try {
       await stepSprintDAG(sprintId);
       const pipe = await fetchMissionPipeline();
       setSprints(pipe?.sprints || []);
     } catch (e) {
-      setError(errMsg(e));
+      setActionError({ message: errMsg(e), retry: () => void handleStepDAG(sprintId) });
     } finally {
       setActionLoading(false);
     }
@@ -212,12 +215,13 @@ export function WarRoomSection() {
 
   const handleRunBenchmark = async (releaseId: string) => {
     setActionLoading(true);
+    setActionError(null);
     try {
       await runHoldoutBenchmark(releaseId);
       const rels = await fetchCouncilReleases();
       setReleases(rels);
     } catch (e) {
-      setError(errMsg(e));
+      setActionError({ message: errMsg(e), retry: () => void handleRunBenchmark(releaseId) });
     } finally {
       setActionLoading(false);
     }
@@ -225,12 +229,13 @@ export function WarRoomSection() {
 
   const handleSign = async (releaseId: string, role: string, bot: string) => {
     setActionLoading(true);
+    setActionError(null);
     try {
       await signCouncilRelease(releaseId, role, bot);
       const rels = await fetchCouncilReleases();
       setReleases(rels);
     } catch (e) {
-      setError(errMsg(e));
+      setActionError({ message: errMsg(e), retry: () => void handleSign(releaseId, role, bot) });
     } finally {
       setActionLoading(false);
     }
@@ -238,12 +243,38 @@ export function WarRoomSection() {
 
   const handleResetCircuitBreaker = async (deptId: string) => {
     setActionLoading(true);
+    setActionError(null);
     try {
       await resetTreasuryCircuitBreaker(deptId);
       const treas = await fetchEnterpriseTreasury();
       setTreasury(treas);
     } catch (e) {
-      setError(errMsg(e));
+      setActionError({ message: errMsg(e), retry: () => void handleResetCircuitBreaker(deptId) });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  /** Submit one RFC draft; a retry repeats this exact write, not a page read. */
+  const submitRfc = async (title: string, proposal: string) => {
+    setActionLoading(true);
+    setActionError(null);
+    try {
+      const created = await createEnterpriseRFC({
+        title,
+        author_bot: "bot-cto",
+        department: "architecture",
+        summary: proposal.slice(0, 100) + "...",
+        proposal_content: proposal,
+        affected_departments: ["engineering", "architecture", "security"],
+      });
+      setRfcs((current) => [created, ...current]);
+      setSelectedRfcId(created.rfc_id);
+      setNewRfcTitle("");
+      setNewRfcProposal("");
+      setShowRfcModal(false);
+    } catch (err) {
+      setActionError({ message: errMsg(err), retry: () => void submitRfc(title, proposal) });
     } finally {
       setActionLoading(false);
     }
@@ -252,26 +283,7 @@ export function WarRoomSection() {
   const handleCreateRfc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRfcTitle.trim() || !newRfcProposal.trim()) return;
-    setActionLoading(true);
-    try {
-      const created = await createEnterpriseRFC({
-        title: newRfcTitle,
-        author_bot: "bot-cto",
-        department: "architecture",
-        summary: newRfcProposal.slice(0, 100) + "...",
-        proposal_content: newRfcProposal,
-        affected_departments: ["engineering", "architecture", "security"],
-      });
-      setRfcs([created, ...rfcs]);
-      setSelectedRfcId(created.rfc_id);
-      setNewRfcTitle("");
-      setNewRfcProposal("");
-      setShowRfcModal(false);
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setActionLoading(false);
-    }
+    await submitRfc(newRfcTitle, newRfcProposal);
   };
 
   const selectedRfc = rfcs.find((r) => r.rfc_id === selectedRfcId);
@@ -358,7 +370,13 @@ export function WarRoomSection() {
           measured = live execution · preview = synthetic enterprise model
         </p>
 
-        {error && <ErrorBox message={error} onRetry={loadAll} />}
+        {actionError && (
+          <ErrorBox
+            message={actionError.message}
+            onRetry={actionError.retry}
+            onDismiss={() => setActionError(null)}
+          />
+        )}
 
         {/* A telemetry read that failed stays loud even though its cards are now
             collapsed: the collapsed strip can only say *that* no payload arrived,
@@ -639,7 +657,7 @@ export function WarRoomSection() {
               )}
             </div>
           )}
-          {subTab === "org_chart" && !hierarchy && (
+          {subTab === "org_chart" && !hierarchy && sectionErrors.hierarchy == null && (
             <EmptyState
               title={sectionEmptyTitle("hierarchy")}
               hint="The Gateway returned no hierarchy payload, so there is no roster to draw."

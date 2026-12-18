@@ -888,6 +888,51 @@ test("the read-only contract preview is distinct from the profile that enables A
   assert.match(source, /Changes the policy preview only/);
 });
 
+test("each APEX header verb carries only its own busy state", () => {
+  // One boolean drove every header control, so running a cycle relabelled the
+  // sweep as "Sweeping…" and the dispatch button as "Dispatching…". The verb is
+  // the key: a control may only claim the work it actually started.
+  const source = read("../../src/components/sections/ApexSection.tsx");
+  assert.match(source, /const \[busy, setBusy\] = useState<[^>]*\| null>\(null\)/);
+  assert.match(source, /\{busy === "cycle" \? "Running…" : "Run one cycle"\}/);
+  assert.match(source, /\{busy === "sweep" \? "Sweeping…" : "Sweep all sessions"\}/);
+  assert.match(source, /\{busy === "dispatch" \? "Dispatching…" : "Create and dispatch"\}/);
+});
+
+test("the enable-profile picker cannot be edited while APEX is already on", () => {
+  // While ON the picker wrote nothing - the profile rides only on the enable
+  // toggle - yet the attention note claimed APEX was using whatever it showed.
+  // The control is disabled while ON, and the note says when the selection
+  // applies instead of claiming it is already in force.
+  const source = read("../../src/components/sections/ApexSection.tsx");
+  assert.match(source, /disabled=\{busy !== null \|\| on\}/);
+  assert.doesNotMatch(source, /APEX is using \{profile\}/);
+  assert.match(source, /applies the next time APEX is enabled/);
+});
+
+test("a failed APEX mode read retries the read, not the whole page", () => {
+  // The Retry used window.location.reload(), which threw away every draft on
+  // the page - objective, criteria, verdict notes - to re-run one GET. The
+  // retry re-runs that read through the effect's own attempt counter.
+  const source = read("../../src/components/sections/ApexSection.tsx");
+
+  assert.doesNotMatch(
+    source,
+    /window\.location\.reload\(\)/,
+    "a retry must not discard the rest of the page",
+  );
+  assert.match(
+    source,
+    /setModeReadAttempt\(\(attempt\) => attempt \+ 1\)/,
+    "Retry bumps the mode read's attempt",
+  );
+  assert.match(
+    source,
+    /\[modeReadAttempt\]/,
+    "the read effect depends on the attempt, or a bump changes nothing",
+  );
+});
+
 test("APEX warns when the contract preview differs from the profile being enabled", () => {
   const source = read("../../src/components/sections/ApexSection.tsx");
 
@@ -962,7 +1007,7 @@ test("'Run one cycle' resolves its subject at click time instead of reading it o
     source.indexOf("const blockingError"),
   );
   assert.ok(
-    cycleBody.indexOf("setBusy(true)") <
+    cycleBody.indexOf('setBusy("cycle")') <
       cycleBody.indexOf("await resolveSessionSubject()"),
     "busy is set before the subject read, so a slow resolve cannot double-fire the button",
   );

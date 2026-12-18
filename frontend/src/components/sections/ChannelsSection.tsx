@@ -45,7 +45,8 @@ export function ChannelsSection() {
   const [connections, setConnections] = useState<Array<{ id: string; provider: string; label: string; status: string }>>([]);
   const [lark, setLark] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  /** One entry per domain whose last read failed; each tab renders its own. */
+  const [readErrors, setReadErrors] = useState<Partial<Record<ChannelsTab, string>>>({});
   /** A failed action, kept apart from a failed read so it never blanks a panel. */
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -58,19 +59,22 @@ export function ChannelsSection() {
 
   const load = async () => {
     setLoading(true);
-    setError(null);
     setActionError(null);
-    try {
-      const [c, p, con, l] = await Promise.all([channelStatus(), listProviders(), listConnections(), larkStatus()]);
-      setChannels(c);
-      setProviderCatalog(p);
-      setConnections(con);
-      setLark(l);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setLoading(false);
-    }
+    // Four independent domains, so each settles on its own: one rejected
+    // route records its reason on its own tab instead of blanking the other
+    // three. `allSettled` never rejects, which is the point.
+    const [c, p, con, l] = await Promise.allSettled([channelStatus(), listProviders(), listConnections(), larkStatus()]);
+    const failed: Partial<Record<ChannelsTab, string>> = {};
+    if (c.status === "fulfilled") setChannels(c.value);
+    else failed.roster = errMsg(c.reason);
+    if (p.status === "fulfilled") setProviderCatalog(p.value);
+    else failed.apps = errMsg(p.reason);
+    if (con.status === "fulfilled") setConnections(con.value);
+    else failed.links = errMsg(con.reason);
+    if (l.status === "fulfilled") setLark(l.value);
+    else failed.lark = errMsg(l.reason);
+    setReadErrors(failed);
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -203,12 +207,13 @@ export function ChannelsSection() {
   const runningChannels = channels.filter((c) => c.connected).length;
 
   /* A count appears only when its read actually answered: an absent list is not
-     a count of zero, and a stale count beside a failed read is not one either. */
-  const readAnswered = !loading && error === null;
+     a count of zero, and a stale count beside a failed read is not one either.
+     The check is per domain, so one failed route no longer blanks the others. */
+  const domainAnswered = (domain: ChannelsTab) => !loading && readErrors[domain] === undefined;
   const tabCounts: Record<ChannelsTab, number | null> = {
-    roster: readAnswered ? channels.length : null,
-    apps: readAnswered ? providers.length : null,
-    links: readAnswered ? connections.length : null,
+    roster: domainAnswered("roster") ? channels.length : null,
+    apps: domainAnswered("apps") ? providers.length : null,
+    links: domainAnswered("links") ? connections.length : null,
     lark: null,
   };
   const tabItems = CHANNELS_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
@@ -224,13 +229,14 @@ export function ChannelsSection() {
   };
 
   /*
-   * One read feeds four domains, so each domain gets the same four honest
-   * states rather than one page-wide early return. A panel whose data already
+   * One read per domain, so each domain gets the same four honest states
+   * rather than one page-wide early return. A panel whose data already
    * arrived keeps showing it when a later refresh fails; the page-level error
    * box carries that failure, and the boundary shows it in place of an empty
    * state only when this domain has nothing to show.
    */
   const readBoundary = (opts: {
+    domain: ChannelsTab;
     hasData: boolean;
     empty?: boolean;
     emptyState?: React.ReactNode;
@@ -239,8 +245,8 @@ export function ChannelsSection() {
   }) => (
     <StateBoundary
       loading={loading && !opts.hasData}
-      error={!opts.hasData ? error : null}
-      empty={!loading && error === null && (opts.empty ?? false)}
+      error={!opts.hasData ? (readErrors[opts.domain] ?? null) : null}
+      empty={!loading && readErrors[opts.domain] === undefined && (opts.empty ?? false)}
       emptyState={opts.emptyState}
       onRetry={retry}
       skeleton={<SkeletonList rows={opts.skeletonRows ?? 3} />}
@@ -248,6 +254,8 @@ export function ChannelsSection() {
       {opts.children}
     </StateBoundary>
   );
+
+  const failedDomains = Object.keys(readErrors) as ChannelsTab[];
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
@@ -263,7 +271,12 @@ export function ChannelsSection() {
           tabs={<PageTabs aria-label="Channel domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
         />
 
-        {error && <ErrorBox message={error} onRetry={load} />}
+        {failedDomains.length > 0 && (
+          <ErrorBox
+            message={`Some reads failed: ${failedDomains.map((domain) => `${channelsTabLabel(domain)} (${readErrors[domain]})`).join("; ")}`}
+            onRetry={load}
+          />
+        )}
         {actionError && <ErrorBox message={actionError} />}
         {notice && <Notice message={notice} />}
         {connectInfo && <Notice message={connectInfo} />}
@@ -273,6 +286,7 @@ export function ChannelsSection() {
           <SettingsCard title="Channel roster" description="What the Gateway knows about each chat channel and whether it is running.">
             <div className="py-3 space-y-2">
               {readBoundary({
+                domain: "roster",
                 hasData: channels.length > 0,
                 skeletonRows: 4,
                 children: (
@@ -326,6 +340,7 @@ export function ChannelsSection() {
             <div className="py-3 space-y-3">
               <p className="text-xs font-semibold">Connect a chat app ({providers.length})</p>
               {readBoundary({
+                domain: "apps",
                 hasData: providers.length > 0,
                 empty: providers.length === 0,
                 // `enabled: false` from GET /channels/providers is the reason the
@@ -435,6 +450,7 @@ export function ChannelsSection() {
           <SettingsCard title="Active links" description="Connections the Gateway currently holds open for this install.">
             <div className="py-3">
               {readBoundary({
+                domain: "links",
                 hasData: connections.length > 0,
                 empty: connections.length === 0,
                 emptyState: (
@@ -476,6 +492,7 @@ export function ChannelsSection() {
           <SettingsCard title="Feishu / Lark" description="The status the Gateway reported for the Feishu / Lark channel.">
             <div className="py-3">
               {readBoundary({
+                domain: "lark",
                 hasData: lark !== null,
                 empty: lark === null,
                 emptyState: (

@@ -40,6 +40,7 @@ import {
 } from "@/lib/war-room";
 import { EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList, Field, Notice } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { errMsg } from "@/lib/http";
 import { Activity, AlertTriangle, BarChart3, Bot, Clock, Layers, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
 
@@ -143,6 +144,8 @@ export function WarRoomRunsSection() {
   const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null);
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   const [lifecycleReceipt, setLifecycleReceipt] = useState<string | null>(null);
+  /** The close staged for confirmation; the shared ConfirmDialog owns the decision. */
+  const [confirmingClose, setConfirmingClose] = useState(false);
 
   const loadIndex = useCallback(async () => {
     setLoading(true);
@@ -301,10 +304,9 @@ export function WarRoomRunsSection() {
     [selected, lifecycleBusy, reloadSelected],
   );
 
-  /** Close the selected room after an explicit confirmation. */
+  /** Close the selected room, after ConfirmDialog has taken the decision. */
   const closeRoom = useCallback(async () => {
     if (!selected || !detail || lifecycleBusy) return;
-    if (!window.confirm(closeRoomConfirmation(detail.topic, detail.run_id))) return;
     setLifecycleBusy("close");
     setLifecycleError(null);
     setLifecycleReceipt(null);
@@ -316,6 +318,7 @@ export function WarRoomRunsSection() {
       setLifecycleError(`Close failed — ${errMsg(e)}`);
     } finally {
       setLifecycleBusy(null);
+      setConfirmingClose(false);
     }
   }, [selected, detail, lifecycleBusy, reloadSelected]);
 
@@ -454,7 +457,7 @@ export function WarRoomRunsSection() {
                       lifecycleError={lifecycleError}
                       lifecycleReceipt={lifecycleReceipt}
                       onContribute={contribute}
-                      onClose={closeRoom}
+                      onClose={() => setConfirmingClose(true)}
                     />
                   )}
                 </StateBoundary>
@@ -497,6 +500,16 @@ export function WarRoomRunsSection() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmingClose}
+        onCancel={() => setConfirmingClose(false)}
+        onConfirm={closeRoom}
+        title="Close this war room?"
+        description={detail ? closeRoomConfirmation(detail.topic, detail.run_id) : ""}
+        confirmLabel="Close room"
+        destructive
+      />
     </div>
   );
 }
@@ -670,7 +683,7 @@ function RunDetail({
   lifecycleError: string | null;
   lifecycleReceipt: string | null;
   onContribute: (draft: ContributionDraft) => Promise<boolean>;
-  onClose: () => Promise<void>;
+  onClose: () => void;
 }) {
   const unmet = unmetStages(run);
   const tainted = taintedReceipts(run);
@@ -718,7 +731,7 @@ function RunDetail({
           {lifecycle === "open" && (
             <Btn
               variant="ghost"
-              onClick={() => void onClose()}
+              onClick={onClose}
               disabled={busy !== null}
               title="Close this room; the server then refuses further contributions"
             >

@@ -21,7 +21,7 @@
 //  4. Bounded is not complete. `truncated` and `events_truncated` are rendered
 //     as warnings, not swallowed.
 //  5. A failed request is never an empty list.
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -379,6 +379,8 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const [searchResults, setSearchResults] = useState<TranscriptSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  // Two searches can be in flight; only the newest may write its answer.
+  const searchGeneration = useRef(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   // The Phoenix Link panel treats an unavailable identity as "optional", so a
@@ -465,16 +467,25 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   }, [tab, analytics, analyticsError]);
 
   const runSearch = useCallback(async () => {
+    const generation = ++searchGeneration.current;
     setSearching(true);
+    // The previous query's hits are not this query's answer: clear them
+    // before the read so neither a running search nor a failed one leaves
+    // them on screen under a new question.
+    setSearchResults(null);
+    setSearchError(null);
     try {
       // Only `q` and `limit`: the route ignores conversation and direction
       // filters, so sending them would imply a scoping the server never applies.
-      setSearchResults(await searchTranscripts({ q: searchQuery }));
-      setSearchError(null);
+      const next = await searchTranscripts({ q: searchQuery });
+      if (searchGeneration.current !== generation) return;
+      setSearchResults(next);
     } catch (cause) {
+      if (searchGeneration.current !== generation) return;
       setSearchError(errMsg(cause));
     } finally {
-      setSearching(false);
+      // A stale attempt must not clear the spinner of the search still running.
+      if (searchGeneration.current === generation) setSearching(false);
     }
   }, [searchQuery]);
 

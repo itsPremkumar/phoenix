@@ -12,6 +12,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   TAB_SECTION,
@@ -185,6 +186,39 @@ test("a hierarchy the server sent with nobody in it is nothing published", () =>
   assert.equal(sectionHasData("hierarchy", { hierarchy: { csuite: [{ node_id: "a" }], departments: [] } }), true);
   assert.equal(sectionHasData("hierarchy", { hierarchy: { csuite: [], departments: [{ dept_id: "d" }] } }), true);
   assert.equal(sectionHasData("hierarchy", { hierarchy: null }), false);
+});
+
+test("a failed hierarchy read is not also drawn as an empty org chart", () => {
+  // The empty state says the Gateway returned no hierarchy payload. After a
+  // failed read that is a guess: null is also what a rejection leaves behind,
+  // so the tab would show the error box and "nothing published" together.
+  const section = readFileSync(
+    new URL("../../src/components/sections/WarRoomSection.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(section, /subTab === "org_chart" && !hierarchy &&\s*\(/);
+  assert.match(
+    section,
+    /subTab === "org_chart" && !hierarchy && sectionErrors\.hierarchy == null/,
+  );
+});
+
+test("a failed preview action retries that action, not the page's reads", () => {
+  // The page ErrorBox carried onRetry={loadAll}. Its "Try again" therefore
+  // re-read six GETs instead of repeating the heartbeat/benchmark/sign/RFC
+  // write that actually failed. Each action records its own retry with its
+  // failure, so the control does what its label says.
+  const section = readFileSync(
+    new URL("../../src/components/sections/WarRoomSection.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    section,
+    /\{error && <ErrorBox message=\{error\} onRetry=\{loadAll\} \/>\}/,
+    "the action error must not offer a read retry",
+  );
+  assert.match(section, /const \[actionError, setActionError\] = useState<\{ message: string; retry: \(\) => void \} \| null>\(null\)/);
+  assert.match(section, /onRetry=\{actionError\.retry\}/);
 });
 
 test("an unknown section key reports no data rather than throwing", () => {

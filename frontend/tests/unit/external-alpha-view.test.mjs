@@ -256,6 +256,26 @@ test("search hits render the route's fields, not a full transcript entry", () =>
   assert.doesNotMatch(section, /Scoped to the selected conversation/);
 });
 
+test("a new search clears the previous hits and only the newest answer may land", () => {
+  // The results panel renders whatever `searchResults` holds. Keeping the
+  // previous query's hits while the next search runs - or after it fails -
+  // shows an answer to a question that was not asked, and a late answer for an
+  // older query must not overwrite the newest one either.
+  const start = section.indexOf("const runSearch = useCallback(");
+  const run = section.slice(start, section.indexOf("useEffect(", start));
+  assert.match(run, /const generation = \+\+searchGeneration\.current/);
+  assert.ok(
+    run.indexOf("setSearchResults(null)") < run.indexOf("await searchTranscripts("),
+    "the old hits are cleared before the new read starts",
+  );
+  assert.match(
+    run,
+    /searchGeneration\.current !== generation/,
+    "a stale answer or failure must not write state",
+  );
+  assert.match(section, /import React, \{[^}]*useRef[^}]*\} from "react"/);
+});
+
 test("the index row shows the fields the route sends", () => {
   assert.match(section, /entry\.conversation_id/);
   assert.match(section, /entry\.peer_id/);
