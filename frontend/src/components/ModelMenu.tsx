@@ -63,6 +63,17 @@ import {
 const MENU_ID = "composer-model-menu";
 const PANEL_WIDTH = 400;
 
+/**
+ * Whether a catalog row is the Gateway's configured default.
+ *
+ * `fetchModelCatalog` rows carry the server's `default` flag; a plain
+ * `AIModel` from another source does not. The `in` check keeps that absence
+ * readable without widening the shared `AIModel` type.
+ */
+function isGatewayDefault(model: AIModel): boolean {
+  return "default" in model && model.default === true;
+}
+
 /** Re-exported so a caller wiring the menu does not need a second import path. */
 export type { KeyProviderOption };
 
@@ -169,6 +180,14 @@ export function ModelMenu(props: ModelMenuProps) {
         >
           <Check className={`size-3 shrink-0 ${isSelected ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
           <span className="text-[11px] truncate flex-1 min-w-0">{modelMenuLabel(m, caps)}</span>
+          {isGatewayDefault(m) && (
+            <span
+              className="rounded bg-primary/15 px-1 text-[9px] font-semibold uppercase tracking-wide text-primary shrink-0"
+              title="The Gateway's configured default model"
+            >
+              default
+            </span>
+          )}
           {chip ? (
             <span className="inline-flex items-center gap-1 text-[9px] text-muted-foreground shrink-0" title={`${chip.label} — a provider probe, not a test of this model`}>
               <span className={`size-1.5 rounded-full ${chip.dotClass}`} aria-hidden="true" />

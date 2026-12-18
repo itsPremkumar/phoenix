@@ -36,6 +36,42 @@ test("an unset preference stays null", async () => {
   assert.deepEqual(result, { ok: true, value: null });
 });
 
+// The host's PUT stores a non-object payload as `{ value: payload }`
+// (put_preference in the unification route: only objects pass through
+// verbatim), so a scalar or array written through this client came back
+// wrapped and no longer matched what the caller stored.
+
+test("a server-wrapped scalar round-trips", async () => {
+  respond({ owner_id: "usr_1", namespace: "ui.page_size", payload: { value: 25 } });
+  const result = await prefs.readServerPreference("ui.page_size");
+  assert.deepEqual(result, { ok: true, value: 25 });
+});
+
+test("a server-wrapped array round-trips", async () => {
+  respond({ owner_id: "usr_1", namespace: "ui.pinned", payload: { value: ["a", "b"] } });
+  const result = await prefs.readServerPreference("ui.pinned");
+  assert.deepEqual(result, { ok: true, value: ["a", "b"] });
+});
+
+test("a plain scalar body (no stored record) unwraps the same way", async () => {
+  respond({ value: 25 });
+  const result = await prefs.readServerPreference("ui.page_size");
+  assert.deepEqual(result, { ok: true, value: 25 });
+});
+
+test("an object-valued `value` key is not the wrapper and stays intact", async () => {
+  // The host never wraps objects, so `{ value: {...} }` is a real payload.
+  respond({ owner_id: "usr_1", namespace: "ui.thing", payload: { value: { nested: 1 } } });
+  const result = await prefs.readServerPreference("ui.thing");
+  assert.deepEqual(result, { ok: true, value: { value: { nested: 1 } } });
+});
+
+test("a multi-key object is never unwrapped", async () => {
+  respond({ owner_id: "usr_1", namespace: "ui.thing", payload: { value: 1, other: 2 } });
+  const result = await prefs.readServerPreference("ui.thing");
+  assert.deepEqual(result, { ok: true, value: { value: 1, other: 2 } });
+});
+
 test("a failed read is ok:false with the backend reason", async () => {
   setHttpHandler(async () => {
     throw new Error("backend 500");

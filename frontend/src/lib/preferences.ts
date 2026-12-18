@@ -94,10 +94,30 @@ function isStoredPreference<T>(value: unknown): value is PreferenceRecord<T> {
     && "payload" in record;
 }
 
-/** Unwrap the stored envelope; anything else keeps its own shape. */
+/**
+ * The host's wrapper for a payload that is not a JSON object.
+ *
+ * `put_preference` stores an object payload verbatim but wraps everything else
+ * as `{ "value": payload }`, so a scalar, an array or `null` written through
+ * this client came back as an object and no longer matched its own type. The
+ * check mirrors the host rule exactly: a single `value` key whose content is
+ * not an object (arrays included). A real object payload can never match it,
+ * because the host never wraps objects.
+ */
+function isWrappedPayload<T>(value: unknown): value is { value: T } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== 1 || keys[0] !== "value") return false;
+  const inner = record.value;
+  return inner === null || typeof inner !== "object" || Array.isArray(inner);
+}
+
+/** Unwrap the stored envelope and the host's non-object wrapper; anything else keeps its own shape. */
 function preferenceValue<T>(value: T | null | undefined): T | null {
-  if (isStoredPreference<T>(value)) return value.payload;
-  return value ?? null;
+  const body = isStoredPreference<T>(value) ? value.payload : value;
+  if (isWrappedPayload<T>(body)) return body.value;
+  return body ?? null;
 }
 
 /** Tri-state preference read. `value: null` means the server answered "unset". */

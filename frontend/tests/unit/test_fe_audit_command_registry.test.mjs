@@ -80,7 +80,7 @@ apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/g, `from "${moduleUrl("sse-r
 apiCode = apiCode.replace(/from\s+"\.\/reasoning-effort"/g, `from "${moduleUrl("reasoning-effort")}"`);
 assert.equal(apiCode.includes('"./api-client"'), false, "api.ts api-client specifier survived");
 
-const { fetchCommands, searchCommands } = await import(toDataUrl(apiCode));
+const { fetchCommands, fetchCommandCatalog, searchCommands } = await import(toDataUrl(apiCode));
 const { setResponses, ApiClientError } = await import(apiClientUrl);
 
 const GATEWAY_DOWN = () => ({ error: new ApiClientError("network") });
@@ -146,13 +146,85 @@ test("a genuinely empty registry is still an empty list, and a real one is still
   assert.equal(commands[0].command, "/goal");
 });
 
+// The registry sends each row's `has_handler`/`executable` and the catalog's
+// own `enabled` switch; the palette's runnable headline, its "no handler"
+// badge, its runnable-only filter and any disabled-catalog disclosure all
+// read those three. Dropping them made every row read as unmeasured.
+test("a catalog row keeps the registry's runnability verdicts", async () => {
+  setResponses([
+    {
+      body: {
+        enabled: true,
+        executable: 1,
+        commands: [
+          { name: "goal", has_handler: true, executable: true },
+          { name: "legacy", has_handler: false, executable: false },
+          { name: "unreported" },
+        ],
+      },
+    },
+  ]);
+  const catalog = await fetchCommandCatalog();
+  assert.equal(catalog.enabled, true);
+  assert.equal(catalog.executable, 1);
+  assert.equal(catalog.commands[0].has_handler, true);
+  assert.equal(catalog.commands[0].executable, true);
+  assert.equal(catalog.commands[1].has_handler, false);
+  assert.equal(catalog.commands[1].executable, false);
+  assert.equal(catalog.commands[2].has_handler, null, "an unreported verdict is null, never false");
+  assert.equal(catalog.commands[2].executable, null);
+});
+
+test("a disabled catalog is reported as false, not dropped", async () => {
+  setResponses([
+    {
+      body: {
+        enabled: false,
+        executable: 0,
+        commands: [{ name: "goal", has_handler: true, executable: false }],
+      },
+    },
+  ]);
+  const catalog = await fetchCommandCatalog();
+  assert.equal(catalog.enabled, false, "the catalog switch must survive the read");
+  assert.equal(catalog.commands[0].has_handler, true);
+  assert.equal(catalog.commands[0].executable, false, "a handled row is still not executable while disabled");
+});
+
+test("a response that omits the switch stays unreported, never assumed enabled", async () => {
+  setResponses([{ body: { commands: [{ name: "goal" }] } }]);
+  const catalog = await fetchCommandCatalog();
+  assert.equal(catalog.enabled, null);
+  assert.equal(catalog.executable, null);
+  assert.equal(catalog.commands[0].has_handler, null);
+  assert.equal(catalog.commands[0].executable, null);
+});
+
+test("search results carry the same per-row verdicts", async () => {
+  setResponses([
+    {
+      body: {
+        commands: [
+          { name: "goal", has_handler: true, executable: true },
+          { name: "legacy", has_handler: false, executable: false },
+        ],
+      },
+    },
+  ]);
+  const rows = await searchCommands("goal");
+  assert.equal(rows[0].has_handler, true);
+  assert.equal(rows[0].executable, true);
+  assert.equal(rows[1].has_handler, false);
+  assert.equal(rows[1].executable, false);
+});
+
 test("a rejected registry read cannot escape the Composer effect as an unhandled rejection", async () => {
   // The client now rejects, so the single caller has to handle it. Without this
   // the fix would move the failure from a silent empty list to an unhandled
   // promise rejection in the browser console — still a lie, just a louder one.
   const src = readFileSync(join(FRONTEND, "src", "components", "Composer.tsx"), "utf8");
 
-  const effect = src.match(/useEffect\(\(\) => \{[\s\S]*?fetchCommands\(\)[\s\S]*?\}, \[\]\);/);
+  const effect = src.match(/useEffect\(\(\) => \{[\s\S]*?fetchCommandCatalog\(\)[\s\S]*?\}, \[\]\);/);
   assert.ok(effect, "the Composer effect that loads the registry must still exist");
   assert.match(
     effect[0],

@@ -83,6 +83,23 @@ test("the palette header carries the runnable-of-listed headline", () => {
   assert.match(composer, /\$\{runnableCount\} runnable of \$\{listedCount\} listed/);
 });
 
+test("the hierarchy carries the registry's handler verdict, never is_core", () => {
+  // `has_handler` is the registry's measurement. Deriving it from is_core
+  // claimed a handler for every built-in row (even ones the server reports as
+  // handler-less) and none for custom rows - so the toggle could never hide.
+  assert.match(composer, /hasHandler: c\.has_handler \?\? null/);
+  assert.doesNotMatch(composer, /hasHandler: c\.is_core \? true : null/);
+});
+
+test("a disabled command catalog is disclosed", () => {
+  assert.match(composer, /command catalog disabled/);
+});
+
+test("a row the registry marks non-executable is badged, not silently offered", () => {
+  assert.match(composer, /executable/);
+  assert.match(composer, /approval required/);
+});
+
 test("the fallback list never renders counts as health", () => {
   // 16 built-in rows with unreported handlers: "0 runnable" would claim a
   // health nobody measured.

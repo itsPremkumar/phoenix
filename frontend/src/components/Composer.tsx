@@ -19,8 +19,9 @@ import {
 } from "lucide-react";
 import { AIModel, SlashCommandInfo } from "@/types/chat";
 import {
-  fetchCommands,
+  fetchCommandCatalog,
   configureProviderCredentials,
+  type CommandCatalogEntry,
 } from "@/lib/api";
 import { errMsg } from "@/lib/http";
 import { ReasoningEffortPicker } from "@/components/ReasoningEffortPicker";
@@ -270,6 +271,46 @@ const DEFAULT_CORE_COMMANDS: SlashCommandInfo[] = [
     requires_approval: false,
   },
 ];
+
+/**
+ * Why a registry row cannot run even though it is listed, or null.
+ *
+ * `executable` is the server's own verdict (catalog switch on, a handler
+ * bound, and no review gate). A handler-less row already carries its own
+ * badge, so this speaks only for rows that badge does not explain: a handled
+ * row blocked by a review gate, or every row while the catalog is disabled.
+ */
+function nonExecutableLabel(
+  entry: { executable?: boolean | null; has_handler?: boolean | null } | undefined,
+  catalogEnabled: boolean | null,
+): string | null {
+  if (!entry || entry.executable !== false || entry.has_handler === false) return null;
+  if (catalogEnabled === false) return "catalog disabled";
+  if (entry.has_handler === true) return "approval required";
+  return "not executable";
+}
+
+/** Per-row badge for a listed command the registry says cannot execute. */
+function NonExecutableBadge({
+  entry,
+  catalogEnabled,
+}: {
+  entry: { executable?: boolean | null; has_handler?: boolean | null } | undefined;
+  catalogEnabled: boolean | null;
+}) {
+  const label = nonExecutableLabel(entry, catalogEnabled);
+  if (label === null) return null;
+  return (
+    <span
+      className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-warning/10 text-warning font-semibold shrink-0"
+      title={label === "catalog disabled"
+        ? "The Gateway's command catalog is disabled, so no command can execute right now"
+        : "The registry reports this command cannot execute without human approval"}
+    >
+      {label}
+    </span>
+  );
+}
 
 interface ComposerProps {
   input: string;
@@ -736,9 +777,17 @@ export function Composer({
    */
   const completedTokenRef = useRef<string | null>(null);
   const [availableCommands, setAvailableCommands] = useState<
-    SlashCommandInfo[]
-  >(DEFAULT_CORE_COMMANDS);
+    CommandCatalogEntry[]
+  >(() => DEFAULT_CORE_COMMANDS.map((command) => ({ ...command, executable: null })));
   const [registryError, setRegistryError] = useState<string | null>(null);
+  /**
+   * The server's command-catalog switch.
+   *
+   * `null` = not reported (the read failed, or an older Gateway). `false`
+   * means nothing can execute even when a row has a handler, which the
+   * palette must say rather than presenting the rows as usable.
+   */
+  const [commandCatalogEnabled, setCommandCatalogEnabled] = useState<boolean | null>(null);
   // Either registry read failing is an explicit state; an empty palette is not
   // the same as an unavailable registry.
   const registryUnavailable = registryError ?? slashCommandsError ?? null;
@@ -791,10 +840,13 @@ export function Composer({
     let cancelled = false;
     async function load() {
       try {
-        const cmds = await fetchCommands();
+        const catalog = await fetchCommandCatalog();
         if (cancelled) return;
-        if (cmds && cmds.length > 0) {
-          setAvailableCommands(cmds);
+        // The switch is a fact even when the registry lists no rows, so it is
+        // recorded before the row-count guard below.
+        setCommandCatalogEnabled(catalog.enabled);
+        if (catalog.commands.length > 0) {
+          setAvailableCommands(catalog.commands);
           setRegistryError(null);
         }
       } catch (err) {
@@ -818,7 +870,7 @@ export function Composer({
   // and the palette listed the whole registry twice, the copy as `//about`.
   const mergedCommands = useMemo(() => {
     const seen = new Set(availableCommands.map((c) => c.command.toLowerCase()));
-    const extra: SlashCommandInfo[] = [];
+    const extra: CommandCatalogEntry[] = [];
     for (const c of slashCommands || []) {
       const bare = c.name.replace(/^\/+/, "");
       if (!bare || seen.has(`/${bare}`.toLowerCase())) continue;
@@ -831,6 +883,7 @@ export function Composer({
         is_core: false,
         is_autonomous_trigger: false,
         requires_approval: false,
+        executable: null,
       });
     }
     return [...availableCommands, ...extra];
@@ -844,7 +897,9 @@ export function Composer({
         category: c.category,
         description: c.description,
         usage: c.usage,
-        hasHandler: c.is_core ? true : null,
+        // The registry's own verdict, tri-state. `is_core` is a catalog
+        // grouping fact, not a measurement that a handler is bound.
+        hasHandler: c.has_handler ?? null,
       }))
     ),
     [mergedCommands],
@@ -892,6 +947,17 @@ export function Composer({
   const listedCount = mergedCommands.length;
   const runnableCount = useMemo(
     () => runnableHeadline(mergedCommands.map((c) => ({ hasHandler: c.has_handler ?? null }))).runnable,
+    [mergedCommands],
+  );
+
+  /**
+   * The registry row behind each palette entry, by command.
+   *
+   * The family hierarchy carries only what it groups by; the executable badge
+   * needs the server's verdict, which travels on the merged rows.
+   */
+  const registryRowByCommand = useMemo(
+    () => new Map(mergedCommands.map((command) => [command.command.toLowerCase(), command] as const)),
     [mergedCommands],
   );
 
@@ -1369,7 +1435,9 @@ export function Composer({
               <span className="font-normal">
                 {registryUnavailable
                   ? "built-in fallback — registry unavailable"
-                  : `${runnableCount} runnable of ${listedCount} listed`}
+                  : commandCatalogEnabled === false
+                    ? "command catalog disabled on the Gateway"
+                    : `${runnableCount} runnable of ${listedCount} listed`}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -1427,6 +1495,10 @@ export function Composer({
                       no handler
                     </span>
                   )}
+                  <NonExecutableBadge
+                    entry={registryRowByCommand.get(cmd.command.toLowerCase())}
+                    catalogEnabled={commandCatalogEnabled}
+                  />
                   <span className="text-xs text-muted-foreground truncate max-w-md">
                     {cmd.description}
                   </span>

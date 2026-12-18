@@ -632,6 +632,18 @@ export interface LLMProviderCatalogItem {
 }
 
 /**
+ * One `/api/models` row, carrying the Gateway's default verdict.
+ *
+ * `default` is a boolean because the server computes it from its own
+ * configured default id: a row is either that model or it is not. A row that
+ * did not report the flag falls back to the top-level id match, and with no id
+ * declared every row is `false` (the Gateway has no default to be).
+ */
+export interface CatalogModel extends AIModel {
+  default: boolean;
+}
+
+/**
  * One `GET /api/models` read: the configured models plus the server-declared
  * reasoning-effort vocabulary.
  *
@@ -642,7 +654,13 @@ export interface LLMProviderCatalogItem {
  * caller's fallback vocabulary applies; it is never invented as an empty list.
  */
 export interface ModelCatalog {
-  models: AIModel[];
+  models: CatalogModel[];
+  /**
+   * The Gateway's configured default model id, or `null` when it declares
+   * none (or the read failed). A view preselects from this instead of
+   * guessing the first row.
+   */
+  defaultModel: string | null;
   /** Canonical effort rungs, weakest → strongest. */
   reasoningEffortLevels: string[];
   /** Display label per rung, keyed by the names above. */
@@ -662,9 +680,15 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
     const res = await apiFetch(`/models`);
     if (!res.ok) throw new Error("Models endpoint error");
     const data = await res.json();
-    const serverModels: AIModel[] = (data.models || []).map((m: any) => {
+    // The Gateway's configured default travels twice: as this id and as a
+    // per-row flag. Keep both facts mapped so a view can mark or preselect.
+    const defaultModelId =
+      typeof data.default_model === "string" && data.default_model ? data.default_model : null;
+    const serverModels: CatalogModel[] = (data.models || []).map((m: any) => {
       const id = m.id || m.name;
       const isFree = Boolean(m.is_free || id.startsWith("free:") || id === "alpha-free");
+      // A reported row flag wins; an absent one is resolved from the id.
+      const rowDefault = typeof m.default === "boolean" ? m.default : null;
       return {
         id,
         name: m.display_name || m.name || id,
@@ -687,6 +711,7 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         ...(m.default_reasoning_effort ? { default_reasoning_effort: m.default_reasoning_effort } : {}),
         // `null` (not 0, not "") because these are "not reported" facts.
         context_window: typeof m.context_window === "number" ? m.context_window : null,
+        default: rowDefault ?? (defaultModelId !== null && id === defaultModelId),
         ...(typeof m.input_price_per_million === "number" || typeof m.output_price_per_million === "number"
           ? {
               pricing: {
@@ -701,15 +726,21 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
     const seen = new Set(serverModels.map((m) => m.id));
     for (const fm of BUILTIN_FREE_MODELS) {
       if (!seen.has(fm.id)) {
-        serverModels.push(fm);
+        serverModels.push({ ...fm, default: defaultModelId !== null && fm.id === defaultModelId });
         seen.add(fm.id);
       }
     }
     const levels = Array.isArray(data.reasoning_effort_levels) && data.reasoning_effort_levels.length > 0 ? data.reasoning_effort_levels : FALLBACK_EFFORT_LEVELS;
     const labels = data.reasoning_effort_labels && typeof data.reasoning_effort_labels === "object" ? data.reasoning_effort_labels : {};
-    return { models: serverModels, reasoningEffortLevels: levels, reasoningEffortLabels: labels };
+    return { models: serverModels, defaultModel: defaultModelId, reasoningEffortLevels: levels, reasoningEffortLabels: labels };
   } catch {
-    return { models: BUILTIN_FREE_MODELS, reasoningEffortLevels: [...FALLBACK_EFFORT_LEVELS], reasoningEffortLabels: {} };
+    // A failed read measured nothing: no default is claimed for the fallback.
+    return {
+      models: BUILTIN_FREE_MODELS.map((model) => ({ ...model, default: false })),
+      defaultModel: null,
+      reasoningEffortLevels: [...FALLBACK_EFFORT_LEVELS],
+      reasoningEffortLabels: {},
+    };
   }
 }
 
@@ -780,6 +811,35 @@ export async function probeFreeModels(): Promise<{
 }
 
 /**
+ * One `/api/commands` row: the shared palette shape plus the registry's own
+ * executable verdict.
+ *
+ * `has_handler` answers "is a handler bound?", `executable` answers "may it run
+ * right now?" (the catalog switch is on, a handler exists, and no review gate
+ * blocks it). They are different facts: a handled row can still be
+ * non-executable while the catalog is disabled or a command is gated.
+ */
+export interface CommandCatalogEntry extends SlashCommandInfo {
+  /** The server's executable verdict; `null` when the row did not report one. */
+  executable: boolean | null;
+}
+
+/**
+ * The whole `/api/commands` answer.
+ *
+ * The catalog-level switch and executable count are part of the contract: a
+ * client that reads only the rows cannot tell a disabled catalog from an
+ * enabled one whose rows all happen to be gated.
+ */
+export interface CommandCatalog {
+  /** The server's command subsystem switch; `null` when not reported. */
+  enabled: boolean | null;
+  /** How many rows the server counts as executable; `null` when not reported. */
+  executable: number | null;
+  commands: CommandCatalogEntry[];
+}
+
+/**
  * Normalize one backend registry row into the composer's `SlashCommandInfo`.
  *
  * The backend serves rows under `name` (plus `action`, `has_handler`,
@@ -788,7 +848,7 @@ export async function probeFreeModels(): Promise<{
  * rather than passed through, because `command.toLowerCase()` in the palette
  * merge would crash the whole conversation view on one malformed row.
  */
-function toSlashCommandInfo(row: Record<string, unknown>): SlashCommandInfo | null {
+function toSlashCommandInfo(row: Record<string, unknown>): CommandCatalogEntry | null {
   const rawName = row.command ?? row.name;
   const name = typeof rawName === "string" ? rawName.trim().replace(/^\/+/, "") : "";
   if (!name) return null;
@@ -800,10 +860,24 @@ function toSlashCommandInfo(row: Record<string, unknown>): SlashCommandInfo | nu
     is_core: row.is_core === true || row.built_in === true,
     is_autonomous_trigger: row.is_autonomous_trigger === true,
     requires_approval: row.requires_approval === true || row.review_gate === true,
+    // Tri-state on purpose: only a boolean is the registry's measurement.
+    // Omitted stays null so the palette renders "unreported" instead of
+    // claiming runnable (or not) on the server's behalf.
+    has_handler: typeof row.has_handler === "boolean" ? row.has_handler : null,
+    executable: typeof row.executable === "boolean" ? row.executable : null,
   };
 }
 
-export async function fetchCommands(category?: string, coreOnly?: boolean): Promise<SlashCommandInfo[]> {
+/**
+ * The full command catalog read.
+ *
+ * A failed registry read is NOT "the server has no commands". `apiFetch`
+ * already rejects on every non-2xx and on a transport failure, carrying the
+ * gateway's own `detail`; resolving `[]` here collapsed a down backend and a
+ * 500 into the same value as a genuinely empty registry, so the composer
+ * silently kept its built-in list and disclosed nothing. Propagate instead.
+ */
+export async function fetchCommandCatalog(category?: string, coreOnly?: boolean): Promise<CommandCatalog> {
   try {
     const params = new URLSearchParams();
     if (category) params.append("category", category);
@@ -811,28 +885,33 @@ export async function fetchCommands(category?: string, coreOnly?: boolean): Prom
     const res = await apiFetch(`/api/commands?${params.toString()}`);
     const data = await res.json();
     const rows: unknown[] = Array.isArray(data.commands) ? data.commands : [];
-    return rows
-      .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
-      .filter((row): row is SlashCommandInfo => row !== null);
+    return {
+      // Only a boolean is the server's answer; an absent switch is
+      // "not reported" and must never read as enabled.
+      enabled: typeof data.enabled === "boolean" ? data.enabled : null,
+      executable: typeof data.executable === "number" ? data.executable : null,
+      commands: rows
+        .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
+        .filter((row): row is CommandCatalogEntry => row !== null),
+    };
   } catch (err) {
-    // A failed registry read is NOT "the server has no commands". `apiFetch`
-    // already rejects on every non-2xx and on a transport failure, carrying the
-    // gateway's own `detail`; resolving `[]` here collapsed a down backend and a
-    // 500 into the same value as a genuinely empty registry, so the composer
-    // silently kept its built-in list and disclosed nothing. Propagate instead.
-    // `lib/commands.ts` reads the same two routes and already does this.
     throw err instanceof Error ? err : new ApiClientError("response");
   }
 }
 
-export async function searchCommands(q: string): Promise<SlashCommandInfo[]> {
+/** Rows-only view of the same read, kept for callers that do not need the switch. */
+export async function fetchCommands(category?: string, coreOnly?: boolean): Promise<SlashCommandInfo[]> {
+  return (await fetchCommandCatalog(category, coreOnly)).commands;
+}
+
+export async function searchCommands(q: string): Promise<CommandCatalogEntry[]> {
   try {
     const res = await apiFetch(`/api/commands/search?q=${encodeURIComponent(q)}`);
     const data = await res.json();
     const rows: unknown[] = Array.isArray(data.commands) ? data.commands : [];
     return rows
       .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
-      .filter((row): row is SlashCommandInfo => row !== null);
+      .filter((row): row is CommandCatalogEntry => row !== null);
   } catch (err) {
     // Same contract as fetchCommands: a failed search must not render as
     // "no command matches" — that is how a broken search looks like a real
