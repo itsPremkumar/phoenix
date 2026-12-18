@@ -107,3 +107,6 @@ typecheck-errors*.txt
 /.zcode/
 /.zwork/
 /frontend/.tmp_*_served.js
+/rust_out.exe
+/rust_out.pdb
+/memory/
