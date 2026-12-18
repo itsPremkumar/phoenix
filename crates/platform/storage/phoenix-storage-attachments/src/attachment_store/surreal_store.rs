@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_errors_when_the_referenced_bucket_object_is_missing() {
+    async fn resolve_reports_missing_bucket_object_without_stale_data() {
         let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let mut store = SurrealAttachmentStore::from_engine(engine.clone())
             .await
@@ -383,7 +383,7 @@ mod tests {
             ))
             .await
             .expect("memory bucket is defined");
-        store.bucket = Some(SurrealBucketStore::with_bucket(engine.clone(), bucket_name));
+        store.bucket = SurrealBucketStore::with_bucket(engine.clone(), bucket_name);
 
         // The row references a bucket object that was never written.
         let file_id = "file_bucket_missing";
@@ -419,16 +419,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_propagates_bucket_failures() {
+    async fn upload_propagates_failures_when_bucket_was_never_defined() {
         let engine = SurrealEngine::open_isolated().await.expect("engine opens");
         let mut store = SurrealAttachmentStore::from_engine(engine.clone())
             .await
             .expect("attachment table prepares");
         // The bucket was never defined, so every write into it fails.
-        store.bucket = Some(SurrealBucketStore::with_bucket(
+        store.bucket = SurrealBucketStore::with_bucket(
             engine.clone(),
             format!("test_bucket_{}", uuid::Uuid::new_v4().simple()),
-        ));
+        );
 
         let error = store
             .upload(upload_request(b"bucket payload"))
@@ -453,7 +453,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_errors_when_the_referenced_bucket_object_is_missing() {
+    async fn resolve_does_not_fall_back_to_stale_base64_for_missing_bucket_object() {
         let store = store_for_test().await;
         let file_id = "file_missing_bucket_object";
         // The row references a bucket object that was never written. Its
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_propagates_bucket_failures() {
+    async fn upload_propagates_failures_for_bucket_missing_from_store() {
         // The bucket is defined when the store prepares it, then the store is
         // handed a bucket that does not exist, so the next write fails.
         let engine = isolated_engine_with_bucket().await;

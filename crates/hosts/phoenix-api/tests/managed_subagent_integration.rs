@@ -182,7 +182,7 @@ async fn a_rejected_subagent_update_writes_no_field() {
     )
     .await;
     assert_eq!(accepted.status(), StatusCode::OK);
-    let stored = json(request(&app, "GET", "/api/subagents/worker-b", None).await);
+    let stored = json(request(&app, "GET", "/api/subagents/worker-b", None).await).await;
     assert_eq!(stored["role"], json!("reviewer"));
     assert_eq!(stored["state"], json!("paused"));
 

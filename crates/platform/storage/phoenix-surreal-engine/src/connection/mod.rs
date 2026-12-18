@@ -2792,7 +2792,10 @@ mod tests {
 
         let mut indices = StatementKind::ALL.map(StatementKind::index);
         indices.sort_unstable();
-        assert_eq!(indices, (0..StatementKind::ALL.len()).collect::<Vec<_>>());
+        assert_eq!(
+            indices.as_slice(),
+            (0..StatementKind::ALL.len()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

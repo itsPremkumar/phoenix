@@ -46,7 +46,7 @@ mod plugin_format_tests {
         assert_eq!(ACP_METHODS.len(), ACP_METHOD_COUNT);
         assert_eq!(ACP_METHOD_COUNT, 19);
         assert_eq!(
-            AcpCore::new(WireProfile::A2aHttp).advertised_methods().len(),
+            WireProfile::A2aHttp.advertised_methods().len(),
             10
         );
     }

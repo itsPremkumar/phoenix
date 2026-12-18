@@ -90,12 +90,14 @@ mod parity_reexport_contract_tests {
     /// called. Types are checked through `type_name`.
     #[test]
     fn every_historical_path_resolves() {
+        // Fix generic argument types in function pointers so new conversion
+        // traits in dependencies cannot make the contract tuple ambiguous.
         let _ = (
-            bad,
-            browser_unavailable_body,
-            conflict,
+            |message: &str| bad(message),
+            |capability: &str, message: &str| browser_unavailable_body(capability, message),
+            |message: &str| conflict(message),
             created,
-            error_body,
+            |profile: ErrorProfile, message: &str| error_body(profile, message),
             event_json,
             journal,
             ledger_for,
@@ -105,16 +107,16 @@ mod parity_reexport_contract_tests {
             map_error_with,
             mcp_ledger_for,
             new_id,
-            not_found,
+            |what: &str| not_found(what),
             ok,
             owner,
             record_json,
             record_with_events_json,
             require_state,
             required_str,
-            unavailable,
-            unavailable_with,
-            unprocessable,
+            |message: &str| unavailable(message),
+            |profile: ErrorProfile, message: &str| unavailable_with(profile, message),
+            |message: &str| unprocessable(message),
             validate_credential_reference,
         );
         // Generic helpers are referenced fully instantiated so no type
@@ -133,10 +135,10 @@ mod parity_reexport_contract_tests {
         // impl in the dependency graph would make the tuple ambiguous.
         let _ = (
             |message: &str| kernel_bad(message),
-            kernel_browser_body,
+            |capability: &str, message: &str| kernel_browser_body(capability, message),
             |message: &str| kernel_conflict(message),
             kernel_created,
-            kernel_body,
+            |profile: KernelErrorProfile, message: &str| kernel_body(profile, message),
             kernel_event_json,
             kernel_journal,
             kernel_ledger,
@@ -154,7 +156,9 @@ mod parity_reexport_contract_tests {
             kernel_require_state,
             kernel_required_str,
             |message: &str| kernel_unavailable(message),
-            kernel_unavailable_with,
+            |profile: KernelErrorProfile, message: &str| {
+                kernel_unavailable_with(profile, message)
+            },
             |message: &str| kernel_unprocessable(message),
             kernel_validate_credential_reference,
         );
