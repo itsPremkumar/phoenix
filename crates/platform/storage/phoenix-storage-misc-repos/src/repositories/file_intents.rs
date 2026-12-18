@@ -95,7 +95,10 @@ impl FileIntentRepository for SurrealFileIntentRepository {
             (false, None)
         };
         let guard_id = crate::artifacts::content_digest(self.owner_id.as_bytes());
-        let statement = "BEGIN TRANSACTION; LET $run_owner = SELECT VALUE owner_id FROM run WHERE record_id = $run_key LIMIT 1; LET $thread_owner = SELECT VALUE owner_id FROM thread WHERE record_id = $thread_key LIMIT 1; LET $effective_owner = IF array::len($run_owner) > 0 { $run_owner[0] } ELSE IF array::len($thread_owner) > 0 { $thread_owner[0] } ELSE { $owner }; LET $guard = UPSERT type::record('artifact_lineage_guard', $guard_id) SET record_id = $guard_id, owner_id = $guard_owner, path = $guard_path, sequence = (sequence ?? 0) + 1, updated_at = time::now() RETURN AFTER; UPDATE file_write_intent SET state = 'expired', finished_at = time::now() WHERE owner_id = $effective_owner AND state = 'active' AND (heartbeat_at ?? created_at) < time::now() - 10m AND (path = $path OR path = '**' OR $path = '**' OR (recursive = true AND string::starts_with($path, scope_prefix ?? '')) OR ($recursive = true AND string::starts_with(path, $scope_prefix ?? ''))); LET $active = SELECT record_id FROM file_write_intent WHERE owner_id = $effective_owner AND state = 'active' AND (path = $path OR path = '**' OR $path = '**' OR (recursive = true AND string::starts_with($path, scope_prefix ?? '')) OR ($recursive = true AND string::starts_with(path, $scope_prefix ?? '')) ) LIMIT 1; IF array::len($active) > 0 { THROW 'FILE_WRITE_INTENT_CONFLICT'; }; CREATE type::record('file_write_intent', $id) CONTENT { record_id: $id, owner_id: $effective_owner, thread_id: $thread, run_id: $run, path: $path, scope_prefix: $scope_prefix, recursive: $recursive, operation: $operation, tool: $tool, state: 'active', created_at: time::now(), heartbeat_at: time::now(), finished_at: NONE, reconciled_by: NONE, resolution_reason: NONE } RETURN AFTER; COMMIT TRANSACTION;";
+        // Both owner lookups are scoped to the caller: they use the
+        // owner-leading unique indexes and a foreign run/thread id can never
+        // move the intent (and its conflict check) into another owner's scope.
+        let statement = "BEGIN TRANSACTION; LET $run_owner = SELECT VALUE owner_id FROM run WHERE owner_id = $owner AND record_id = $run_key LIMIT 1; LET $thread_owner = SELECT VALUE owner_id FROM thread WHERE owner_id = $owner AND record_id = $thread_key LIMIT 1; LET $effective_owner = IF array::len($run_owner) > 0 { $run_owner[0] } ELSE IF array::len($thread_owner) > 0 { $thread_owner[0] } ELSE { $owner }; LET $guard = UPSERT type::record('artifact_lineage_guard', $guard_id) SET record_id = $guard_id, owner_id = $guard_owner, path = $guard_path, sequence = (sequence ?? 0) + 1, updated_at = time::now() RETURN AFTER; UPDATE file_write_intent SET state = 'expired', finished_at = time::now() WHERE owner_id = $effective_owner AND state = 'active' AND (heartbeat_at ?? created_at) < time::now() - 10m AND (path = $path OR path = '**' OR $path = '**' OR (recursive = true AND string::starts_with($path, scope_prefix ?? '')) OR ($recursive = true AND string::starts_with(path, $scope_prefix ?? ''))); LET $active = SELECT record_id FROM file_write_intent WHERE owner_id = $effective_owner AND state = 'active' AND (path = $path OR path = '**' OR $path = '**' OR (recursive = true AND string::starts_with($path, scope_prefix ?? '')) OR ($recursive = true AND string::starts_with(path, $scope_prefix ?? '')) ) LIMIT 1; IF array::len($active) > 0 { THROW 'FILE_WRITE_INTENT_CONFLICT'; }; CREATE type::record('file_write_intent', $id) CONTENT { record_id: $id, owner_id: $effective_owner, thread_id: $thread, run_id: $run, path: $path, scope_prefix: $scope_prefix, recursive: $recursive, operation: $operation, tool: $tool, state: 'active', created_at: time::now(), heartbeat_at: time::now(), finished_at: NONE, reconciled_by: NONE, resolution_reason: NONE } RETURN AFTER; COMMIT TRANSACTION;";
         let _: Vec<FileIntentRecord> = self
             .engine
             .query_with_at(
@@ -224,5 +227,149 @@ impl FileIntentRepository for SurrealFileIntentRepository {
             .await
             .map_err(Self::storage)?;
         Ok(!records.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Clone, SurrealValue)]
+    struct StoredIntentOwner {
+        owner_id: String,
+    }
+
+    async fn seed_thread(engine: &SurrealEngine, owner: &str, thread: &str) {
+        engine
+            .execute_with(
+                "CREATE thread SET record_id = $thread, owner_id = $owner, created_at = time::now(), updated_at = time::now();",
+                vec![
+                    ("thread", value(thread.to_owned())),
+                    ("owner", value(owner.to_owned())),
+                ],
+            )
+            .await
+            .expect("thread row");
+    }
+
+    async fn seed_run(engine: &SurrealEngine, owner: &str, run: &str) {
+        engine
+            .execute_with(
+                "CREATE run SET record_id = $run, owner_id = $owner, state = 'running', started_at = time::now(), steps = 0, created_at = time::now();",
+                vec![
+                    ("run", value(run.to_owned())),
+                    ("owner", value(owner.to_owned())),
+                ],
+            )
+            .await
+            .expect("run row");
+    }
+
+    async fn stored_intent_owner(engine: &SurrealEngine, id: &str) -> String {
+        let rows: Vec<StoredIntentOwner> = engine
+            .query_with(
+                "SELECT owner_id FROM file_write_intent WHERE record_id = $id LIMIT 1;",
+                vec![("id", value(id.to_owned()))],
+            )
+            .await
+            .expect("stored intent is readable");
+        rows.into_iter().next().expect("intent row exists").owner_id
+    }
+
+    #[tokio::test]
+    async fn a_foreign_run_id_never_adopts_another_owners_write_scope() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let run = RunId::new();
+        let thread = ThreadId::new();
+        seed_thread(&engine, "owner-b", &thread.to_string()).await;
+        seed_run(&engine, "owner-b", &run.to_string()).await;
+
+        let repository_b = SurrealFileIntentRepository::new(engine.clone(), "owner-b");
+        let b_intent = repository_b
+            .begin_file_write(
+                Some(thread.clone()),
+                Some(run.clone()),
+                "shared.txt",
+                "write",
+                "fs_write",
+            )
+            .await
+            .expect("owner-b intent is recorded");
+
+        let repository_a = SurrealFileIntentRepository::new(engine.clone(), "owner-a");
+        let a_intent = repository_a
+            .begin_file_write(Some(thread), Some(run), "shared.txt", "write", "fs_write")
+            .await
+            .expect("a foreign run id must not block owner-a behind owner-b's intent");
+
+        assert_eq!(stored_intent_owner(&engine, &a_intent).await, "owner-a");
+        assert!(
+            !repository_a
+                .finish_file_write(&b_intent, true)
+                .await
+                .expect("finish is attempted"),
+            "owner-a cannot close owner-b's intent"
+        );
+        assert!(repository_b
+            .finish_file_write(&b_intent, true)
+            .await
+            .expect("owner-b closes its own intent"));
+    }
+
+    #[tokio::test]
+    async fn a_foreign_thread_id_never_adopts_another_owners_write_scope() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let thread = ThreadId::new();
+        seed_thread(&engine, "owner-b", &thread.to_string()).await;
+
+        let repository_b = SurrealFileIntentRepository::new(engine.clone(), "owner-b");
+        let _b_intent = repository_b
+            .begin_file_write(Some(thread.clone()), None, "thread.txt", "write", "fs_write")
+            .await
+            .expect("owner-b intent is recorded");
+
+        let repository_a = SurrealFileIntentRepository::new(engine.clone(), "owner-a");
+        let a_intent = repository_a
+            .begin_file_write(Some(thread), None, "thread.txt", "write", "fs_write")
+            .await
+            .expect("a foreign thread id must not block owner-a behind owner-b's intent");
+
+        assert_eq!(stored_intent_owner(&engine, &a_intent).await, "owner-a");
+    }
+
+    #[tokio::test]
+    async fn an_active_intent_still_blocks_the_same_owner() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let repository = SurrealFileIntentRepository::new(engine, "owner-a");
+        let first = repository
+            .begin_file_write(None, None, "same.txt", "write", "fs_write")
+            .await
+            .expect("first intent is recorded");
+
+        let blocked = repository
+            .begin_file_write(None, None, "same.txt", "write", "fs_write")
+            .await;
+        assert!(
+            blocked.is_err(),
+            "the same owner still serializes writes: {blocked:?}"
+        );
+        assert_eq!(
+            repository
+                .list_file_write_intents(true, 10)
+                .await
+                .expect("active intents list")
+                .len(),
+            1,
+            "the blocked attempt created no second intent"
+        );
+
+        assert!(repository
+            .finish_file_write(&first, true)
+            .await
+            .expect("finish succeeds"));
+        repository
+            .begin_file_write(None, None, "same.txt", "write", "fs_write")
+            .await
+            .expect("a new intent is allowed after the first one finishes");
     }
 }

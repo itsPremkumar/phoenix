@@ -161,7 +161,11 @@ impl ArtifactRepository for SurrealArtifactRepository {
         let run = run_id.map(|id| id.to_string());
         let tool = tool.map(str::to_owned);
         let guard_id = content_digest(format!("{}\0{}", self.owner_id, path).as_bytes());
-        let statement = "BEGIN TRANSACTION; LET $run_owner = SELECT VALUE owner_id FROM run WHERE record_id = $run_key LIMIT 1; LET $thread_owner = SELECT VALUE owner_id FROM thread WHERE record_id = $thread_key LIMIT 1; LET $effective_owner = IF array::len($run_owner) > 0 { $run_owner[0] } ELSE IF array::len($thread_owner) > 0 { $thread_owner[0] } ELSE { $owner }; LET $guard = UPSERT type::record('artifact_lineage_guard', $guard_id) SET record_id = $guard_id, owner_id = $guard_owner, path = $path, sequence = (sequence ?? 0) + 1, updated_at = time::now() RETURN AFTER; LET $previous = SELECT digest FROM artifact_lineage WHERE owner_id = $effective_owner AND path = $path ORDER BY sequence DESC LIMIT 1; CREATE type::record('artifact_lineage', $id) CONTENT { record_id: $id, owner_id: $effective_owner, thread_id: $thread, run_id: $run, path: $path, kind: $kind, digest: $digest, previous_digest: $previous[0].digest, sequence: $guard[0].sequence, tool: $tool, bytes: $bytes, created_at: time::now() } RETURN AFTER; COMMIT TRANSACTION;";
+        // The run/thread lookups carry the caller's owner so the owner-leading
+        // unique indexes (`run_owner_record`, `thread_owner_record`) serve them,
+        // and a run/thread id from another owner can never reassign the
+        // lineage row's owner.
+        let statement = "BEGIN TRANSACTION; LET $run_owner = SELECT VALUE owner_id FROM run WHERE owner_id = $owner AND record_id = $run_key LIMIT 1; LET $thread_owner = SELECT VALUE owner_id FROM thread WHERE owner_id = $owner AND record_id = $thread_key LIMIT 1; LET $effective_owner = IF array::len($run_owner) > 0 { $run_owner[0] } ELSE IF array::len($thread_owner) > 0 { $thread_owner[0] } ELSE { $owner }; LET $guard = UPSERT type::record('artifact_lineage_guard', $guard_id) SET record_id = $guard_id, owner_id = $guard_owner, path = $path, sequence = (sequence ?? 0) + 1, updated_at = time::now() RETURN AFTER; LET $previous = SELECT digest FROM artifact_lineage WHERE owner_id = $effective_owner AND path = $path ORDER BY sequence DESC LIMIT 1; CREATE type::record('artifact_lineage', $id) CONTENT { record_id: $id, owner_id: $effective_owner, thread_id: $thread, run_id: $run, path: $path, kind: $kind, digest: $digest, previous_digest: $previous[0].digest, sequence: $guard[0].sequence, tool: $tool, bytes: $bytes, created_at: time::now() } RETURN AFTER; COMMIT TRANSACTION;";
         let records: Vec<ArtifactRecord> = self
             .engine
             .query_with_at(
@@ -450,5 +454,109 @@ impl ArtifactRepository for SurrealArtifactRepository {
                 id: id.to_owned(),
             })?;
         Ok(Self::brain_proposal_row(record))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Clone, SurrealValue)]
+    struct StoredLineageOwner {
+        owner_id: String,
+        run_id: Option<String>,
+        thread_id: Option<String>,
+    }
+
+    async fn seed_run_and_thread(engine: &SurrealEngine, owner: &str, run: &str, thread: &str) {
+        engine
+            .execute_with(
+                "CREATE thread SET record_id = $thread, owner_id = $owner, created_at = time::now(), updated_at = time::now();",
+                vec![
+                    ("thread", value(thread.to_owned())),
+                    ("owner", value(owner.to_owned())),
+                ],
+            )
+            .await
+            .expect("thread row");
+        engine
+            .execute_with(
+                "CREATE run SET record_id = $run, owner_id = $owner, state = 'running', started_at = time::now(), steps = 0, created_at = time::now();",
+                vec![
+                    ("run", value(run.to_owned())),
+                    ("owner", value(owner.to_owned())),
+                ],
+            )
+            .await
+            .expect("run row");
+    }
+
+    async fn stored_lineage(engine: &SurrealEngine, id: &str) -> StoredLineageOwner {
+        let rows: Vec<StoredLineageOwner> = engine
+            .query_with(
+                "SELECT owner_id, run_id, thread_id FROM artifact_lineage WHERE record_id = $id LIMIT 1;",
+                vec![("id", value(id.to_owned()))],
+            )
+            .await
+            .expect("stored lineage is readable");
+        rows.into_iter().next().expect("lineage row exists")
+    }
+
+    #[tokio::test]
+    async fn a_foreign_run_id_never_reassigns_lineage_ownership() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let run = RunId::new();
+        let thread = ThreadId::new();
+        seed_run_and_thread(&engine, "owner-b", &run.to_string(), &thread.to_string()).await;
+        let repository = SurrealArtifactRepository::new(engine.clone(), "owner-a");
+
+        let lineage = repository
+            .record_artifact_lineage(
+                Some(thread),
+                Some(run),
+                "note.txt",
+                "file",
+                b"hello",
+                Some("fs_write"),
+            )
+            .await
+            .expect("lineage is recorded");
+
+        let stored = stored_lineage(&engine, &lineage.id).await;
+        assert_eq!(
+            stored.owner_id, "owner-a",
+            "a foreign run/thread id must never adopt owner-b's scope"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_owned_run_keeps_its_lineage_link() {
+        let engine = SurrealEngine::open_isolated().await.expect("engine opens");
+        let run = RunId::new();
+        let thread = ThreadId::new();
+        seed_run_and_thread(&engine, "owner-a", &run.to_string(), &thread.to_string()).await;
+        let repository = SurrealArtifactRepository::new(engine.clone(), "owner-a");
+
+        let lineage = repository
+            .record_artifact_lineage(
+                Some(thread.clone()),
+                Some(run.clone()),
+                "note.txt",
+                "file",
+                b"hello",
+                Some("fs_write"),
+            )
+            .await
+            .expect("lineage is recorded");
+
+        let stored = stored_lineage(&engine, &lineage.id).await;
+        assert_eq!(stored.owner_id, "owner-a");
+        assert_eq!(stored.run_id, Some(run.to_string()));
+        assert_eq!(stored.thread_id, Some(thread.to_string()));
+        let by_run = repository
+            .list_run_artifacts(run, 10)
+            .await
+            .expect("run artifacts list");
+        assert_eq!(by_run.len(), 1);
     }
 }
