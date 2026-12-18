@@ -6,7 +6,7 @@
 export { PageHeader } from "./PageHeader";
 export type { PageHeaderProps } from "./PageHeader";
 
-export { PageTabs } from "./PageTabs";
+export { PageTabs, pageTabIds } from "./PageTabs";
 export type { PageTabItem, PageTabsProps } from "./PageTabs";
 
 export { MasterDetail } from "./MasterDetail";

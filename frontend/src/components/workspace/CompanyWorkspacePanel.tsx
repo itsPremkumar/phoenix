@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { CompanyDirectoryCard } from "../../components/common/CompanyDirectoryCard";
 import { Button } from "../../components/primitives/Button";
 import { EmptyState, ErrorBox, Field, inputCls } from "../../components/ui";
-import { PageTabs, SettingsCard, SettingsRow, StateBoundary } from "../../components/patterns";
+import { PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "../../components/patterns";
 import { workspaceCompanyEntry } from "../../lib/company-directory";
 import {
   createWorkspaceApi,
@@ -29,27 +29,34 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "rooms", label: "Messages" },
 ];
 
-/** No tab id is trusted from the DOM; an unknown id is a no-op. */
-const tabLabel = (id: Tab): string => TABS.find((entry) => entry.id === id)?.label ?? id;
-
 /**
  * One tab panel.
  *
- * `PageTabs` emits no DOM ids, so the panel names itself with the same label
- * its tab carries. Inactive panels stay mounted and `hidden`, so a draft, an
- * open room or a filtered board survives a tab switch.
+ * The strip and its panels share one id base through `pageTabIds`, so each tab
+ * controls a panel that actually exists and each panel is named by its tab.
+ * Inactive panels stay mounted and `hidden`, so a draft, an open room or a
+ * filtered board survives a tab switch.
  */
 function WorkspaceTabPanel({
   id,
   active,
+  baseId,
   children,
 }: {
   id: Tab;
   active: Tab;
+  baseId: string;
   children: ReactNode;
 }) {
+  const ids = pageTabIds(baseId, id);
   return (
-    <div role="tabpanel" aria-label={tabLabel(id)} hidden={active !== id} className="min-w-0 space-y-3">
+    <div
+      role="tabpanel"
+      id={ids.panel}
+      aria-labelledby={ids.tab}
+      hidden={active !== id}
+      className="min-w-0 space-y-3"
+    >
       {children}
     </div>
   );
@@ -144,6 +151,8 @@ export function CompanyWorkspacePanel({
   const [projectName, setProjectName] = useState("");
   const [cardTitle, setCardTitle] = useState("");
   const [tab, setTab] = useState<Tab>("overview");
+  // One id base for the strip and its panels, so every aria-controls resolves.
+  const tabsBaseId = useId();
   // Each independent read keeps its own reason: a failed board filter must not
   // render as an empty board, and a failed registry read must not render as
   // "No companies yet".
@@ -799,6 +808,7 @@ export function CompanyWorkspacePanel({
             </SettingsCard>
 
             <PageTabs
+              id={tabsBaseId}
               aria-label="Company workspace sections"
               variant="segmented"
               value={tab}
@@ -806,6 +816,7 @@ export function CompanyWorkspacePanel({
                 const next = TABS.find((entry) => entry.id === id);
                 if (next) setTab(next.id);
               }}
+              getPanelId={(tabId) => pageTabIds(tabsBaseId, tabId).panel}
               items={TABS.map((entry) => {
                 const count =
                   entry.id === "bots"
@@ -821,7 +832,7 @@ export function CompanyWorkspacePanel({
               })}
             />
 
-            <WorkspaceTabPanel id="overview" active={tab}>
+            <WorkspaceTabPanel id="overview" active={tab} baseId={tabsBaseId}>
               <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                 {[
                   ["Bots", view.bots.length],
@@ -904,7 +915,7 @@ export function CompanyWorkspacePanel({
               </WorkspaceCard>
             </WorkspaceTabPanel>
 
-            <WorkspaceTabPanel id="bots" active={tab}>
+            <WorkspaceTabPanel id="bots" active={tab} baseId={tabsBaseId}>
               {view.bots.length === 0 ? (
                 <EmptyState
                   title="No bots in this company"
@@ -919,7 +930,7 @@ export function CompanyWorkspacePanel({
               )}
             </WorkspaceTabPanel>
 
-            <WorkspaceTabPanel id="projects" active={tab}>
+            <WorkspaceTabPanel id="projects" active={tab} baseId={tabsBaseId}>
               <WorkspaceCard title="New project" description="Projects belong to this company workspace.">
                 <div className="flex flex-wrap gap-2">
                   <input
@@ -992,7 +1003,7 @@ export function CompanyWorkspacePanel({
               )}
             </WorkspaceTabPanel>
 
-            <WorkspaceTabPanel id="board" active={tab}>
+            <WorkspaceTabPanel id="board" active={tab} baseId={tabsBaseId}>
               {boardError ? (
                 <ErrorBox
                   message={`The board could not be read, so it is not an empty board. (${boardError})`}
@@ -1093,7 +1104,7 @@ export function CompanyWorkspacePanel({
               )}
             </WorkspaceTabPanel>
 
-            <WorkspaceTabPanel id="rooms" active={tab}>
+            <WorkspaceTabPanel id="rooms" active={tab} baseId={tabsBaseId}>
               {roomError ? (
                 <ErrorBox
                   message={`The room could not be read. (${roomError})`}

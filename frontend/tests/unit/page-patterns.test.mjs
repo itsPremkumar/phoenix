@@ -87,10 +87,24 @@ const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURICompone
 const utilsUrl = dataUrl(
   'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
 );
+// PageTabs renders the shared tab pill from primitives/Tabs.
+const tabsUrl = dataUrl(
+  transpile(
+    readFileSync(fileURLToPath(new URL("../primitives/Tabs.tsx", DIR)), "utf8"),
+    { jsx: ts.JsxEmit.ReactJSX },
+  )
+    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
+    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
+    .replace(
+      /from\s+"react\/jsx-runtime"/,
+      `from "${resolveUrl("react/jsx-runtime")}"`,
+    ),
+);
 const pageTabsUrl = dataUrl(
   transpile(read("PageTabs.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
+    .replace(/from\s+"\.\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 
@@ -160,7 +174,8 @@ test("PageTabs is a roving WAI-ARIA tablist that never invents a zero count", ()
   assert.doesNotMatch(source, /count\s*\?\?\s*0/, "a null count must never collapse to 0");
   assert.match(source, /"aria-label": ariaLabel/, "PageTabs must take its accessible name");
   assert.match(source, /useId\(\)/, "the default base id must be render-stable");
-  assert.match(source, /aria-controls=/, "each tab must advertise the panel it drives");
+  assert.match(source, /aria-controls=/, "each tab can advertise the panel it drives");
+  assert.match(source, /getPanelId/, "the panel relationship is opt-in: no panel, no reference");
   assert.match(source, /pageTabIds/, "the tab/panel ids must derive from the exported helper");
 });
 
@@ -187,6 +202,7 @@ test("PageTabs renders tab id -> aria-controls -> panel id/aria-labelledby", () 
         value: "overview",
         onChange: () => {},
         "aria-label": "Company domains",
+        getPanelId: (tabId) => pageTabIds(base, tabId).panel,
       }),
       items.map((item) =>
         h(
@@ -222,7 +238,7 @@ test("PageTabs renders tab id -> aria-controls -> panel id/aria-labelledby", () 
   );
 });
 
-test("PageTabs without a caller id still addresses tabs and keeps an aria-label panel findable", () => {
+test("PageTabs without a rendered panel emits no aria-controls and keeps an aria-label panel findable", () => {
   const markup = renderToStaticMarkup(
     h(PageTabs, {
       items: [
@@ -242,8 +258,8 @@ test("PageTabs without a caller id still addresses tabs and keeps an aria-label 
   assert.equal(new Set(ids).size, ids.length, "generated tab ids are unique");
   assert.deepEqual(
     controls,
-    ids.map((id) => id.replace("-tab-", "-panel-")),
-    "each aria-controls is the panel id derived from its tab id",
+    [undefined, undefined],
+    "no consumer renders these panels, so no tab promises one",
   );
 
   // Existing consumers render the panel named only by aria-label; that panel

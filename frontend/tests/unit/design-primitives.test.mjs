@@ -152,7 +152,15 @@ test("StatusDot is an image with a human-readable name", () => {
 });
 
 test("StatusBadge never guesses an unknown status", () => {
-  assert.match(read("StatusBadge.tsx"), /not reported/);
+  const source = read("StatusBadge.tsx");
+  assert.match(source, /readAgentStatus/, "the shared vocabulary decides what a status means");
+  assert.doesNotMatch(source, /STATUS_META\[status\]/, "an arbitrary string never indexes the known map");
+  const vocabulary = readFileSync(
+    fileURLToPath(new URL("../../src/lib/status-vocabulary.ts", import.meta.url)),
+    "utf8",
+  );
+  assert.match(vocabulary, /label: "not reported"/, "an absent status says so");
+  assert.match(vocabulary, /label: text/, "an unrecognised status renders verbatim");
 });
 
 test("Tabs is a roving-focus tablist with Home and End", () => {

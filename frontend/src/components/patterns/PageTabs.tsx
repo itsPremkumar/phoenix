@@ -2,14 +2,13 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { TAB_DISABLED, TAB_FOCUS, TabCount, type TabItem } from "../primitives/Tabs";
 
-export interface PageTabItem {
-  id: string;
-  label: string;
-  /** A number is shown as-is (0 is a real count); null renders nothing. */
-  count?: number | null;
-  disabled?: boolean;
-}
+/**
+ * One entry in a `PageTabs` strip: the shared tab item. A count is a real
+ * number or absent - null renders nothing and is never shown as 0.
+ */
+export type PageTabItem = TabItem;
 
 export interface PageTabsProps {
   items: PageTabItem[];
@@ -18,8 +17,14 @@ export interface PageTabsProps {
   variant?: "underline" | "segmented";
   /** Accessible name for the tablist. Required: an unnamed tablist is noise. */
   "aria-label": string;
-  /** Base id for the tab/panel pairs; defaults to a generated one. */
+  /** Base id for the tab ids; defaults to a generated one. */
   id?: string;
+  /**
+   * Panel id for a tab, when the consumer renders one per tab. Every tab then
+   * emits `aria-controls`; without it the strip emits none, because a tab that
+   * controls nothing is a dangling reference, not a relationship.
+   */
+  getPanelId?: (tabId: string) => string;
 }
 
 /**
@@ -28,8 +33,9 @@ export interface PageTabsProps {
  * Each tab controls its own panel, so both ids derive from the strip's base id
  * and the item id. A consumer renders its active view as
  * `<div role="tabpanel" id={pageTabIds(base, active).panel}
- * aria-labelledby={pageTabIds(base, active).tab}>` and passes the same `base`
- * as the strip's `id`, so every `aria-controls` resolves to a real element.
+ * aria-labelledby={pageTabIds(base, active).tab}>`, passes the same `base`
+ * as the strip's `id`, and hands `getPanelId` the matching panel id, so every
+ * `aria-controls` resolves to a real element.
  */
 export function pageTabIds(baseId: string, tabId: string): { tab: string; panel: string } {
   return { tab: `${baseId}-tab-${tabId}`, panel: `${baseId}-panel-${tabId}` };
@@ -60,9 +66,6 @@ const TAB_IDLE: Record<PageTabsVariant, string> = {
     "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
 };
 
-const FOCUS =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas";
-
 /**
  * A WAI-ARIA tablist with a roving tab stop.
  *
@@ -73,10 +76,10 @@ const FOCUS =
  * by the same `onChange`. The consumer owns the `tabpanel`; this pattern
  * renders the tablist only.
  *
- * Every tab carries a stable id and an `aria-controls` link to the panel it
- * drives. Pass `id` to share one base with the panels (see
- * {@link pageTabIds}); without it the strip generates a base id and a panel
- * can still be named by its own `aria-label`.
+ * Every tab carries a stable id. Pass `getPanelId` to also emit
+ * `aria-controls` - only a consumer that actually renders the panels should,
+ * because a reference to an element nobody renders is worse than none. See
+ * {@link pageTabIds} for the id convention.
  */
 export function PageTabs({
   items,
@@ -85,6 +88,7 @@ export function PageTabs({
   variant = "underline",
   "aria-label": ariaLabel,
   id,
+  getPanelId,
 }: PageTabsProps): React.ReactElement {
   const generatedId = React.useId();
   const baseId = id ?? generatedId;
@@ -158,24 +162,22 @@ export function PageTabs({
             type="button"
             role="tab"
             id={tabIds.tab}
-            aria-controls={tabIds.panel}
+            aria-controls={getPanelId ? getPanelId(item.id) : undefined}
             aria-selected={selected}
             disabled={item.disabled}
             tabIndex={index === rovingIndex ? 0 : -1}
+            title={item.title}
             onClick={() => onChange(item.id)}
             className={cn(
-              "inline-flex items-center gap-1.5 transition-colors dur-fast disabled:pointer-events-none disabled:opacity-50",
-              FOCUS,
+              "inline-flex items-center gap-1.5 transition-colors dur-fast",
+              TAB_FOCUS,
+              TAB_DISABLED,
               TAB[variant],
               selected ? TAB_SELECTED[variant] : TAB_IDLE[variant],
             )}
           >
             {item.label}
-            {typeof item.count === "number" ? (
-              <span className="rounded-full bg-agent-surface-raised px-1.5 text-xs font-bold text-agent-ink-tertiary">
-                {item.count}
-              </span>
-            ) : null}
+            {typeof item.count === "number" ? <TabCount count={item.count} /> : null}
           </button>
         );
       })}

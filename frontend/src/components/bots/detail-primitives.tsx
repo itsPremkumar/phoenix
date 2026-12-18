@@ -25,7 +25,8 @@
 import Link from "@/components/Link";
 import { AlertTriangle, Info } from "lucide-react";
 
-import { enumOrUnknown, type DetailState } from "@/lib/bot-detail";
+import type { DetailState } from "@/lib/bot-detail";
+import { readStatus } from "@/lib/status-vocabulary";
 import { workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import type { BotSmokeBadgeView } from "@/lib/bots";
 
@@ -133,15 +134,18 @@ const TONE_CLS: Record<Tone, string> = {
 };
 
 export function StatusBadge({ status, known, tone }: { status: string | null; known?: boolean; tone?: Tone }) {
-  if (status === null)
+  // Absent is "not reported"; a value this build does not know stays verbatim
+  // with a marker, never snapped to a known state.
+  const reading = readStatus(status, KNOWN_STATUSES);
+  if (reading.reported === null)
     return (
       <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS.neutral}`}>
-        status not reported
+        {reading.label}
       </span>
     );
   return (
     <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS[tone ?? "neutral"]}`}>
-      {status}
+      {reading.label}
       {known === false && <span className="ml-1 opacity-70">(unknown to this build)</span>}
     </span>
   );
@@ -153,9 +157,16 @@ export function StatusBadge({ status, known, tone }: { status: string | null; kn
  * shown verbatim with a marker — never snapped to "active".
  */
 export function BotStatusBadge({ status }: { status: string | null }) {
-  const { value, known } = enumOrUnknown(status, KNOWN_STATUSES);
-  const tone: Tone = value === "active" ? "good" : value === "paused" ? "warn" : value === "disabled" ? "bad" : "neutral";
-  return <StatusBadge status={status === null ? null : value} known={known} tone={tone} />;
+  const reading = readStatus(status, KNOWN_STATUSES);
+  const tone: Tone =
+    reading.reported === "active"
+      ? "good"
+      : reading.reported === "paused"
+        ? "warn"
+        : reading.reported === "disabled"
+          ? "bad"
+          : "neutral";
+  return <StatusBadge status={reading.reported} known={reading.known} tone={tone} />;
 }
 
 /**

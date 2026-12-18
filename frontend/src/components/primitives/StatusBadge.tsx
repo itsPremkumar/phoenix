@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { isKnownStatus, readAgentStatus } from "@/lib/status-vocabulary";
 import { Badge, type BadgeTone } from "./Badge";
 import type { StatusDotStatus } from "./StatusDot";
 
@@ -26,35 +27,48 @@ const STATUS_META: Record<StatusDotStatus, StatusMeta> = {
 };
 
 /**
- * Whether `status` is one this vocabulary actually knows.
+ * A status chip with an honest third state.
  *
- * `Object.hasOwn` rather than `in`, because `"toString" in STATUS_META` is true
- * and would render a function where a status name belongs.
- */
-function isKnownStatus(status: string | null): status is StatusDotStatus {
-  return status !== null && Object.hasOwn(STATUS_META, status);
-}
-
-/**
- * A status chip with an honest third state: an unreported or unrecognised
- * status reads "not reported" in the neutral tone, never "offline" and never a
- * colour borrowed from a nearby state.
+ * Nothing reported reads "not reported" in the neutral tone. A value this
+ * build does not recognise is rendered verbatim in the neutral tone instead -
+ * the server did answer, and borrowing a nearby state's colour or saying
+ * "not reported" would both be false. The vocabulary itself lives in
+ * `lib/status-vocabulary`, shared with the agent dot and the bot detail badge.
  */
 export function StatusBadge({ status, label, className }: StatusBadgeProps) {
-  if (!isKnownStatus(status)) {
+  const reading = readAgentStatus(status);
+
+  if (reading.reported === null) {
     return (
       <span data-slot="status-badge" className={cn("inline-flex", className)}>
         <Badge tone="neutral" title="No status was reported.">
-          not reported
+          {reading.label}
         </Badge>
       </span>
     );
   }
 
-  const meta = STATUS_META[status];
+  if (!isKnownStatus(reading.reported)) {
+    return (
+      <span data-slot="status-badge" className={cn("inline-flex", className)}>
+        <Badge
+          tone="neutral"
+          title="This build does not recognise this status; the server's word is shown unchanged."
+        >
+          {reading.label}
+        </Badge>
+      </span>
+    );
+  }
+
+  const meta = STATUS_META[reading.reported];
   const name = label ?? meta.label;
   return (
-    <span data-slot="status-badge" data-status={status} className={cn("inline-flex", className)}>
+    <span
+      data-slot="status-badge"
+      data-status={reading.reported}
+      className={cn("inline-flex", className)}
+    >
       <Badge tone={meta.tone} title={name}>
         <span aria-hidden="true" className={cn("size-1.5 rounded-full", meta.dot)} />
         {name}

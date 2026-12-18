@@ -2,6 +2,7 @@
 
 import React, { useRef } from "react";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
+import { TAB_DISABLED, TAB_FOCUS, TabCount, type TabItem } from "./primitives/Tabs";
 
 /* ------------------------------------------------------------------------- *
  * The two placeholder words, and the rule that separates them.
@@ -47,16 +48,26 @@ export function Section(props: {
   title: string;
   hint?: string | undefined;
   actions?: React.ReactNode;
+  /**
+   * The heading level for the title. It defaults to 2 because a `Section` is
+   * normally a block inside a page that already owns the h1. Pass 1 when the
+   * `Section` *is* the page root (the dashboard renders nothing above it), so
+   * the page keeps exactly one top-level heading instead of none.
+   */
+  headingLevel?: 1 | 2;
   children: React.ReactNode;
 }) {
+  const headingClass = "text-base font-semibold tracking-tight";
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 w-full">
       <div className="max-w-6xl mx-auto space-y-4">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <h2 className="text-base font-semibold tracking-tight">
-              {props.title}
-            </h2>
+            {props.headingLevel === 1 ? (
+              <h1 className={headingClass}>{props.title}</h1>
+            ) : (
+              <h2 className={headingClass}>{props.title}</h2>
+            )}
             {props.hint && (
               <p className="text-xs text-muted-foreground mt-0.5 max-w-2xl">
                 {props.hint}
@@ -834,50 +845,7 @@ export function NullDisclosure(props: { what: string; why?: string }) {
 }
 
 /**
- * The one page shell.
- *
- * Governs all three axes the operator asked for. `purpose` is the sentence that
- * makes a view self-explanatory; `facts` is the row of measured counts that
- * says what is in it before anything is opened; `actions` is the only place a
- * view's controls live, so they are always in the same place.
- */
-export function ViewPage(props: {
-  title: string;
-  /** One plain sentence: what this view is for and who it is for. */
-  purpose: string;
-  /** Measured counts. `null` is rendered as "not reported", never 0. */
-  facts?: React.ReactNode;
-  actions?: React.ReactNode;
-  /** A failed or partial read, already named by the caller. */
-  notice?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="workspace-section flex-1 min-h-0 overflow-y-auto w-full">
-      <div className="px-4 sm:px-6 py-4 max-w-6xl mx-auto space-y-4">
-        <header className="space-y-2">
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <div className="min-w-0">
-              <h1 className="text-base font-semibold tracking-tight">{props.title}</h1>
-              <p className="text-xs text-muted-foreground mt-0.5 max-w-2xl">{props.purpose}</p>
-            </div>
-            {props.actions && (
-              <div className="flex items-center gap-2 flex-wrap shrink-0">
-                {props.actions}
-              </div>
-            )}
-          </div>
-          {props.facts && <div className="flex items-center gap-1.5 flex-wrap">{props.facts}</div>}
-          {props.notice}
-        </header>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-
-/**
- * A titled block inside a `ViewPage`, for the second level of hierarchy.
+ * A titled block for the second level of hierarchy under a page heading.
  *
  * `Section` stays the section wrapper it always was; this is the lighter
  * grouping used when a view has several independent reads that must each be
@@ -941,31 +909,54 @@ export function subTabIds(baseId: string, tabId: string): { tab: string; panel: 
 /**
  * The tab a key moves to in a horizontal `SubTabs` strip, or `null`.
  *
- * ArrowRight/ArrowLeft wrap, Home/End jump to the ends; any other key is not
- * hijacked (it keeps its normal button behaviour). `activeId` that matches no
- * tab starts from the first one, mirroring the strip's roving tab stop.
+ * ArrowRight/ArrowLeft wrap, Home/End jump to the ends, and a disabled tab is
+ * skipped in the direction of travel; any other key is not hijacked (it keeps
+ * its normal button behaviour). `activeId` that matches no tab starts from the
+ * first one, mirroring the strip's roving tab stop.
  */
 export function nextSubTabId(
-  tabs: ReadonlyArray<{ id: string }>,
+  tabs: ReadonlyArray<{ id: string; disabled?: boolean }>,
   activeId: string,
   key: string,
 ): string | null {
   if (!tabs.length) return null;
+
+  /** The first enabled tab from `from` moving `step` at a time, wrapping. */
+  const findEnabled = (from: number, step: number): string | null => {
+    for (let offset = 0; offset < tabs.length; offset += 1) {
+      const index = (((from + step * offset) % tabs.length) + tabs.length) % tabs.length;
+      const tab = tabs[index];
+      if (tab && !tab.disabled) return tab.id;
+    }
+    return null;
+  };
+
   const found = tabs.findIndex((tab) => tab.id === activeId);
   const from = found < 0 ? 0 : found;
   switch (key) {
     case "ArrowRight":
-      return tabs[(from + 1) % tabs.length]?.id ?? null;
+      return findEnabled(from + 1, 1);
     case "ArrowLeft":
-      return tabs[(from - 1 + tabs.length) % tabs.length]?.id ?? null;
+      return findEnabled(from - 1, -1);
     case "Home":
-      return tabs[0]?.id ?? null;
+      return findEnabled(0, 1);
     case "End":
-      return tabs[tabs.length - 1]?.id ?? null;
+      return findEnabled(tabs.length - 1, -1);
     default:
       return null;
   }
 }
+
+/**
+ * The accessible name of a `SubTabs` strip.
+ *
+ * `ariaLabel` is the original spelling and keeps working; `aria-label` is the
+ * DOM spelling the other strips use. One of the two is required, so a strip
+ * can never be rendered unnamed.
+ */
+type SubTabsName =
+  | { ariaLabel: string; "aria-label"?: string | undefined }
+  | { ariaLabel?: string | undefined; "aria-label": string };
 
 /**
  * The small tab strip for a section's sub-views.
@@ -977,23 +968,26 @@ export function nextSubTabId(
  * The strip is a real ARIA tablist: each control is a `tab` with its selected
  * state announced and an `aria-controls` link to the panel region, and the
  * tablist owns a single roving tab stop (Tab enters once, Arrow/Home/End move
- * inside, wrapping, with focus following selection). The consumer owns the
- * matching `tabpanel`; see {@link subTabIds} for the id convention.
+ * inside, wrapping, with focus following selection). Items are the shared
+ * `TabItem`, so a measured count renders the one pill and a disabled tab is
+ * skipped. The consumer owns the matching `tabpanel`; see {@link subTabIds}
+ * for the id convention.
  */
 export function SubTabs(props: {
   value: string;
   onChange: (v: string) => void;
-  tabs: Array<{ id: string; label: string; title?: string }>;
-  /** Accessible name for the tablist. Required: an unnamed tablist is noise. */
-  ariaLabel: string;
+  tabs: TabItem[];
   /** Base id for the tab/panel pairs; defaults to a generated one. */
   id?: string;
-}) {
+} & SubTabsName) {
   const generatedId = React.useId();
   const baseId = props.id ?? generatedId;
+  const ariaLabel = props.ariaLabel ?? props["aria-label"];
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const selectedIndex = props.tabs.findIndex((t) => t.id === props.value);
-  const rovingIndex = selectedIndex === -1 ? 0 : selectedIndex;
+  const initialIndex = selectedIndex === -1 ? 0 : selectedIndex;
+  const firstEnabled = props.tabs.findIndex((t) => !t.disabled);
+  const rovingIndex = props.tabs[initialIndex]?.disabled ? firstEnabled : initialIndex;
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const active = props.tabs[rovingIndex];
@@ -1009,7 +1003,7 @@ export function SubTabs(props: {
   return (
     <div
       role="tablist"
-      aria-label={props.ariaLabel}
+      aria-label={ariaLabel}
       onKeyDown={onKeyDown}
       className="flex gap-1 rounded-xl bg-muted/60 p-1 w-fit flex-wrap"
     >
@@ -1026,12 +1020,14 @@ export function SubTabs(props: {
             role="tab"
             aria-selected={selected}
             aria-controls={subTabIds(baseId, t.id).panel}
+            disabled={t.disabled}
             tabIndex={index === rovingIndex ? 0 : -1}
             title={t.title}
             onClick={() => props.onChange(t.id)}
-            className={`px-3 py-1.5 min-h-6 inline-flex items-center rounded-lg text-xs font-semibold ${selected ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
+            className={`px-3 py-1.5 min-h-6 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${TAB_FOCUS} ${TAB_DISABLED} ${selected ? "bg-card shadow" : "text-muted-foreground hover:text-foreground"}`}
           >
             {t.label}
+            {typeof t.count === "number" ? <TabCount count={t.count} /> : null}
           </button>
         );
       })}

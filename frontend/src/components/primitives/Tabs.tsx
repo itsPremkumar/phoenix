@@ -3,11 +3,48 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
+/**
+ * One tab in any strip.
+ *
+ * `Tabs`, `PageTabs` and `SubTabs` all speak this contract, so a tab can move
+ * between them without changing shape: a count is a measured number or absent
+ * (never coerced to 0), and a disabled tab stays visible but leaves the
+ * keyboard order and the selection.
+ */
 export interface TabItem {
   id: string;
   label: string;
-  count?: number;
+  /** A measured count. Omitted or null renders no pill; 0 is a real count. */
+  count?: number | null;
+  /** Skipped by the keyboard and not selectable. */
+  disabled?: boolean;
+  /** Native tooltip, for a tab whose label alone is ambiguous. */
+  title?: string;
 }
+
+/**
+ * The one count pill every strip renders.
+ *
+ * The caller decides *whether* a count is shown (only a number is); this owns
+ * what it looks like, so the three strips cannot drift apart again.
+ */
+export function TabCount({ count }: { count: number }): React.ReactElement {
+  return (
+    <span
+      data-slot="tab-count"
+      className="rounded-full bg-agent-surface-raised px-1.5 text-xs font-bold text-agent-ink-tertiary"
+    >
+      {count}
+    </span>
+  );
+}
+
+/** The visible focus ring shared by every tab control. */
+export const TAB_FOCUS =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas";
+
+/** The treatment of a tab that cannot be selected. */
+export const TAB_DISABLED = "disabled:pointer-events-none disabled:opacity-50";
 
 interface TabsBaseProps {
   items: TabItem[];
@@ -16,7 +53,8 @@ interface TabsBaseProps {
   onChange: (id: string) => void;
   /**
    * Panel id for a tab, when the consumer renders one per tab. Every tab then
-   * emits `aria-controls`, completing the APG relationship the tab ids open.
+   * emits `aria-controls`; without it the strip emits none, because a tab that
+   * controls nothing is a dangling reference, not a relationship.
    */
   getPanelId?: (tabId: string) => string;
   className?: string;
@@ -35,11 +73,11 @@ export type TabsProps = TabsBaseProps &
  *
  * The tablist owns one tab stop: the selected tab is `tabIndex={0}` and every
  * other tab is `-1`, so Tab enters the strip once and the arrow keys move
- * inside it. Arrow keys wrap, Home/End jump, and focus follows selection
- * (automatic activation) because the panel is driven by the same `onChange`.
- * Every tab carries a stable id; pass `getPanelId` to also emit
- * `aria-controls`, and point the panel back with `aria-labelledby` at the tab
- * id (`${baseId}-tab-${index}`). The consumer owns the `tabpanel` itself.
+ * inside it. Arrow keys wrap, Home/End jump, disabled tabs are skipped, and
+ * focus follows selection (automatic activation) because the panel is driven
+ * by the same `onChange`. Every tab carries a stable id; pass `getPanelId` to
+ * also emit `aria-controls`, and point the panel back with `aria-labelledby`
+ * at the tab id (`${baseId}-tab-${index}`). The consumer owns the `tabpanel`.
  */
 export function Tabs({
   items,
@@ -53,16 +91,27 @@ export function Tabs({
   const baseId = React.useId();
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const selectedIndex = items.findIndex((item) => item.id === value);
-  // A strip with no selection still needs exactly one tab stop, or it drops
-  // out of the tab order entirely.
-  const rovingIndex = selectedIndex === -1 ? 0 : selectedIndex;
+  const initialIndex = selectedIndex === -1 ? 0 : selectedIndex;
+
+  /** The next enabled tab from `from` in `step` direction, wrapping. */
+  const nextEnabled = (from: number, step: number): number => {
+    for (let offset = 1; offset <= items.length; offset += 1) {
+      const candidate = (((from + step * offset) % items.length) + items.length) % items.length;
+      const item = items[candidate];
+      if (item && !item.disabled) return candidate;
+    }
+    return -1;
+  };
+
+  // A strip with no selection still needs exactly one tab stop, and that stop
+  // must be a tab the keyboard can actually land on.
+  const rovingIndex = items[initialIndex]?.disabled ? nextEnabled(initialIndex, 1) : initialIndex;
 
   const activate = (index: number) => {
-    if (items.length === 0) return;
-    const next = ((index % items.length) + items.length) % items.length;
-    const item = items[next];
+    if (index === -1) return;
+    const item = items[index];
     if (!item) return;
-    tabRefs.current[next]?.focus();
+    tabRefs.current[index]?.focus();
     onChange(item.id);
   };
 
@@ -70,19 +119,19 @@ export function Tabs({
     switch (event.key) {
       case "ArrowRight":
         event.preventDefault();
-        activate(rovingIndex + 1);
+        activate(nextEnabled(rovingIndex, 1));
         break;
       case "ArrowLeft":
         event.preventDefault();
-        activate(rovingIndex - 1);
+        activate(nextEnabled(rovingIndex, -1));
         break;
       case "Home":
         event.preventDefault();
-        activate(0);
+        activate(nextEnabled(-1, 1));
         break;
       case "End":
         event.preventDefault();
-        activate(items.length - 1);
+        activate(nextEnabled(items.length, -1));
         break;
       default:
         break;
@@ -114,21 +163,21 @@ export function Tabs({
             id={`${baseId}-tab-${index}`}
             aria-controls={getPanelId ? getPanelId(item.id) : undefined}
             aria-selected={selected}
+            disabled={item.disabled}
             tabIndex={index === rovingIndex ? 0 : -1}
+            title={item.title}
             onClick={() => onChange(item.id)}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors dur-fast",
+              TAB_FOCUS,
+              TAB_DISABLED,
               selected
                 ? "bg-agent-surface-card text-agent-ink-primary"
                 : "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
             )}
           >
             {item.label}
-            {typeof item.count === "number" && (
-              <span className="rounded-full bg-agent-surface-raised px-1.5 text-xs font-bold text-agent-ink-tertiary">
-                {item.count}
-              </span>
-            )}
+            {typeof item.count === "number" && <TabCount count={item.count} />}
           </button>
         );
       })}

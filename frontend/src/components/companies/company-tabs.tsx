@@ -16,6 +16,10 @@ export interface CompanyTab {
  * `PageTabs` owns the tablist and speaks in string ids; this wrapper keeps the
  * call sites on their own small vocabulary and forwards a count only when it
  * is a number, so "not reported" can never render as 0.
+ *
+ * The strip emits no `aria-controls`: the panels are rendered by the caller as
+ * siblings, so there is no shared id base to point at yet. `PageTabs` makes
+ * that relationship opt-in precisely so this stays honest instead of dangling.
  */
 export function CompanyTabs({
   label,
@@ -50,8 +54,10 @@ export function CompanyTabs({
 /**
  * One nested tab panel.
  *
- * `PageTabs` emits no DOM ids, so the panel names itself with the same label
- * its tab carries. Inactive panels stay mounted and `hidden`, so a draft, an
+ * Named by the same label its tab carries. A panel can only point back at its
+ * tab once the caller threads one id base through both components, which is a
+ * follow-up for the panels that render these; naming it by label is the honest
+ * fallback meanwhile. Inactive panels stay mounted and `hidden`, so a draft, an
  * expanded row or a read survives a tab switch.
  */
 export function CompanyTabPanel({

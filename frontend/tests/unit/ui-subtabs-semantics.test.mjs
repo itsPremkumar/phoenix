@@ -31,10 +31,26 @@ const dataUrl = (code) =>
 const a11yUrl = dataUrl(
   "export function useFocusTrap() {} export function useScrollLock() {}",
 );
+// ui.tsx also renders the shared tab pill, so primitives/Tabs is loaded too.
+const utilsUrl = dataUrl(
+  'export function cn(...inputs) { return inputs.flat(Infinity).filter((value) => typeof value === "string" && value).join(" "); }',
+);
+const tabsUrl = dataUrl(
+  transpile(read("../../src/components/primitives/Tabs.tsx"), {
+    jsx: ts.JsxEmit.ReactJSX,
+  })
+    .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
+    .replace(/from\s+"@\/lib\/utils"/, `from "${utilsUrl}"`)
+    .replace(
+      /from\s+"react\/jsx-runtime"/,
+      `from "${resolveUrl("react/jsx-runtime")}"`,
+    ),
+);
 const uiUrl = dataUrl(
   transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
+    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
     .replace(
       /from\s+"react\/jsx-runtime"/,
       `from "${resolveUrl("react/jsx-runtime")}"`,
