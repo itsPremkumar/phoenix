@@ -14,6 +14,12 @@ pub trait WarRoomRepository: Send + Sync {
         room_id: &str,
         limit: usize,
     ) -> Result<Vec<WarContribution>>;
+    /// Per-stance contribution totals for the given rooms, grouped by room.
+    ///
+    /// One bounded aggregate replaces reading every contribution row just to
+    /// count three stances. Rooms without contributions are absent from the
+    /// result.
+    async fn count_war_stances(&self, room_ids: &[String]) -> Result<Vec<WarStanceCount>>;
     async fn add_war_contribution(
         &self,
         room_id: &str,
@@ -54,6 +60,14 @@ pub struct WarContribution {
     pub stance: String,
     pub body: String,
     pub created_at: String,
+}
+
+/// One room's contribution count for one stance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarStanceCount {
+    pub room_id: String,
+    pub stance: String,
+    pub total: i64,
 }
 
 pub fn quorum_met(policy: &str, current_round: &[&WarContribution], new_stance: &str) -> bool {

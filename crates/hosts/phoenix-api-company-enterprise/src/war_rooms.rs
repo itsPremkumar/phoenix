@@ -208,30 +208,39 @@ fn default_simulate() -> bool {
     true
 }
 
+#[derive(Default)]
 struct RoomTally {
     supports: i64,
     opposes: i64,
     unsure: i64,
 }
 
-async fn tally(state: &AppState, room_id: &str) -> Result<RoomTally, phoenix_core::PhoenixError> {
-    let contributions = war_rooms(state)
-        .list_war_contributions(room_id, 10_000)
-        .await?;
-    Ok(RoomTally {
-        supports: contributions
-            .iter()
-            .filter(|row| row.stance == "supports")
-            .count() as i64,
-        opposes: contributions
-            .iter()
-            .filter(|row| row.stance == "opposes")
-            .count() as i64,
-        unsure: contributions
-            .iter()
-            .filter(|row| row.stance == "unsure")
-            .count() as i64,
-    })
+impl RoomTally {
+    fn record(&mut self, stance: &str, total: i64) {
+        match stance {
+            "supports" => self.supports += total,
+            "opposes" => self.opposes += total,
+            "unsure" => self.unsure += total,
+            // Contribution stances are validated on write; anything else is
+            // legacy data the old per-row tally also ignored.
+            _ => {}
+        }
+    }
+}
+
+/// Fold per-stance aggregate rows into one tally per room.
+fn tallies_by_room(
+    counts: impl IntoIterator<Item = phoenix_storage_surrealdb::war_rooms::WarStanceCount>,
+) -> std::collections::HashMap<String, RoomTally> {
+    let mut tallies: std::collections::HashMap<String, RoomTally> =
+        std::collections::HashMap::new();
+    for count in counts {
+        tallies
+            .entry(count.room_id)
+            .or_default()
+            .record(&count.stance, count.total);
+    }
+    tallies
 }
 
 /// One room's measured contribution to the analytics payload.
@@ -322,17 +331,17 @@ async fn analytics(State(state): State<AppState>) -> Response {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
+    // One aggregate for every listed room instead of a 10k-row read per room.
+    let room_ids: Vec<String> = rooms.iter().map(|room| room.id.clone()).collect();
+    let stance_counts = match repository.count_war_stances(&room_ids).await {
+        Ok(counts) => counts,
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+        }
+    };
+    let mut tallies = tallies_by_room(stance_counts);
     let mut measurements = Vec::with_capacity(rooms.len());
     for room in &rooms {
-        let counters = match tally(&state, &room.id).await {
-            Ok(counters) => counters,
-            Err(error) => {
-                return crate::api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    error.public_message(),
-                );
-            }
-        };
         let duration_seconds = room
             .closed_at
             .as_deref()
@@ -344,7 +353,7 @@ async fn analytics(State(state): State<AppState>) -> Response {
         measurements.push(RoomMeasurement {
             state: room.state.clone(),
             policy: room.policy.clone(),
-            tally: counters,
+            tally: tallies.remove(&room.id).unwrap_or_default(),
             duration_seconds,
         });
     }
@@ -837,5 +846,43 @@ mod tests {
         assert_eq!(payload["duration_seconds"]["count"], json!(3));
         assert_eq!(payload["duration_seconds"]["p50"], json!(20.0));
         assert_eq!(payload["duration_seconds"]["max"], json!(30.0));
+    }
+
+    #[test]
+    fn stance_aggregates_fold_into_the_same_tally_as_row_filtering() {
+        use phoenix_storage_surrealdb::war_rooms::WarStanceCount;
+        let counts = vec![
+            WarStanceCount {
+                room_id: "a".into(),
+                stance: "supports".into(),
+                total: 2,
+            },
+            WarStanceCount {
+                room_id: "a".into(),
+                stance: "opposes".into(),
+                total: 1,
+            },
+            WarStanceCount {
+                room_id: "b".into(),
+                stance: "unsure".into(),
+                total: 3,
+            },
+            WarStanceCount {
+                room_id: "b".into(),
+                stance: "supports".into(),
+                total: 1,
+            },
+            WarStanceCount {
+                room_id: "b".into(),
+                stance: "legacy".into(),
+                total: 9,
+            },
+        ];
+        let mut tallies = tallies_by_room(counts);
+        let a = tallies.remove("a").expect("room a");
+        assert_eq!((a.supports, a.opposes, a.unsure), (2, 1, 0));
+        let b = tallies.remove("b").expect("room b");
+        assert_eq!((b.supports, b.opposes, b.unsure), (1, 0, 3));
+        assert!(tallies.is_empty());
     }
 }

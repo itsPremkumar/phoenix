@@ -2891,13 +2891,7 @@ impl MemorySubstrate {
                 "memory read requires a non-blank owner".into(),
             ));
         }
-        let mut filters = String::from("owner_id = $owner");
-        if workspace.is_some_and(|value| !value.trim().is_empty()) {
-            filters.push_str(" AND workspace = $workspace");
-        }
-        if state.is_some_and(|value| !value.trim().is_empty()) {
-            filters.push_str(" AND state = $state");
-        }
+        let filters = Self::service_record_filters(workspace, state);
         let statement = format!(
             "SELECT {RECORD_PROJECTION} FROM memory_item WHERE {filters} \
              ORDER BY updated_at DESC LIMIT $limit;"
@@ -2921,6 +2915,64 @@ impl MemorySubstrate {
             )
             .await?;
         probed.into_iter().map(decode_record).collect()
+    }
+
+    /// How many records [`Self::list_records_for_service`] would return, as a
+    /// COUNT over the same filters instead of a page of full rows.
+    pub async fn count_records_for_service(
+        &self,
+        owner: &str,
+        workspace: Option<&str>,
+        state: Option<&str>,
+    ) -> SurrealResult<usize> {
+        if owner.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "memory read requires a non-blank owner".into(),
+            ));
+        }
+        #[derive(Debug, Deserialize)]
+        struct CountRow {
+            #[serde(default)]
+            total: Option<i64>,
+        }
+        let filters = Self::service_record_filters(workspace, state);
+        let statement =
+            format!("SELECT count() AS total FROM memory_item WHERE {filters} GROUP ALL;");
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![
+                    ("owner", value(owner)),
+                    (
+                        "workspace",
+                        optional(workspace.filter(|value| !value.trim().is_empty())),
+                    ),
+                    (
+                        "state",
+                        optional(state.filter(|value| !value.trim().is_empty())),
+                    ),
+                ],
+            )
+            .await?;
+        let total = rows
+            .first()
+            .and_then(|row| serde_json::from_value::<CountRow>(row.clone()).ok())
+            .and_then(|row| row.total)
+            .unwrap_or(0);
+        Ok(total.max(0) as usize)
+    }
+
+    /// The WHERE clause shared by the service-facing memory read and count.
+    fn service_record_filters(workspace: Option<&str>, state: Option<&str>) -> String {
+        let mut filters = String::from("owner_id = $owner");
+        if workspace.is_some_and(|value| !value.trim().is_empty()) {
+            filters.push_str(" AND workspace = $workspace");
+        }
+        if state.is_some_and(|value| !value.trim().is_empty()) {
+            filters.push_str(" AND state = $state");
+        }
+        filters
     }
 
     pub async fn set_state(

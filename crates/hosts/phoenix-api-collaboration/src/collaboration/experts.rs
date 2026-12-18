@@ -290,7 +290,14 @@ async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchReques
     let limits = ast_grep::SearchLimits::default();
     match &body.replacement {
         Some(replacement) => {
-            let changed = match ast_grep::rewrite_tree(&target, &pattern, replacement, &limits) {
+            let changed = match rewrite_tree_off_executor(
+                target,
+                pattern.clone(),
+                replacement.clone(),
+                limits.clone(),
+            )
+            .await
+            {
                 Ok(changed) => changed,
                 Err(reason) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason),
             };
@@ -298,13 +305,44 @@ async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchReques
                 .into_response()
         }
         None => {
-            let matches = match read_matches(&target, &pattern, &limits) {
+            let matches = match read_matches_off_executor(target, pattern.clone(), limits).await {
                 Ok(matches) => matches,
                 Err(reason) => return phoenix_api_kernel::api_error(StatusCode::INTERNAL_SERVER_ERROR, reason),
             };
             Json(json!({"data": {"pattern": pattern.describe(), "matches": matches}}))
                 .into_response()
         }
+    }
+}
+
+/// Run the synchronous rewrite walk on the blocking pool so a long scan never
+/// parks a tokio worker. The limits and the returned count are unchanged.
+async fn rewrite_tree_off_executor(
+    target: std::path::PathBuf,
+    pattern: ast_grep::Pattern,
+    replacement: String,
+    limits: ast_grep::SearchLimits,
+) -> Result<usize, String> {
+    match tokio::task::spawn_blocking(move || {
+        ast_grep::rewrite_tree(&target, &pattern, &replacement, &limits)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(error) => Err(format!("the ast-grep rewrite task could not be joined: {error}")),
+    }
+}
+
+/// Run the synchronous search walk on the blocking pool so a long scan never
+/// parks a tokio worker. The limits and the returned matches are unchanged.
+async fn read_matches_off_executor(
+    target: std::path::PathBuf,
+    pattern: ast_grep::Pattern,
+    limits: ast_grep::SearchLimits,
+) -> Result<Vec<serde_json::Value>, String> {
+    match tokio::task::spawn_blocking(move || read_matches(&target, &pattern, &limits)).await {
+        Ok(result) => result,
+        Err(error) => Err(format!("the ast-grep search task could not be joined: {error}")),
     }
 }
 
@@ -356,4 +394,129 @@ fn read_matches(
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(0);
+
+    /// A throwaway directory tree under the OS temp directory.
+    struct TempWorkspace {
+        root: PathBuf,
+    }
+
+    impl TempWorkspace {
+        fn new(tag: &str) -> Self {
+            let unique = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "phoenix-ast-grep-{tag}-{}-{unique}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&root).expect("create temp workspace");
+            Self { root }
+        }
+
+        fn write(&self, relative: &str, content: &str) {
+            let path = self.root.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create fixture parent");
+            }
+            std::fs::write(path, content).expect("write fixture");
+        }
+
+        fn path(&self) -> &Path {
+            &self.root
+        }
+    }
+
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.root) {
+                eprintln!("could not remove {}: {error}", self.root.display());
+            }
+        }
+    }
+
+    const SOURCE: &str = "fn main() {\n    compute(1, nested(2));\n}\n";
+
+    #[tokio::test]
+    async fn an_offloaded_search_returns_exactly_the_synchronous_matches() {
+        let workspace = TempWorkspace::new("search-parity");
+        workspace.write("src/main.rs", SOURCE);
+        workspace.write("src/deep/lib.rs", "helper(3);\n");
+        workspace.write("target/generated.rs", "ignored(1);\n");
+        workspace.write(".hidden/secret.rs", "hidden(1);\n");
+        workspace.write("node_modules/pkg/index.js", "vendored(1);\n");
+        let pattern = ast_grep::parse_pattern("call $FUNC($$$ARGS)").expect("pattern");
+        let limits = ast_grep::SearchLimits::default();
+        let synchronous =
+            read_matches(workspace.path(), &pattern, &limits).expect("synchronous search");
+        let offloaded =
+            read_matches_off_executor(workspace.path().to_path_buf(), pattern, limits)
+                .await
+                .expect("offloaded search");
+        assert_eq!(offloaded, synchronous);
+        assert!(!synchronous.is_empty());
+        for found in &synchronous {
+            let path = found["path"].as_str().expect("path");
+            assert!(!path.contains("target"), "{path}");
+            assert!(!path.contains("node_modules"), "{path}");
+            assert!(!path.contains(".hidden"), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_offloaded_search_keeps_the_match_limit() {
+        let workspace = TempWorkspace::new("search-limits");
+        workspace.write("many.rs", "one(1);\ntwo(2);\nthree(3);\n");
+        let pattern = ast_grep::parse_pattern("call $FUNC($$$ARGS)").expect("pattern");
+        let limits = ast_grep::SearchLimits {
+            max_matches: 2,
+            ..ast_grep::SearchLimits::default()
+        };
+        let found = read_matches_off_executor(workspace.path().to_path_buf(), pattern, limits)
+            .await
+            .expect("search");
+        assert_eq!(found.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_offloaded_rewrite_changes_the_same_files_as_the_synchronous_walk() {
+        let synchronous_workspace = TempWorkspace::new("rewrite-sync");
+        let offloaded_workspace = TempWorkspace::new("rewrite-async");
+        for workspace in [&synchronous_workspace, &offloaded_workspace] {
+            workspace.write("src/main.rs", SOURCE);
+            workspace.write("src/other.rs", "compute(4);\n");
+        }
+        let pattern = ast_grep::parse_pattern("call compute($$$ARGS)").expect("pattern");
+        let limits = ast_grep::SearchLimits::default();
+        let synchronous = ast_grep::rewrite_tree(
+            synchronous_workspace.path(),
+            &pattern,
+            "compute()",
+            &limits,
+        )
+        .expect("synchronous rewrite");
+        let offloaded = rewrite_tree_off_executor(
+            offloaded_workspace.path().to_path_buf(),
+            pattern,
+            "compute()".to_string(),
+            limits,
+        )
+        .await
+        .expect("offloaded rewrite");
+        assert_eq!(offloaded, synchronous);
+        assert_eq!(offloaded, 2);
+        for file in ["src/main.rs", "src/other.rs"] {
+            let left = std::fs::read_to_string(synchronous_workspace.path().join(file))
+                .expect("synchronous file");
+            let right =
+                std::fs::read_to_string(offloaded_workspace.path().join(file)).expect("offloaded file");
+            assert_eq!(left, right);
+        }
+    }
 }

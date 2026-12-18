@@ -1289,6 +1289,9 @@ impl crate::RunRepository for Store {
     async fn count_run_outcomes(&self) -> phoenix_core::Result<(i64, i64)> {
         self.repositories.runs.count_run_outcomes().await
     }
+    async fn count_runs(&self) -> phoenix_core::Result<usize> {
+        self.repositories.runs.count_runs().await
+    }
     async fn set_run_agent(
         &self,
         id: phoenix_core::RunId,

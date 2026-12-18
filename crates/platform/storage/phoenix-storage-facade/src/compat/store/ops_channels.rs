@@ -2309,6 +2309,15 @@ impl crate::WarRoomRepository for Store {
             .list_war_contributions(room_id, limit)
             .await
     }
+    async fn count_war_stances(
+        &self,
+        room_ids: &[String],
+    ) -> phoenix_core::Result<Vec<crate::war_rooms::WarStanceCount>> {
+        self.repositories
+            .war_rooms
+            .count_war_stances(room_ids)
+            .await
+    }
     async fn add_war_contribution(
         &self,
         room_id: &str,

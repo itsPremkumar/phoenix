@@ -1,4 +1,4 @@
-use crate::war_rooms::{quorum_met, WarContribution, WarRoom, WarRoomRepository};
+use crate::war_rooms::{quorum_met, WarContribution, WarRoom, WarRoomRepository, WarStanceCount};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use surrealdb::types::SurrealValue;
@@ -29,6 +29,13 @@ struct WarContributionRecord {
     stance: String,
     body: String,
     created_at: String,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
+struct WarStanceCountRecord {
+    room_id: String,
+    stance: String,
+    total: i64,
 }
 
 #[derive(Clone)]
@@ -192,6 +199,33 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             ],
         ).await.map_err(Self::storage)?;
         Ok(rows.into_iter().map(Self::contribution).collect())
+    }
+
+    async fn count_war_stances(&self, room_ids: &[String]) -> Result<Vec<WarStanceCount>> {
+        if room_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<WarStanceCountRecord> = self
+            .engine
+            .query_with(
+                "SELECT room_id, stance, count() AS total FROM war_room_contribution \
+                 WHERE owner_id = $owner AND room_id IN $rooms \
+                 GROUP BY room_id, stance;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("rooms", value(room_ids.to_vec())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| WarStanceCount {
+                room_id: row.room_id,
+                stance: row.stance,
+                total: row.total,
+            })
+            .collect())
     }
 
     async fn add_war_contribution(

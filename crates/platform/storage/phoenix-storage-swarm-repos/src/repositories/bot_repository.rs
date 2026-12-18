@@ -464,6 +464,19 @@ impl BotRepository for SurrealBotRepository {
         Ok(records.into_iter().map(Self::row).collect())
     }
 
+    async fn count_bots(&self) -> Result<usize> {
+        let rows: Vec<CountRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT count() AS total FROM bot WHERE owner_id = $owner GROUP ALL;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.first().map_or(0, |row| row.total.max(0) as usize))
+    }
+
     async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow> {
         let current = self
             .get_record(id)

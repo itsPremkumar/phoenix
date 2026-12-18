@@ -37,6 +37,17 @@ pub trait BotRepository: Send + Sync {
         department: Option<&str>,
         limit: usize,
     ) -> Result<Vec<BotRow>>;
+    /// How many bots this scope holds in total, with no state or department
+    /// filter.
+    ///
+    /// The default reports the operation as unavailable instead of reading
+    /// every row through [`Self::list_bots`]; a backend that can answer with a
+    /// COUNT query overrides it.
+    async fn count_bots(&self) -> Result<usize> {
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "bot counting is not implemented by this backend".into(),
+        ))
+    }
     async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow>;
     async fn heartbeat_bot(
         &self,

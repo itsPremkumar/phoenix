@@ -26,6 +26,16 @@ pub trait ConversationRepository: Send + Sync {
         let rows = self.list_threads(fetch).await?;
         Ok(rows.into_iter().skip(offset).take(limit).collect())
     }
+    /// How many threads this scope holds in total.
+    ///
+    /// The default reports the operation as unavailable instead of reading
+    /// every row through [`Self::list_threads`]; a backend that can answer
+    /// with a COUNT query overrides it.
+    async fn count_threads(&self) -> Result<usize> {
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "thread counting is not implemented by this backend".into(),
+        ))
+    }
     async fn thread_mode(&self, id: ThreadId) -> Result<String>;
     async fn set_thread_mode(&self, id: ThreadId, mode: &str) -> Result<bool>;
     async fn thread_session_name(&self, id: ThreadId) -> Result<Option<String>>;

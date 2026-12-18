@@ -454,20 +454,47 @@ async fn ops_runtime(State(state): State<AppState>, principal: Principal) -> Res
     .into_response()
 }
 
+/// The auth readiness row: `(ok, detail)`.
+///
+/// Authentication is a capability, not a registration switch: the row is
+/// healthy when account authentication is enabled or an API token protects
+/// the listener. Registration policy is reported as a fact, never as a
+/// failure.
+fn auth_readiness(
+    auth_enabled: bool,
+    allow_registration: bool,
+    api_token: bool,
+) -> (bool, &'static str) {
+    if auth_enabled {
+        (
+            true,
+            if allow_registration {
+                "authentication is enabled (registration is open)"
+            } else {
+                "authentication is enabled (registration is closed)"
+            },
+        )
+    } else if api_token {
+        (true, "authentication is disabled; an API token is required")
+    } else {
+        (false, "authentication is disabled and no API token is configured")
+    }
+}
+
 async fn ops_readiness(State(state): State<AppState>) -> Response {
     let database = state.database_health().await.is_ok();
     let models = !state.config.models.is_empty();
-    let mut checks = vec![
+    let (auth_ok, auth_detail) = auth_readiness(
+        state.config.auth.enabled,
+        state.config.auth.allow_registration,
+        state.config.server.api_token.is_some(),
+    );
+    let checks = [
         ("database", database, "the database is reachable"),
         ("models", models, "at least one model is configured"),
+        ("auth", auth_ok, auth_detail),
     ];
     let ready = checks.iter().all(|(_, ok, _)| *ok);
-    checks.push((
-        "auth",
-        !state.config.auth.enabled || state.config.auth.allow_registration,
-        "authentication is enabled and registration is closed",
-    ));
-    let ready = ready && checks.iter().all(|(_, ok, _)| *ok);
     Json(json!({
         "ready": ready,
         "checks": checks
@@ -1260,38 +1287,42 @@ async fn system_interfaces(State(state): State<AppState>) -> Response {
 }
 
 async fn console_stats(State(state): State<AppState>, principal: Principal) -> Response {
-    let runs = recent_runs(&state, &principal, 1000).await;
-    let threads = recent_threads(&state, &principal, 1000).await;
-    let memories = state
-        .memory
-        .list("workspace", 1000)
-        .await
-        .unwrap_or_default();
+    let owner = memory_owner_for_principal(&principal);
+    // These four numbers are counts, so ask the stores to count. Reading a
+    // page of rows only to take its length made every ten-second poll pay for
+    // thousands of full rows.
+    let runs = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&owner).count_runs().await,
+        None => state.store.scoped_to(&owner).count_runs().await,
+    }
+    .unwrap_or(0);
+    let threads = match state.conversation_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&owner).count_threads().await,
+        None => state.store.scoped_to(&owner).count_threads().await,
+    }
+    .unwrap_or(0);
+    let memories = state.memory.count("workspace").await.unwrap_or(0);
     let totals = usage_totals(&state, &principal, None).await;
     let bot_repository = state
         .bot_repository
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    let (agents, agents_reason) = match bot_repository
-        .scoped_to(&memory_owner_for_principal(&principal))
-        .list_bots(None, None, 1000)
-        .await
-    {
-        Ok(bots) if !bots.is_empty() => (Some(bots.len() as u64), None),
-        Ok(_) => match bot_repository.list_bots(None, None, 1000).await {
-            Ok(all_bots) => (Some(all_bots.len() as u64), None),
+    let (agents, agents_reason) = match bot_repository.scoped_to(&owner).count_bots().await {
+        Ok(count) if count > 0 => (Some(count as u64), None),
+        Ok(_) => match bot_repository.count_bots().await {
+            Ok(count) => (Some(count as u64), None),
             // Mirror the sibling branch: an unreadable agent count must be
             // null with a reason, never a fabricated "0 agents".
             Err(error) => (None, Some(error.public_message())),
         },
-        Err(error) => match bot_repository.list_bots(None, None, 1000).await {
-            Ok(all_bots) => (Some(all_bots.len() as u64), None),
+        Err(error) => match bot_repository.count_bots().await {
+            Ok(count) => (Some(count as u64), None),
             Err(_) => (None, Some(error.public_message())),
         },
     };
     let stats = phoenix_contracts::ConsoleStats {
-        runs: runs.len() as u64,
-        threads: threads.len() as u64,
+        runs: runs as u64,
+        threads: threads as u64,
         agents,
         total_agents_reason: agents_reason,
         tokens: (totals.input_tokens + totals.output_tokens) as u64,
@@ -1307,7 +1338,7 @@ async fn console_stats(State(state): State<AppState>, principal: Principal) -> R
     Json(json!({
         "threads": stats.threads,
         "runs": stats.runs,
-        "memories": memories.len(),
+        "memories": memories,
         "tools": state.tools.specs().len(),
         "agents": stats.agents,
         "total_agents_reason": stats.total_agents_reason,
@@ -2402,6 +2433,33 @@ mod feature_tests {
         )]));
         assert!(!browser_control_enabled(&[named_tool("fs_read")]));
         assert!(!browser_control_enabled(&[]));
+    }
+
+    #[test]
+    fn the_auth_row_describes_the_configured_authentication() {
+        // Account auth enabled is healthy whether or not registration is open;
+        // registration is policy, not readiness.
+        assert_eq!(
+            auth_readiness(true, false, false),
+            (true, "authentication is enabled (registration is closed)")
+        );
+        assert_eq!(
+            auth_readiness(true, true, false),
+            (true, "authentication is enabled (registration is open)")
+        );
+        // Auth disabled with an API token still protects the listener.
+        assert_eq!(
+            auth_readiness(false, false, true),
+            (true, "authentication is disabled; an API token is required")
+        );
+        // Neither: the listener is open, and the detail says exactly that.
+        assert_eq!(
+            auth_readiness(false, false, false),
+            (false, "authentication is disabled and no API token is configured")
+        );
+        // Registration never turns a healthy auth setup into a failure.
+        assert!(auth_readiness(true, true, false).0);
+        assert!(auth_readiness(true, false, false).0);
     }
 
     #[test]

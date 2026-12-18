@@ -229,9 +229,7 @@ impl MemoryService {
             }
         }
         if request.embedding.is_none() {
-            if let Some(embedder) = self.embedder.as_ref() {
-                request.embedding = embedder.embed(&request.content).await.ok();
-            }
+            request.embedding = embed_content(self.embedder.as_ref(), &request.content).await?;
         }
         Ok(request)
     }
@@ -378,9 +376,7 @@ impl MemoryService {
             .valid_to
             .or_else(|| Some((chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339()));
         if request.embedding.is_none() {
-            if let Some(embedder) = self.embedder.as_ref() {
-                request.embedding = embedder.embed(&request.content).await.ok();
-            }
+            request.embedding = embed_content(self.embedder.as_ref(), &request.content).await?;
         }
         self.store
             .replace_working_context_record(thread_id, &request)
@@ -852,6 +848,23 @@ fn validate_type_switches(policies: BTreeMap<String, bool>) -> Result<BTreeMap<S
     Ok(policies)
 }
 
+/// Embed `content` for a memory write.
+///
+/// A configured embedder that fails makes the write fail: storing the record
+/// without its vector would hide it from semantic recall with no signal to the
+/// caller. An empty vector is the null embedder's deliberate "no vector"
+/// answer, not a failure, so it stays `None`.
+async fn embed_content(
+    embedder: Option<&Arc<dyn Embedder>>,
+    content: &str,
+) -> Result<Option<Vec<f32>>> {
+    let Some(embedder) = embedder else {
+        return Ok(None);
+    };
+    let vector = embedder.embed(content).await?;
+    Ok((!vector.is_empty()).then_some(vector))
+}
+
 impl MemoryService {
     pub fn new(store: Arc<dyn MemoryRepository>) -> Self {
         Self::with_repository(store)
@@ -1127,28 +1140,23 @@ impl MemoryService {
             }
         }
 
+        // Embed before the row is stored: the insert persists the vector with
+        // the record (or fails), so a record can never be written without its
+        // vector while the caller is told the write succeeded.
+        let mut row = row;
+        if let Some(vector) = embed_content(self.embedder.as_ref(), &row.content).await? {
+            row.embedding_dim = Some(vector.len() as i64);
+            row.embedding_model = Some("embedder".to_string());
+            row.embedding = Some(
+                phoenix_storage_surrealdb::memory_records::encode_embedding(&vector),
+            );
+        }
+
         if self.store.memory_substrate().is_some() {
             self.store.insert_canonical_memory_row(&row).await?;
         } else {
             let index_body = index_body(&row);
             self.store.insert_memory_record(&row, &index_body).await?;
-        }
-
-        let mut row = row;
-        if let Some(embedder) = &self.embedder {
-            if let Ok(vector) = embedder.embed(&row.content).await {
-                if !vector.is_empty() {
-                    let _ = self
-                        .store
-                        .set_memory_record_embedding(&row.id, &vector, "embedder")
-                        .await;
-                    row.embedding_dim = Some(vector.len() as i64);
-                    row.embedding_model = Some("embedder".to_string());
-                    row.embedding = Some(
-                        phoenix_storage_surrealdb::memory_records::encode_embedding(&vector),
-                    );
-                }
-            }
         }
 
         try_row_to_item(row)
@@ -1538,6 +1546,29 @@ impl MemoryService {
             .filter(|item| self.retrieval_enabled(item.memory_type))
             .take(limit.clamp(1, 500))
             .collect())
+    }
+
+    /// How many items [`Self::list`] covers, answered with COUNT queries
+    /// instead of reading the rows.
+    pub async fn count(&self, scope: &str) -> Result<usize> {
+        if let (Some(owner), Some(substrate)) = (
+            self.store.repository_owner_id(),
+            self.store.memory_substrate(),
+        ) {
+            return substrate
+                .count_records_for_service(owner, Some(scope), Some(MemoryState::Active.as_str()))
+                .await
+                .map_err(|error| PhoenixError::Storage(error.to_string()));
+        }
+        let counts = self.store.count_memory_records_by_kind(scope).await?;
+        Ok(counts
+            .into_iter()
+            .filter_map(|(kind, count)| {
+                MemoryType::parse(&kind).map(|memory_type| (memory_type, count))
+            })
+            .filter(|(memory_type, _)| self.retrieval_enabled(*memory_type))
+            .map(|(_, count)| count)
+            .sum())
     }
 
     pub fn classify_query(&self, query: &str) -> crate::agentic_router::AgenticQueryStrategy {
@@ -2290,5 +2321,174 @@ mod row_conversion_tests {
             }
             other => panic!("expected an invalid-record error, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod embed_tests {
+    use super::{embed_content, MemoryService};
+    use async_trait::async_trait;
+    use phoenix_core::{PhoenixError, Result};
+    use phoenix_memory_types::embedder::HashingEmbedder;
+    use phoenix_models::embeddings::Embedder;
+    use phoenix_storage_surrealdb::MemoryRepository;
+    use std::sync::Arc;
+
+    struct FixedEmbedder(Vec<f32>);
+
+    #[async_trait]
+    impl Embedder for FixedEmbedder {
+        async fn embed(&self, _text: &str) -> Result<Vec<f32>> {
+            Ok(self.0.clone())
+        }
+    }
+
+    struct FailingEmbedder;
+
+    #[async_trait]
+    impl Embedder for FailingEmbedder {
+        async fn embed(&self, _text: &str) -> Result<Vec<f32>> {
+            Err(PhoenixError::Provider {
+                provider: "test".into(),
+                message: "the embedding endpoint is down".into(),
+                status: Some(503),
+                retryable: true,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_embedding_fails_the_write_instead_of_storing_no_vector() {
+        let embedder: Arc<dyn Embedder> = Arc::new(FailingEmbedder);
+        let result = embed_content(Some(&embedder), "a fact").await;
+        assert!(
+            matches!(result, Err(PhoenixError::Provider { .. })),
+            "an embedder failure must be returned, not dropped: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_embedding_is_no_vector_not_a_failure() {
+        let embedder: Arc<dyn Embedder> = Arc::new(FixedEmbedder(Vec::new()));
+        let result = embed_content(Some(&embedder), "a fact")
+            .await
+            .expect("the null embedder's empty answer is not an error");
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn a_computed_embedding_is_returned_for_the_write() {
+        let embedder: Arc<dyn Embedder> = Arc::new(FixedEmbedder(vec![0.5, 0.25]));
+        let result = embed_content(Some(&embedder), "a fact")
+            .await
+            .expect("the embedder answers");
+        assert_eq!(result, Some(vec![0.5, 0.25]));
+    }
+
+    /// A write whose vector could not be produced must not leave behind a
+    /// record that semantic recall can never return.
+    #[tokio::test]
+    async fn a_failed_embedding_write_stores_no_record() {
+        let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
+            .expect("open the isolated test store");
+        let repository: Arc<dyn MemoryRepository> = Arc::new(store);
+        let service = MemoryService::new(repository).with_embedder(Arc::new(FailingEmbedder));
+
+        let result = service
+            .remember(crate::types::MemoryType::Semantic, "workspace", "a fact")
+            .await;
+        assert!(result.is_err(), "the write must report the embedder failure");
+
+        let rows = service
+            .store()
+            .list_memory_records(
+                &phoenix_storage_surrealdb::MemoryRecordFilter {
+                    scope: Some("workspace".into()),
+                    ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
+                },
+                10,
+            )
+            .await
+            .expect("list the isolated store");
+        assert!(
+            rows.is_empty(),
+            "no half-written record may survive a failed embedding: {rows:?}"
+        );
+    }
+
+    /// The healthy path still stores the vector with the record.
+    #[tokio::test]
+    async fn a_successful_write_stores_its_vector() {
+        let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:"))
+            .expect("open the isolated test store");
+        let repository: Arc<dyn MemoryRepository> = Arc::new(store);
+        let service = MemoryService::new(repository)
+            .with_embedder(Arc::new(HashingEmbedder::default()));
+
+        let item = service
+            .remember(crate::types::MemoryType::Semantic, "workspace", "a fact")
+            .await
+            .expect("the write succeeds");
+        assert!(item.embedded, "the stored record must carry its vector");
+    }
+}
+
+#[cfg(test)]
+mod memory_count_tests {
+    use super::MemoryService;
+    use async_trait::async_trait;
+    use phoenix_core::Result;
+    use phoenix_storage_surrealdb::{
+        MemoryRecordFilter, MemoryRecordPatch, MemoryRepository, MemoryRow,
+    };
+    use std::sync::Arc;
+
+    /// A repository with no substrate: only the per-kind count is available.
+    struct KindCounts;
+
+    #[async_trait]
+    impl MemoryRepository for KindCounts {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn MemoryRepository> {
+            Arc::new(KindCounts)
+        }
+        async fn insert_memory_record(&self, _row: &MemoryRow, _index_body: &str) -> Result<()> {
+            Ok(())
+        }
+        async fn list_memory_records(
+            &self,
+            _filter: &MemoryRecordFilter,
+            _limit: usize,
+        ) -> Result<Vec<MemoryRow>> {
+            Ok(Vec::new())
+        }
+        async fn update_memory_record(
+            &self,
+            _id: &str,
+            _patch: &MemoryRecordPatch,
+        ) -> Result<bool> {
+            Ok(false)
+        }
+        async fn delete_memory_record(&self, _id: &str) -> Result<bool> {
+            Ok(false)
+        }
+        async fn get_memory(&self, _id: &str) -> Result<Option<MemoryRow>> {
+            Ok(None)
+        }
+        async fn count_memory_records_by_kind(
+            &self,
+            _scope: &str,
+        ) -> Result<Vec<(String, usize)>> {
+            Ok(vec![
+                ("semantic".to_string(), 4),
+                ("episodic".to_string(), 2),
+                ("not-a-memory-type".to_string(), 9),
+            ])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_kindless_count_sums_the_known_memory_types_only() {
+        let service = MemoryService::new(Arc::new(KindCounts));
+        assert_eq!(service.count("workspace").await.expect("count"), 6);
     }
 }

@@ -19,6 +19,16 @@ pub trait RunRepository: Send + Sync {
     async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>>;
     async fn list_active_runs(&self) -> Result<Vec<RunRow>>;
     async fn count_run_outcomes(&self) -> Result<(i64, i64)>;
+    /// How many runs this scope holds in total.
+    ///
+    /// The default reports the operation as unavailable instead of reading
+    /// every row through [`Self::list_runs`]; a backend that can answer with a
+    /// COUNT query overrides it.
+    async fn count_runs(&self) -> Result<usize> {
+        Err(PhoenixError::Unavailable(
+            "run counting is not implemented by this backend".into(),
+        ))
+    }
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()>;
     async fn set_run_model(&self, id: RunId, model: &str) -> Result<()>;
     async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool>;

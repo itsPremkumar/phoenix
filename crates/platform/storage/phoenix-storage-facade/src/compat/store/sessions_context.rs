@@ -705,6 +705,9 @@ impl crate::ConversationRepository for Store {
     async fn list_threads(&self, limit: usize) -> phoenix_core::Result<Vec<crate::ThreadRow>> {
         self.repositories.conversations.list_threads(limit).await
     }
+    async fn count_threads(&self) -> phoenix_core::Result<usize> {
+        self.repositories.conversations.count_threads().await
+    }
     async fn list_threads_page(
         &self,
         offset: usize,

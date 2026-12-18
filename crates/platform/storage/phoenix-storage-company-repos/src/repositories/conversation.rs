@@ -6,13 +6,18 @@ use crate::{
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::{str::FromStr, sync::Arc};
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, Value};
 
 use crate::{MessageRecord, SurrealCoreStore, ThreadRecord};
 
 #[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
 struct ThreadBotRecord {
     bot_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ThreadCountRecord {
+    total: i64,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
@@ -403,6 +408,19 @@ impl ConversationRepository for SurrealConversationRepository {
             .into_iter()
             .map(Self::thread_row)
             .collect()
+    }
+
+    async fn count_threads(&self) -> Result<usize> {
+        let rows: Vec<ThreadCountRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT count() AS total FROM thread WHERE owner_id = $owner GROUP ALL;",
+                vec![("owner", crate::engine::value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.first().map_or(0, |row| row.total.max(0) as usize))
     }
 
     async fn thread_mode(&self, id: ThreadId) -> Result<String> {

@@ -281,6 +281,19 @@ impl RunRepository for SurrealRunRepository {
         ))
     }
 
+    async fn count_runs(&self) -> Result<usize> {
+        let rows: Vec<RunOutcomeCount> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT count() AS total FROM run WHERE owner_id = $owner GROUP ALL;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.first().map_or(0, |row| row.total.max(0) as usize))
+    }
+
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
         self.core
             .set_run_agent_for_owner(&id.to_string(), &self.owner_id, agent_id)

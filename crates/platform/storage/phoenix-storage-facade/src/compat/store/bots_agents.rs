@@ -859,6 +859,9 @@ impl crate::BotRepository for Store {
             .list_bots(state, department, limit)
             .await
     }
+    async fn count_bots(&self) -> phoenix_core::Result<usize> {
+        self.repositories.bots.count_bots().await
+    }
     async fn patch_bot(
         &self,
         id: &str,
