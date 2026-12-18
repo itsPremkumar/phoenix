@@ -248,8 +248,10 @@ struct RoomMeasurement {
 /// and named in `notes`, never a zero that reads as a measurement. A war room
 /// records no strategy of its own - the client renders its quorum policy as
 /// the room's strategy - so `by_strategy` is the measured policy distribution
-/// rather than an empty map.
-fn analytics_payload(room_scope: Option<String>, rooms: &[RoomMeasurement]) -> Value {
+/// rather than an empty map. A war room also has no room-scope field, so the
+/// numbers always cover every room and no `?room=` value is echoed as if it
+/// had narrowed them.
+fn analytics_payload(rooms: &[RoomMeasurement]) -> Value {
     let mut by_status: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut by_policy: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut durations: Vec<f64> = Vec::new();
@@ -280,7 +282,6 @@ fn analytics_payload(room_scope: Option<String>, rooms: &[RoomMeasurement]) -> V
     let by_strategy = by_policy.clone();
     json!({
         "ok": true,
-        "room": room_scope,
         "runs": rooms.len(),
         // No partial read exists: a room whose contributions cannot be read
         // fails the whole request, so there is no unreadable count to report.
@@ -308,11 +309,12 @@ fn analytics_payload(room_scope: Option<String>, rooms: &[RoomMeasurement]) -> V
             "unreadable is null: a war-room read either succeeds or fails the whole request, so there is no partial count to report",
             "war rooms record no per-room strategy; by_strategy counts the quorum policy the room ran under, the value the client shows as its strategy",
             "durations are measured from a room's creation to its close",
+            "a war room has no room-scope field, so these numbers cover every room; a ?room= parameter is not applied and is not echoed back",
         ],
     })
 }
 
-async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQuery>) -> Response {
+async fn analytics(State(state): State<AppState>) -> Response {
     let repository = war_rooms(&state);
     let rooms = match repository.list_war_rooms(None, 500).await {
         Ok(rooms) => rooms,
@@ -346,7 +348,7 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
             duration_seconds,
         });
     }
-    Json(analytics_payload(query.room, &measurements)).into_response()
+    Json(analytics_payload(&measurements)).into_response()
 }
 
 async fn trigger_policy() -> Response {
@@ -793,13 +795,15 @@ mod tests {
 
     #[test]
     fn an_unmeasured_field_is_null_not_a_zero() {
-        let payload = analytics_payload(None, &[]);
+        let payload = analytics_payload(&[]);
         // The note says screening is not recorded; the payload must agree.
         assert_eq!(payload["tainted_runs"], Value::Null);
         assert_eq!(payload["unreadable"], Value::Null);
         assert_eq!(payload["runs"], json!(0));
         assert_eq!(payload["by_strategy"], json!({}));
         assert_eq!(payload["duration_seconds"]["count"], json!(0));
+        // There is no room scope to echo: the numbers always cover every room.
+        assert!(payload.get("room").is_none());
     }
 
     #[test]
@@ -809,8 +813,7 @@ mod tests {
             measured("open", "majority", 1, 1),
             measured("closed", "any", 3, 0),
         ];
-        let payload = analytics_payload(Some("alpha".to_string()), &rooms);
-        assert_eq!(payload["room"], json!("alpha"));
+        let payload = analytics_payload(&rooms);
         assert_eq!(payload["runs"], json!(3));
         assert_eq!(payload["by_status"], json!({"open": 2, "closed": 1}));
         assert_eq!(payload["by_policy"], json!({"majority": 2, "any": 1}));
@@ -830,7 +833,7 @@ mod tests {
         let mut third = measured("closed", "any", 1, 0);
         third.duration_seconds = Some(30.0);
         let open = measured("open", "any", 1, 0);
-        let payload = analytics_payload(None, &[first, second, third, open]);
+        let payload = analytics_payload(&[first, second, third, open]);
         assert_eq!(payload["duration_seconds"]["count"], json!(3));
         assert_eq!(payload["duration_seconds"]["p50"], json!(20.0));
         assert_eq!(payload["duration_seconds"]["max"], json!(30.0));

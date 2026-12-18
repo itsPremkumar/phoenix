@@ -909,6 +909,13 @@ impl BotRepository for SurrealBotRepository {
         // keyed `{project_id}:{agent}`, and room members are group documents
         // keyed by bot name; both are owner-scoped here so deleting this
         // owner's bot never touches another owner's rows.
+        //
+        // The same name-keyed rule covers the rows a later bot with this name
+        // would otherwise inherit: `bot_settings` is unique by
+        // `(owner, bot_name, section)`, thread rosters store the agent name,
+        // and proposals may be addressed by name or id. Profile revisions and
+        // inbox messages reference the bot record itself, so they are matched
+        // by record id; every statement is owner-scoped.
         self.core
             .engine()
             .execute_with(
@@ -917,6 +924,11 @@ impl BotRepository for SurrealBotRepository {
                  CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $bumped[0].event_seq, kind: 'bot.deleted', from_state: $from_state, to_state: NONE, actor: $actor, message: 'bot deleted', payload: '{}', created_at: time::now() }; \
                  DELETE FROM bot_model_config WHERE owner_id = $owner AND bot_name = $name; \
                  DELETE FROM bot_routine WHERE owner_id = $owner AND bot_name = $name; \
+                 DELETE FROM bot_settings WHERE owner_id = $owner AND (bot_name = $name OR bot_id = $bot_id); \
+                 DELETE FROM bot_profile_revision WHERE owner_id = $owner AND bot_id = $id; \
+                 DELETE FROM bot_profile_proposal WHERE owner_id = $owner AND (bot_id = $bot_id OR bot_id = $name); \
+                 DELETE FROM agent_message WHERE owner_id = $owner AND (from_bot = $id OR to_bot = $id); \
+                 DELETE FROM thread_agent_roster WHERE owner_id = $owner AND (agent_name = $name OR agent_name = $bot_id); \
                  DELETE FROM phoenix_project_crew WHERE owner_id = $owner AND (record_id = project_id + ':' + $name OR record_id = project_id + ':' + $bot_id); \
                  DELETE FROM phoenix_group_document WHERE domain = 'member' AND (key1 = $name OR key1 = $bot_id) AND group_id IN (SELECT VALUE record_id FROM phoenix_group WHERE owner_id = $owner); \
                  DELETE FROM bot WHERE id = $id AND owner_id = $owner; \
@@ -1456,19 +1468,27 @@ mod tests {
         );
     }
 
-    /// A deleted bot leaves no crew or room membership behind, and rows that
-    /// belong to another bot or another owner survive the cascade.
+    /// A deleted bot leaves no crew, room membership, settings, profile
+    /// history, inbox or thread roster behind, and rows that belong to another
+    /// bot or another owner survive the cascade.
     #[tokio::test]
-    async fn deleting_a_bot_clears_only_its_crew_and_room_memberships() {
+    async fn deleting_a_bot_clears_only_its_dependent_rows() {
         async fn count(engine: &crate::SurrealEngine, query: &str) -> i64 {
             let rows: Vec<CountRecord> = engine.query_with(query, vec![]).await.unwrap();
             rows.first().map_or(0, |row| row.total)
         }
 
         let engine = crate::SurrealEngine::open_isolated().await.unwrap();
-        let owner = SurrealBotRepository::new(SurrealCoreStore::new(engine.clone()), "local-user");
-        for name in ["doomed", "keeper"] {
-            owner
+        let core = SurrealCoreStore::new(engine.clone());
+        let owner = SurrealBotRepository::new(core.clone(), "local-user");
+        let other = SurrealBotRepository::new(core, "other-user");
+        let mut ids = std::collections::BTreeMap::new();
+        for (repository, name) in [
+            (&owner, "doomed"),
+            (&owner, "keeper"),
+            (&other, "elsewhere"),
+        ] {
+            let bot = repository
                 .create_bot(BotSpec {
                     name,
                     display_name: None,
@@ -1486,7 +1506,11 @@ mod tests {
                 })
                 .await
                 .unwrap();
+            ids.insert(name.to_string(), bot.id);
         }
+        let doomed_id = ids["doomed"].clone();
+        let keeper_id = ids["keeper"].clone();
+        let elsewhere_id = ids["elsewhere"].clone();
         engine
             .execute_with(
                 "CREATE type::record('phoenix_project_crew', 'proj_test:doomed') CONTENT { record_id: 'proj_test:doomed', owner_id: 'local-user', project_id: 'proj_test', payload: '{\"project_id\":\"proj_test\",\"agent\":\"doomed\"}' }; \
@@ -1496,8 +1520,37 @@ mod tests {
                  CREATE type::record('phoenix_group', 'grp_other') CONTENT { record_id: 'grp_other', name: 'other-room', state: 'active', policy: '{}', owner_id: 'other-user', created_at: '2026-01-01T00:00:00Z' }; \
                  CREATE type::record('phoenix_group_document', 'member-doomed') CONTENT { record_id: 'member-doomed', domain: 'member', group_id: 'grp_test', key1: 'doomed', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' }; \
                  CREATE type::record('phoenix_group_document', 'member-keeper') CONTENT { record_id: 'member-keeper', domain: 'member', group_id: 'grp_test', key1: 'keeper', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' }; \
-                 CREATE type::record('phoenix_group_document', 'member-other-owner') CONTENT { record_id: 'member-other-owner', domain: 'member', group_id: 'grp_other', key1: 'doomed', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' };",
-                vec![],
+                 CREATE type::record('phoenix_group_document', 'member-other-owner') CONTENT { record_id: 'member-other-owner', domain: 'member', group_id: 'grp_other', key1: 'doomed', status: 'active', created_at: '2026-01-01T00:00:00Z', payload: '{}' }; \
+                 CREATE type::record('bot_settings', 'settings-doomed') CONTENT { record_id: 'settings-doomed', owner_id: 'local-user', bot_id: $doomed_key, bot_name: 'doomed', section: 'general', value: {}, version: 1, updated_at: time::now() }; \
+                 CREATE type::record('bot_settings', 'settings-keeper') CONTENT { record_id: 'settings-keeper', owner_id: 'local-user', bot_id: $keeper_key, bot_name: 'keeper', section: 'general', value: {}, version: 1, updated_at: time::now() }; \
+                 CREATE type::record('bot_settings', 'settings-other-owner') CONTENT { record_id: 'settings-other-owner', owner_id: 'other-user', bot_id: $doomed_key, bot_name: 'doomed', section: 'general', value: {}, version: 1, updated_at: time::now() }; \
+                 CREATE type::record('bot_profile_proposal', 'proposal-doomed-id') CONTENT { record_id: 'proposal-doomed-id', owner_id: 'local-user', bot_id: $doomed_key, base_version: 1, proposed_soul: NONE, rationale: 'x', evidence: NONE, proposer: 'operator', state: 'pending', reviewer: NONE, review_note: NONE, created_at: time::now(), reviewed_at: NONE }; \
+                 CREATE type::record('bot_profile_proposal', 'proposal-doomed-name') CONTENT { record_id: 'proposal-doomed-name', owner_id: 'local-user', bot_id: 'doomed', base_version: 1, proposed_soul: NONE, rationale: 'x', evidence: NONE, proposer: 'operator', state: 'pending', reviewer: NONE, review_note: NONE, created_at: time::now(), reviewed_at: NONE }; \
+                 CREATE type::record('bot_profile_proposal', 'proposal-keeper') CONTENT { record_id: 'proposal-keeper', owner_id: 'local-user', bot_id: $keeper_key, base_version: 1, proposed_soul: NONE, rationale: 'x', evidence: NONE, proposer: 'operator', state: 'pending', reviewer: NONE, review_note: NONE, created_at: time::now(), reviewed_at: NONE }; \
+                 CREATE type::record('bot_profile_proposal', 'proposal-other-owner') CONTENT { record_id: 'proposal-other-owner', owner_id: 'other-user', bot_id: $doomed_key, base_version: 1, proposed_soul: NONE, rationale: 'x', evidence: NONE, proposer: 'operator', state: 'pending', reviewer: NONE, review_note: NONE, created_at: time::now(), reviewed_at: NONE }; \
+                 CREATE type::record('agent_message', 'message-doomed-in') CONTENT { record_id: 'message-doomed-in', owner_id: 'local-user', swarm_id: NONE, topic: NONE, from_bot: $keeper_record, to_bot: $doomed_record, kind: 'direct', content: 'x', payload: '{}', correlation_id: NONE, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now(), group_id: NONE, pinned: false, reply_to: NONE }; \
+                 CREATE type::record('agent_message', 'message-doomed-out') CONTENT { record_id: 'message-doomed-out', owner_id: 'local-user', swarm_id: NONE, topic: NONE, from_bot: $doomed_record, to_bot: $keeper_record, kind: 'direct', content: 'x', payload: '{}', correlation_id: NONE, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now(), group_id: NONE, pinned: false, reply_to: NONE }; \
+                 CREATE type::record('agent_message', 'message-keeper') CONTENT { record_id: 'message-keeper', owner_id: 'local-user', swarm_id: NONE, topic: NONE, from_bot: $keeper_record, to_bot: NONE, kind: 'broadcast', content: 'x', payload: '{}', correlation_id: NONE, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now(), group_id: NONE, pinned: false, reply_to: NONE }; \
+                 CREATE type::record('agent_message', 'message-other-owner') CONTENT { record_id: 'message-other-owner', owner_id: 'other-user', swarm_id: NONE, topic: NONE, from_bot: $elsewhere_record, to_bot: NONE, kind: 'broadcast', content: 'x', payload: '{}', correlation_id: NONE, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now(), group_id: NONE, pinned: false, reply_to: NONE }; \
+                 CREATE type::record('thread_agent_roster', 'roster-doomed') CONTENT { record_id: 'roster-doomed', owner_id: 'local-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'doomed', role: NONE, status: 'idle', updated_at: time::now() }; \
+                 CREATE type::record('thread_agent_roster', 'roster-keeper') CONTENT { record_id: 'roster-keeper', owner_id: 'local-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'keeper', role: NONE, status: 'idle', updated_at: time::now() }; \
+                 CREATE type::record('thread_agent_roster', 'roster-other-owner') CONTENT { record_id: 'roster-other-owner', owner_id: 'other-user', thread_id: type::record('thread', 'thread-test'), agent_name: 'doomed', role: NONE, status: 'idle', updated_at: time::now() };",
+                vec![
+                    ("doomed_key", value(doomed_id.clone())),
+                    ("keeper_key", value(keeper_id.clone())),
+                    (
+                        "doomed_record",
+                        value(RecordId::new("bot", doomed_id.as_str())),
+                    ),
+                    (
+                        "keeper_record",
+                        value(RecordId::new("bot", keeper_id.as_str())),
+                    ),
+                    (
+                        "elsewhere_record",
+                        value(RecordId::new("bot", elsewhere_id.as_str())),
+                    ),
+                ],
             )
             .await
             .unwrap();
@@ -1559,6 +1612,144 @@ mod tests {
             .await,
             1,
             "another owner's room membership survives"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM bot_settings WHERE owner_id = 'local-user' AND bot_name = 'doomed' GROUP ALL;"
+            )
+            .await,
+            0,
+            "the deleted bot's settings are gone, so a later bot of the same name inherits nothing"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM bot_settings WHERE owner_id = 'local-user' AND bot_name = 'keeper' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's settings survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM bot_settings WHERE owner_id = 'other-user' AND bot_name = 'doomed' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's settings survive"
+        );
+        let doomed_record = format!("type::record('bot', '{doomed_id}')");
+        let keeper_record = format!("type::record('bot', '{keeper_id}')");
+        let elsewhere_record = format!("type::record('bot', '{elsewhere_id}')");
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM bot_profile_revision WHERE owner_id = 'local-user' AND bot_id = {doomed_record} GROUP ALL;")
+            )
+            .await,
+            0,
+            "the deleted bot's profile revisions are gone"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM bot_profile_revision WHERE owner_id = 'local-user' AND bot_id = {keeper_record} GROUP ALL;")
+            )
+            .await,
+            1,
+            "another bot's profile revisions survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM bot_profile_revision WHERE owner_id = 'other-user' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's profile revisions survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM bot_profile_proposal WHERE owner_id = 'local-user' AND bot_id IN ['{doomed_id}', 'doomed'] GROUP ALL;")
+            )
+            .await,
+            0,
+            "the deleted bot's proposals are gone whether addressed by id or name"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM bot_profile_proposal WHERE owner_id = 'local-user' AND record_id = 'proposal-keeper' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's proposals survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM bot_profile_proposal WHERE owner_id = 'other-user' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's proposals survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM agent_message WHERE owner_id = 'local-user' AND (from_bot = {doomed_record} OR to_bot = {doomed_record}) GROUP ALL;")
+            )
+            .await,
+            0,
+            "the deleted bot's inbox and sent messages are gone"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM agent_message WHERE owner_id = 'local-user' AND record_id = 'message-keeper' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's messages survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                &format!("SELECT count() AS total FROM agent_message WHERE owner_id = 'other-user' AND from_bot = {elsewhere_record} GROUP ALL;")
+            )
+            .await,
+            1,
+            "another owner's messages survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM thread_agent_roster WHERE owner_id = 'local-user' AND agent_name = 'doomed' GROUP ALL;"
+            )
+            .await,
+            0,
+            "the deleted bot is gone from every thread roster"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM thread_agent_roster WHERE owner_id = 'local-user' AND agent_name = 'keeper' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another bot's thread roster rows survive"
+        );
+        assert_eq!(
+            count(
+                &engine,
+                "SELECT count() AS total FROM thread_agent_roster WHERE owner_id = 'other-user' AND agent_name = 'doomed' GROUP ALL;"
+            )
+            .await,
+            1,
+            "another owner's thread roster rows survive"
         );
     }
 }

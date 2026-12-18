@@ -70,6 +70,16 @@ fn query_error(error: impl std::fmt::Display) -> SurrealError {
     SurrealError::Query(error.to_string())
 }
 
+/// One delivery write's result.
+///
+/// A receipt that already exists under the same identity but records a
+/// different target or detail is not an idempotent replay: returning the
+/// stored row would silently drop the new delivery's target and detail.
+enum ReceiptOutcome {
+    Recorded(Delivery, bool),
+    ExistingDiffers,
+}
+
 /// Attempts before a repeatedly conflicting write is reported instead of
 /// retried. Bounded so a persistent conflict can never loop forever.
 const RETRY_ATTEMPTS: u32 = 4;
@@ -98,7 +108,7 @@ impl SurrealJobRepository {
         &self,
         receipt: Receipt,
         id: RecordId,
-    ) -> std::result::Result<(Delivery, bool), SurrealError> {
+    ) -> std::result::Result<ReceiptOutcome, SurrealError> {
         self.engine
             .transaction(move |tx| {
                 Box::pin(async move {
@@ -123,7 +133,10 @@ impl SurrealJobRepository {
                         .into_iter()
                         .next()
                     {
-                        return Ok((existing.row(), true));
+                        if existing.target != receipt.target || existing.detail != receipt.detail {
+                            return Ok(ReceiptOutcome::ExistingDiffers);
+                        }
+                        return Ok(ReceiptOutcome::Recorded(existing.row(), true));
                     }
                     tx.query("CREATE $id CONTENT $receipt;")
                         .bind(("id", value(id)))
@@ -132,7 +145,7 @@ impl SurrealJobRepository {
                         .map_err(query_error)?
                         .check()
                         .map_err(query_error)?;
-                    Ok((receipt.row(), false))
+                    Ok(ReceiptOutcome::Recorded(receipt.row(), false))
                 })
             })
             .await
@@ -240,6 +253,10 @@ impl JobRepository for SurrealJobRepository {
             detail: detail.map(str::to_owned),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
+        // The receipt id is the delivery identity the schema's unique index
+        // enforces: (owner, run, kind). The target and detail are part of the
+        // receipt, so a second delivery under the same identity must not
+        // silently replace them - `receipt_once` reports that as a conflict.
         let identity = serde_json::to_vec(&(&receipt.owner_id, &receipt.run_id, &receipt.kind))
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let id = RecordId::new(
@@ -249,7 +266,15 @@ impl JobRepository for SurrealJobRepository {
         let mut attempt = 0;
         loop {
             match self.receipt_once(receipt.clone(), id.clone()).await {
-                Ok(delivery) => return Ok(delivery),
+                Ok(ReceiptOutcome::Recorded(delivery, existed)) => {
+                    return Ok((delivery, existed));
+                }
+                Ok(ReceiptOutcome::ExistingDiffers) => {
+                    return Err(PhoenixError::Conflict(format!(
+                        "a delivery for run `{}` of kind `{}` is already recorded with a different target or detail; the stored receipt is left untouched",
+                        receipt.run_id, receipt.kind
+                    )));
+                }
                 Err(error) => match conflict_retry_decision(
                     "recording a job delivery receipt",
                     attempt,

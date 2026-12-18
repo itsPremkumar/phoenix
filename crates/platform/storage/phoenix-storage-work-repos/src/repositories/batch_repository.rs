@@ -97,6 +97,35 @@ fn query_error(error: impl std::fmt::Display) -> SurrealError {
 /// retried. Bounded so a persistent conflict can never loop forever.
 const RETRY_ATTEMPTS: u32 = 4;
 
+/// Whether a batch may move from `current` to `next`.
+///
+/// Active batches keep the transitions the store always accepted. A completed
+/// batch may be reopened to `running`, so tasks stranded by an earlier terminal
+/// write can still start and finish. Cancelled and failed batches stay
+/// terminal: their tasks were cancelled with them.
+fn transition_allowed(current: &str, next: &str) -> bool {
+    if current == next {
+        return true;
+    }
+    match current {
+        "planning" | "running" => matches!(
+            next,
+            "planning" | "running" | "completed" | "failed" | "cancelled"
+        ),
+        "completed" => next == "running",
+        _ => false,
+    }
+}
+
+/// The result of one owner-scoped state write. Kept separate from the
+/// transaction's error type so a refused completion can surface as a typed
+/// conflict instead of a storage failure or a bare `false`.
+enum SetStateOutcome {
+    Updated,
+    Missing,
+    RefusedOpenTasks(i64),
+}
+
 #[derive(Clone)]
 pub struct SurrealBatchRepository {
     engine: SurrealEngine,
@@ -294,23 +323,53 @@ impl BatchRepository for SurrealBatchRepository {
         if worker_id.is_some_and(|id| id.trim().is_empty() || id.len() > 128) {
             return Err(PhoenixError::Invalid("invalid batch worker id".into()));
         }
+        let batch_label = id.to_owned();
         let id = id.to_owned();
         let state = state.to_owned();
         let worker_id = worker_id.map(str::to_owned);
         let owner = self.owner_id.clone();
-        Ok(self.engine.transaction(move |tx| Box::pin(async move {
-            let mut response = tx.query("UPDATE $batch SET state = $state, worker_id = $worker ?? worker_id, started_at = IF $state = 'running' { started_at ?? $now } ELSE { started_at }, ended_at = IF $state IN ['completed','failed','cancelled'] { ended_at ?? $now } ELSE { ended_at } WHERE owner_id = $owner AND (state IN ['planning','running'] OR state = $state) RETURN AFTER;")
-                .bind(("batch", value(RecordId::new("subagent_batch", id.as_str())))).bind(("state", value(state.clone())))
+        let outcome = self.engine.transaction(move |tx| Box::pin(async move {
+            // Read the current row first: the transition rules and the
+            // open-task check both depend on it, and the UPDATE below still
+            // guards on the state this read saw.
+            let mut response = tx.query("SELECT * FROM $batch WHERE owner_id = $owner LIMIT 1;")
+                .bind(("batch", value(RecordId::new("subagent_batch", id.as_str()))))
+                .bind(("owner", value(owner.clone()))).await.map_err(query_error)?.check().map_err(query_error)?;
+            let Some(current) = response.take::<Vec<Batch>>(0).map_err(query_error)?.into_iter().next() else {
+                return Ok(SetStateOutcome::Missing);
+            };
+            if !transition_allowed(&current.state, &state) {
+                return Ok(SetStateOutcome::Missing);
+            }
+            if state == "completed" {
+                let mut response = tx.query("SELECT count() AS total FROM subagent_batch_task WHERE owner_id = $owner AND batch_id = $batch_key AND state IN ['pending','running'] GROUP ALL;")
+                    .bind(("owner", value(owner.clone()))).bind(("batch_key", value(id.clone()))).await
+                    .map_err(query_error)?.check().map_err(query_error)?;
+                let open = response.take::<Vec<Count>>(0).map_err(query_error)?.first().map_or(0, |row| row.total);
+                if open > 0 {
+                    return Ok(SetStateOutcome::RefusedOpenTasks(open));
+                }
+            }
+            let mut response = tx.query("UPDATE $batch SET state = $state, worker_id = $worker ?? worker_id, started_at = IF $state = 'running' { started_at ?? $now } ELSE { started_at }, ended_at = IF $state IN ['completed','failed','cancelled'] { ended_at ?? $now } ELSE IF $state IN ['planning','running'] { NONE } ELSE { ended_at } WHERE owner_id = $owner AND state = $current RETURN AFTER;")
+                .bind(("batch", value(RecordId::new("subagent_batch", id.as_str())))).bind(("current", value(current.state)))
+                .bind(("state", value(state.clone())))
                 .bind(("worker", optional(worker_id))).bind(("now", value(chrono::Utc::now().to_rfc3339())))
                 .bind(("owner", value(owner.clone()))).await.map_err(query_error)?.check().map_err(query_error)?;
-            if response.take::<Vec<Batch>>(0).map_err(query_error)?.is_empty() { return Ok(false); }
+            if response.take::<Vec<Batch>>(0).map_err(query_error)?.is_empty() { return Ok(SetStateOutcome::Missing); }
             if matches!(state.as_str(), "cancelled" | "failed") {
                 tx.query("UPDATE subagent_batch_task SET state = 'cancelled', ended_at = $now WHERE owner_id = $owner AND batch_id = $batch AND state IN ['pending','running'];")
                     .bind(("owner", value(owner))).bind(("batch", value(id)))
                     .bind(("now", value(chrono::Utc::now().to_rfc3339()))).await.map_err(query_error)?.check().map_err(query_error)?;
             }
-            Ok(true)
-        })).await?)
+            Ok(SetStateOutcome::Updated)
+        })).await?;
+        match outcome {
+            SetStateOutcome::Updated => Ok(true),
+            SetStateOutcome::Missing => Ok(false),
+            SetStateOutcome::RefusedOpenTasks(open) => Err(PhoenixError::Conflict(format!(
+                "batch {batch_label} still has {open} open tasks; finish or cancel them before completing it"
+            ))),
+        }
     }
 
     async fn tasks(&self, batch_id: &str, limit: usize) -> Result<Vec<SubagentBatchTask>> {
@@ -395,6 +454,25 @@ impl BatchRepository for SurrealBatchRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_completed_batch_can_reopen() {
+        assert!(transition_allowed("running", "completed"));
+        assert!(
+            transition_allowed("completed", "running"),
+            "a completed batch reopens so stranded tasks can finish"
+        );
+        assert!(
+            transition_allowed("completed", "completed"),
+            "a repeated terminal write stays idempotent"
+        );
+        assert!(transition_allowed("planning", "cancelled"));
+        assert!(
+            !transition_allowed("cancelled", "running"),
+            "a cancelled batch is not resurrected by a late worker"
+        );
+        assert!(!transition_allowed("failed", "running"));
+    }
 
     #[test]
     fn an_exhausted_retry_returns_an_error_instead_of_panicking() {

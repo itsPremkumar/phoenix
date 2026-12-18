@@ -82,7 +82,27 @@ test("the close confirmation names the room and the consequence", () => {
   assert.match(client.closeRoomConfirmation(undefined, "room-1"), /room-1/);
 });
 
-// ── client writes ───────────────────────────────────────────────────────────
+// ── reads ──────────────────────────────────────────────────────────────────
+
+test("the list and analytics reads never send a room scope", async () => {
+  // A war room has no room-scope field: the server never narrowed by `room`,
+  // so echoing or sending one made every-room numbers look scoped. The extra
+  // arguments are ignored by the client now; before the fix they were
+  // serialized into the query string.
+  const seen = [];
+  setHttpHandler((path, method) => {
+    seen.push({ path, method });
+    return { data: [] };
+  });
+  await client.fetchWarRooms({ room: "alpha", limit: 5 });
+  await client.fetchWarRoomAnalytics("alpha");
+  assert.deepEqual(seen, [
+    { path: "/api/war-rooms?limit=5", method: "GET" },
+    { path: "/api/war-rooms/analytics", method: "GET" },
+  ]);
+});
+
+// ── lifecycle writes ───────────────────────────────────────────────────────
 
 test("createWarRoom posts the question and policy, then maps the record", async () => {
   let seen = null;

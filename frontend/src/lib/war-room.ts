@@ -179,9 +179,8 @@ function mapRecordToRun(
   };
 }
 
-export async function fetchWarRooms(opts: { room?: string; limit?: number } = {}): Promise<RunListItem[]> {
+export async function fetchWarRooms(opts: { limit?: number } = {}): Promise<RunListItem[]> {
   const params = new URLSearchParams();
-  if (opts.room) params.set("room", opts.room);
   if (opts.limit) params.set("limit", String(opts.limit));
   const query = params.toString();
   const data = await get<{
@@ -191,7 +190,7 @@ export async function fetchWarRooms(opts: { room?: string; limit?: number } = {}
   }>(`/api/war-rooms${query ? `?${query}` : ""}`);
   if (Array.isArray(data.runs)) return data.runs;
   if (Array.isArray(data.data)) {
-    return data.data.map((record) => mapRecordToListItem(record, opts.room ?? "war-room"));
+    return data.data.map((record) => mapRecordToListItem(record));
   }
   return [];
 }
@@ -219,9 +218,13 @@ export async function fetchWarRoomTranscript(runId: string, room?: string, limit
   return get<Transcript>(`/api/war-rooms/${encodeURIComponent(runId)}/transcript${query ? `?${query}` : ""}`);
 }
 
-export async function fetchWarRoomAnalytics(room?: string): Promise<Analytics> {
-  const query = room ? `?room=${encodeURIComponent(room)}` : "";
-  return get<Analytics>(`/api/war-rooms/analytics${query}`);
+/**
+ * Analytics cover every war room. A war room has no room-scope field, so this
+ * takes no `room` parameter: the server does not scope by it and no longer
+ * echoes one back as if it had.
+ */
+export async function fetchWarRoomAnalytics(): Promise<Analytics> {
+  return get<Analytics>("/api/war-rooms/analytics");
 }
 
 export async function fetchTriggerPolicy(): Promise<TriggerPolicy> {
