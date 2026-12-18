@@ -1,33 +1,38 @@
 //! Diagnostics tests driven by recorded semantic trees.
 //!
-//! Fixtures are plain JSON trees under `rust-frontend/tests/fixtures/screens`,
-//! so these tests do not need a GPU or a running app.
+//! Fixtures are plain JSON trees under `[verification] fixture_dir`, so these
+//! tests do not need a GPU or a running app.
 
 use std::error::Error;
-use std::path::Path;
+use std::path::PathBuf;
 
 use ui_core::config::UiConfig;
+use ui_design::theme::ThemeLoader;
 use ui_design::tokens::TokenSet;
 use ui_verify::diagnostics::{DiagnosticCode, diagnose, enabled_codes};
-use ui_verify::harness::TreeNode;
+use ui_verify::harness::{TreeNode, repo_root};
 
-/// Fixtures live in the workspace tree, not in this crate.
-const FIXTURE_DIR: &str = "../../tests/fixtures/screens";
-/// Theme used for contrast checks in these tests.
-const THEME_PATH: &str = "../../config/themes/phoenix-dark.toml";
+/// Subdirectory of the configured fixture directory holding screen trees.
+const SCREEN_DIR: &str = "screens";
+
+fn screen_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let config = UiConfig::defaults()?;
+    Ok(repo_root()?
+        .join(&config.verification.fixture_dir)
+        .join(SCREEN_DIR)
+        .join(format!("{name}.json")))
+}
 
 fn fixture_tree(name: &str) -> Result<TreeNode, Box<dyn Error>> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(FIXTURE_DIR)
-        .join(format!("{name}.json"));
-    let source = std::fs::read_to_string(path)?;
+    let source = std::fs::read_to_string(screen_path(name)?)?;
     Ok(serde_json::from_str(&source)?)
 }
 
 fn shipped_tokens() -> Result<TokenSet, Box<dyn Error>> {
-    let tokens = TokenSet::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(THEME_PATH))?;
-    tokens.validate()?;
-    Ok(tokens)
+    let config = UiConfig::defaults()?;
+    let theme = ThemeLoader::new(&repo_root()?.join(&config.theme.directory))
+        .load(&config.theme.default)?;
+    Ok(theme.tokens)
 }
 
 fn configured_codes() -> Result<Vec<DiagnosticCode>, Box<dyn Error>> {

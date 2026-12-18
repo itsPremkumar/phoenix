@@ -13,8 +13,10 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
 use crate::{SurrealCoreStore, SurrealEngine};
 
+// Keep owner-scoped thread and message summary queries at a bounded size.
 const THREAD_SUMMARY_BATCH_SIZE: usize = 50;
 const SCROLL_DEFAULT_WINDOW: usize = 10;
+// Scroll returns one anchor plus up to this many messages on each side.
 const SCROLL_MAX_WINDOW: usize = 100;
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -365,16 +367,19 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                 let anchor_id = anchor_row.record_id.clone();
                 let before_statement = "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
                     WHERE owner_id = $owner AND thread_id = $thread \
+                    AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) \
                     AND (created_at < $created_at OR (created_at = $created_at AND record_id < $record_id)) \
                     ORDER BY created_at DESC, record_id DESC LIMIT $limit;";
                 let after_statement = "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
                     WHERE owner_id = $owner AND thread_id = $thread \
+                    AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) \
                     AND (created_at > $created_at OR (created_at = $created_at AND record_id > $record_id)) \
                     ORDER BY created_at ASC, record_id ASC LIMIT $limit;";
                 let before_params = || {
                     vec![
                         ("owner", owner.clone()),
                         ("thread", Value::from_t(thread.clone())),
+                        ("thread_id", Value::from_t(thread_id.to_string())),
                         ("created_at", Value::from_t(anchor_created_at.clone())),
                         ("record_id", Value::from_t(anchor_id.clone())),
                         ("limit", Value::from_t(query_limit)),
@@ -387,6 +392,7 @@ impl SessionSearchRepository for SurrealSessionSearchRepository {
                         vec![
                             ("owner", owner),
                             ("thread", Value::from_t(thread)),
+                            ("thread_id", Value::from_t(thread_id.to_string())),
                             ("created_at", Value::from_t(anchor_created_at)),
                             ("record_id", Value::from_t(anchor_id)),
                             ("limit", Value::from_t(query_limit)),

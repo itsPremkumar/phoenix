@@ -63,6 +63,14 @@ pub struct NotificationPreferences {
     pub digest_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest_interval_minutes: Option<i64>,
+    /// An explicit mute for this scope. It layers: a bot's mute never becomes
+    /// the owner's, and the owner's mute is never lifted by a bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    /// The quietest priority this scope still wants. Anything ranked below it
+    /// is suppressed. Unknown priority names rank as `normal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_floor: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -110,10 +118,17 @@ pub fn allows(
     let Some(preferences) = preferences else {
         return true;
     };
-    if !preferences.enabled {
+    if !preferences.enabled || preferences.muted == Some(true) {
         return false;
     }
     let priority = notification.priority.as_deref().unwrap_or("normal");
+    if preferences
+        .priority_floor
+        .as_deref()
+        .is_some_and(|floor| priority_rank(Some(priority)) < priority_rank(Some(floor)))
+    {
+        return false;
+    }
     let priority_verdict = preferences
         .priorities
         .as_ref()
@@ -504,5 +519,67 @@ mod tests {
         );
         assert_eq!(record.room_id, None);
         assert_eq!(record.priority, None);
+    }
+
+    #[test]
+    fn a_muted_scope_refuses_everything_even_while_enabled() {
+        let preferences = NotificationPreferences {
+            enabled: true,
+            muted: Some(true),
+            ..NotificationPreferences::default()
+        };
+        assert!(!allows(
+            Some(&preferences),
+            &record("n1", "message", Some("urgent"), None)
+        ));
+    }
+
+    #[test]
+    fn the_priority_floor_hides_quieter_notifications_and_keeps_the_loud_ones() {
+        let preferences = NotificationPreferences {
+            enabled: true,
+            priority_floor: Some("high".to_string()),
+            ..NotificationPreferences::default()
+        };
+        assert!(!allows(
+            Some(&preferences),
+            &record("n1", "message", Some("normal"), None)
+        ));
+        assert!(!allows(
+            Some(&preferences),
+            &record("n2", "message", Some("low"), None)
+        ));
+        assert!(allows(
+            Some(&preferences),
+            &record("n3", "message", Some("high"), None)
+        ));
+        assert!(allows(
+            Some(&preferences),
+            &record("n4", "message", Some("urgent"), None)
+        ));
+    }
+
+    #[test]
+    fn the_extended_fields_are_additive_for_older_payloads() {
+        let old: NotificationPreferences =
+            serde_json::from_str(r#"{"enabled":true,"sound_enabled":false}"#)
+                .expect("older payloads parse");
+        assert_eq!(old.muted, None);
+        assert_eq!(old.priority_floor, None);
+
+        let extended = NotificationPreferences {
+            enabled: true,
+            muted: Some(true),
+            priority_floor: Some("high".to_string()),
+            ..NotificationPreferences::default()
+        };
+        let value = serde_json::to_value(&extended).expect("serializes");
+        assert_eq!(value["muted"], serde_json::json!(true));
+        assert_eq!(value["priority_floor"], serde_json::json!("high"));
+
+        let untouched = NotificationPreferences::default();
+        let value = serde_json::to_value(&untouched).expect("serializes");
+        assert!(value.get("muted").is_none());
+        assert!(value.get("priority_floor").is_none());
     }
 }

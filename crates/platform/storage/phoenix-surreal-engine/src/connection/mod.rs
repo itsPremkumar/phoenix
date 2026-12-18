@@ -1954,7 +1954,7 @@ impl SurrealEngine {
                 Ok(value)
             }
             Err(error) => match transaction.cancel().await {
-                Ok(()) => Err(error),
+                Ok(_) => Err(error),
                 Err(cancel_error) => Err(SurrealError::Transaction(format!(
                     "transaction body failed: {error}; rollback also failed: {cancel_error}"
                 ))),

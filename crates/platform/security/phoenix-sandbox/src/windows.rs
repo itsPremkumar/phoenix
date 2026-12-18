@@ -516,6 +516,7 @@ pub fn run_sandboxed(command: &[String]) -> Result<i32, SandboxError> {
     Ok(outcome.exit_code)
 }
 
+#[derive(Debug)]
 struct RunOutcome {
     exit_code: i32,
     stdout: String,
@@ -1265,15 +1266,13 @@ mod tests {
     fn sandboxed_runs_refuse_policies_that_cannot_be_enforced() {
         let full = SandboxPolicy::unrestricted();
         let error = run_sandboxed_with_policy(&full, &["cmd.exe".to_string()], false)
-            .err()
-            .expect("full access is not a sandbox");
+            .expect_err("full access is not a sandbox");
         assert!(matches!(error, SandboxError::Unenforceable(_)));
 
         let mut deny = SandboxPolicy::read_only();
         deny.deny_read.push(std::path::PathBuf::from("C:\\Windows"));
         let error = run_sandboxed_with_policy(&deny, &["cmd.exe".to_string()], false)
-            .err()
-            .expect("deny-read needs the elevated backend");
+            .expect_err("deny-read needs the elevated backend");
         assert!(matches!(error, SandboxError::Unenforceable(_)));
         assert!(
             error.to_string().contains("deny-read"),

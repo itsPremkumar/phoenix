@@ -7,7 +7,9 @@ use std::sync::Arc;
 use surrealdb::types::{Datetime, SurrealValue};
 
 use crate::engine::value;
-use crate::{MessageRecord, SurrealCoreStore, ThreadRecord, UsageRecordRow};
+use crate::{MessageRecord, SurrealCoreStore, UsageRecordRow};
+
+const DASHBOARD_PREVIEW_MESSAGES: usize = 200;
 
 #[derive(Clone)]
 pub struct SurrealUsageRepository {
@@ -43,38 +45,46 @@ impl SurrealUsageRepository {
         }
     }
 
-    async fn dashboard_threads(
+    async fn dashboard_sessions(
         &self,
         since: Option<DateTime<Utc>>,
         limit: usize,
-    ) -> Result<Vec<ThreadRecord>> {
-        let limit = limit.clamp(1, 2000) as i64;
-        let rows = if let Some(since) = since {
-            self.core
-                .engine()
-                .query_with::<ThreadRecord>(
-                    "SELECT * FROM thread WHERE owner_id = $owner AND updated_at >= $since ORDER BY updated_at DESC LIMIT $limit;",
-                    vec![
-                        ("owner", value(self.owner_id.clone())),
-                        ("since", value(Datetime::from(since))),
-                        ("limit", value(limit)),
-                    ],
-                )
-                .await
+    ) -> Result<Vec<SessionDashboardRecord>> {
+        let (thread_period, since_binding) = if let Some(since) = since {
+            (
+                " AND updated_at >= $since",
+                Some(value(Datetime::from(since))),
+            )
         } else {
-            self.core
-                .engine()
-                .query_with::<ThreadRecord>(
-                    "SELECT * FROM thread WHERE owner_id = $owner ORDER BY updated_at DESC LIMIT $limit;",
-                    vec![
-                        ("owner", value(self.owner_id.clone())),
-                        ("limit", value(limit)),
-                    ],
-                )
-                .await
+            ("", None)
+        };
+        let sql = format!(
+            "SELECT record_id, title, \
+                 (SELECT * FROM message WHERE owner_id = $owner \
+                  AND thread_id = type::record('thread', $parent.record_id) \
+                  ORDER BY created_at ASC LIMIT $preview_limit) AS messages, \
+                 (SELECT count() AS requests, math::sum(tokens_in) AS input_tokens, \
+                  math::sum(tokens_out) AS output_tokens, math::sum(cost_micros) AS cost_micros, \
+                  count(cost_micros IS NOT NONE AND cost_micros IS NOT NULL) AS cost_known_count \
+                  FROM usage_record WHERE owner_id = $owner AND run_id IN \
+                  (SELECT VALUE record_id FROM run WHERE owner_id = $owner \
+                   AND thread_id = type::record('thread', $parent.record_id)) GROUP ALL) AS totals \
+             FROM thread WHERE owner_id = $owner{thread_period} \
+             ORDER BY updated_at DESC LIMIT $limit;"
+        );
+        let mut bindings = vec![
+            ("owner", value(self.owner_id.clone())),
+            ("limit", value(limit.clamp(1, 2000) as i64)),
+            ("preview_limit", value(DASHBOARD_PREVIEW_MESSAGES as i64)),
+        ];
+        if let Some(since) = since_binding {
+            bindings.push(("since", since));
         }
-        .map_err(Self::storage_error)?;
-        Ok(rows)
+        self.core
+            .engine()
+            .query_with::<SessionDashboardRecord>(&sql, bindings)
+            .await
+            .map_err(Self::storage_error)
     }
 }
 
@@ -113,7 +123,7 @@ impl UsageRepository for SurrealUsageRepository {
         // no priced values, so the sum alone cannot tell "free" from
         // "unpriced". Count the rows with no persisted cost explicitly.
         let (sql, bindings): (&str, Vec<crate::engine::Param>) = if run_id.is_some() {
-                (
+            (
                     "SELECT count(cost_micros IS NONE OR cost_micros IS NULL) AS unknown_count FROM usage_record \
                      WHERE owner_id = $owner AND run_id = $run GROUP ALL;",
                     vec![
@@ -121,13 +131,13 @@ impl UsageRepository for SurrealUsageRepository {
                         ("run", value(run_id.clone())),
                     ],
                 )
-            } else {
-                (
+        } else {
+            (
                     "SELECT count(cost_micros IS NONE OR cost_micros IS NULL) AS unknown_count FROM usage_record \
                      WHERE owner_id = $owner GROUP ALL;",
                     vec![("owner", value(self.owner_id.clone()))],
                 )
-            };
+        };
         let unknown = self
             .core
             .engine()
@@ -145,8 +155,7 @@ impl UsageRepository for SurrealUsageRepository {
             cached_input_tokens: totals.cached_input_tokens.unwrap_or(0),
             reasoning_output_tokens: totals.reasoning_output_tokens.unwrap_or(0),
             cost_micros: totals.cost_micros.unwrap_or(0),
-            cost_unknown: unknown.unknown_count.unwrap_or(0) > 0
-                || totals.cost_micros.is_none(),
+            cost_unknown: unknown.unknown_count.unwrap_or(0) > 0 || totals.cost_micros.is_none(),
         })
     }
 
@@ -199,57 +208,34 @@ impl UsageRepository for SurrealUsageRepository {
             .map(DailyUsageRow::from)
             .collect();
 
-        let threads = self.dashboard_threads(since, session_limit).await?;
-        let mut sessions = Vec::with_capacity(threads.len());
-        for thread in threads {
-            let thread_id = thread.record_id;
-            let bindings = vec![
-                ("owner", value(self.owner_id.clone())),
-                ("thread", value(thread_id.clone())),
-            ];
-            let usage_sql = "SELECT count() AS requests, \
-                 math::sum(tokens_in) AS input_tokens, \
-                 math::sum(tokens_out) AS output_tokens, math::sum(cost_micros) AS cost_micros, \
-                 count(cost_micros IS NOT NONE AND cost_micros IS NOT NULL) AS cost_known_count \
-                 FROM usage_record WHERE owner_id = $owner AND run_id IN \
-                 (SELECT VALUE record_id FROM run WHERE owner_id = $owner \
-                 AND thread_id = type::record('thread', $thread)) GROUP ALL;";
-            let totals = self
-                .core
-                .engine()
-                .query_with::<SessionUsageTotals>(usage_sql, bindings)
-                .await
-                .map_err(Self::storage_error)?
-                .into_iter()
-                .next()
-                .unwrap_or_default();
-            // The dashboard only needs a title preview. Loading 100k rows
-            // per session made a 500-session request pull tens of millions
-            // of messages into memory. Cap the preview and let the caller
-            // open the thread for the full history.
-            const DASHBOARD_PREVIEW_MESSAGES: usize = 200;
-            let messages: Vec<MessageRecord> = self
-                .core
-                .list_messages_for_owner(&thread_id, &self.owner_id, DASHBOARD_PREVIEW_MESSAGES)
-                .await
-                .map_err(Self::storage_error)?;
-            let text = messages
-                .into_iter()
-                .filter(|message| message.role == "user")
-                .map(|message| message.parts)
-                .collect::<Vec<_>>()
-                .join(" ");
-            sessions.push(SessionUsageRow {
-                thread_id,
-                title: thread.title,
-                text,
-                input_tokens: totals.input_tokens.unwrap_or(0),
-                output_tokens: totals.output_tokens.unwrap_or(0),
-                cost_micros: totals.cost_micros.unwrap_or(0),
-                cost_unknown: totals.cost_known_count.unwrap_or(0)
-                    < totals.requests.unwrap_or(0),
-            });
-        }
+        let sessions = self.dashboard_sessions(since, session_limit).await?;
+        let sessions = sessions
+            .into_iter()
+            .map(|session| {
+                let totals = match session.totals.and_then(|rows| rows.into_iter().next()) {
+                    Some(totals) => totals,
+                    None => SessionUsageTotals::default(),
+                };
+                let text = session
+                    .messages
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|message| message.role == "user")
+                    .map(|message| message.parts)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                SessionUsageRow {
+                    thread_id: session.record_id,
+                    title: session.title,
+                    text,
+                    input_tokens: totals.input_tokens.unwrap_or(0),
+                    output_tokens: totals.output_tokens.unwrap_or(0),
+                    cost_micros: totals.cost_micros.unwrap_or(0),
+                    cost_unknown: totals.cost_known_count.unwrap_or(0)
+                        < totals.requests.unwrap_or(0),
+                }
+            })
+            .collect();
 
         Ok(UsageDashboardData {
             by_model,
@@ -323,6 +309,16 @@ struct SessionUsageTotals {
     output_tokens: Option<i64>,
     cost_micros: Option<i64>,
     cost_known_count: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct SessionDashboardRecord {
+    record_id: String,
+    title: Option<String>,
+    #[serde(default)]
+    messages: Option<Vec<MessageRecord>>,
+    #[serde(default)]
+    totals: Option<Vec<SessionUsageTotals>>,
 }
 
 #[cfg(test)]

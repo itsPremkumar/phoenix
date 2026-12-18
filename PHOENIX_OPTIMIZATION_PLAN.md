@@ -147,9 +147,10 @@ evidence exists in the repo; `PARTIAL` means groundwork exists without recorded 
    bounds permit 64 tasks, 50 parents per task, and 512 routes. The acyclic graph check
    caps a valid 64-task plan at 1,925 dependency edges (the raw per-task bound is 3,200),
    still enough for thousands of transaction query round trips. SurrealDB 4.1's Rust
-   transaction handle sends each awaited query separately; use bounded arrays and
-   server-side `FOR` loops, then verify persisted graph, rollback, and query count against
-   an isolated external server before keeping the change.
+   transaction handle sends each awaited query separately; use bounded arrays, server-side
+   `FOR` loops, and `RETURN NONE` for write results the caller discards. Verify persisted
+   graph, rollback, and query count against an isolated external server before keeping
+   the change.
 5. Extend EXPLAIN coverage to new repositories; keep the no-TableScan assertion.
 6. **Batch session summaries:** `SurrealSessionSearchRepository::summaries` currently
    calls `thread_summary` once per hit before deduplicating; each call reads the thread,

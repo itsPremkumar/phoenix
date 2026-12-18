@@ -197,6 +197,7 @@ async fn case_session_summary_batch(engine: &SurrealEngine) {
         engine,
         "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
          WHERE owner_id = $owner AND thread_id = $thread \
+         AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) \
          AND (created_at < $created_at OR (created_at = $created_at AND record_id < $record_id)) \
          ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
         vec![
@@ -207,6 +208,7 @@ async fn case_session_summary_batch(engine: &SurrealEngine) {
                     "explain_messages",
                 )),
             ),
+            ("thread_id", value("explain_messages")),
             ("owner", value(OWNER)),
             ("created_at", value(surrealdb::types::Datetime::now())),
             ("record_id", value("explain_msg_b")),
@@ -221,6 +223,7 @@ async fn case_session_summary_batch(engine: &SurrealEngine) {
         engine,
         "SELECT record_id, thread_id, role, parts, created_at, 0.0 AS score FROM message \
          WHERE owner_id = $owner AND thread_id = $thread \
+         AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) \
          AND (created_at > $created_at OR (created_at = $created_at AND record_id > $record_id)) \
          ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
         vec![
@@ -231,6 +234,7 @@ async fn case_session_summary_batch(engine: &SurrealEngine) {
                     "explain_messages",
                 )),
             ),
+            ("thread_id", value("explain_messages")),
             ("owner", value(OWNER)),
             ("created_at", value(surrealdb::types::Datetime::now())),
             ("record_id", value("explain_msg_b")),

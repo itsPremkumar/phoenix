@@ -599,6 +599,14 @@ struct TaskRouteWrite {
     condition_json: String,
 }
 
+#[derive(Debug, Clone)]
+struct PreparedTaskPlanWrites {
+    task_ids: std::collections::HashSet<String>,
+    task_rows: Vec<TaskRecord>,
+    dependency_rows: Vec<TaskDependencyWrite>,
+    route_rows: Vec<TaskRouteWrite>,
+}
+
 #[derive(Deserialize, SurrealValue)]
 struct RecoverySwarmAssignment {
     swarm_id: String,
@@ -734,6 +742,165 @@ impl SurrealCoreStore {
 
     pub fn event_record_id(&self, identifier: &str) -> RecordId {
         Self::id("run_event", identifier)
+    }
+
+    fn validate_task_plan(
+        owner_id: &str,
+        goal_id: &RecordId,
+        tasks: &[TaskRecord],
+        dependencies: &[(String, Vec<String>)],
+        routes: &[(String, String, String)],
+    ) -> SurrealResult<std::collections::HashSet<String>> {
+        let task_ids = tasks
+            .iter()
+            .map(|task| task.record_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        if task_ids.len() != tasks.len()
+            || tasks
+                .iter()
+                .any(|task| task.owner_id != owner_id || task.goal_id.as_ref() != Some(goal_id))
+        {
+            return Err(SurrealError::Record(
+                "task plan contains duplicate IDs or a task outside its owner/goal".into(),
+            ));
+        }
+        if dependencies.len() > tasks.len() {
+            return Err(SurrealError::Record(
+                "task plan has more dependency rows than tasks".into(),
+            ));
+        }
+
+        let mut graph = std::collections::HashMap::<String, Vec<String>>::new();
+        let mut edge_set = std::collections::HashSet::new();
+        let mut dependency_tasks = std::collections::HashSet::with_capacity(dependencies.len());
+        for (task, parents) in dependencies {
+            if !task_ids.contains(task)
+                || parents.len() > 50
+                || !dependency_tasks.insert(task.clone())
+            {
+                return Err(SurrealError::Record(
+                    "task dependency is outside the plan or exceeds its limit".into(),
+                ));
+            }
+            let unique = parents.iter().collect::<std::collections::HashSet<_>>();
+            if unique.len() != parents.len()
+                || parents
+                    .iter()
+                    .any(|parent| !task_ids.contains(parent) || parent == task)
+            {
+                return Err(SurrealError::Record(
+                    "task plan has a duplicate, self, or external dependency".into(),
+                ));
+            }
+            for parent in parents {
+                edge_set.insert((parent.clone(), task.clone()));
+            }
+            graph.insert(task.clone(), parents.clone());
+        }
+
+        fn visit(
+            node: &str,
+            graph: &std::collections::HashMap<String, Vec<String>>,
+            visiting: &mut std::collections::HashSet<String>,
+            visited: &mut std::collections::HashSet<String>,
+        ) -> bool {
+            if visited.contains(node) {
+                return true;
+            }
+            if !visiting.insert(node.to_string()) {
+                return false;
+            }
+            if graph.get(node).is_some_and(|parents| {
+                parents
+                    .iter()
+                    .any(|parent| !visit(parent, graph, visiting, visited))
+            }) {
+                return false;
+            }
+            visiting.remove(node);
+            visited.insert(node.to_string());
+            true
+        }
+
+        let mut visiting = std::collections::HashSet::new();
+        let mut visited = std::collections::HashSet::new();
+        if graph
+            .keys()
+            .any(|node| !visit(node, &graph, &mut visiting, &mut visited))
+        {
+            return Err(SurrealError::Record(
+                "task dependency graph contains a cycle".into(),
+            ));
+        }
+        if !routes.is_empty() {
+            let route_edges = routes
+                .iter()
+                .map(|(from, to, _)| (from.clone(), to.clone()))
+                .collect::<std::collections::HashSet<_>>();
+            if route_edges.len() != routes.len() || route_edges != edge_set {
+                return Err(SurrealError::Record(
+                    "conditional route plans must describe each dependency edge exactly once"
+                        .into(),
+                ));
+            }
+        }
+        Ok(task_ids)
+    }
+
+    fn prepare_task_plan_writes(
+        owner_id: &str,
+        goal_id: &RecordId,
+        tasks: &[TaskRecord],
+        dependencies: &[(String, Vec<String>)],
+        routes: &[(String, String, String)],
+    ) -> SurrealResult<PreparedTaskPlanWrites> {
+        let task_ids = Self::validate_task_plan(owner_id, goal_id, tasks, dependencies, routes)?;
+        let dependency_task_ids = dependencies
+            .iter()
+            .filter(|(_, parents)| !parents.is_empty())
+            .map(|(task, _)| task.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let mut task_rows = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let mut task = task.clone();
+            task.id = Self::id("task", &task.record_id);
+            if dependency_task_ids.contains(task.record_id.as_str()) {
+                task.state = "waiting_dependency".into();
+            }
+            task_rows.push(task);
+        }
+
+        let dependency_rows = dependencies
+            .iter()
+            .flat_map(|(target, parents)| {
+                parents.iter().map(move |source| TaskDependencyWrite {
+                    source: Self::id("task", source),
+                    target: Self::id("task", target),
+                })
+            })
+            .collect::<Vec<_>>();
+        let route_rows = routes
+            .iter()
+            .map(|(source, target, condition_json)| {
+                let record_id = format!("route_{}_{}", uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+                TaskRouteWrite {
+                    id: Self::id("task_route", &record_id),
+                    record_id,
+                    owner_id: owner_id.to_owned(),
+                    goal_id: goal_id.clone(),
+                    source_task_id: Self::id("task", source),
+                    target_task_id: Self::id("task", target),
+                    condition_json: condition_json.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+
+        Ok(PreparedTaskPlanWrites {
+            task_ids,
+            task_rows,
+            dependency_rows,
+            route_rows,
+        })
     }
 
     pub async fn append_task_event_next(&self, event: &TaskEventRecord) -> SurrealResult<i64> {
@@ -3601,100 +3768,14 @@ impl SurrealCoreStore {
                 "goal is missing, foreign-owned, or not planning".into(),
             ));
         }
-        let task_ids = tasks
-            .iter()
-            .map(|task| task.record_id.clone())
-            .collect::<std::collections::HashSet<_>>();
-        if task_ids.len() != tasks.len()
-            || tasks.iter().any(|task| {
-                task.owner_id != owner_id || task.goal_id.as_ref() != Some(&goal_record)
-            })
-        {
-            return Err(SurrealError::Record(
-                "task plan contains duplicate IDs or a task outside its owner/goal".into(),
-            ));
-        }
-        if dependencies.len() > tasks.len() {
-            return Err(SurrealError::Record(
-                "task plan has more dependency rows than tasks".into(),
-            ));
-        }
-        let mut graph = std::collections::HashMap::<String, Vec<String>>::new();
-        let mut edge_set = std::collections::HashSet::new();
-        let mut dependency_tasks = std::collections::HashSet::with_capacity(dependencies.len());
-        for (task, parents) in dependencies {
-            if !task_ids.contains(task)
-                || parents.len() > 50
-                || !dependency_tasks.insert(task.clone())
-            {
-                return Err(SurrealError::Record(
-                    "task dependency is outside the plan or exceeds its limit".into(),
-                ));
-            }
-            let unique = parents.iter().collect::<std::collections::HashSet<_>>();
-            if unique.len() != parents.len()
-                || parents
-                    .iter()
-                    .any(|parent| !task_ids.contains(parent) || parent == task)
-            {
-                return Err(SurrealError::Record(
-                    "task plan has a duplicate, self, or external dependency".into(),
-                ));
-            }
-            for parent in parents {
-                edge_set.insert((parent.clone(), task.clone()));
-            }
-            graph.insert(task.clone(), parents.clone());
-        }
-        fn visit(
-            node: &str,
-            graph: &std::collections::HashMap<String, Vec<String>>,
-            visiting: &mut std::collections::HashSet<String>,
-            visited: &mut std::collections::HashSet<String>,
-        ) -> bool {
-            if visited.contains(node) {
-                return true;
-            }
-            if !visiting.insert(node.to_string()) {
-                return false;
-            }
-            if graph.get(node).is_some_and(|parents| {
-                parents
-                    .iter()
-                    .any(|parent| !visit(parent, graph, visiting, visited))
-            }) {
-                return false;
-            }
-            visiting.remove(node);
-            visited.insert(node.to_string());
-            true
-        }
-        let mut visiting = std::collections::HashSet::new();
-        let mut visited = std::collections::HashSet::new();
-        if graph
-            .keys()
-            .any(|node| !visit(node, &graph, &mut visiting, &mut visited))
-        {
-            return Err(SurrealError::Record(
-                "task dependency graph contains a cycle".into(),
-            ));
-        }
-        if !routes.is_empty() {
-            let route_edges = routes
-                .iter()
-                .map(|(from, to, _)| (from.clone(), to.clone()))
-                .collect::<std::collections::HashSet<_>>();
-            if route_edges.len() != routes.len() || route_edges != edge_set {
-                return Err(SurrealError::Record(
-                    "conditional route plans must describe each dependency edge exactly once"
-                        .into(),
-                ));
-            }
-        }
+        let prepared =
+            Self::prepare_task_plan_writes(owner_id, &goal_record, tasks, dependencies, routes)?;
         let engine = self.engine.clone();
         self.engine.transaction(move |transaction| {
             let engine = engine.clone();
-            let tasks = tasks.to_vec(); let dependencies = dependencies.to_vec(); let routes = routes.to_vec();
+            let task_rows = prepared.task_rows.clone();
+            let dependency_rows = prepared.dependency_rows.clone();
+            let route_rows = prepared.route_rows.clone();
             let owner = owner_id.to_string(); let plan = plan_json.to_string(); let goal_id = goal_record.clone();
             Box::pin(async move {
                 let mut existing = transaction.query("SELECT count() AS total FROM task WHERE goal_id = $goal GROUP ALL;").bind(("goal", value(goal_id.clone()))).await
@@ -3702,21 +3783,10 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot check existing goal tasks: {error}")))?;
                 let counts: Vec<Count> = existing.take(0).map_err(|error| SurrealError::Query(format!("cannot decode existing goal task count: {error}")))?;
                 if counts.first().is_some_and(|count| count.total > 0) { return Err(SurrealError::Record("task plans can only be applied before tasks already exist".into())); }
-                let mut task_rows = Vec::with_capacity(tasks.len());
-                for mut task in tasks {
-                    task.id = Self::id("task", &task.record_id);
-                    if dependencies
-                        .iter()
-                        .any(|(dependent, parents)| dependent == &task.record_id && !parents.is_empty())
-                    {
-                        task.state = "waiting_dependency".into();
-                    }
-                    task_rows.push(task);
-                }
                 engine
                     .transaction_execute_with(
                         transaction,
-                        "FOR $task IN $tasks { CREATE $task.id CONTENT $task; };",
+                        "FOR $task IN $tasks { CREATE $task.id CONTENT $task RETURN NONE; };",
                         vec![("tasks", value(task_rows))],
                     )
                     .await
@@ -3724,20 +3794,11 @@ impl SurrealCoreStore {
                         SurrealError::Query(format!("cannot create plan tasks: {error}"))
                     })?;
 
-                let dependency_rows = dependencies
-                    .into_iter()
-                    .flat_map(|(target, parents)| {
-                        parents.into_iter().map(move |source| TaskDependencyWrite {
-                            source: Self::id("task", &source),
-                            target: Self::id("task", &target),
-                        })
-                    })
-                    .collect::<Vec<_>>();
                 if !dependency_rows.is_empty() {
                     engine
                         .transaction_execute_with(
                             transaction,
-                            "FOR $edge IN $edges { RELATE $edge.target->task_dep->$edge.source SET kind = 'depends_on', weight = 1, created_at = time::now(); };",
+                            "FOR $edge IN $edges { RELATE $edge.target->task_dep->$edge.source SET kind = 'depends_on', weight = 1, created_at = time::now() RETURN NONE; };",
                             vec![("edges", value(dependency_rows))],
                         )
                         .await
@@ -3746,30 +3807,11 @@ impl SurrealCoreStore {
                         })?;
                 }
 
-                let route_rows = routes
-                    .into_iter()
-                    .map(|(source, target, condition_json)| {
-                        let record_id = format!(
-                            "route_{}_{}",
-                            uuid::Uuid::now_v7(),
-                            uuid::Uuid::now_v7()
-                        );
-                        TaskRouteWrite {
-                            id: Self::id("task_route", &record_id),
-                            record_id,
-                            owner_id: owner.clone(),
-                            goal_id: goal_id.clone(),
-                            source_task_id: Self::id("task", &source),
-                            target_task_id: Self::id("task", &target),
-                            condition_json,
-                        }
-                    })
-                    .collect::<Vec<_>>();
                 if !route_rows.is_empty() {
                     engine
                         .transaction_execute_with(
                             transaction,
-                            "FOR $route IN $routes { CREATE $route.id CONTENT { record_id: $route.record_id, owner_id: $route.owner_id, goal_id: $route.goal_id, source_task_id: $route.source_task_id, target_task_id: $route.target_task_id, condition_json: $route.condition_json, resolved: false, taken: NONE, evaluated_at: NONE }; };",
+                            "FOR $route IN $routes { CREATE $route.id CONTENT { record_id: $route.record_id, owner_id: $route.owner_id, goal_id: $route.goal_id, source_task_id: $route.source_task_id, target_task_id: $route.target_task_id, condition_json: $route.condition_json, resolved: false, taken: NONE, evaluated_at: NONE } RETURN NONE; };",
                             vec![("routes", value(route_rows))],
                         )
                         .await
@@ -3777,7 +3819,7 @@ impl SurrealCoreStore {
                             SurrealError::Query(format!("cannot create task routes: {error}"))
                         })?;
                 }
-                transaction.query("UPDATE $id SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner;")
+                transaction.query("UPDATE $id SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner RETURN NONE;")
                     .bind(("id", value(goal_id))).bind(("plan", value(plan))).bind(("owner", value(owner))).await
                     .map_err(|error| SurrealError::Query(format!("cannot persist goal plan: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot persist goal plan: {error}")))?;
@@ -3816,104 +3858,16 @@ impl SurrealCoreStore {
                 "task plan exceeds its size or node limits".into(),
             ));
         }
-        let task_ids = tasks
-            .iter()
-            .map(|task| task.record_id.clone())
-            .collect::<std::collections::HashSet<_>>();
-        if task_ids.len() != tasks.len()
-            || tasks.iter().any(|task| {
-                task.owner_id != owner_id
-                    || task.goal_id.as_ref() != Some(&Self::id("goal", goal_id))
-            })
-        {
-            return Err(SurrealError::Record(
-                "task plan contains duplicate IDs or a task outside its owner/goal".into(),
-            ));
-        }
-        if dependencies.len() > tasks.len() {
-            return Err(SurrealError::Record(
-                "task plan has more dependency rows than tasks".into(),
-            ));
-        }
-        let mut graph = std::collections::HashMap::<String, Vec<String>>::new();
-        let mut edge_set = std::collections::HashSet::new();
-        let mut dependency_tasks = std::collections::HashSet::with_capacity(dependencies.len());
-        for (task, parents) in dependencies {
-            if !task_ids.contains(task)
-                || parents.len() > 50
-                || !dependency_tasks.insert(task.clone())
-                || parents
-                    .iter()
-                    .any(|parent| !task_ids.contains(parent) || parent == task)
-                || parents
-                    .iter()
-                    .collect::<std::collections::HashSet<_>>()
-                    .len()
-                    != parents.len()
-            {
-                return Err(SurrealError::Record(
-                    "task plan contains invalid dependencies".into(),
-                ));
-            }
-            for parent in parents {
-                edge_set.insert((parent.clone(), task.clone()));
-            }
-            graph.insert(task.clone(), parents.clone());
-        }
-        fn visit(
-            node: &str,
-            graph: &std::collections::HashMap<String, Vec<String>>,
-            visiting: &mut std::collections::HashSet<String>,
-            visited: &mut std::collections::HashSet<String>,
-        ) -> bool {
-            if visited.contains(node) {
-                return true;
-            }
-            if !visiting.insert(node.to_string()) {
-                return false;
-            }
-            if graph.get(node).is_some_and(|parents| {
-                parents
-                    .iter()
-                    .any(|parent| !visit(parent, graph, visiting, visited))
-            }) {
-                return false;
-            }
-            visiting.remove(node);
-            visited.insert(node.to_string());
-            true
-        }
-        let mut visiting = std::collections::HashSet::new();
-        let mut visited = std::collections::HashSet::new();
-        if graph
-            .keys()
-            .any(|node| !visit(node, &graph, &mut visiting, &mut visited))
-        {
-            return Err(SurrealError::Record(
-                "task dependency graph contains a cycle".into(),
-            ));
-        }
-        if !routes.is_empty() {
-            let route_edges = routes
-                .iter()
-                .map(|(from, to, _)| (from.clone(), to.clone()))
-                .collect::<std::collections::HashSet<_>>();
-            if route_edges.len() != routes.len() || route_edges != edge_set {
-                return Err(SurrealError::Record(
-                    "conditional routes must describe every task dependency exactly once".into(),
-                ));
-            }
-        }
-        let owner = owner_id.to_owned();
         let goal = Self::id("goal", goal_id);
+        let prepared =
+            Self::prepare_task_plan_writes(owner_id, &goal, tasks, dependencies, routes)?;
+        let task_ids = prepared.task_ids.clone();
+        let owner = owner_id.to_owned();
         let swarm = Self::id("swarm", swarm_id);
         let revision = Self::id("swarm_plan_revision", revision_id);
         let plan = plan_json.to_owned();
         let reviewer = reviewer.to_owned();
         let note = note.map(str::to_owned);
-        let tasks = tasks.to_vec();
-        let dependencies = dependencies.to_vec();
-        let routes = routes.to_vec();
         let event_id = uuid::Uuid::now_v7().to_string();
         let goal_key = goal_id.to_owned();
         let swarm_key = swarm_id.to_owned();
@@ -3921,7 +3875,7 @@ impl SurrealCoreStore {
         let engine = self.engine.clone();
         self.engine.transaction(move |transaction| {
             let engine = engine.clone();
-            let owner = owner.clone(); let goal = goal.clone(); let swarm = swarm.clone(); let revision = revision.clone(); let plan = plan.clone(); let reviewer = reviewer.clone(); let note = note.clone(); let tasks = tasks.clone(); let dependencies = dependencies.clone(); let routes = routes.clone(); let event_id = event_id.clone(); let goal_key = goal_key.clone(); let swarm_key = swarm_key.clone(); let revision_key = revision_key.clone();
+            let owner = owner.clone(); let goal = goal.clone(); let swarm = swarm.clone(); let revision = revision.clone(); let plan = plan.clone(); let reviewer = reviewer.clone(); let note = note.clone(); let task_ids = task_ids.clone(); let task_rows = prepared.task_rows.clone(); let dependency_rows = prepared.dependency_rows.clone(); let route_rows = prepared.route_rows.clone(); let event_id = event_id.clone(); let goal_key = goal_key.clone(); let swarm_key = swarm_key.clone(); let revision_key = revision_key.clone();
             Box::pin(async move {
                 let mut revision_response = transaction.query("SELECT * FROM $revision WHERE owner_id = $owner AND swarm_id = $swarm AND state = 'pending' LIMIT 1;").bind(("revision", value(revision.clone()))).bind(("owner", value(owner.clone()))).bind(("swarm", value(swarm.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                 let revisions: Vec<SwarmPlanRevisionRecord> = revision_response.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
@@ -3962,9 +3916,9 @@ impl SurrealCoreStore {
                     let mut edges = transaction.query("SELECT in AS source, out AS target FROM task_dep WHERE in IN $ids OR out IN $ids;").bind(("ids", value(existing_ids.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                     let edge_rows: Vec<TaskDependencyIdentity> = edges.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
                     if edge_rows.iter().any(|edge| !existing_ids.contains(&edge.source) || !existing_ids.contains(&edge.target)) { return Err(SurrealError::Record("existing task graph contains links outside the goal".into())); }
-                    transaction.query("DELETE task_dep WHERE in IN $ids OR out IN $ids;").bind(("ids", value(existing_ids.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                    transaction.query("DELETE task_dep WHERE in IN $ids OR out IN $ids RETURN NONE;").bind(("ids", value(existing_ids.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                     transaction
-                        .query("DELETE task WHERE id IN $ids AND owner_id = $owner;")
+                        .query("DELETE task WHERE id IN $ids AND owner_id = $owner RETURN NONE;")
                         .bind(("ids", value(existing_ids)))
                         .bind(("owner", value(owner.clone())))
                         .await
@@ -3977,22 +3931,11 @@ impl SurrealCoreStore {
                         })?;
                 }
                 let declared_ids = serde_json::from_str::<serde_json::Value>(&plan).ok().and_then(|value| value.get("task_ids").cloned()).and_then(|value| serde_json::from_value::<std::collections::HashMap<String, String>>(value).ok()).ok_or_else(|| SurrealError::Record("task plan is missing its stable task identity map".into()))?;
-                if declared_ids.values().cloned().collect::<std::collections::HashSet<_>>() != task_ids || declared_ids.len() != tasks.len() { return Err(SurrealError::Record("task plan identity map does not match its task rows".into())); }
-                let mut task_rows = Vec::with_capacity(tasks.len());
-                for mut task in tasks {
-                    task.id = Self::id("task", &task.record_id);
-                    if dependencies
-                        .iter()
-                        .any(|(dependent, parents)| dependent == &task.record_id && !parents.is_empty())
-                    {
-                        task.state = "waiting_dependency".into();
-                    }
-                    task_rows.push(task);
-                }
+                if declared_ids.values().cloned().collect::<std::collections::HashSet<_>>() != task_ids || declared_ids.len() != task_ids.len() { return Err(SurrealError::Record("task plan identity map does not match its task rows".into())); }
                 engine
                     .transaction_execute_with(
                         transaction,
-                        "FOR $task IN $tasks { CREATE $task.id CONTENT $task; };",
+                        "FOR $task IN $tasks { CREATE $task.id CONTENT $task RETURN NONE; };",
                         vec![("tasks", value(task_rows))],
                     )
                     .await
@@ -4000,20 +3943,11 @@ impl SurrealCoreStore {
                         SurrealError::Query(format!("cannot create approved plan tasks: {error}"))
                     })?;
 
-                let dependency_rows = dependencies
-                    .into_iter()
-                    .flat_map(|(target, parents)| {
-                        parents.into_iter().map(move |source| TaskDependencyWrite {
-                            source: Self::id("task", &source),
-                            target: Self::id("task", &target),
-                        })
-                    })
-                    .collect::<Vec<_>>();
                 if !dependency_rows.is_empty() {
                     engine
                         .transaction_execute_with(
                             transaction,
-                            "FOR $edge IN $edges { RELATE $edge.target->task_dep->$edge.source SET kind = 'depends_on', weight = 1, created_at = time::now(); };",
+                            "FOR $edge IN $edges { RELATE $edge.target->task_dep->$edge.source SET kind = 'depends_on', weight = 1, created_at = time::now() RETURN NONE; };",
                             vec![("edges", value(dependency_rows))],
                         )
                         .await
@@ -4022,30 +3956,11 @@ impl SurrealCoreStore {
                         })?;
                 }
 
-                let route_rows = routes
-                    .into_iter()
-                    .map(|(source, target, condition_json)| {
-                        let record_id = format!(
-                            "route_{}_{}",
-                            uuid::Uuid::now_v7(),
-                            uuid::Uuid::now_v7()
-                        );
-                        TaskRouteWrite {
-                            id: Self::id("task_route", &record_id),
-                            record_id,
-                            owner_id: owner.clone(),
-                            goal_id: goal.clone(),
-                            source_task_id: Self::id("task", &source),
-                            target_task_id: Self::id("task", &target),
-                            condition_json,
-                        }
-                    })
-                    .collect::<Vec<_>>();
                 if !route_rows.is_empty() {
                     engine
                         .transaction_execute_with(
                             transaction,
-                            "FOR $route IN $routes { CREATE $route.id CONTENT { record_id: $route.record_id, owner_id: $route.owner_id, goal_id: $route.goal_id, source_task_id: $route.source_task_id, target_task_id: $route.target_task_id, condition_json: $route.condition_json, resolved: false, taken: NONE, evaluated_at: NONE }; };",
+                            "FOR $route IN $routes { CREATE $route.id CONTENT { record_id: $route.record_id, owner_id: $route.owner_id, goal_id: $route.goal_id, source_task_id: $route.source_task_id, target_task_id: $route.target_task_id, condition_json: $route.condition_json, resolved: false, taken: NONE, evaluated_at: NONE } RETURN NONE; };",
                             vec![("routes", value(route_rows))],
                         )
                         .await
@@ -4053,12 +3968,12 @@ impl SurrealCoreStore {
                             SurrealError::Query(format!("cannot create approved task routes: {error}"))
                         })?;
                 }
-                transaction.query("UPDATE $goal SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner;").bind(("goal", value(goal.clone()))).bind(("plan", value(plan))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
-                transaction.query("UPDATE $revision SET state = 'approved', reviewer = $reviewer, review_note = $note, reviewed_at = time::now() WHERE owner_id = $owner AND state = 'pending';").bind(("revision", value(revision))).bind(("reviewer", value(reviewer.clone()))).bind(("note", crate::engine::optional(note.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                transaction.query("UPDATE $goal SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner RETURN NONE;").bind(("goal", value(goal.clone()))).bind(("plan", value(plan))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                transaction.query("UPDATE $revision SET state = 'approved', reviewer = $reviewer, review_note = $note, reviewed_at = time::now() WHERE owner_id = $owner AND state = 'pending' RETURN NONE;").bind(("revision", value(revision))).bind(("reviewer", value(reviewer.clone()))).bind(("note", crate::engine::optional(note.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                 let mut updated = transaction.query("UPDATE $swarm SET event_seq = event_seq + 1, updated_at = time::now() WHERE owner_id = $owner AND state = 'planning' RETURN AFTER;").bind(("swarm", value(swarm.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                 let updated_swarms: Vec<SwarmRecord> = updated.take(0).map_err(|e| SurrealError::Query(e.to_string()))?; let seq = updated_swarms.first().map(|row| row.event_seq).ok_or_else(|| SurrealError::Record("swarm state changed during approval".into()))?;
                 let mut event = surrealdb::types::Object::new(); event.insert("record_id", value(event_id.clone())); event.insert("owner_id", value(owner)); event.insert("entity_kind", value("swarm")); event.insert("entity_id", value(swarm_key)); event.insert("seq", value(seq)); event.insert("kind", value("swarm.plan_approved")); event.insert("from_state", surrealdb::types::Value::None); event.insert("to_state", surrealdb::types::Value::None); event.insert("actor", value(reviewer)); event.insert("message", crate::engine::optional(note)); event.insert("payload", value(serde_json::json!({"revision_id": revision_key, "version": version, "goal_id": goal_key}).to_string())); event.insert("created_at", value(Datetime::now()));
-                transaction.query("CREATE type::record('workforce_event', $event) CONTENT $event_body;").bind(("event", value(Self::id("workforce_event", &event_id)))).bind(("event_body", surrealdb::types::Value::from(event))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                transaction.query("CREATE type::record('workforce_event', $event) CONTENT $event_body RETURN NONE;").bind(("event", value(Self::id("workforce_event", &event_id)))).bind(("event_body", surrealdb::types::Value::from(event))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                 Ok(())
             })
         }).await

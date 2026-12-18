@@ -9087,6 +9087,7 @@ dependencies = [
  "axum 0.8.9",
  "chrono",
  "phoenix-config",
+ "phoenix-contracts",
  "phoenix-core",
  "phoenix-plugin-sdk",
  "phoenix-storage-surrealdb",

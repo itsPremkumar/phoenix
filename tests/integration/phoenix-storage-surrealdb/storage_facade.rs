@@ -1,6 +1,7 @@
 use phoenix_core::{MessageId, PhoenixError, RunId, ThreadId};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_storage_surrealdb::{MemoryRow, MessageRow, Store, UsageRecord};
+use std::error::Error;
 
 #[test]
 fn facade_is_send_sync_and_cannot_open_a_legacy_file_database() {
@@ -91,6 +92,121 @@ async fn usage_remains_owner_fenced_and_records_the_leaf_model() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn session_usage_dashboard_batches_database_reads_and_preserves_totals(
+) -> Result<(), Box<dyn Error>> {
+    let repositories = SurrealRepositories::open_isolated("dashboard-owner").await?;
+    let owner_id = "dashboard-owner";
+    let store = repositories.store_for_owner(owner_id);
+    let mut expected = Vec::new();
+
+    for index in 0..3 {
+        let thread = ThreadId::new();
+        let thread_id = thread.to_string();
+        let title = format!("dashboard session {index}");
+        let marker = format!("preview marker {index}");
+        store.create_thread(thread, Some(&title), None).await?;
+        let run = RunId::new();
+        store
+            .repositories()
+            .runs
+            .create_run_with_parent(run, thread, "dashboard preview", None)
+            .await?;
+        store
+            .insert_message(&MessageRow {
+                id: format!("dashboard-message-{index}"),
+                thread_id: thread_id.clone(),
+                role: "user".into(),
+                parts: serde_json::json!([{"type": "text", "text": marker.clone()}]).to_string(),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                run_id: None,
+            })
+            .await?;
+
+        let input_tokens = 1000 + index;
+        let output_tokens = 250 + index;
+        let priced_cost = if index == 1 {
+            None
+        } else {
+            Some(12_500 + index)
+        };
+        let record = UsageRecord {
+            id: format!("dashboard-usage-{index}"),
+            ts: chrono::Utc::now().to_rfc3339(),
+            provider: "dashboard-test-provider".into(),
+            model: "dashboard-test-model".into(),
+            run_id: Some(run.to_string()),
+            input_tokens,
+            output_tokens,
+            cached: None,
+            reasoning: None,
+            cost_micros: priced_cost,
+            cost_unknown: priced_cost.is_none(),
+            latency_ms: 10,
+            ok: true,
+            error_kind: None,
+        };
+        repositories
+            .usage
+            .scoped_to(owner_id)
+            .apply_provider_usage(&record, 1)
+            .await?;
+        let cost_micros = match priced_cost {
+            Some(value) => value,
+            None => 0,
+        };
+        expected.push((
+            thread_id,
+            title,
+            marker,
+            input_tokens,
+            output_tokens,
+            cost_micros,
+            priced_cost.is_none(),
+        ));
+    }
+
+    let before_selects = repositories
+        .engine
+        .query_latency_snapshot()
+        .iter()
+        .find(|row| row.statement_kind == "select")
+        .map_or(0, |row| row.count);
+    let dashboard = repositories
+        .usage
+        .scoped_to(owner_id)
+        .dashboard(None, expected.len())
+        .await?;
+    let after_selects = repositories
+        .engine
+        .query_latency_snapshot()
+        .iter()
+        .find(|row| row.statement_kind == "select")
+        .map_or(0, |row| row.count);
+
+    assert_eq!(after_selects.saturating_sub(before_selects), 3);
+    assert_eq!(dashboard.sessions.len(), expected.len());
+    for (thread_id, title, marker, input_tokens, output_tokens, cost_micros, cost_unknown) in
+        expected
+    {
+        let session = dashboard
+            .sessions
+            .iter()
+            .find(|session| session.thread_id == thread_id)
+            .ok_or_else(|| std::io::Error::other("dashboard omitted a session"))?;
+        assert_eq!(session.title.as_deref(), Some(title.as_str()));
+        assert!(session.text.contains(&marker));
+        assert_eq!(session.input_tokens, input_tokens);
+        assert_eq!(session.output_tokens, output_tokens);
+        assert_eq!(session.cost_micros, cost_micros);
+        assert_eq!(session.cost_unknown, cost_unknown);
+    }
+    Ok(())
 }
 
 #[tokio::test]

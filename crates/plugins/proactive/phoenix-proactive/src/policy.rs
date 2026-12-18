@@ -381,11 +381,17 @@ impl<'a> GatePolicy<'a> {
             return false;
         };
         let minute_of_day = now.time().num_seconds_from_midnight() / 60;
-        if start <= end {
-            minute_of_day >= start && minute_of_day < end
-        } else {
-            minute_of_day >= start || minute_of_day < end
-        }
+        in_quiet_window(start, end, minute_of_day)
+    }
+}
+
+/// True when `minute_of_day` falls inside the half-open quiet window
+/// `[start, end)`, wrapping across midnight when `start > end`.
+pub fn in_quiet_window(start: u32, end: u32, minute_of_day: u32) -> bool {
+    if start <= end {
+        minute_of_day >= start && minute_of_day < end
+    } else {
+        minute_of_day >= start || minute_of_day < end
     }
 }
 

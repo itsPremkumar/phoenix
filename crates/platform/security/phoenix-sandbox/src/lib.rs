@@ -1,3 +1,4 @@
+mod bot;
 mod denial;
 mod detect;
 pub mod linux;
@@ -11,9 +12,10 @@ pub use phoenix_sandbox_proxy::proxy;
 #[cfg(windows)]
 pub mod windows;
 
+pub use bot::{BotSandboxPolicies, SandboxRefusal};
 pub use denial::{classify_denial, SandboxDenial};
 pub use detect::{backend_available, detect, SandboxBackend, SandboxCapability};
-pub use policy::{ProxySettings, SandboxPolicy, SandboxScope};
+pub use policy::{ProxySettings, SandboxAction, SandboxPolicy, SandboxRefusalReason, SandboxScope};
 pub use state::{phoenix_home, state_path};
 pub use wrap::{wrap_command, SandboxCommand};
 
