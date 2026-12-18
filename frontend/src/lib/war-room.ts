@@ -141,7 +141,13 @@ function mapRecordToRun(
       }));
       return {
         name: stageName,
-        status: mapRoomState(record.state),
+        // The stored-room route records contributions (author, stance, round,
+        // time) and the room's own state - never a per-round verdict. Stamping
+        // the room's state on every round claimed an outcome for rounds nobody
+        // measured: a closed room made every old round read "succeeded", an
+        // open one made them all read "running". The room state stays on the
+        // run header where it belongs.
+        status: "not reported",
         budget: {},
         receipts,
         quorum: null,

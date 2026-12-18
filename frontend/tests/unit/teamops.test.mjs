@@ -93,19 +93,104 @@ test("swarm actions and message helpers use encoded swarm ids and bounded routes
   const calls = [];
   setHttpHandler((path, method, payload) => {
     calls.push({ path, method, payload });
-    if (path.endsWith("/messages") && method === "GET") return { messages: [] };
+    if (path.endsWith("/messages") && method === "GET") return { data: [] };
+    if (path.endsWith("/messages")) return { data: { id: "m1", from_bot: "b1", content: "note" } };
     return undefined;
   });
   await teamops.swarmAction("swm/a", "run-async");
   await teamops.swarmMessages("swm/a", "results");
-  await teamops.publishSwarmMessage("swm/a", { content: "note", topic: "results" });
+  const posted = await teamops.publishSwarmMessage("swm/a", { from: "b1", content: "note", topic: "results" });
   assert.deepEqual(calls.map((call) => [call.method, call.path]), [
     ["POST", "/swarms/swm%2Fa/run-async"],
     ["GET", "/swarms/swm%2Fa/messages?topic=results"],
     ["POST", "/swarms/swm%2Fa/messages"],
   ]);
-  assert.equal(calls[2].payload.sender, "operator");
-  assert.equal(calls[2].payload.kind, "observation");
+  // `SwarmMessageRequest` reads `from` + `message` and denies unknown fields;
+  // the old {topic, sender, kind, content, task_id} body never deserialized.
+  assert.deepEqual(calls[2].payload, { from: "b1", message: "note", topic: "results" });
+  assert.equal(posted.id, "m1");
+  assert.equal(posted.fromBot, "b1");
+});
+
+test("blackboard rows map the route's real fields, not the old invented ones", async () => {
+  setHttpHandler(() => ({
+    data: [
+      {
+        id: "msg-1",
+        swarm_id: "swm-1",
+        topic: "general",
+        from_bot: "architect",
+        to_bot: "coder",
+        kind: "message",
+        content: "please review",
+        payload: { n: 1 },
+        correlation_id: "corr-1",
+        status: "unread",
+        read_at: null,
+        acked_at: null,
+        created_at: "2026-10-01T09:00:00+00:00",
+      },
+    ],
+  }));
+  const [row] = await teamops.swarmMessages("swm-1");
+  assert.deepEqual(row, {
+    id: "msg-1",
+    swarmId: "swm-1",
+    topic: "general",
+    fromBot: "architect",
+    toBot: "coder",
+    kind: "message",
+    content: "please review",
+    correlationId: "corr-1",
+    status: "unread",
+    readAt: null,
+    ackedAt: null,
+    createdAt: "2026-10-01T09:00:00+00:00",
+  });
+  // The keys the section used to read do not exist on the row: they must be
+  // absent, never rendered as the literal "#undefined".
+  assert.equal(row.message_id, undefined);
+  assert.equal(row.sender, undefined);
+  assert.equal(row.sequence, undefined);
+});
+
+test("swarmLeader reads the leader route that actually answers", async () => {
+  const calls = [];
+  setHttpHandler((path, method) => {
+    calls.push({ path, method });
+    return { swarm_id: "swm/1", leader: "architect" };
+  });
+  const leader = await teamops.swarmLeader("swm/1");
+  assert.deepEqual(calls, [{ path: "/swarms/swm%2F1/leader", method: "GET" }]);
+  assert.deepEqual(leader, { swarmId: "swm/1", leader: "architect" });
+  setHttpHandler(() => ({ swarm_id: "swm-1", leader: null }));
+  assert.deepEqual(await teamops.swarmLeader("swm-1"), { swarmId: "swm-1", leader: null });
+});
+
+test("listJobs reads metadata.title and tones every terminal state", async () => {
+  setHttpHandler(() => [
+    {
+      job_id: "job-1",
+      status: "failed",
+      exit_code: 1,
+      error: "executable not found",
+      metadata: { title: "Reindex the store", priority: "normal", tags: [] },
+    },
+  ]);
+  const [job] = await teamops.listJobs();
+  assert.equal(job.id, "job-1");
+  assert.equal(job.title, "Reindex the store", "the server has no kind; its display name is metadata.title");
+  assert.equal(job.status, "failed");
+  assert.equal(job.error, "executable not found");
+  assert.equal(teamops.jobStatusTone("failed"), "red");
+  assert.equal(teamops.jobStatusTone("timed_out"), "amber");
+  assert.notEqual(teamops.jobStatusTone("failed"), teamops.jobStatusTone("queued"));
+  assert.equal(teamops.jobStatusTone("running"), "blue");
+  assert.equal(teamops.jobStatusTone("completed"), "green");
+
+  setHttpHandler(() => [{ job_id: "job-2", status: "queued", metadata: {} }]);
+  const [untitled] = await teamops.listJobs();
+  assert.equal(untitled.title, "Background job", "the server's own default, never a blank line");
 });
 
 // Every lifecycle verb must land on a route segment the Gateway really mounts.

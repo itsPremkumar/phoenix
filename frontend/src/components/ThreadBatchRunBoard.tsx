@@ -5,6 +5,13 @@ import { batchItems, listBatches, type Batch, type BatchItem } from "@/lib/batch
 
 const ACTIVE_BATCH_STATES = new Set(["queued", "running", "cancelling"]);
 
+/**
+ * How many batches the inline board renders. The list is capped to keep the
+ * chat transcript readable, and the cap is disclosed with the real total so a
+ * truncated list never reads as the whole one.
+ */
+const MAX_BOARD_BATCHES = 3;
+
 function isActiveBatch(batch: Batch): boolean {
   return ACTIVE_BATCH_STATES.has(batch.status.toLowerCase());
 }
@@ -15,6 +22,8 @@ export function ThreadBatchRunBoard(props: {
   onOpenTeamOps?: () => void;
 }) {
   const [batches, setBatches] = useState<Batch[]>([]);
+  /** The server's batch count for the last successful read; the board shows a slice of it. */
+  const [batchTotal, setBatchTotal] = useState<number | null>(null);
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
   const [itemsByBatch, setItemsByBatch] = useState<Record<string, BatchItem[]>>({});
   const [itemErrors, setItemErrors] = useState<Record<string, string | null>>({});
@@ -61,7 +70,8 @@ export function ThreadBatchRunBoard(props: {
     try {
       const result = await listBatches(threadId);
       if (threadIdRef.current !== threadId) return;
-      setBatches(result.slice(0, 3));
+      setBatches(result.slice(0, MAX_BOARD_BATCHES));
+      setBatchTotal(result.length);
       hasActiveRef.current = result.some(isActiveBatch);
       hasErrorRef.current = false;
       setError(null);
@@ -96,6 +106,7 @@ export function ThreadBatchRunBoard(props: {
 
   useEffect(() => {
     setBatches([]);
+    setBatchTotal(null);
     setExpandedBatchId(null);
     expandedBatchRef.current = null;
     setItemsByBatch({});
@@ -140,6 +151,11 @@ export function ThreadBatchRunBoard(props: {
       {error && (
         <p role="status" className="mt-1 text-[11px] text-amber-600">
           The batch list could not be refreshed ({error}); shown rows are the last read state.
+        </p>
+      )}
+      {batchTotal !== null && batchTotal > batches.length && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Showing {batches.length} of {batchTotal} batches; the rest are in Team Ops.
         </p>
       )}
       {batches.map((batch) => {

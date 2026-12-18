@@ -145,6 +145,26 @@ test("contributeToWarRoom posts the draft and reports the quorum outcome", async
   assert.deepEqual(receipt, { id: "c1", round: 2, agreed: false, roomState: "open" });
 });
 
+test("a round badge reports no per-round status instead of stamping the room's state", async () => {
+  // The stored-room route records contributions (author, stance, round, time)
+  // and the room's own state - never a per-round verdict. A closed room used
+  // to stamp every round "succeeded", an open one stamped them all "running".
+  setHttpHandler(() => ({
+    data: roomRecord("room-1", "closed"),
+    contributions: [
+      { id: "c1", author: "alice", stance: "supports", body: "yes", round: 1 },
+      { id: "c2", author: "bob", stance: "opposes", body: "no", round: 2 },
+    ],
+    tally: { supports: 1, opposes: 1, unsure: 0 },
+  }));
+  const run = await client.fetchWarRoom("room-1");
+  assert.equal(run.status, "succeeded", "the room's own state stays on the run header");
+  assert.deepEqual(run.stages.map((stage) => stage.name), ["round_1", "round_2"]);
+  for (const stage of run.stages) {
+    assert.equal(stage.status, "not reported", "no per-round verdict exists on the wire");
+  }
+});
+
 test("closeWarRoom posts the close route and maps the closed record", async () => {
   let seen = null;
   setHttpHandler((path, method) => {

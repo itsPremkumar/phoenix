@@ -462,7 +462,7 @@ export interface HarnessBudgets {
   durability: string | null;
 }
 
-/** `POST /candidates/{id}/approve`'s confirmation. */
+/** The promotion panel's Approve confirmation (a real activation). */
 export interface HarnessApprovalReceipt {
   approved: boolean | null;
   bundle_id: string | null;
@@ -819,27 +819,111 @@ export interface HarnessStatus {
   active_bundle: HarnessStatusActiveBundle | null;
 }
 
-/** Map a run receipt (`start` / `resume`). Pure; exported for tests. */
+/**
+ * Map a run receipt (`start` / `resume`). Pure; exported for tests.
+ *
+ * `create_run` and `resume_run` answer with the run-control ledger record
+ * itself (`record_json` / `record_with_events_json`: `{id, collection, state,
+ * version, body, created_at, updated_at, events?}`), and the already-cancelled
+ * no-op answers `{run_id, state, changed}`. Nothing is nested under `run`, and
+ * no `resumable` / `next_stage` / `durability` key is sent - those stay null
+ * (not reported) rather than being invented.
+ */
 export function mapRunReceipt(raw: unknown): HarnessRunReceipt {
   const r = rec(raw);
-  const run = rec(r.run);
+  const body = rec(r.body);
   return {
-    run_id: optStr(run.run_id),
-    stage: optStr(run.stage),
+    run_id: optStr(body.run_id) ?? optStr(r.run_id) ?? optStr(r.id),
+    stage: optStr(r.state),
     resumable: optBool(r.resumable),
     next_stage: optStr(r.next_stage),
     durability: optStr(r.durability),
   };
 }
 
-/** Map a cancel receipt. Pure; exported for tests. */
+/**
+ * Map a cancel receipt. Pure; exported for tests.
+ *
+ * The route applies the cancellation to the ledger record immediately (there
+ * is no deferred request flag), so `applied_at_next_boundary` is not reported
+ * and stays null. The no-op answer `{run_id, state, changed: false}` is
+ * disclosed as "already cancelled" instead of reading like a fresh cancel.
+ */
 export function mapCancelReceipt(raw: unknown): HarnessCancelReceipt {
   const r = rec(raw);
+  const body = rec(r.body);
+  const state = optStr(r.state);
+  const changed = optBool(r.changed);
+  const reason = optStr(body.cancel_reason);
+  const note =
+    changed === false
+      ? "The run-control record was already cancelled; nothing changed."
+      : state === "cancelled"
+        ? reason === null
+          ? "The run-control record is now cancelled."
+          : `The run-control record is now cancelled (reason: ${reason}).`
+        : null;
   return {
     ...mapRunReceipt(raw),
-    cancel_requested: optBool(r.cancel_requested),
+    cancel_requested: state === "cancelled" ? true : null,
     applied_at_next_boundary: optBool(r.applied_at_next_boundary),
-    note: optStr(r.note),
+    note,
+  };
+}
+
+/**
+ * Map an activation receipt. Pure; exported for tests.
+ *
+ * `activate` answers `{active, previous}` after a swap, or
+ * `{active, changed: false}` when that bundle was already active.
+ */
+export function mapActivationReceipt(raw: unknown): HarnessActivationReceipt {
+  const r = rec(raw);
+  const active = optStr(r.active);
+  const previous = optStr(r.previous);
+  const changed = optBool(r.changed);
+  return {
+    activated: active === null ? null : changed === false ? false : true,
+    bundle_id: active,
+    previous_bundle_id: previous,
+    note:
+      changed === false
+        ? "This bundle was already active; the pointer did not change."
+        : previous === null
+          ? `The active pointer now points at ${active ?? "the requested bundle"} (it had no previous bundle).`
+          : `The active pointer moved from ${previous} to ${active ?? "the requested bundle"}.`,
+  };
+}
+
+/** Map a rollback receipt (`{active, rolled_back_from}`). Pure; exported for tests. */
+export function mapRollbackReceipt(raw: unknown): HarnessRollbackReceipt {
+  const r = rec(raw);
+  const active = optStr(r.active);
+  const from = optStr(r.rolled_back_from);
+  return {
+    rolled_back: active === null ? null : true,
+    restored_bundle_id: active,
+    from_bundle_id: from,
+    note: active === null ? null : `The active pointer was restored to ${active}${from === null ? "" : ` from ${from}`}.`,
+  };
+}
+
+/**
+ * Map a rejection receipt. Pure; exported for tests.
+ *
+ * `reject_candidate` answers with the candidate's own ledger record
+ * (`{id, collection, state, version, body, created_at, updated_at}`). There is
+ * no separate bundle promotion state in it, so the candidate's state is shown
+ * verbatim under `promotion_state` and the bundle id comes from the body.
+ */
+export function mapRejectionReceipt(raw: unknown): HarnessRejectionReceipt {
+  const r = rec(raw);
+  const body = rec(r.body);
+  const state = optStr(r.state);
+  return {
+    rejected: state === null ? null : state === "rejected",
+    bundle_id: optStr(body.bundle_id),
+    promotion_state: state,
   };
 }
 
@@ -1218,50 +1302,76 @@ export async function fetchHarnessPromotions(): Promise<HarnessPromotionHistory>
 }
 
 /**
- * `POST /harness/candidates/{id}/approve` — record an operator approval.
+ * The promotion panel's Approve: `POST /harness/active/{id}/activate`.
  *
- * The server refuses with `409 harness_promotion_gates_unmet` when any
- * substantive gate is unmet, and with `422 harness_unexpected_approvals` when
- * a granted kind is not pending; both render verbatim. An approval is
- * *recorded, not applied* — activation stays a separate explicit step.
+ * The `/candidates/{id}/approve` route this used to call is backed by the
+ * `harness_candidate` collection, which no route creates, and it was handed a
+ * BUNDLE id - so it 404'd for every row the panel can select. Worse, its
+ * handler promotes the bundle and rewrites the active pointer, while the copy
+ * claimed an approval was "recorded, not applied". The bundle's real
+ * promotion route is activation, and this receipt says exactly that: the
+ * pointer was swapped.
+ *
+ * `approvals` stays in the signature because the panel renders the
+ * privileged-kind checkboxes; the activation route records no approvals, so
+ * they are validated locally and the note discloses they were not applied.
  */
 export async function approveHarnessCandidate(bundleId: string, options: { reason?: string; approvals?: string[] } = {}): Promise<HarnessApprovalReceipt> {
   const reason = options.reason ?? "";
   assertReason(reason);
   const approvals = options.approvals ?? [];
   assertApprovalKinds(approvals);
-  const raw = rec(await send<unknown>(`/harness/candidates/${encodeURIComponent(bundleId)}/approve`, "POST", { reason, approvals }));
-  return { approved: optBool(raw.approved), bundle_id: optStr(raw.bundle_id), note: optStr(raw.note) };
+  const payload: Rec = {};
+  if (reason !== "") payload.reason = reason;
+  const raw = rec(await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/activate`, "POST", payload));
+  const activation = mapActivationReceipt(raw);
+  const applied =
+    activation.bundle_id === null
+      ? "The server answered without an active bundle id; the pointer state was not reported."
+      : activation.activated === false
+        ? `No approval was recorded and nothing changed: ${activation.bundle_id} was already active.`
+        : activation.previous_bundle_id === null
+          ? `Promotion applied, not merely recorded: the active pointer now points at ${activation.bundle_id}.`
+          : `Promotion applied, not merely recorded: the active pointer moved from ${activation.previous_bundle_id} to ${activation.bundle_id}.`;
+  const note = [
+    applied,
+    approvals.length > 0
+      ? `The approvals ${approvals.join(", ")} were ignored: activation records no approvals.`
+      : "",
+  ]
+    .filter((part) => part !== "")
+    .join(" ");
+  return {
+    approved: activation.activated,
+    bundle_id: activation.bundle_id ?? bundleId,
+    note,
+  };
 }
 
-/** `POST /harness/candidates/{id}/reject` — record a rejection; pointer untouched. */
+/** `POST /harness/candidates/{id}/reject` - record a rejection; pointer untouched. */
 export async function rejectHarnessCandidate(bundleId: string, reason?: string): Promise<HarnessRejectionReceipt> {
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = { reason: reason ?? "" };
-  const raw = rec(await send<unknown>(`/harness/candidates/${encodeURIComponent(bundleId)}/reject`, "POST", payload));
-  return { rejected: optBool(raw.rejected), bundle_id: optStr(raw.bundle_id), promotion_state: optStr(raw.promotion_state) };
+  return mapRejectionReceipt(
+    await send<unknown>(`/harness/candidates/${encodeURIComponent(bundleId)}/reject`, "POST", payload),
+  );
 }
 
 /**
- * `POST /harness/active/{id}/activate` — atomic pointer swap to a fully gated
- * bundle. Every unmet gate refuses with its own words; this client never
- * decides that a gate passes.
+ * `POST /harness/active/{id}/activate` - atomic pointer swap. Every unmet gate
+ * refuses with its own words; this client never decides that a gate passes.
  */
 export async function activateHarnessBundle(bundleId: string, reason?: string): Promise<HarnessActivationReceipt> {
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = {};
   if (reason !== undefined && reason !== "") payload.reason = reason;
-  const raw = rec(await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/activate`, "POST", payload));
-  return {
-    activated: optBool(raw.activated),
-    bundle_id: optStr(raw.bundle_id),
-    previous_bundle_id: optStr(raw.previous_bundle_id),
-    note: optStr(raw.note),
-  };
+  return mapActivationReceipt(
+    await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/activate`, "POST", payload),
+  );
 }
 
 /**
- * `POST /harness/active/{id}/rollback` — restore the pointer's previous
+ * `POST /harness/active/{id}/rollback` - restore the pointer's previous
  * known-good bundle. `bundleId` must be the pointer's *current* bundle; any
  * other id refuses with the server's own sentence.
  */
@@ -1269,40 +1379,48 @@ export async function rollbackHarnessBundle(bundleId: string, reason?: string): 
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = {};
   if (reason !== undefined && reason !== "") payload.reason = reason;
-  const raw = rec(await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/rollback`, "POST", payload));
-  return {
-    rolled_back: optBool(raw.rolled_back),
-    restored_bundle_id: optStr(raw.restored_bundle_id),
-    from_bundle_id: optStr(raw.from_bundle_id),
-    note: optStr(raw.note),
-  };
+  return mapRollbackReceipt(
+    await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/rollback`, "POST", payload),
+  );
 }
 
-/** `GET /harness/budgets` — the measured ledger plus the ceilings it is measured against. */
+/**
+ * `GET /harness/budgets` - the recorded budget, or why none is enforced.
+ *
+ * The route answers `{configured: true, budget: <body>, record: <ledger
+ * record>}` or `{configured: false, reason, runs, detail}`. It sends no
+ * `ceilings`/`ledger`/`unreadable`/`complete`/`measured_model_calls` keys, so
+ * those stay null (not reported); the budget body is projected as the
+ * ceilings, and every other key the route sent is kept in the note rather
+ * than dropped.
+ */
 export async function fetchHarnessBudgets(query: HarnessBudgetQuery = {}): Promise<HarnessBudgets> {
   const raw = rec(await get<unknown>(buildBudgetsPath(query)));
+  const configured = optBool(raw.configured);
+  const record = optRecord(raw.record);
+  const notes: string[] = [];
+  if (configured === false) {
+    notes.push(optStr(raw.reason) ?? "No harness budget is recorded for this owner.");
+    const runs = optNum(raw.runs);
+    if (runs !== null) notes.push(`${runs} run-control record(s) are stored.`);
+    const detail = optStr(raw.detail);
+    if (detail !== null) notes.push(detail);
+  } else if (configured === true) {
+    const version = record === null ? null : optNum(record.version);
+    const updated = record === null ? null : optStr(record.updated_at);
+    notes.push(
+      `A harness budget is recorded${version === null ? "" : ` at version ${version}`}${updated === null ? "" : ` (updated ${updated})`}.`,
+    );
+  }
   return {
-    ceilings: optRecord(raw.ceilings),
-    ledger: Array.isArray(raw.ledger)
-      ? raw.ledger.map((row) => {
-          const b = rec(row);
-          return {
-            run_id: optStr(b.run_id),
-            stage: optStr(b.stage),
-            model: optStr(b.model),
-            input_tokens: optNum(b.input_tokens),
-            output_tokens: optNum(b.output_tokens),
-            cost_usd: optNum(b.cost_usd),
-            elapsed_ms: optNum(b.elapsed_ms),
-            recorded_at: optStr(b.recorded_at),
-            ceilings: optRecord(b.ceilings),
-          };
-        })
-      : null,
-    unreadable: optStrs(raw.unreadable),
-    complete: optBool(raw.complete),
-    measured_model_calls: optNum(raw.measured_model_calls),
-    note: optStr(raw.note),
-    durability: optStr(raw.durability),
+    // The stored budget body is the ceilings; when no budget is recorded the
+    // route sends no caps and null says exactly that.
+    ceilings: optRecord(raw.budget),
+    ledger: null,
+    unreadable: null,
+    complete: null,
+    measured_model_calls: null,
+    note: notes.length === 0 ? null : notes.join(" "),
+    durability: null,
   };
 }

@@ -318,6 +318,44 @@ export function swarmLeaderView(detail: unknown): SwarmLeaderView {
   };
 }
 
+/**
+ * The `GET /api/swarms/{id}/leader` answer as the panel hands it in.
+ *
+ * `leader` is the active member's bot id, or null when the server named none;
+ * `error` carries the reason when the read itself failed. Both null would mean
+ * the route was not read at all, so the caller always sends one or the other.
+ */
+export interface SwarmLeaderRouteRead {
+  leader: string | null;
+  error: string | null;
+}
+
+/**
+ * Fold the leader route into the election view.
+ *
+ * `metrics.leader_election` is the only place the election details (method,
+ * score, reason) live, and this Gateway does not send it. The leader itself is
+ * served by its own route, so an absent metrics block is not evidence that no
+ * leader exists - without this, the panel said "no leader election reported"
+ * while `/leader` answered with a name.
+ */
+function withLeaderRoute(election: SwarmLeaderView, route: SwarmLeaderRouteRead | null | undefined): SwarmLeaderView {
+  if (election.leader !== null || route === null || route === undefined) return election;
+  if (route.error !== null) {
+    return { ...election, note: `the leader could not be read: ${route.error}` };
+  }
+  if (route.leader !== null) {
+    return {
+      leader: route.leader,
+      note: "named by GET /leader; the election details were not reported",
+      method: null,
+      score: null,
+      reason: null,
+    };
+  }
+  return { ...election, note: "no leader election reported by the server; GET /leader named no active member" };
+}
+
 export interface SwarmTeamView {
   assigned: number | null;
   unassigned: number | null;
@@ -480,6 +518,7 @@ export interface SwarmStructureView {
 export function swarmStructureView(
   detail: unknown,
   events: unknown,
+  leaderRoute?: SwarmLeaderRouteRead | null,
 ): SwarmStructureView {
   const tasksRaw = has(detail, "tasks") ? (detail as Record<string, unknown>).tasks : undefined;
   const tasks = swarmTaskRows(tasksRaw);
@@ -487,7 +526,7 @@ export function swarmStructureView(
 
   return {
     tasks,
-    leader: swarmLeaderView(detail),
+    leader: withLeaderRoute(swarmLeaderView(detail), leaderRoute),
     team: swarmTeamView(detail),
     events: events_,
     taskReadNote:

@@ -6,8 +6,8 @@ import {
   listGroups, createGroup, groupMessages, startGroupRun, listSwarms, createSwarm, hasRefreshableSwarms,
   swarmAction, swarmMessages, publishSwarmMessage, SWARM_MESSAGE_WINDOW,
   swarmProgress, swarmProgressLabel, isRestartRecoverable,
-  swarmDetails, swarmEvents, swarmMetrics,
-  type Swarm, type SwarmAction, type SwarmMessage, type SwarmCostProjection, listMcpTasks, listJobs, cancelJob,
+  swarmDetails, swarmEvents, swarmMetrics, swarmLeader,
+  type Swarm, type SwarmAction, type SwarmMessage, type SwarmCostProjection, type Job, jobStatusTone, listMcpTasks, listJobs, cancelJob,
   companyStatus, executiveDigest, companyKpis, listWorkers,
   orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents,
   type WorkerFleet, type WorkerLiveness, type KillSwitchState,
@@ -1316,7 +1316,7 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
    * swarm's verbs disable while it is set because the guard refuses them.
    */
   const [busySwarm, setBusySwarm] = useState<string | null>(null);
-  const [jobs, setJobs] = useState<Array<{ id: string; kind: string; status: string }>>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
   const [mcpTasks, setMcpTasks] = useState<Array<Record<string, unknown>>>([]);
   const [digest, setDigest] = useState("");
   const [kpis, setKpis] = useState<Array<Record<string, unknown>>>([]);
@@ -1885,7 +1885,12 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
                     </Btn>
                   ))}
                 </div>
-                {openSwarmBoard === s.id && <SwarmMessagesPanel swarmId={s.id} />}
+                {openSwarmBoard === s.id && (
+                  <SwarmMessagesPanel
+                    swarmId={s.id}
+                    bots={(workerFleet?.workers ?? []).map((worker) => ({ id: worker.id, name: worker.name }))}
+                  />
+                )}
                 {openSwarmStructure === s.id && <SwarmStructurePanel swarmId={s.id} />}
               </div>
               );
@@ -1924,13 +1929,18 @@ export function TeamOpsSection(props: { threadId: string | null; mcpTasksAvailab
           ) : jobs.length === 0 ? (
             <EmptyState title="No background jobs" hint="Jobs are created by the server for long operations." />
           ) : (
-            jobs.map((j) => (
-              <div key={j.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
+            jobs.map((j, index) => (
+              <div key={`${j.id}-${index}`} className="rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-mono truncate">{j.id}</p>
-                  <p className="text-xs text-muted-foreground">{j.kind}</p>
+                  <p className="text-xs font-mono truncate">{j.id || "id not reported by the server"}</p>
+                  {/* The server has no `kind`: the display name is metadata.title. */}
+                  <p className="text-xs text-muted-foreground">
+                    {j.title}
+                    {j.kind ? ` · ${j.kind}` : ""}
+                  </p>
+                  {j.error && <p className="text-xs text-destructive break-words">{j.error}</p>}
                 </div>
-                <Badge tone={j.status === "running" ? "blue" : "gray"}>{j.status}</Badge>
+                <Badge tone={jobStatusTone(j.status)}>{j.status}</Badge>
                 {/* Icon-only with neither `title` nor an accessible name: a
                     screen reader announced "button" for a destructive action.
                     `Btn` forwards `title` but not `aria-label`, so the name is
@@ -2065,10 +2075,14 @@ function SwarmStructurePanel(props: { swarmId: string }) {
     // All reads start together and settle independently. `Promise.allSettled`
     // rather than `all`, because a swarm whose event log 404s still has a DAG
     // worth showing.
-    const [detail, events, metrics] = await Promise.allSettled([
+    // The leader is its own route: the metrics payload carries no election
+    // block, so "no leader reported" from it alone was a claim about a read
+    // that never happened.
+    const [detail, events, metrics, leader] = await Promise.allSettled([
       swarmDetails(props.swarmId),
       swarmEvents(props.swarmId),
       swarmMetrics(props.swarmId),
+      swarmLeader(props.swarmId),
     ]);
     setDetailError(detail.status === "rejected" ? errMsg(detail.reason) : null);
     setEventsError(events.status === "rejected" ? errMsg(events.reason) : null);
@@ -2103,6 +2117,9 @@ function SwarmStructurePanel(props: { swarmId: string }) {
         // `undefined` (not `[]`) on failure, so the view reports "could not be
         // read" instead of "the server reported no events".
         events.status === "fulfilled" ? events.value : undefined,
+        leader.status === "fulfilled"
+          ? { leader: leader.value.leader, error: null }
+          : { leader: null, error: errMsg(leader.reason) },
       ),
     );
     setLoading(false);
@@ -2300,11 +2317,12 @@ function SwarmStructurePanel(props: { swarmId: string }) {
   );
 }
 
-function SwarmMessagesPanel(props: { swarmId: string }) {
+function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; name: string }> }) {
   const [messages, setMessages] = useState<SwarmMessage[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState("");
+  const [sender, setSender] = useState("");
   const [postError, setPostError] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
 
@@ -2328,10 +2346,13 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
 
   const post = async () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || !sender) return;
     setPosting(true);
     try {
-      await publishSwarmMessage(props.swarmId, { content: text, topic: "general" });
+      // The route attributes every message to a bot it can resolve (`from`)
+      // and reads the body as `message`; the draft is cleared only after the
+      // POST answered, so a refusal never looks like a sent message.
+      await publishSwarmMessage(props.swarmId, { from: sender, content: text, topic: "general" });
       setDraft("");
       setPostError(null);
       await load();
@@ -2354,12 +2375,14 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
       >
         <>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
-            {messages.map((m) => (
-              <div key={m.message_id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
+            {messages.map((m, index) => (
+              <div key={m.id || `${index}-${m.createdAt ?? ""}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
                 <p className="font-semibold">
-                  {m.sender}
-                  <span className="font-normal text-muted-foreground"> · {m.topic} · #{m.sequence}</span>
-                  {rowStamp(m.created_at)}
+                  {m.fromBot ?? "sender not reported"}
+                  {m.toBot ? <span className="font-normal text-muted-foreground"> → {m.toBot}</span> : null}
+                  {m.topic ? <span className="font-normal text-muted-foreground"> · {m.topic}</span> : null}
+                  {m.kind ? <span className="font-normal text-muted-foreground"> · {m.kind}</span> : null}
+                  {rowStamp(m.createdAt)}
                 </p>
                 <p className="whitespace-pre-wrap break-words">{m.content}</p>
               </div>
@@ -2371,6 +2394,29 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
         </>
       </StateBoundary>
       {postError && <ErrorBox message={"Could not post: " + postError} onRetry={post} />}
+      {props.bots.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          No bot identity is available to post as: the route attributes every message to an existing bot
+          (<span className="font-mono">from</span>), and no bots were read.
+        </p>
+      ) : (
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Post as
+          <select
+            value={sender}
+            onChange={(e) => setSender(e.target.value)}
+            className={inputCls}
+            aria-label={"Bot to post as on swarm " + props.swarmId}
+          >
+            <option value="">choose a bot…</option>
+            {props.bots.map((bot, index) => (
+              <option key={bot.id || bot.name || index} value={bot.id || bot.name}>
+                {bot.name || bot.id || "unnamed bot"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="flex gap-2">
         <input
           value={draft}
@@ -2380,7 +2426,7 @@ function SwarmMessagesPanel(props: { swarmId: string }) {
           className={inputCls}
           aria-label={"Post to the blackboard of swarm " + props.swarmId}
         />
-        <Btn onClick={post} disabled={posting || !draft.trim()}>
+        <Btn onClick={post} disabled={posting || !draft.trim() || !sender}>
           <Send className="size-3.5" /> Post
         </Btn>
       </div>

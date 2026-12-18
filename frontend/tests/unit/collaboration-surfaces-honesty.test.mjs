@@ -764,11 +764,17 @@ const LUCIDE = pathToFileURL(
 const a11yUrl = toUrl(
   "export function useFocusTrap() {} export function useScrollLock() {}",
 );
+// ui.tsx renders the shared tab pill from primitives/Tabs; this suite does
+// not exercise the strip, so the import only has to resolve.
+const tabsUrl = toUrl(
+  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
+);
 
 const uiUrl = toUrl(
   transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
+    .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
     .replace(
       /from\s+"react\/jsx-runtime"/,
       `from "${resolveUrl("react/jsx-runtime")}"`,
@@ -1627,9 +1633,11 @@ test("the group auto-run control was already guarded, and stays guarded", () => 
   );
 });
 
-test("the swarm blackboard already had a post lock and an honest empty state", () => {
+test("the swarm blackboard keeps its post lock, sender gate and honest empty state", () => {
   const code = codeOnly(teamopsSrc);
-  assert.match(code, /disabled=\{posting \|\| !draft\.trim\(\)\}/);
+  // The route attributes every message to a bot, so a post also needs a
+  // chosen sender - the lock alone was not the whole guard.
+  assert.match(code, /disabled=\{posting \|\| !draft\.trim\(\) \|\| !sender\}/);
   assert.match(code, /Blackboard unavailable: /);
   assert.match(code, /No messages on this swarm blackboard yet/);
   assert.match(code, /setPosting\(false\)/);

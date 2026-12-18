@@ -27,8 +27,16 @@ test("batch progress polls only while work is active or the last read failed", (
 
 test("a failed refresh preserves rows and is visibly distinguished from an empty list", () => {
   const component = read("../../src/components/ThreadBatchRunBoard.tsx");
-  assert.ok(component.includes("setBatches(result.slice(0, 3))"));
   assert.ok(component.includes("setError(cause instanceof Error ? cause.message : String(cause))"));
   assert.ok(component.includes("shown rows are the last read state"));
   assert.ok(component.includes("loaded && batches.length === 0 && !error"));
+});
+
+test("the batch cap is disclosed with the real total instead of silently slicing", () => {
+  const component = read("../../src/components/ThreadBatchRunBoard.tsx");
+  assert.ok(component.includes("const MAX_BOARD_BATCHES = 3;"));
+  assert.ok(component.includes("setBatches(result.slice(0, MAX_BOARD_BATCHES))"));
+  assert.ok(component.includes("setBatchTotal(result.length)"));
+  assert.match(component, /Showing \{batches\.length\} of \{batchTotal\} batches/);
+  assert.match(component, /the rest are in Team Ops/);
 });

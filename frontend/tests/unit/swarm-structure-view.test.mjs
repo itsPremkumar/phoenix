@@ -608,3 +608,32 @@ test("an unreported mode is gray and named, never substituted", () => {
     assert.match(badge.note, /did not report/, String(missing));
   }
 });
+
+// ---------------------------------------------------------------------------
+// The leader route: a real read that used to be unread
+// ---------------------------------------------------------------------------
+
+test("the leader route's answer is shown when the metrics block carries no election", () => {
+  // This Gateway's /metrics sends no leader_election block, so the panel used
+  // to say "no leader election reported" while GET /leader answered with a name.
+  const view = swarmStructureView({ tasks: {} }, [], { leader: "architect", error: null });
+  assert.equal(view.leader.leader, "architect");
+  assert.match(view.leader.note, /GET \/leader/);
+  assert.equal(view.leader.method, null, "the route reports no method, so none is invented");
+  assert.equal(view.leader.score, null);
+});
+
+test("a leader route that named no active member is distinguished from a failed read", () => {
+  const empty = swarmStructureView({ tasks: {} }, [], { leader: null, error: null });
+  assert.match(empty.leader.note, /no leader election reported by the server; GET \/leader named no active member/);
+  const failed = swarmStructureView({ tasks: {} }, [], { leader: null, error: "gateway unavailable" });
+  assert.match(failed.leader.note, /leader could not be read: gateway unavailable/);
+  // Not read at all: the election view's own sentence, unchanged.
+  assert.match(swarmStructureView({ tasks: {} }, []).leader.note, /no leader election reported by the server$/);
+});
+
+test("the election details win when the metrics block does report them", () => {
+  const view = swarmStructureView(realDetail(), [], { leader: "someone-else", error: null });
+  assert.equal(view.leader.leader, "architect");
+  assert.equal(view.leader.method, "capability-load-reputation-v1");
+});

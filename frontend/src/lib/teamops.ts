@@ -1,5 +1,5 @@
 import { get, send, asList, pick } from "./http";
-import { optNum } from "./api-envelope";
+import { optNum, optStr } from "./api-envelope";
 
 /* ---------- Group rooms ---------- */
 
@@ -387,16 +387,48 @@ export function swarmProgressLabel(p: ReturnType<typeof swarmProgress>): string 
   return `${p.completed.count} of ${p.total.count} tasks complete`;
 }
 
+/**
+ * One blackboard row, exactly as `message_json` projects an agent message
+ * (`GET|POST /api/swarms/{swarm_id}/messages`).
+ *
+ * The row has no `message_id`, `sequence`, `sender`, `trust` or `task_id`:
+ * identity is `id`, the sender is `from_bot`, the recipient `to_bot`, and
+ * ordering is by `created_at`. Reading the old names rendered a blank sender,
+ * the literal "#undefined" and React keys that were all `undefined`.
+ */
 export interface SwarmMessage {
-  message_id: string;
-  sequence: number;
-  topic: string;
-  sender: string;
-  kind: string;
+  id: string;
+  swarmId: string | null;
+  topic: string | null;
+  /** The bot that sent it (`from_bot`); null when the row carried none. */
+  fromBot: string | null;
+  toBot: string | null;
+  kind: string | null;
   content: string;
-  task_id?: string | null;
-  trust: string;
-  created_at: number;
+  correlationId: string | null;
+  status: string | null;
+  readAt: string | null;
+  ackedAt: string | null;
+  createdAt: string | null;
+}
+
+/** Map one agent-message row. Pure; exported for tests. */
+export function mapSwarmMessage(raw: unknown): SwarmMessage {
+  const m = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    id: optStr(m.id) ?? "",
+    swarmId: optStr(m.swarm_id),
+    topic: optStr(m.topic),
+    fromBot: optStr(m.from_bot),
+    toBot: optStr(m.to_bot),
+    kind: optStr(m.kind),
+    content: optStr(m.content) ?? "",
+    correlationId: optStr(m.correlation_id),
+    status: optStr(m.status),
+    readAt: optStr(m.read_at),
+    ackedAt: optStr(m.acked_at),
+    createdAt: optStr(m.created_at),
+  };
 }
 
 export async function listSwarms(): Promise<Swarm[]> {
@@ -529,17 +561,51 @@ function swarmMessageQuery(filter?: SwarmMessageQuery): string {
 export async function swarmMessages(id: string, filter?: string | SwarmMessageQuery): Promise<SwarmMessage[]> {
   const query = swarmMessageQuery(typeof filter === "string" ? { topic: filter } : filter);
   const d = await get<unknown>(`/swarms/${encodeURIComponent(id)}/messages` + query);
-  return asList(d, ["messages", "data"]) as unknown as SwarmMessage[];
+  return asList(d, ["data", "messages"]).map(mapSwarmMessage);
 }
 
-export async function publishSwarmMessage(id: string, message: { topic?: string; content: string; task_id?: string }): Promise<void> {
-  await send(`/swarms/${encodeURIComponent(id)}/messages`, "POST", {
-    topic: message.topic ?? "general",
-    sender: "operator",
-    kind: "observation",
-    content: message.content,
-    task_id: message.task_id,
-  });
+/**
+ * Post to a swarm's blackboard.
+ *
+ * `SwarmMessageRequest` (`workforce.rs`) is `{from, message, to?, topic?,
+ * kind?, correlation_id?, payload?}` with `deny_unknown_fields`, and `from`
+ * must name an existing bot for this owner - the route resolves it to a bot
+ * id. The old body `{topic, sender, kind, content, task_id}` could never
+ * deserialize: both required fields were missing and five keys were not part
+ * of the schema.
+ *
+ * Resolves with the created row; rejects with the server's reason otherwise,
+ * so a caller can only report success after the route answered.
+ */
+export async function publishSwarmMessage(
+  id: string,
+  message: { from: string; content: string; topic?: string; to?: string; kind?: string; correlationId?: string },
+): Promise<SwarmMessage> {
+  const payload: Record<string, unknown> = { from: message.from, message: message.content };
+  if (message.to) payload.to = message.to;
+  if (message.topic) payload.topic = message.topic;
+  if (message.kind) payload.kind = message.kind;
+  if (message.correlationId) payload.correlation_id = message.correlationId;
+  const d = await send<Record<string, unknown>>(`/swarms/${encodeURIComponent(id)}/messages`, "POST", payload);
+  return mapSwarmMessage(d.data);
+}
+
+/**
+ * The swarm's elected leader (`GET /api/swarms/{swarm_id}/leader`).
+ *
+ * The route reads the swarm's own members and names the active one, or null
+ * when none is active. It is a separate read from `/metrics`: the metrics
+ * payload this Gateway sends carries no `leader_election` block, so the
+ * structure panel cannot conclude "no leader" from that block alone.
+ */
+export interface SwarmLeader {
+  swarmId: string | null;
+  leader: string | null;
+}
+
+export async function swarmLeader(id: string): Promise<SwarmLeader> {
+  const d = await get<Record<string, unknown>>(`/swarms/${encodeURIComponent(id)}/leader`);
+  return { swarmId: optStr(d.swarm_id), leader: optStr(d.leader) };
 }
 
 /* ---------- Durable MCP tasks ---------- */
@@ -555,22 +621,66 @@ export async function listMcpTasks(threadId: string): Promise<Array<Record<strin
 
 /* ---------- Background jobs ---------- */
 
+/**
+ * One background job as `GET /api/jobs` projects it (`job_result_json` in the
+ * parity surfaces router).
+ *
+ * The server sends no `kind`: the row's display name is `metadata.title`
+ * (defaulted server-side to "Background job"). `status` is the ledger state -
+ * queued, running, completed, failed, timed_out or cancelled.
+ */
 export interface Job {
   id: string;
+  title: string;
+  /** A kind only when an older row carries one; "" when none was sent. */
   kind: string;
   status: string;
+  error: string | null;
 }
 
 export async function listJobs(): Promise<Job[]> {
   try {
     const d = await get<unknown>("/jobs");
-    return asList(d, ["jobs", "data"]).map((j, i) => ({
-      id: String(pick(j, ["id", "job_id"], `job-${i}`)),
-      kind: String(pick(j, ["kind", "type"], "")),
-      status: String(pick(j, ["status", "state"], "unknown")),
-    }));
+    return asList(d, ["jobs", "data"]).map((j) => {
+      const metadata = j.metadata && typeof j.metadata === "object" && !Array.isArray(j.metadata)
+        ? (j.metadata as Record<string, unknown>)
+        : {};
+      const title = pick<unknown>(metadata, ["title"], "");
+      return {
+        id: String(pick(j, ["id", "job_id"], "")),
+        title: typeof title === "string" && title !== "" ? title : "Background job",
+        kind: String(pick(j, ["kind", "type"], "")),
+        status: String(pick(j, ["status", "state"], "unknown")),
+        error: typeof j.error === "string" && j.error !== "" ? j.error : null,
+      };
+    });
   } catch (err) {
     throw err instanceof Error ? err : new Error("Failed to list background jobs");
+  }
+}
+
+/**
+ * Badge tone for a job's ledger state.
+ *
+ * A failed or timed-out job used to render the same gray as a queued one, so
+ * the states an operator must act on looked exactly as inert as the one that
+ * is merely waiting.
+ */
+export function jobStatusTone(status: string): "green" | "blue" | "red" | "amber" | "gray" {
+  switch (status) {
+    case "running":
+      return "blue";
+    case "completed":
+      return "green";
+    case "failed":
+      return "red";
+    case "timed_out":
+      return "amber";
+    case "cancelled":
+      return "gray";
+    case "queued":
+    default:
+      return "gray";
   }
 }
 

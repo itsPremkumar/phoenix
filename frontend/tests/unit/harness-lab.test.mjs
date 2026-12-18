@@ -224,29 +224,6 @@ const PROMOTIONS = {
   history: [{ bundle_id: "b0", replaced_by: "b1", at: "2026-10-01T10:01:00+00:00" }],
 };
 
-const BUDGETS = {
-  ceilings: { max_model_calls: 40 },
-  ledger: [
-    {
-      run_id: "run_1",
-      stage: "baseline_running",
-      model: "m1",
-      input_tokens: 10,
-      output_tokens: 4,
-      cost_usd: null,
-      elapsed_ms: 1200,
-      recorded_at: "2026-10-01T09:02:00+00:00",
-      ceilings: { max_model_calls: 40 },
-      model_calls: 1,
-    },
-  ],
-  unreadable: [],
-  complete: true,
-  measured_model_calls: 1,
-  note: "an unreported dimension stays null rather than reading as zero",
-  durability: "single-process JSON/JSONL",
-};
-
 const EXPERIENCE_RAW = {
   experience_id: "e1",
   title: "tool guidance beats prompt text",
@@ -309,7 +286,18 @@ test("a garbage run limit falls back to the server default; a bound is clamped o
 
 test("start POSTs the task contract, shaping only the fields that were provided", async () => {
   resetCalls();
-  record("POST /harness/runs", { body: { run: { run_id: "run_1", stage: "blocked" }, resumable: true, next_stage: "baseline_running", durability: "d" } });
+  // The real `create_run` answer: the run-control ledger record, flat.
+  record("POST /harness/runs", {
+    body: {
+      id: "run_1",
+      collection: "harness_run_control",
+      state: "running",
+      version: 1,
+      body: { run_id: "run_1", bundle_id: "b1", note: null },
+      created_at: "2026-10-01T09:00:00+00:00",
+      updated_at: "2026-10-01T09:00:00+00:00",
+    },
+  });
   const receipt = await harness.startHarnessRun({
     task: "make retrieval better",
     outcome: "fewer retries",
@@ -325,12 +313,13 @@ test("start POSTs the task contract, shaping only the fields that were provided"
     task_type: "general",
   });
   assert.equal(receipt.run_id, "run_1");
-  assert.equal(receipt.resumable, true);
+  assert.equal(receipt.stage, "running");
+  assert.equal(receipt.resumable, null, "the create route reports no resumable flag");
 });
 
 test("a caller cannot choose the task fingerprint the server salts", async () => {
   resetCalls();
-  record("POST /harness/runs", { body: { run: { run_id: "run_1", stage: "blocked" } } });
+  record("POST /harness/runs", { body: { id: "run_1", state: "running", body: { run_id: "run_1" } } });
   await harness.startHarnessRun({ task: "t", outcome: "o", task_fingerprint: "chosen" });
   assert.equal("task_fingerprint" in lastCall().body, false, "the fingerprint is server-computed; a caller-supplied one must not travel");
 });
@@ -358,30 +347,60 @@ test("the events route carries its own limit window", async () => {
   assert.equal(mapped.limit, 500);
 });
 
-test("resume POSTs an empty body and maps the receipt", async () => {
+test("resume POSTs an empty body and maps the flat ledger record", async () => {
   resetCalls();
-  record("POST /harness/runs/run_1/resume", { body: { run: { run_id: "run_1", stage: "blocked" }, resumable: true, next_stage: "baseline_running", durability: "d" } });
+  // The real answer: `record_with_events_json` - id/state/body at the top level, no `run` wrapper.
+  record("POST /harness/runs/run_1/resume", {
+    body: {
+      id: "run_1",
+      collection: "harness_run_control",
+      state: "resumed",
+      version: 4,
+      body: { run_id: "run_1" },
+      created_at: "2026-10-01T09:00:00+00:00",
+      updated_at: "2026-10-01T09:06:00+00:00",
+      events: [],
+    },
+  });
   const receipt = await harness.resumeHarnessRun("run_1");
   assert.equal(lastCall().path, "/harness/runs/run_1/resume");
   assert.equal(lastCall().method, "POST");
   assert.deepEqual(lastCall().body, {});
-  assert.equal(receipt.next_stage, "baseline_running");
+  assert.equal(receipt.run_id, "run_1");
+  assert.equal(receipt.stage, "resumed", "the record state is the stage the route answered");
+  assert.equal(receipt.resumable, null, "the route sends no resumable flag");
+  assert.equal(receipt.next_stage, null, "the route sends no next stage");
 });
 
 test("cancel POSTs {} when no reason is given and {reason} when one is", async () => {
   resetCalls();
-  record("POST /harness/runs/run_1/cancel", { body: { run: { run_id: "run_1", stage: "blocked" }, cancel_requested: true, applied_at_next_boundary: true, note: "durable request", durability: "d" } });
+  record("POST /harness/runs/run_1/cancel", {
+    body: {
+      id: "run_1",
+      collection: "harness_run_control",
+      state: "cancelled",
+      version: 5,
+      body: { run_id: "run_1", cancel_reason: "operator request", cancelled_at: "2026-10-01T09:07:00+00:00" },
+      created_at: "2026-10-01T09:00:00+00:00",
+      updated_at: "2026-10-01T09:07:00+00:00",
+      events: [],
+    },
+  });
   const receipt = await harness.cancelHarnessRun("run_1");
   assert.equal(lastCall().path, "/harness/runs/run_1/cancel");
   assert.equal(lastCall().method, "POST");
   assert.deepEqual(lastCall().body, {}, "an empty reason must not override the server's own default");
-  assert.equal(receipt.cancel_requested, true);
-  assert.equal(receipt.applied_at_next_boundary, true);
+  assert.equal(receipt.run_id, "run_1");
+  assert.equal(receipt.cancel_requested, true, "the record state is cancelled");
+  assert.equal(receipt.applied_at_next_boundary, null, "the ledger route applies it immediately and reports no boundary flag");
+  assert.match(receipt.note, /now cancelled \(reason: operator request\)/);
 
   resetCalls();
-  record("POST /harness/runs/run_1/cancel", { body: { run: { run_id: "run_1", stage: "cancelled" }, cancel_requested: true, applied_at_next_boundary: false, note: "", durability: "d" } });
-  await harness.cancelHarnessRun("run_1", "operator is stopping the cycle");
+  // The no-op answer for an already cancelled record.
+  record("POST /harness/runs/run_1/cancel", { body: { run_id: "run_1", state: "cancelled", changed: false } });
+  const again = await harness.cancelHarnessRun("run_1", "operator is stopping the cycle");
   assert.deepEqual(lastCall().body, { reason: "operator is stopping the cycle" });
+  assert.match(again.note, /already cancelled/);
 });
 
 test("bundles list and one bundle read their paths", async () => {
@@ -481,57 +500,102 @@ test("experience detail and promotions read their paths", async () => {
   assert.equal(promotions.events[0].granted, null, "the route records no granted approvals");
 });
 
-test("approve POSTs {reason, approvals} and keeps its receipt", async () => {
+test("approve promotes through the real activation route and says so", async () => {
   resetCalls();
-  record("POST /harness/candidates/b1/approve", { body: { approved: true, bundle_id: "b1", recorded: {}, gates: {}, evidence: {}, note: "approval is recorded, not applied" } });
+  // The real `activate` answer after a swap.
+  record("POST /harness/active/b1/activate", { body: { active: "b1", previous: "b0" } });
   const receipt = await harness.approveHarnessCandidate("b1", { reason: "looks good", approvals: ["scripts"] });
-  assert.equal(lastCall().path, "/harness/candidates/b1/approve");
+  assert.equal(lastCall().path, "/harness/active/b1/activate", "the candidates collection has no creating route; activation is the bundle's promotion route");
   assert.equal(lastCall().method, "POST");
-  assert.deepEqual(lastCall().body, { reason: "looks good", approvals: ["scripts"] });
+  assert.deepEqual(lastCall().body, { reason: "looks good" }, "activation reads only a reason");
   assert.equal(receipt.approved, true);
-  assert.equal(receipt.note, "approval is recorded, not applied");
+  assert.equal(receipt.bundle_id, "b1");
+  assert.match(receipt.note, /Promotion applied, not merely recorded/);
+  assert.match(receipt.note, /moved from b0 to b1/);
+  assert.match(receipt.note, /scripts.*ignored/, "granted approvals are disclosed as not applied");
 
   resetCalls();
-  record("POST /harness/candidates/b1/approve", { body: { approved: true, bundle_id: "b1", note: "" } });
-  await harness.approveHarnessCandidate("b1");
-  assert.deepEqual(lastCall().body, { reason: "", approvals: [] }, "the route's own defaults travel explicitly");
+  record("POST /harness/active/b1/activate", { body: { active: "b1", changed: false } });
+  const noop = await harness.approveHarnessCandidate("b1");
+  assert.deepEqual(lastCall().body, {}, "an empty reason is omitted, not sent as an empty override");
+  assert.equal(noop.approved, false);
+  assert.match(noop.note, /already active/);
 });
 
-test("reject, activate and rollback POST their routes", async () => {
+test("reject, activate and rollback map the routes' real answers", async () => {
   resetCalls();
-  record("POST /harness/candidates/b1/reject", { body: { rejected: true, bundle_id: "b1", promotion_state: "rejected" } });
-  const rejection = await harness.rejectHarnessCandidate("b1", "not supported by the evidence");
-  assert.equal(lastCall().path, "/harness/candidates/b1/reject");
+  // `reject_candidate` answers with the candidate's ledger record.
+  record("POST /harness/candidates/cand_1/reject", {
+    body: {
+      id: "cand_1",
+      collection: "harness_candidate",
+      state: "rejected",
+      version: 2,
+      body: { bundle_id: "b1" },
+      created_at: "2026-10-01T09:00:00+00:00",
+      updated_at: "2026-10-01T09:05:00+00:00",
+    },
+  });
+  const rejection = await harness.rejectHarnessCandidate("cand_1", "not supported by the evidence");
+  assert.equal(lastCall().path, "/harness/candidates/cand_1/reject");
   assert.deepEqual(lastCall().body, { reason: "not supported by the evidence" });
-  assert.equal(rejection.promotion_state, "rejected");
+  assert.equal(rejection.rejected, true);
+  assert.equal(rejection.bundle_id, "b1", "the bundle id is in the candidate record's body");
+  assert.equal(rejection.promotion_state, "rejected", "the candidate state is shown verbatim");
 
   resetCalls();
-  record("POST /harness/active/b1/activate", { body: { activated: true, bundle_id: "b1", previous_bundle_id: "b0", pointer: {}, note: "rollback is one step" } });
+  record("POST /harness/active/b1/activate", { body: { active: "b1", previous: "b0" } });
   const activation = await harness.activateHarnessBundle("b1", "operator activation");
   assert.equal(lastCall().path, "/harness/active/b1/activate");
   assert.deepEqual(lastCall().body, { reason: "operator activation" });
+  assert.equal(activation.activated, true);
+  assert.equal(activation.bundle_id, "b1");
   assert.equal(activation.previous_bundle_id, "b0");
+  assert.match(activation.note, /moved from b0 to b1/);
 
   resetCalls();
-  record("POST /harness/active/b1/rollback", { body: { rolled_back: true, restored_bundle_id: "b0", from_bundle_id: "b1", pointer: {}, note: "prior known-good" } });
+  record("POST /harness/active/b1/rollback", { body: { active: "b0", rolled_back_from: "b1" } });
   const rollback = await harness.rollbackHarnessBundle("b1");
   assert.equal(lastCall().path, "/harness/active/b1/rollback");
   assert.deepEqual(lastCall().body, {}, "an empty reason must not override the server's own default");
+  assert.equal(rollback.rolled_back, true);
   assert.equal(rollback.restored_bundle_id, "b0");
+  assert.equal(rollback.from_bundle_id, "b1");
 });
 
-test("budgets carry the ledger window and an optional run filter", async () => {
+test("budgets project the recorded budget and keep every key the route sends", async () => {
   resetCalls();
-  record("GET /harness/budgets?limit=200", { body: BUDGETS });
+  // The real configured answer: {configured, budget, record}.
+  record("GET /harness/budgets?limit=200", {
+    body: {
+      configured: true,
+      budget: { max_model_calls: 40 },
+      record: { id: "budget", version: 3, updated_at: "2026-10-01T09:00:00+00:00" },
+    },
+  });
   const mapped = await harness.fetchHarnessBudgets();
   assert.equal(lastCall().path, "/harness/budgets?limit=200");
-  assert.equal(mapped.measured_model_calls, 1);
-  assert.equal(mapped.ledger[0].cost_usd, null, "an unreported cost stays null, never 0");
+  assert.deepEqual(mapped.ceilings, { max_model_calls: 40 }, "the stored budget body is the ceilings");
+  assert.equal(mapped.measured_model_calls, null, "the route sends no measured call count");
+  assert.equal(mapped.ledger, null, "the route sends no ledger rows");
+  assert.match(mapped.note, /version 3/);
 
   resetCalls();
-  record("GET /harness/budgets?run_id=run_1&limit=5", { body: BUDGETS });
-  await harness.fetchHarnessBudgets({ run_id: "run_1", limit: 5 });
+  // The real unconfigured answer: {configured, reason, runs, detail}.
+  record("GET /harness/budgets?run_id=run_1&limit=5", {
+    body: {
+      configured: false,
+      reason: "no harness budget has been recorded for this owner",
+      runs: 2,
+      detail: "record a budget at collection `harness_budget` id `budget` to enforce one",
+    },
+  });
+  const absent = await harness.fetchHarnessBudgets({ run_id: "run_1", limit: 5 });
   assert.equal(lastCall().path, "/harness/budgets?run_id=run_1&limit=5");
+  assert.equal(absent.ceilings, null, "no budget recorded is not an empty ceiling set");
+  assert.match(absent.note, /no harness budget has been recorded/);
+  assert.match(absent.note, /2 run-control record/);
+  assert.match(absent.note, /harness_budget/);
 });
 
 /* ── Mapping: absent is null, never zero and never [] ──────────────────── */
@@ -646,14 +710,15 @@ test("a journal line keeps known fields out of extra and keeps the rest verbatim
   assert.equal(harness.mapEventRow({}).extra, null, "no extra keys is null, not {}");
 });
 
-test("receipts read the nested run record", () => {
-  const receipt = harness.mapRunReceipt({ run: { run_id: "run_1", stage: "blocked" }, resumable: true, next_stage: "baseline_running", durability: "d" });
+test("receipts read the flat ledger record the routes answer with", () => {
+  const receipt = harness.mapRunReceipt({ id: "run_1", state: "resumed", body: { run_id: "run_1" } });
   assert.equal(receipt.run_id, "run_1");
-  assert.equal(receipt.stage, "blocked");
+  assert.equal(receipt.stage, "resumed");
   assert.equal(harness.mapRunReceipt({}).resumable, null);
-  const cancel = harness.mapCancelReceipt({ run: { run_id: "run_1" }, cancel_requested: true, applied_at_next_boundary: false, note: "n" });
+  const cancel = harness.mapCancelReceipt({ state: "cancelled", body: { cancel_reason: "stop" } });
   assert.equal(cancel.cancel_requested, true);
-  assert.equal(cancel.applied_at_next_boundary, false);
+  assert.equal(cancel.applied_at_next_boundary, null, "the route reports no boundary flag");
+  assert.equal(cancel.note, "The run-control record is now cancelled (reason: stop).");
 });
 
 test("an experience's staleness is preserved, including its absence", () => {
