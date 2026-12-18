@@ -92,7 +92,8 @@ With the default profile this removes generated dev/test artifacts from Cargo's
 `debug` output directory. With `-CargoProfile fast`, it removes the separate
 `fast` output directory. It does not remove source files or feature definitions;
 the next build will need to compile the selected targets again. Do not run it
-alongside a Cargo build, test, editor check, or watcher.
+alongside a Cargo build, test, editor check, or watcher. The script also refuses
+to clean a profile while an executable from that profile is running.
 
 ### 1. Verify the scripts
 

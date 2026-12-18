@@ -8,7 +8,7 @@
   directory outside the checkout also requires -AcknowledgeSharedTarget because
   Cargo may remove profile artifacts created by other workspaces using that target.
   The script never stops build or application processes and refuses cleanup
-  while Cargo/rustc or a process launched from the target directory is running.
+  while Cargo/rustc or a process launched from the selected profile directory is running.
 
 .EXAMPLE
   pwsh -NoProfile -File powershell/build/clean-dev-artifacts.ps1
@@ -44,17 +44,19 @@ function Assert-CargoIdle {
     }
 }
 
-function Assert-TargetExecutablesIdle([string]$TargetDirectory) {
-    $targetPrefix = $TargetDirectory.TrimEnd('\') + '\'
+function Assert-ProfileExecutablesIdle([string]$TargetDirectory, [string]$Profile) {
+    $profileOutputDirectory = if ($Profile -eq 'dev') { 'debug' } else { $Profile }
+    $profileDirectory = Join-Path $TargetDirectory $profileOutputDirectory
+    $profilePrefix = $profileDirectory.TrimEnd('\') + '\'
     $active = @(Get-CimInstance -ClassName Win32_Process | Where-Object {
         $_.ExecutablePath -and $_.ExecutablePath.StartsWith(
-            $targetPrefix,
+            $profilePrefix,
             [StringComparison]::OrdinalIgnoreCase
         )
     })
     if ($active.Count -gt 0) {
         $details = ($active | ForEach-Object { '{0} PID {1}' -f $_.Name, $_.ProcessId }) -join ', '
-        throw "Cargo cleanup stopped because target executables are running: $details. Close them and retry."
+        throw "Cargo cleanup stopped because executables in profile '$Profile' are running: $details. Close them and retry."
     }
 }
 
@@ -99,7 +101,7 @@ try {
     }
 
     Assert-CargoIdle
-    Assert-TargetExecutablesIdle -TargetDirectory $targetDirectory
+    Assert-ProfileExecutablesIdle -TargetDirectory $targetDirectory -Profile $CargoProfile
     $dryRunArguments = @('clean', '--profile', $CargoProfile, '--manifest-path', $manifestPath, '--dry-run')
     & cargo @dryRunArguments
     $dryRunExitCode = $LASTEXITCODE
@@ -117,7 +119,7 @@ try {
     }
 
     Assert-CargoIdle
-    Assert-TargetExecutablesIdle -TargetDirectory $targetDirectory
+    Assert-ProfileExecutablesIdle -TargetDirectory $targetDirectory -Profile $CargoProfile
     $description = if ($sharedTarget) {
         "Cargo $CargoProfile artifacts in shared target $targetDirectory"
     } else {
