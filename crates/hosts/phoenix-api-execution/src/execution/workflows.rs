@@ -445,7 +445,28 @@ async fn step_run(
 }
 
 async fn resume_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    set_run_state(&state, &run_id, "running", "run.resumed").await
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
+        return api_error(StatusCode::NOT_FOUND, "run not found");
+    };
+    if let Some(conflict) = terminal_run_conflict(&run) {
+        return conflict;
+    }
+    if !can_resume_run_state(&run.state) {
+        return api_error(
+            StatusCode::CONFLICT,
+            format!(
+                "only a suspended, waiting or paused run can resume; this run is {}",
+                run.state
+            ),
+        );
+    }
+    apply_run_state(&state, run, "running", "run.resumed").await
 }
 
 async fn cancel_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
@@ -478,6 +499,9 @@ async fn signal_run(
     else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
+    if let Some(conflict) = terminal_run_conflict(&run) {
+        return conflict;
+    }
     let mut signals = serde_json::from_str::<Vec<Value>>(&run.signals).unwrap_or_default();
     signals.push(body.clone());
     let signals = serde_json::to_string(&signals).unwrap_or_else(|_| "[]".into());
@@ -648,6 +672,9 @@ async fn patch_run(
     else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
+    if let Some(conflict) = terminal_run_conflict(&run) {
+        return conflict;
+    }
     let mut results = serde_json::from_str::<Value>(&run.results).unwrap_or_else(|_| json!({}));
     if let (Some(map), Some(patch)) = (results.as_object_mut(), body.as_object()) {
         for (key, value) in patch {
@@ -1088,36 +1115,57 @@ async fn discard_quarantine(
     State(state): State<AppState>,
     Path(record_id): Path<String>,
 ) -> Response {
-    match state
-        .workflows()
-        .resolve_workflow_quarantine(&record_id, "discarded")
-        .await
-    {
-        Ok(true) => Json(json!({"id": record_id, "state": "discarded"})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
+    resolve_quarantine(&state, &record_id, "discarded").await
 }
 
 async fn replay_quarantine(
     State(state): State<AppState>,
     Path(record_id): Path<String>,
 ) -> Response {
-    let Some(record) = state
-        .workflows()
-        .get_workflow_quarantine(&record_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return api_error(StatusCode::NOT_FOUND, "quarantine record not found");
+    resolve_quarantine(&state, &record_id, "replayed").await
+}
+
+/// Resolve one quarantine record exactly once and answer the state the store
+/// holds afterwards.
+///
+/// An already-resolved record is refused instead of being flipped: replaying a
+/// discarded record (or discarding a replayed one) would rewrite the
+/// reconciliation evidence. The resolve itself is not a compare-and-set, so a
+/// concurrent resolver can still interleave between the read and the write; the
+/// answer reports what is actually stored, never a state this call did not set.
+async fn resolve_quarantine(state: &AppState, record_id: &str, target: &str) -> Response {
+    let record = match state.workflows().get_workflow_quarantine(record_id).await {
+        Ok(Some(record)) => record,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let _ = state
+    if record.state != "open" {
+        return api_error(
+            StatusCode::CONFLICT,
+            format!(
+                "quarantine record is already `{}` and cannot be resolved as `{target}`",
+                record.state
+            ),
+        );
+    }
+    match state
         .workflows()
-        .resolve_workflow_quarantine(&record_id, "replayed")
-        .await;
-    Json(json!({"id": record_id, "state": "replayed", "record": quarantine_json(&record)}))
-        .into_response()
+        .resolve_workflow_quarantine(record_id, target)
+        .await
+    {
+        Ok(true) => match state.workflows().get_workflow_quarantine(record_id).await {
+            Ok(Some(resolved)) => Json(json!({
+                "id": resolved.id,
+                "state": resolved.state,
+                "record": quarantine_json(&resolved),
+            }))
+            .into_response(),
+            Ok(None) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        },
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
 }
 
 async fn system_durability(State(state): State<AppState>) -> Response {
@@ -1312,6 +1360,28 @@ async fn turns(State(state): State<AppState>, Json(body): Json<Value>) -> Respon
     .into_response()
 }
 
+/// A run in one of these states is finished: nothing may advance it, restart
+/// it or rewrite its recorded results. The only way forward is a fork.
+fn is_terminal_run_state(state: &str) -> bool {
+    matches!(state, "completed" | "failed" | "cancelled")
+}
+
+/// Only a parked run resumes. A created run has not started, a running run is
+/// already going, and a terminal run is immutable, so none of those resume.
+fn can_resume_run_state(state: &str) -> bool {
+    matches!(state, "suspended" | "waiting" | "paused")
+}
+
+/// The 409 answer for a finished run, or `None` while it can still change.
+fn terminal_run_conflict(run: &WorkflowRunRow) -> Option<Response> {
+    is_terminal_run_state(&run.state).then(|| {
+        api_error(
+            StatusCode::CONFLICT,
+            format!("the run is {} and can no longer change", run.state),
+        )
+    })
+}
+
 async fn set_run_state(
     state: &AppState,
     run_id: &str,
@@ -1327,9 +1397,18 @@ async fn set_run_state(
     else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
-    if matches!(run.state.as_str(), "completed" | "cancelled") && new_state != "running" {
-        return api_error(StatusCode::CONFLICT, "the run has reached a terminal state");
+    if let Some(conflict) = terminal_run_conflict(&run) {
+        return conflict;
     }
+    apply_run_state(state, run, new_state, event_kind).await
+}
+
+async fn apply_run_state(
+    state: &AppState,
+    run: WorkflowRunRow,
+    new_state: &str,
+    event_kind: &str,
+) -> Response {
     let updated = state
         .workflows()
         .update_workflow_run(WorkflowRunUpdate {
@@ -1465,3 +1544,29 @@ fn worktree_json(worktree: &WorkflowWorktreeRow) -> Value {
 }
 
 use phoenix_api_kernel::api_error_json as api_error;
+
+#[cfg(test)]
+mod tests {
+    use super::{can_resume_run_state, is_terminal_run_state};
+
+    #[test]
+    fn a_terminal_run_is_immutable() {
+        for state in ["completed", "failed", "cancelled"] {
+            assert!(is_terminal_run_state(state), "{state} is terminal");
+            assert!(!can_resume_run_state(state), "{state} must never resume");
+        }
+        for state in ["created", "running", "waiting", "suspended"] {
+            assert!(!is_terminal_run_state(state), "{state} is not terminal");
+        }
+    }
+
+    #[test]
+    fn only_a_parked_run_resumes() {
+        for state in ["suspended", "waiting", "paused"] {
+            assert!(can_resume_run_state(state), "{state} can resume");
+        }
+        for state in ["created", "running"] {
+            assert!(!can_resume_run_state(state), "{state} cannot resume");
+        }
+    }
+}

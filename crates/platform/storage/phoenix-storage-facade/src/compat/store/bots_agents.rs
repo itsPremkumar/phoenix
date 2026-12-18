@@ -207,12 +207,66 @@ impl Store {
 
     pub async fn transition_bot_state(
         &self,
-        _id: &str,
-        _next: phoenix_core::BotState,
-        _actor: &str,
-        _reason: Option<&str>,
+        id: &str,
+        next: phoenix_core::BotState,
+        actor: &str,
+        reason: Option<&str>,
     ) -> phoenix_core::Result<crate::workforce::BotRow> {
-        unavailable("transition_bot_state")
+        let current =
+            self.repositories
+                .bots
+                .get_bot(id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "bot",
+                    id: id.to_string(),
+                })?;
+        // A pause is a flag on the profile, not a stored state, so a paused bot
+        // is `suspended` for the lifecycle table whatever its state column says.
+        let from = if current.paused_at.is_some() {
+            phoenix_core::BotState::Suspended
+        } else {
+            phoenix_core::BotState::parse(&current.state).ok_or_else(|| {
+                PhoenixError::Invalid(format!("bot `{id}` has unknown state `{}`", current.state))
+            })?
+        };
+        if from == next {
+            return Ok(current);
+        }
+        // The lifecycle table is the one authority for which transitions exist;
+        // the repository operations below only carry out an admitted target.
+        from.transition_to(next)?;
+        match next {
+            phoenix_core::BotState::Active => {
+                let row = if current.paused_at.is_some() {
+                    self.repositories.bots.resume_bot(id, actor).await?
+                } else {
+                    current
+                };
+                if row.state == "sleeping" {
+                    self.repositories.bots.wake_bot(id, actor).await
+                } else {
+                    Ok(row)
+                }
+            }
+            // No repository operation puts a bot to sleep; saying so is
+            // better than reporting a transition that never happened.
+            phoenix_core::BotState::Sleeping => Err(PhoenixError::Invalid(
+                "the bot repository has no operation that puts a bot to sleep".into(),
+            )),
+            phoenix_core::BotState::Suspended => {
+                self.repositories
+                    .bots
+                    .pause_bot(id, reason.unwrap_or("suspended by the operator"), actor)
+                    .await
+            }
+            phoenix_core::BotState::Archived => {
+                self.repositories
+                    .bots
+                    .archive_bot(id, reason.unwrap_or("archived by the operator"), actor)
+                    .await
+            }
+        }
     }
 
     pub async fn wake_bot(
@@ -941,5 +995,84 @@ impl crate::ManagedSubagentRepository for Store {
             .managed_subagents
             .set_result(name, result)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SurrealRepositories;
+
+    /// The state route used to call an `unavailable(...)` stub, so a bot could
+    /// never change state. The typed transition must carry a real lifecycle
+    /// change through to the store and still refuse a terminal one.
+    #[tokio::test]
+    async fn a_bot_state_transition_round_trips_and_archived_is_terminal() {
+        let repositories = SurrealRepositories::open_isolated(crate::LOCAL_OWNER_SCOPE)
+            .await
+            .expect("repositories open over one isolated external database");
+        let store = repositories.store_for_owner(crate::LOCAL_OWNER_SCOPE);
+        let bot = store
+            .create_bot(
+                "state-transition-bot",
+                None,
+                "generalist",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .expect("the bot is created");
+        assert_eq!(bot.state, "active");
+
+        // Suspending is a pause flag, not a state-column change, and resuming
+        // clears it - the round trip the table admits must really happen.
+        let suspended = store
+            .transition_bot_state(
+                &bot.id,
+                phoenix_core::BotState::Suspended,
+                "operator",
+                Some("test pause"),
+            )
+            .await
+            .expect("active -> suspended is admitted");
+        assert_eq!(suspended.paused_reason.as_deref(), Some("test pause"));
+        assert!(suspended.paused_at.is_some());
+
+        let active = store
+            .transition_bot_state(&bot.id, phoenix_core::BotState::Active, "operator", None)
+            .await
+            .expect("suspended -> active is admitted");
+        assert!(active.paused_at.is_none());
+
+        // The store has no operation that puts a bot to sleep: the route must
+        // answer that instead of claiming a transition that never happened.
+        let sleeping = store
+            .transition_bot_state(&bot.id, phoenix_core::BotState::Sleeping, "operator", None)
+            .await;
+        assert!(sleeping.is_err(), "sleeping is not expressible");
+
+        store
+            .transition_bot_state(
+                &bot.id,
+                phoenix_core::BotState::Archived,
+                "operator",
+                Some("test archive"),
+            )
+            .await
+            .expect("active -> archived is admitted");
+        let refused = store
+            .transition_bot_state(&bot.id, phoenix_core::BotState::Active, "operator", None)
+            .await;
+        assert!(
+            refused.is_err(),
+            "an archived bot is terminal in the lifecycle table"
+        );
     }
 }
