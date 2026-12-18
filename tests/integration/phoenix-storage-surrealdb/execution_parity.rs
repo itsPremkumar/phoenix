@@ -182,6 +182,77 @@ async fn batch_progress_is_atomic_ordered_and_duplicate_completion_is_idempotent
 }
 
 #[tokio::test]
+async fn a_batch_cannot_complete_with_open_tasks_and_a_completed_batch_can_reopen() {
+    let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
+    let batch = repositories
+        .batches
+        .create(None, &["first".into()], None)
+        .await
+        .unwrap();
+    let task = repositories
+        .batches
+        .tasks(&batch.id, 10)
+        .await
+        .unwrap()
+        .remove(0);
+    // Completing a batch while its task is still pending is refused, so the
+    // task is never stranded behind a terminal state.
+    let refused = repositories
+        .batches
+        .set_state(&batch.id, "completed", None)
+        .await;
+    assert!(
+        matches!(refused, Err(phoenix_core::PhoenixError::Conflict(_))),
+        "completing with an open task must be a typed conflict, got {refused:?}"
+    );
+    assert_eq!(
+        repositories
+            .batches
+            .get(&batch.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "planning"
+    );
+    assert!(repositories
+        .batches
+        .start_task(&task.id, &batch.id)
+        .await
+        .unwrap());
+    assert!(repositories
+        .batches
+        .finish_task(&task.id, &batch.id, "done", false, None)
+        .await
+        .unwrap());
+    assert_eq!(
+        repositories
+            .batches
+            .get(&batch.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "completed"
+    );
+    // A completed batch reopens to running; the terminal timestamp is cleared
+    // so a later close records the new one.
+    assert!(repositories
+        .batches
+        .set_state(&batch.id, "running", None)
+        .await
+        .unwrap());
+    let reopened = repositories.batches.get(&batch.id).await.unwrap().unwrap();
+    assert_eq!(reopened.state, "running");
+    assert!(reopened.ended_at.is_none());
+    assert!(repositories
+        .batches
+        .set_state(&batch.id, "completed", None)
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
 async fn cancelled_batches_cannot_be_resurrected_by_late_workers() {
     let repositories = SurrealRepositories::open_isolated("alice").await.unwrap();
     let batch = repositories
@@ -309,18 +380,45 @@ async fn jobs_and_delivery_receipts_preserve_reference_identity_and_isolation() 
     assert!(jobs[0].started_at.is_some() && jobs[0].ended_at.is_some());
     let first = repositories
         .jobs
-        .record_delivery(run, "notification", Some("first target"), None)
+        .record_delivery(
+            run,
+            "notification",
+            Some("first target"),
+            Some("first detail"),
+        )
         .await
         .unwrap();
-    let duplicate = repositories
+    // A second delivery under the same (owner, run, kind) identity must not
+    // drop its target and detail and report the first one as existing.
+    let second = repositories
         .jobs
-        .record_delivery(run, "notification", Some("different target"), None)
+        .record_delivery(
+            run,
+            "notification",
+            Some("different target"),
+            Some("second detail"),
+        )
+        .await;
+    assert!(
+        matches!(second, Err(phoenix_core::PhoenixError::Conflict(_))),
+        "a differing delivery must be a typed conflict, got {second:?}"
+    );
+    // The exact same delivery is still idempotent.
+    let replay = repositories
+        .jobs
+        .record_delivery(
+            run,
+            "notification",
+            Some("first target"),
+            Some("first detail"),
+        )
         .await
         .unwrap();
     assert!(!first.1);
-    assert!(duplicate.1);
-    assert_eq!(first.0.id, duplicate.0.id);
-    assert_eq!(duplicate.0.target.as_deref(), Some("first target"));
+    assert!(replay.1);
+    assert_eq!(replay.0.id, first.0.id);
+    assert_eq!(replay.0.target.as_deref(), Some("first target"));
+    assert_eq!(replay.0.detail.as_deref(), Some("first detail"));
     assert_eq!(repositories.jobs.deliveries(run).await.unwrap().len(), 1);
     let bob = repositories.scoped_to("bob");
     assert!(bob.jobs.list(None, 10).await.unwrap().is_empty());

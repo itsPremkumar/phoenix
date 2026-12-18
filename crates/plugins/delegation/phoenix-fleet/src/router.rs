@@ -231,8 +231,15 @@ mod tests {
                 .create(None, &["finish one".into()], None)
                 .await
                 .expect("a completed batch is created");
+            // A batch cannot be completed while its task is open; completing
+            // the task is what moves the batch to `completed`.
+            let completed_task = batches
+                .tasks(&completed.id, 10)
+                .await
+                .expect("the completed batch's task is read")
+                .remove(0);
             assert!(batches
-                .set_state(&completed.id, "completed", None)
+                .finish_task(&completed_task.id, &completed.id, "done", false, None)
                 .await
                 .expect("the completed state persists"));
             let failed = batches
