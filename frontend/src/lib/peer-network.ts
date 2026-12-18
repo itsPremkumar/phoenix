@@ -51,6 +51,43 @@ export interface PeerDeliveryAttempt {
   next_attempt_at: string | null;
 }
 
+/** The pairing row embedded in a peer detail (`phoenix_peer_pairing`). */
+export interface PeerPairing {
+  peer_id: string;
+  state: string;
+  scope: string;
+  hide_from_ui: boolean;
+  paired_at: string;
+  revoked_at: string | null;
+}
+
+/** The trust ledger body (`peer_trust`): what a trust PATCH wrote. */
+export interface PeerTrustState {
+  peer_id: string;
+  trust: string;
+  note: string | null;
+  updated_at: string | null;
+}
+
+/** The auto-reply ledger body (`peer_auto_reply`): what an auto-reply PATCH wrote. */
+export interface PeerAutoReplyState {
+  peer_id: string;
+  enabled: boolean;
+  updated_at: string | null;
+}
+
+/**
+ * `GET /peer-network/peers/{id}` answers `{peer_id, pairing, trust, auto_reply}`:
+ * a detail envelope, not a peer card. Identity fields (name, url, capabilities)
+ * are not part of it, so they are absent here rather than invented blank.
+ */
+export interface PeerDetail {
+  peer_id: string;
+  pairing: PeerPairing | null;
+  trust: PeerTrustState | null;
+  auto_reply: PeerAutoReplyState | null;
+}
+
 /** How a peer arrived. Provenance only — it grants nothing, unlike `trust`. */
 export type PeerLinkSource = "invite" | "manual-pair" | "remote-pair" | string;
 
@@ -138,6 +175,55 @@ function str(record: Record<string, unknown>, key: string, fallback = ""): strin
 function nullableStr(record: Record<string, unknown>, key: string): string | null {
   const value = record[key];
   return typeof value === "string" ? value : null;
+}
+
+function nullableRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * A pairing row, or null when the Gateway reported none. `state` is required:
+ * a row without it is not a pairing and must not be shown as one.
+ */
+function toPairing(raw: Record<string, unknown> | null): PeerPairing | null {
+  if (!raw) return null;
+  const state = str(raw, "state");
+  if (!state) return null;
+  return {
+    peer_id: str(raw, "peer_id"),
+    state,
+    scope: str(raw, "scope"),
+    hide_from_ui: raw.hide_from_ui === true,
+    paired_at: str(raw, "paired_at"),
+    revoked_at: nullableStr(raw, "revoked_at"),
+  };
+}
+
+/** A trust ledger body, or null when `trust` is absent (an unreadable record). */
+function toTrustState(raw: Record<string, unknown> | null): PeerTrustState | null {
+  if (!raw) return null;
+  const trust = str(raw, "trust");
+  if (!trust) return null;
+  return {
+    peer_id: str(raw, "peer_id"),
+    trust,
+    note: nullableStr(raw, "note"),
+    updated_at: nullableStr(raw, "updated_at"),
+  };
+}
+
+/** An auto-reply ledger body, or null when `enabled` is absent. */
+function toAutoReplyState(raw: Record<string, unknown> | null): PeerAutoReplyState | null {
+  if (!raw) return null;
+  const enabled = raw.enabled;
+  if (typeof enabled !== "boolean") return null;
+  return {
+    peer_id: str(raw, "peer_id"),
+    enabled,
+    updated_at: nullableStr(raw, "updated_at"),
+  };
 }
 
 function toPeer(raw: Record<string, unknown>): Peer {
@@ -265,14 +351,23 @@ export async function rotatePairingCode(): Promise<string> {
   return code;
 }
 
-export async function fetchPeer(agentId: string): Promise<Peer> {
+export async function fetchPeer(agentId: string): Promise<PeerDetail> {
   const response = await get<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}`);
-  return toPeer(record(response.peer));
+  return {
+    peer_id: str(response, "peer_id"),
+    pairing: toPairing(nullableRecord(response.pairing)),
+    trust: toTrustState(nullableRecord(response.trust)),
+    auto_reply: toAutoReplyState(nullableRecord(response.auto_reply)),
+  };
 }
 
-export async function setPeerAutoReply(agentId: string, enabled: boolean): Promise<Peer> {
+export async function setPeerAutoReply(agentId: string, enabled: boolean): Promise<PeerAutoReplyState> {
   const response = await send<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}/auto-reply`, "PATCH", { enabled });
-  return toPeer(record(response.peer));
+  // The route answers a ledger record `{id, collection, state, version, body, ...}`:
+  // the policy lives in `body`, and there is no peer wrapper to read.
+  const state = toAutoReplyState(nullableRecord(response.body));
+  if (!state) throw new Error("Gateway did not return the auto-reply record for this peer");
+  return state;
 }
 
 /**
@@ -323,9 +418,12 @@ export async function redeemInvite(invite: string, expectedAgentId?: string | nu
   };
 }
 
-export async function setPeerTrust(agentId: string, trust: "discovered" | "blocked"): Promise<Peer> {
+export async function setPeerTrust(agentId: string, trust: "discovered" | "blocked"): Promise<PeerTrustState> {
   const response = await send<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}/trust`, "PATCH", { trust });
-  return toPeer(record(response.peer));
+  // Same ledger-record envelope as auto-reply: the trust body is under `body`.
+  const state = toTrustState(nullableRecord(response.body));
+  if (!state) throw new Error("Gateway did not return the trust record for this peer");
+  return state;
 }
 
 export async function listPeerConversations(): Promise<PeerConversation[]> {

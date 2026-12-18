@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -54,7 +54,45 @@ fn merge_registered(registered: &BTreeMap<String, Value>) -> Vec<Value> {
     registered.values().cloned().collect()
 }
 
-async fn list_cards(State(state): State<AppState>) -> Response {
+/// Does a capability card advertise `skill`?
+///
+/// Cards carry skills as bare strings or as objects (`{name, id, skill}`) at the
+/// top level, and bot cards also nest them under `capabilities.skills`. The
+/// comparison is case-insensitive, matching the peer-network skill filter.
+fn card_has_skill(card: &Value, skill: &str) -> bool {
+    fn entry_matches(entry: &Value, skill: &str) -> bool {
+        match entry {
+            Value::String(value) => value.eq_ignore_ascii_case(skill),
+            Value::Object(fields) => ["name", "id", "skill"].iter().any(|key| {
+                fields
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value.eq_ignore_ascii_case(skill))
+            }),
+            _ => false,
+        }
+    }
+    fn list_matches(list: Option<&Value>, skill: &str) -> bool {
+        list.and_then(Value::as_array)
+            .is_some_and(|entries| entries.iter().any(|entry| entry_matches(entry, skill)))
+    }
+    list_matches(card.get("skills"), skill)
+        || list_matches(card.get("capabilities"), skill)
+        || list_matches(
+            card.get("capabilities").and_then(|value| value.get("skills")),
+            skill,
+        )
+}
+
+async fn list_cards(
+    State(state): State<AppState>,
+    Query(params): Query<BTreeMap<String, String>>,
+) -> Response {
+    let skill_filter = params
+        .get("skill_filter")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|skill| !skill.is_empty());
     let mut cards: Vec<Value> = state
         .store
         .list_bots(None, None, 500)
@@ -63,6 +101,9 @@ async fn list_cards(State(state): State<AppState>) -> Response {
         .unwrap_or_default();
     let registered = state.a2a_cards.read().await;
     cards.extend(merge_registered(&registered));
+    if let Some(skill) = skill_filter {
+        cards.retain(|card| card_has_skill(card, skill));
+    }
     Json(json!({"cards": cards, "count": cards.len()})).into_response()
 }
 
@@ -269,3 +310,33 @@ async fn create_task(
 }
 
 pub use phoenix_api_kernel::CardRegistry;
+
+#[cfg(test)]
+mod tests {
+    use super::card_has_skill;
+    use serde_json::json;
+
+    #[test]
+    fn a_skill_filter_matches_strings_objects_and_nested_capability_skills() {
+        let card = json!({
+            "skills": ["Research", {"id": "summarize", "name": "Summarizer"}],
+            "capabilities": {"skills": ["translate"], "toolsets": ["web"]},
+        });
+        assert!(card_has_skill(&card, "research"), "string skills match case-insensitively");
+        assert!(card_has_skill(&card, "summarize"), "a skill object matches by id");
+        assert!(card_has_skill(&card, "Summarizer"), "a skill object matches by name");
+        assert!(card_has_skill(&card, "translate"), "capabilities.skills is searched");
+        assert!(!card_has_skill(&card, "web"), "toolsets are not skills");
+        assert!(!card_has_skill(&card, "missing"));
+    }
+
+    #[test]
+    fn a_card_without_a_matching_skill_is_not_reported_as_matching() {
+        assert!(!card_has_skill(&json!({"agent_id": "a"}), "research"));
+        assert!(!card_has_skill(&json!({"skills": []}), "research"));
+        assert!(
+            !card_has_skill(&json!({"skills": "research"}), "research"),
+            "a non-list is not a skill list"
+        );
+    }
+}
