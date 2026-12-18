@@ -64,6 +64,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
     onComposerKeyDown,
     onForward,
     props,
+    refreshRoom,
     replyTo,
     roomMsgList,
     roomMsgs,
@@ -551,8 +552,8 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                       roomStreamStatus === "online"
                         ? "Live stream connected — the room updates instantly"
                         : roomStreamStatus === "connecting"
-                          ? "Connecting to the live stream — polling until confirmed"
-                          : "Live stream offline — the room falls back to polling"
+                          ? "Connecting to the live stream"
+                          : "Live stream offline — refresh the room to see new messages"
                     }
                   >
                     <RadioTower className="size-3" aria-hidden="true" />
@@ -560,7 +561,21 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                       ? "Live"
                       : roomStreamStatus === "connecting"
                         ? "Connecting"
-                        : "Polling"}
+                        : "Offline"}
+                    {roomStreamStatus === "offline" && (
+                      // There is no poll of the open transcript, so the honest
+                      // fallback is a refresh the operator can actually run.
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (sel.kind === "group") void refreshRoom(sel.name);
+                        }}
+                        className="ml-1 rounded px-1 font-semibold text-primary hover:bg-primary/10"
+                        title="Re-read this room now"
+                      >
+                        Refresh
+                      </button>
+                    )}
                   </div>
                   {typingWho && (
                     <p className="px-2 text-xs text-muted-foreground italic">

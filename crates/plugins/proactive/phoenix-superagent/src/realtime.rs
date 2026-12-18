@@ -14,6 +14,7 @@ use surrealdb::types::{Action, Value as SdkValue};
 use surrealdb::{Notification, Result as SdkResult, Surreal};
 
 use crate::durable_store::EFFECT_TABLE;
+use crate::engine::runtime::RuntimeScope;
 
 pub const TICKET_TABLE: &str = "superagent_ticket";
 
@@ -78,6 +79,23 @@ fn record_matches_workspace(record: &Json, wanted_workspace: Option<&str>) -> bo
         .and_then(Json::as_str)
         .unwrap_or("local");
     actual == wanted
+}
+
+/// Whether a live record belongs to the subscriber's scope.
+///
+/// This mirrors every repository read's `(scope_id ?? 'local') = $scope`
+/// predicate: a row with no `scope_id` is the legacy local scope, and any
+/// other owner/workspace/project is filtered out before its title or
+/// attention prompt can reach the subscriber.
+fn record_matches_scope(record: &Json, scope_id: &str) -> bool {
+    let Some(object) = record.as_object() else {
+        return false;
+    };
+    let actual = object
+        .get("scope_id")
+        .and_then(Json::as_str)
+        .unwrap_or("local");
+    actual == scope_id
 }
 
 enum WatchOutcome {
@@ -232,13 +250,13 @@ impl RealtimeWatcher {
 
 pub async fn ticket_event_stream(
     db: Surreal<Any>,
-    workspace: Option<String>,
+    scope: &RuntimeScope,
 ) -> SdkResult<impl Stream<Item = TicketEvent>> {
     let notifications: surrealdb::Stream<Vec<SdkValue>> = db.select(TICKET_TABLE).live().await?;
-    let wanted_workspace = workspace;
+    let scope_id = scope.scope_id();
     Ok(futures_util::stream::unfold(
-        (notifications, wanted_workspace),
-        |(mut notifications, wanted_workspace)| async move {
+        (notifications, scope_id),
+        |(mut notifications, scope_id)| async move {
             loop {
                 match notifications.next().await {
                     Some(Ok(notification)) => {
@@ -246,11 +264,11 @@ pub async fn ticket_event_stream(
                             return None;
                         }
                         let record = notification.data.into_json_value();
-                        if !record_matches_workspace(&record, wanted_workspace.as_deref()) {
+                        if !record_matches_scope(&record, &scope_id) {
                             continue;
                         }
                         if let Some(event) = ticket_event_from_record(notification.action, record) {
-                            return Some((event, (notifications, wanted_workspace)));
+                            return Some((event, (notifications, scope_id)));
                         }
                     }
                     Some(Err(error)) => {
@@ -307,6 +325,7 @@ mod tests {
         db.query(
             "DEFINE TABLE IF NOT EXISTS superagent_ticket; \
              DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket TYPE string DEFAULT 'local'; \
+             DEFINE FIELD IF NOT EXISTS scope_id ON superagent_ticket TYPE string DEFAULT 'local'; \
              DEFINE FIELD IF NOT EXISTS title ON superagent_ticket TYPE option<string>; \
              DEFINE FIELD IF NOT EXISTS stage ON superagent_ticket TYPE option<string>; \
              DEFINE TABLE IF NOT EXISTS superagent_effect; \
@@ -507,14 +526,20 @@ mod tests {
     #[tokio::test]
     async fn ticket_event_stream_emits_compact_event_on_change() {
         let (db, database) = test_db().await;
-        let stream = ticket_event_stream(db.clone(), Some("ws-a".into()))
+        let scope = RuntimeScope {
+            owner_id: "owner-a".into(),
+            workspace: "ws-a".into(),
+            project: "proj-a".into(),
+        };
+        let scope_id = scope.scope_id();
+        let stream = ticket_event_stream(db.clone(), &scope)
             .await
             .expect("event stream");
         let mut stream = std::pin::pin!(stream);
-        db.query(
-            "CREATE superagent_ticket:mine SET workspace = 'ws-a', logical_id = 'ticket-1', \
-             title = 'Render me', stage = 'queued', active_attention = { prompt: 'why?' };",
-        )
+        db.query(format!(
+            "CREATE superagent_ticket:mine SET scope_id = '{scope_id}', logical_id = 'ticket-1', \
+             title = 'Render me', stage = 'queued', active_attention = {{ prompt: 'why?' }};"
+        ))
         .await
         .expect("ticket insert")
         .check()
@@ -529,17 +554,25 @@ mod tests {
         assert_eq!(event.title.as_deref(), Some("Render me"));
         let attention = event.attention.expect("attention passes through");
         assert_eq!(attention["prompt"], serde_json::json!("why?"));
-        db.query("CREATE superagent_ticket:notmine SET workspace = 'ws-b', logical_id = 'ticket-2', title = 'x', stage = 'queued';")
-            .await
-            .expect("cross insert")
-            .check()
-            .expect("cross insert check");
+        // Another scope's ticket must never reach this subscriber, even though
+        // it carries a title and an attention prompt of its own.
+        db.query(
+            "CREATE superagent_ticket:notmine SET scope_id = 'another-scope', logical_id = 'ticket-2', \
+             title = 'not mine', stage = 'queued', active_attention = { prompt: 'leak?' };",
+        )
+        .await
+        .expect("cross insert")
+        .check()
+        .expect("cross insert check");
         tokio::time::sleep(Duration::from_millis(300)).await;
-        db.query("CREATE superagent_ticket:mine2 SET workspace = 'ws-a', logical_id = 'ticket-3', title = 'second', stage = 'queued';")
-            .await
-            .expect("second own insert")
-            .check()
-            .expect("second own insert check");
+        db.query(format!(
+            "CREATE superagent_ticket:mine2 SET scope_id = '{scope_id}', logical_id = 'ticket-3', \
+             title = 'second', stage = 'queued';"
+        ))
+        .await
+        .expect("second own insert")
+        .check()
+        .expect("second own insert check");
         let event = tokio::time::timeout(Duration::from_secs(2), stream.next())
             .await
             .expect("second event within 2s")
@@ -552,7 +585,8 @@ mod tests {
     #[tokio::test]
     async fn dropping_event_stream_ends_subscription_cleanly() {
         let (db, database) = test_db().await;
-        let stream = ticket_event_stream(db.clone(), None)
+        let scope = RuntimeScope::default();
+        let stream = ticket_event_stream(db.clone(), &scope)
             .await
             .expect("event stream");
         let mut stream = std::pin::pin!(stream);
@@ -566,7 +600,7 @@ mod tests {
             .expect("event within 2s")
             .expect("stream alive");
         drop(stream);
-        let stream2 = ticket_event_stream(db.clone(), None)
+        let stream2 = ticket_event_stream(db.clone(), &scope)
             .await
             .expect("second event stream after drop");
         let mut stream2 = std::pin::pin!(stream2);
@@ -602,6 +636,26 @@ mod tests {
         });
         let event = ticket_event_from_record(Action::Delete, stamped).expect("event");
         assert_eq!(event.id, "logical-9");
+    }
+
+    #[test]
+    fn scope_filter_matches_repository_scope_semantics() {
+        // `(scope_id ?? 'local') = $scope`: a missing or null scope is local.
+        let legacy: Json = serde_json::json!({ "id": "superagent_ticket:legacy" });
+        assert!(record_matches_scope(&legacy, "local"));
+        assert!(!record_matches_scope(&legacy, "other-scope"));
+
+        let stamped: Json = serde_json::json!({ "scope_id": "abc123" });
+        assert!(record_matches_scope(&stamped, "abc123"));
+        assert!(!record_matches_scope(&stamped, "local"));
+
+        let null_scope: Json = serde_json::json!({ "scope_id": null });
+        assert!(record_matches_scope(&null_scope, "local"));
+
+        assert!(!record_matches_scope(
+            &serde_json::json!("not-an-object"),
+            "local"
+        ));
     }
 
     async fn test_coordinator() -> SuperagentCoordinator {

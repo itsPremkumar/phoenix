@@ -297,7 +297,9 @@ const RETAINED_COMPOSER_TEXT = [
   "Export",
   "Live",
   "Connecting",
-  "Polling",
+  // The stream-offline label states the truth: no poll refreshes the open
+  // transcript, so the composer may not claim one (RTM-5).
+  "Offline",
   "Message type",
   "Tag an agent or a role",
   "Mention an agent",

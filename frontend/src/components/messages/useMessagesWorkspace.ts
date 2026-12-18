@@ -754,7 +754,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       const room = await getRoom(name);
       setRoomMsgs((prev) => ({ ...prev, [name]: room.messages }));
       setRoomRead({ name, state: "ok" });
-      markSeen(`group:${name}`, room.messages);
+      // Read receipts are not written here: the gated effect below owns them,
+      // so an SSE-driven re-read while the tab is hidden or the reader is
+      // scrolled up cannot claim the newest message was seen.
     } catch (e) {
       // A failed read is NOT an empty room, and it is not a quiet one either.
       setRoomRead({ name, state: "failed" });
@@ -782,8 +784,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   /**
    * Live room delivery: messages, edits, reactions, membership, typing and
    * poll changes stream in over SSE. Durable history stays in the tables —
-   * this only makes an open room reflect them the moment they happen, with
-   * the 10s poll below as the safety net. A `resync` frame re-reads the room.
+   * this only makes an open room reflect them the moment they happen. A
+   * `resync` frame re-reads the room. There is no poll of the open transcript:
+   * when the stream is offline the composer says so and offers a refresh.
    */
   useEffect(() => {
     const current = sel;
@@ -888,15 +891,13 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       .catch((error) => setGroupProjectsNote(errMsg(error)));
   }, []);
 
-  // Durable read receipts: while the room is open and its transcript is
-  // loaded, the newest message is marked read by the operator, so unread
-  // state survives across browsers and the agents can query it.
+  // Read receipts: while the room is open and its transcript is loaded, the
+  // newest message is marked read by the operator - but only when the operator
+  // can actually see it (the tab is visible and the transcript is at the
+  // bottom). An SSE arrival in a hidden tab or while reading history still
+  // lands in the transcript; it just does not claim to have been seen.
   const lastMsgId =
     sel && sel.kind === "group" ? (roomMsgs[sel.name] ?? []).at(-1)?.id : undefined;
-  useEffect(() => {
-    if (!sel || sel.kind !== "group" || !lastMsgId) return;
-    void markRoomMessageRead(sel.name, lastMsgId).catch(() => undefined);
-  }, [sel, lastMsgId]);
 
   /**
    * Answer a structured message card (task_request / handoff / review).
@@ -1113,6 +1114,31 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    */
   const transcriptRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
+  /**
+   * Whether the operator is parked at the newest message, as state.
+   *
+   * `atBottomRef` answers the same question for the scroll-follow effect, but a
+   * read receipt is a side effect: it must re-run when the operator scrolls
+   * back down, and only state can trigger that. The two are written together so
+   * they can never disagree.
+   */
+  const [atBottom, setAtBottom] = useState(true);
+  /**
+   * Whether the page is visible.
+   *
+   * A hidden tab still receives SSE frames; marking them read would claim the
+   * operator saw messages they did not. This is the same three-state read the
+   * browser exposes, narrowed to "visible or not".
+   */
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === "undefined" || document.visibilityState !== "hidden",
+  );
+  useEffect(() => {
+    const onVisibility = () =>
+      setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   /** Track whether the operator is parked at the newest message. */
   const onTranscriptScroll = () => {
@@ -1121,8 +1147,20 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     // A tolerance rather than `=== 0`: sub-pixel layout and the smooth-scroll's
     // own easing otherwise leave the last frame reading as "scrolled away" and
     // the next arrival would no longer follow the transcript.
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    atBottomRef.current = bottom;
+    setAtBottom(bottom);
   };
+
+  // The one write of the operator's read receipt. Both the local seen cursor
+  // and the durable server receipt move together, and only while the newest
+  // message is actually on screen: a visible tab parked at the bottom.
+  useEffect(() => {
+    if (!sel || sel.kind !== "group" || !lastMsgId) return;
+    if (!pageVisible || !atBottom) return;
+    markSeen(`group:${sel.name}`, roomMsgs[sel.name]);
+    void markRoomMessageRead(sel.name, lastMsgId).catch(() => undefined);
+  }, [sel, lastMsgId, pageVisible, atBottom]);
 
   /**
    * Where each room sits: its project, that project's company, and its
