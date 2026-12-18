@@ -33,6 +33,36 @@ pub struct ListCardsQuery {
     pub project_id: Option<String>,
 }
 
+/// Query of one whole-board read (`/board`): the board and a card limit.
+///
+/// The card filters live on `/cards`, which returns a card list. A board read
+/// returns the board itself, so it refuses them instead of accepting a filter
+/// it would not apply.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardQuery {
+    pub board_id: Option<String>,
+    pub limit: Option<usize>,
+}
+
+/// Query of the board metrics read (`/metrics`): the board only.
+///
+/// The totals are computed for the whole board; a card filter would not change
+/// them, so any other parameter is refused.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardMetricsQuery {
+    pub board_id: Option<String>,
+}
+
+/// Query of the board event log read (`/events`): the board and a limit.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsQuery {
+    pub board_id: Option<String>,
+    pub limit: Option<usize>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateCardRequest {
     pub title: String,
@@ -151,7 +181,7 @@ pub async fn get_plugin_info() -> Response {
 
 pub async fn get_board(
     State(state): State<KanbanApiState>,
-    Query(query): Query<ListCardsQuery>,
+    Query(query): Query<BoardQuery>,
 ) -> Response {
     let board_id = board_id_of(query.board_id.as_deref());
     let limit = match card_limit(query.limit) {
@@ -172,7 +202,7 @@ pub async fn get_board(
 
 pub async fn get_board_metrics(
     State(state): State<KanbanApiState>,
-    Query(query): Query<ListCardsQuery>,
+    Query(query): Query<BoardMetricsQuery>,
 ) -> Response {
     let board_id = board_id_of(query.board_id.as_deref());
     match state.service.get_metrics(board_id).await {
@@ -429,7 +459,7 @@ pub async fn delete_card(
 
 pub async fn list_events(
     State(state): State<KanbanApiState>,
-    Query(query): Query<ListCardsQuery>,
+    Query(query): Query<EventsQuery>,
 ) -> Response {
     let board_id = board_id_of(query.board_id.as_deref()).to_string();
     let limit = query.limit.unwrap_or(50).clamp(1, EVENT_HISTORY_CAP);
@@ -938,5 +968,91 @@ mod version_tests {
         let error = expected_version(Some("yesterday")).unwrap_err();
         assert!(error.contains("expected_updated_at"), "{error}");
         assert!(error.contains("yesterday"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::{BoardMetricsQuery, BoardQuery, EventsQuery, ListCardsQuery};
+    use axum::extract::Query;
+    use axum::http::Uri;
+
+    fn uri(raw: &str) -> Uri {
+        raw.parse().unwrap()
+    }
+
+    /// The card filters every read endpoint used to accept and ignore.
+    const CARD_FILTERS: [&str; 5] = [
+        "column=done",
+        "status=done",
+        "assignee=alice",
+        "company_id=c1",
+        "project_id=p1",
+    ];
+
+    #[test]
+    fn a_board_read_accepts_only_the_parameters_it_honours() {
+        let accepted: Query<BoardQuery> =
+            Query::try_from_uri(&uri("/board?board_id=project%3Aalpha&limit=25")).unwrap();
+        assert_eq!(accepted.board_id.as_deref(), Some("project:alpha"));
+        assert_eq!(accepted.limit, Some(25));
+        assert!(Query::<BoardQuery>::try_from_uri(&uri("/board")).is_ok());
+
+        for refused in CARD_FILTERS {
+            assert!(
+                Query::<BoardQuery>::try_from_uri(&uri(&format!("/board?{refused}"))).is_err(),
+                "/board must refuse '{refused}' instead of accepting and ignoring it"
+            );
+        }
+    }
+
+    #[test]
+    fn a_metrics_read_accepts_only_the_board() {
+        let accepted: Query<BoardMetricsQuery> =
+            Query::try_from_uri(&uri("/metrics?board_id=company%3Ac1")).unwrap();
+        assert_eq!(accepted.board_id.as_deref(), Some("company:c1"));
+        assert!(Query::<BoardMetricsQuery>::try_from_uri(&uri("/metrics")).is_ok());
+
+        for refused in CARD_FILTERS.into_iter().chain(["limit=5"]) {
+            assert!(
+                Query::<BoardMetricsQuery>::try_from_uri(&uri(&format!("/metrics?{refused}")))
+                    .is_err(),
+                "/metrics must refuse '{refused}' instead of accepting and ignoring it"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_read_accepts_only_the_board_and_the_limit() {
+        let accepted: Query<EventsQuery> =
+            Query::try_from_uri(&uri("/events?board_id=default&limit=10")).unwrap();
+        assert_eq!(accepted.board_id.as_deref(), Some("default"));
+        assert_eq!(accepted.limit, Some(10));
+        assert!(Query::<EventsQuery>::try_from_uri(&uri("/events")).is_ok());
+
+        for refused in CARD_FILTERS {
+            assert!(
+                Query::<EventsQuery>::try_from_uri(&uri(&format!("/events?{refused}"))).is_err(),
+                "/events must refuse '{refused}' instead of accepting and ignoring it"
+            );
+        }
+    }
+
+    /// The refusal above must not narrow `/cards`, which really applies the
+    /// filters.
+    #[test]
+    fn a_card_list_still_accepts_every_filter() {
+        let accepted: Query<ListCardsQuery> = Query::try_from_uri(&uri(
+            "/cards?board_id=default&column=done&status=done&assignee=alice\
+             &company_id=c1&project_id=p1&limit=10",
+        ))
+        .unwrap();
+        assert_eq!(accepted.board_id.as_deref(), Some("default"));
+        assert_eq!(accepted.column.as_deref(), Some("done"));
+        assert_eq!(accepted.status.as_deref(), Some("done"));
+        assert_eq!(accepted.assignee.as_deref(), Some("alice"));
+        assert_eq!(accepted.company_id.as_deref(), Some("c1"));
+        assert_eq!(accepted.project_id.as_deref(), Some("p1"));
+        assert_eq!(accepted.limit, Some(10));
     }
 }
