@@ -63,6 +63,9 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
 
   return (
     <Section
+      /* This Section is the whole page: nothing renders above it, so it owns
+         the page's single h1 instead of leaving the dashboard heading-less. */
+      headingLevel={1}
       title="Usage & activity"
       hint="How much the team has worked, which models it used, and what it cost. Needs a SQL database backend — shows an error on in-memory deployments."
       actions={
