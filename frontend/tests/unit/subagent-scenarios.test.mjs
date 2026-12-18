@@ -32,76 +32,83 @@ test("a malformed scenario row is dropped rather than half-rendered", async () =
   assert.equal(catalogue.scenarios[0].summary, "", "an absent summary is empty, not invented");
 });
 
-test("the plan route sends only the capabilities the caller measured", async () => {
+test("the plan route sends only the count it reads", async () => {
   setHandler((path, method, payload) => {
     assert.equal(path, "/subagents/plan");
     assert.equal(method, "POST");
-    assert.deepEqual(payload, { prompt: "audit this", delegation_enabled: true });
-    return { scenario: "direct", dispatch: "none", shadow: true, is_executable: false };
+    assert.deepEqual(payload, {}, "prompt, capabilities and budget are ignored by the route, so they are not sent");
+    return { planned: 3, spawned: false, roles: ["researcher", "coder", "reviewer"] };
   });
-  await mod.previewExecutionPlan({ prompt: "audit this", delegationEnabled: true });
+  await mod.previewExecutionPlan({
+    prompt: "audit this",
+    delegationEnabled: true,
+    arena: true,
+    council: false,
+    workflow: null,
+    childBudget: 4,
+    scenario: "tournament",
+  });
 });
 
-test("an explicitly measured capability is sent, including a measured false", async () => {
+test("an explicit count is the one thing forwarded to the route", async () => {
   setHandler((path, method, payload) => {
-    assert.equal(payload.arena_configured, false);
-    assert.equal(payload.council_configured, null, "unknown travels as null, not as an absent field");
-    return { scenario: "direct", shadow: true };
+    assert.deepEqual(payload, { count: 5 });
+    return { planned: 5, spawned: false, roles: [] };
   });
-  await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true, arena: false, council: null });
+  await mod.previewExecutionPlan({ count: 5 });
 });
 
-test("an unknown budget is omitted rather than sent as zero", async () => {
-  setHandler((path, method, payload) => {
-    assert.equal("child_budget" in payload, false);
-    return { scenario: "direct" };
-  });
-  await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true, childBudget: null });
-  setHandler((path, method, payload) => {
-    assert.equal(payload.child_budget, 3);
-    return { scenario: "direct" };
-  });
-  await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true, childBudget: 3 });
-});
-
-test("shadow and is_executable are read, never assumed", async () => {
-  setHandler(() => ({ scenario: "tournament", dispatch: "arena", admitted_children: 8, estimated_children: 8 }));
-  const plan = await mod.previewExecutionPlan({ prompt: "tournament please", delegationEnabled: true });
-  assert.equal(plan.shadow, false, "an unreported flag is not the permissive default");
-  assert.equal(plan.isExecutable, false);
-  assert.equal(plan.admittedChildren, 8);
-});
-
-test("considered pairs survive as structured rows", async () => {
-  setHandler(() => ({
-    scenario: "direct",
-    considered: [
-      ["tournament", "Arena could not be read, so it is unknown rather than absent"],
-      ["junk"],
-    ],
-    degradations: ["budget of 3"],
-  }));
+test("the fixed role plan is rendered from the fields the route sends", async () => {
+  setHandler(() => ({ planned: 3, spawned: false, roles: ["researcher", "coder", "reviewer"] }));
   const plan = await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true });
-  assert.equal(plan.considered.length, 1, "a short pair is dropped, not rendered with empty text");
-  assert.equal(plan.considered[0].scenario, "tournament");
-  assert.match(plan.considered[0].why, /unknown rather than absent/);
-  assert.deepEqual(plan.degradations, ["budget of 3"]);
+  assert.equal(plan.scenario, "subagents");
+  assert.equal(plan.dispatch, "subagents");
+  assert.equal(plan.estimatedChildren, 3);
+  assert.equal(plan.admittedChildren, 3);
+  assert.equal(plan.planned, 3);
+  assert.deepEqual(plan.roles, ["researcher", "coder", "reviewer"]);
+  assert.match(plan.reason, /researcher, coder, reviewer/);
+  assert.equal(plan.spawned, false);
+  assert.equal(plan.shadow, true, "spawned:false means nothing executed, so the plan is a preview");
+  assert.equal(plan.isExecutable, null, "spawned is not an executability claim");
 });
 
-test("a completely unrecognised plan body does not throw", async () => {
+test("a stub answer with no roles is never rendered as an empty preview", async () => {
+  setHandler(() => ({ planned: 2, spawned: false }));
+  const plan = await mod.previewExecutionPlan({});
+  assert.equal(plan.reason, "no roles were reported");
+  assert.ok(plan.degradations.includes(mod.STUB_PLAN_DISCLOSURE));
+  assert.equal(mod.planIsNoteworthy(plan), true);
+});
+
+test("a count that disagrees with the role list is disclosed", async () => {
+  setHandler(() => ({ planned: 1, spawned: false, roles: ["researcher", "coder", "reviewer"] }));
+  const plan = await mod.previewExecutionPlan({ count: 1 });
+  assert.ok(
+    plan.degradations.some((line) => /3 roles for 1 planned subagent/.test(line)),
+    "the mismatch is named rather than silently showing three roles for one child",
+  );
+});
+
+test("an unrecognised plan body does not throw and still discloses the stub", async () => {
   setHandler(() => null);
-  const plan = await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true });
+  const plan = await mod.previewExecutionPlan({});
   assert.equal(plan.scenario, "direct");
   assert.equal(plan.reason, "");
-  assert.deepEqual(plan.considered, []);
-  assert.equal(plan.isExecutable, false);
+  assert.equal(plan.planned, 0);
+  assert.deepEqual(plan.roles, []);
+  assert.equal(plan.spawned, null);
+  assert.equal(plan.shadow, null, "an unsent spawned field is unknown, not false");
+  assert.equal(mod.planIsNoteworthy(plan), true, "the stub disclosure is always worth showing");
 });
 
-test("the headline distinguishes a direct plan from a real shape", async () => {
-  setHandler(() => ({ scenario: "direct" }));
-  assert.equal(mod.planHeadline(await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true })), "No delegation planned");
-  setHandler(() => ({ scenario: "parallel_fan_out" }));
-  assert.equal(mod.planHeadline(await mod.previewExecutionPlan({ prompt: "x", delegationEnabled: true })), "Planned: parallel fan out");
+test("the headline names the planned count", async () => {
+  setHandler(() => ({ planned: 3, spawned: false, roles: ["researcher"] }));
+  assert.equal(mod.planHeadline(await mod.previewExecutionPlan({})), "Planned: 3 subagents");
+  setHandler(() => ({ planned: 1, spawned: false, roles: ["researcher"] }));
+  assert.equal(mod.planHeadline(await mod.previewExecutionPlan({})), "Planned: 1 subagent");
+  setHandler(() => ({ planned: 0, spawned: false, roles: [] }));
+  assert.equal(mod.planHeadline(await mod.previewExecutionPlan({})), "No delegation planned");
 });
 
 // --- planIsNoteworthy: a regression for a bug found by a live browser check ---
@@ -114,10 +121,13 @@ const _plan = (over) => ({
   admittedChildren: 0,
   considered: [],
   degradations: [],
-  shadow: true,
-  isExecutable: false,
-  perceivedTier: "",
-  complexity: 0,
+  shadow: null,
+  isExecutable: null,
+  perceivedTier: null,
+  complexity: null,
+  roles: [],
+  planned: 0,
+  spawned: null,
   ...over,
 });
 

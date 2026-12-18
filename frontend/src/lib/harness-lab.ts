@@ -6,13 +6,13 @@ export { failureText };
 /**
  * The recursive-harness-improvement client — `/api/harness/*`.
  *
- * This is the browser half of the Harness Lab. The backend is
- * `app/gateway/routers/harness.py`, the operator surface over
- * `alpha.harness_improvement` (the Harness²-inspired method): one improvement
- * run snapshots the editable harness as an immutable bundle, probes candidate
- * diffs, contrasts them against the baseline, composes a successor, and
- * **never promotes anything itself** — promotion is a separate gated ladder
- * this client can only *ask* the server to advance.
+ * This is the browser half of the Harness Lab. The backend is the parity
+ * harness router (`crates/hosts/phoenix-api-parity-rest/src/harness.rs`), the
+ * operator surface over the capability ledger: bundles are immutable ledger
+ * records, candidates are approved or rejected against them, and activation is
+ * a separate pointer swap this client can only *ask* the server to perform.
+ * The router sends ledger envelopes, so every mapper below projects those
+ * envelopes and leaves what the route did not send as null (not reported).
  *
  * The rules, each with a tempting wrong reading:
  *
@@ -49,16 +49,16 @@ export { failureText };
  *    ("no operator approval is recorded …", "the regression suite has not been
  *    run") are the whole answer.
  *
- * Production posture the UI must render, not hide: the Gateway wires **no
- * executor, no editor and no baseline provider**, so `GET /status` carries a
- * `harness_capability` row (`state: "absent"`, `executes: false`) naming the
- * missing wiring, and a start is refused with `409 harness_baseline_absent`.
- * That is a deliberate trust boundary, not an unfinished edge.
+ * Production posture the UI must render, not hide: this router is a
+ * ledger-backed parity surface with **no executor, no editor and no baseline
+ * provider**, and `GET /status` does not even carry a `harness_capability`
+ * row - the client renders that as "not reported", never as wiring being
+ * complete. That is a deliberate trust boundary, not an unfinished edge.
  *
- * Coverage: `src/lib/harness-lab.test.mjs` (routes, verbs, the null-preserving
- * mappers, the request shaping, the local refusals) and
- * `src/lib/harness-lab-view.test.mjs` (the four-place wiring and the honesty
- * pins over `HarnessLabSection.tsx`).
+ * Coverage: `tests/unit/harness-lab.test.mjs` (routes, verbs, the
+ * null-preserving mappers, the request shaping, the local refusals) and
+ * `tests/unit/harness-lab-view.test.mjs` (the four-place wiring and the
+ * honesty pins over `HarnessLabSection.tsx`).
  */
 
 // ---------------------------------------------------------------------------
@@ -532,11 +532,15 @@ export interface HarnessBudgetQuery {
   limit?: number;
 }
 
-/** `GET /bundles/{id}/diff`'s options. */
+/**
+ * `GET /bundles/{id}/diff`'s options.
+ *
+ * The current route reads no query at all (it diffs against the active
+ * bundle), so these only shape the path for call-site compatibility; the
+ * mapping never claims they changed the answer.
+ */
 export interface HarnessDiffOptions {
-  /** Diff against an explicit bundle; omitted, the server uses the parent. */
   base?: string;
-  /** `false` asks the server to skip bodies; omitted, the server sends them. */
   includeContents?: boolean;
 }
 
@@ -688,19 +692,35 @@ export function mapComponentRef(raw: unknown): HarnessComponentRef {
   };
 }
 
-/** Map one bundle manifest row. Pure; exported for tests. */
+/** A component count derived from the stored `contents`, when it is a list or map. */
+function contentsCount(contents: unknown): number | null {
+  if (Array.isArray(contents)) return contents.length;
+  if (contents && typeof contents === "object") return Object.keys(contents as Rec).length;
+  return null;
+}
+
+/**
+ * Map one bundle manifest row. Pure; exported for tests.
+ *
+ * The route sends a ledger record (`{id, collection, state, version, body,
+ * created_at, updated_at}`): the id and promotion state live at the top level
+ * and the manifest payload under `body`. Fields the record does not carry
+ * (parent, provenance, compatibility) stay null.
+ */
 export function mapBundleRow(raw: unknown): HarnessBundleRow {
   const b = rec(raw);
+  const body = rec(b.body);
   const compatibility = rec(b.compatibility);
   const provenance = rec(b.provenance);
   return {
-    bundle_id: optStr(b.bundle_id) ?? "",
+    bundle_id: optStr(b.bundle_id) ?? optStr(b.id) ?? "",
     parent_bundle_id: optStr(b.parent_bundle_id),
     created_at: optStr(b.created_at),
     created_by: optStr(b.created_by),
     agent_profile: optStr(b.agent_profile),
-    promotion_state: optStr(b.promotion_state) ?? "",
-    component_count: optNum(b.component_count),
+    // The ledger record's state is the manifest's own promotion state.
+    promotion_state: optStr(b.promotion_state) ?? optStr(b.state) ?? "",
+    component_count: optNum(b.component_count) ?? contentsCount(body.contents),
     components: Array.isArray(b.components) ? b.components.map(mapComponentRef) : null,
     alpha_runtime_version: optStr(compatibility.alpha_runtime_version),
     tool_schema_version: optStr(compatibility.tool_schema_version),
@@ -710,34 +730,48 @@ export function mapBundleRow(raw: unknown): HarnessBundleRow {
   };
 }
 
-/** Map the active-pointer shape. Pure; exported for tests. */
-export function mapActivePointer(raw: unknown): HarnessActivePointer {
-  const p = rec(raw);
-  return {
-    bundle_id: optStr(p.bundle_id) ?? "",
-    previous_bundle_id: optStr(p.previous_bundle_id),
-    activated_at: optStr(p.activated_at),
-    actor: optStr(p.actor),
-    reason: optStr(p.reason),
-  };
+/**
+ * The `/status` counts, aliased onto the labels the view renders.
+ *
+ * `GET /harness/status` counts ledger collections (`harness_bundle`,
+ * `harness_run_control`, `harness_experience`, …); the view asks for
+ * `bundles`/`runs`/`experiences`. Every raw key is kept and the three display
+ * aliases are added, so nothing the server counted is lost. One non-numeric
+ * value makes the whole block unreadable, never partial.
+ */
+function mapStatusCounts(v: unknown): Record<string, number> | null {
+  const counts = optRec(v);
+  if (counts === null) return null;
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(counts)) {
+    const n = optNum(value);
+    if (n === null) return null;
+    out[key] = n;
+  }
+  if (out.harness_bundle !== undefined) out.bundles = out.harness_bundle;
+  if (out.harness_run_control !== undefined) out.runs = out.harness_run_control;
+  if (out.harness_experience !== undefined) out.experiences = out.harness_experience;
+  return out;
 }
 
-/** Map the `/status` pointer with its manifest disclosure. Pure; exported for tests. */
-export function mapStatusActiveBundle(raw: unknown): HarnessStatusActiveBundle {
-  const pointer = mapActivePointer(raw);
-  const r = rec(raw);
-  return {
-    ...pointer,
-    manifest: r.manifest === undefined || r.manifest === null ? null : mapBundleRow(r.manifest),
-    manifest_error: optStr(r.manifest_error),
-  };
+/** The active pointer the ledger stores: a bundle id, plus what was not reported. */
+function pointerFromId(id: string): HarnessActivePointer {
+  return { bundle_id: id, previous_bundle_id: null, activated_at: null, actor: null, reason: null };
 }
 
-/** Map `/status`. Pure; exported for tests. */
+/**
+ * Map `/status`. Pure; exported for tests.
+ *
+ * The Rust route answers `{backend, counts, active_bundle}` - it sends no
+ * feature flag, mode, ceilings, capability row or manifest. Everything it does
+ * not send is null (not reported), never a default claim; the store is
+ * readable exactly because the route only answers after every collection
+ * listed successfully.
+ */
 export function mapStatus(raw: unknown): HarnessStatus {
   const s = rec(raw);
-  const capability = rec(s.harness_capability);
-  const store = rec(s.store);
+  const counts = mapStatusCounts(s.counts);
+  const activeId = optStr(s.active_bundle);
   return {
     enabled: optBool(s.enabled),
     enabled_note: optStr(s.enabled_note),
@@ -746,36 +780,27 @@ export function mapStatus(raw: unknown): HarnessStatus {
     ceilings: optRecord(s.ceilings),
     promotion_policy: optRecord(s.promotion_policy),
     config_hash: optStr(s.config_hash),
-    capability: s.harness_capability === undefined || s.harness_capability === null ? null : {
-      capability: optStr(capability.capability),
-      state: optStr(capability.state),
-      executes: optBool(capability.executes),
-      missing_wiring: Array.isArray(capability.missing_wiring)
-        ? capability.missing_wiring.map((row) => {
-            const w = rec(row);
-            return { wiring_point: optStr(w.wiring_point) ?? "", why_absent: optStr(w.why_absent) ?? "" };
-          })
-        : null,
-    },
+    capability: null,
     durability: optStr(s.durability),
-    store: s.store === undefined || s.store === null ? null : {
-      root: optStr(store.root),
-      readable: optBool(store.readable),
-      counts: (() => {
-        const counts = optRec(store.counts);
-        if (counts === null) return null;
-        const out: Record<string, number> = {};
-        for (const [key, value] of Object.entries(counts)) {
-          const n = optNum(value);
-          if (n === null) return null;
-          out[key] = n;
-        }
-        return out;
-      })(),
-      unreadable: optStrs(store.unreadable),
-      reason: optStr(store.reason),
+    store: s.counts === undefined
+      ? null
+      : {
+          // The route reports the backend and the counts, not a filesystem root.
+          root: null,
+          readable: counts === null ? null : true,
+          counts,
+          unreadable: null,
+          reason: null,
+        },
+    active_bundle: activeId === null ? null : {
+      bundle_id: activeId,
+      previous_bundle_id: null,
+      activated_at: null,
+      actor: null,
+      reason: null,
+      manifest: null,
+      manifest_error: null,
     },
-    active_bundle: s.active_bundle === undefined || s.active_bundle === null ? null : mapStatusActiveBundle(s.active_bundle),
   };
 }
 
@@ -997,77 +1022,93 @@ export async function cancelHarnessRun(runId: string, reason?: string): Promise<
   return mapCancelReceipt(await send<unknown>(`/harness/runs/${encodeURIComponent(runId)}/cancel`, "POST", payload));
 }
 
-/** `GET /harness/bundles` — the immutable bundle tree plus the active pointer. */
+/**
+ * `GET /harness/bundles` — the bundle records the ledger holds.
+ *
+ * The route answers `{bundles, count}` only: it carries no active pointer, no
+ * per-row unreadable list and no completeness flag, so those stay null rather
+ * than being read as "none" / "complete".
+ */
 export async function fetchHarnessBundles(): Promise<HarnessBundleList> {
   const raw = rec(await get<unknown>("/harness/bundles"));
   return {
     bundles: Array.isArray(raw.bundles) ? raw.bundles.map(mapBundleRow) : null,
-    unreadable: optStrs(raw.unreadable),
-    complete: optBool(raw.complete),
-    active_bundle: raw.active_bundle === undefined || raw.active_bundle === null ? null : mapActivePointer(raw.active_bundle),
+    unreadable: null,
+    complete: null,
+    active_bundle: null,
   };
 }
 
-/** `GET /harness/bundles/{id}` — one manifest plus its redacted component bodies. */
+/** The component bodies a bundle record's `contents` carries, when it carries any. */
+function componentsFromContents(contents: unknown): HarnessComponentBody[] | null {
+  if (Array.isArray(contents)) {
+    return contents.map((row) => {
+      const c = rec(row);
+      return { ...mapComponentRef(c), content: optStr(c.content), missing: optBool(c.missing) };
+    });
+  }
+  if (!contents || typeof contents !== "object") return null;
+  return Object.entries(contents as Rec).map(([key, value]) => ({
+    component_id: key,
+    kind: "",
+    sha256: null,
+    size_bytes: null,
+    content: typeof value === "string" ? value : JSON.stringify(value) ?? null,
+    missing: null,
+  }));
+}
+
+/**
+ * `GET /harness/bundles/{id}` — one ledger record plus its events.
+ *
+ * The route sends the record flat (`id`, `state`, `body.contents`, …), not a
+ * `{bundle, components}` envelope; the stored `contents` map is projected into
+ * component bodies so the detail panel shows what the record holds.
+ */
 export async function fetchHarnessBundle(bundleId: string): Promise<HarnessBundleDetail> {
   const raw = rec(await get<unknown>(`/harness/bundles/${encodeURIComponent(bundleId)}`));
+  const body = rec(raw.body);
   return {
-    bundle: raw.bundle === undefined || raw.bundle === null ? null : mapBundleRow(raw.bundle),
-    components: Array.isArray(raw.components)
-      ? raw.components.map((row) => {
-          const c = rec(row);
-          return { ...mapComponentRef(c), content: optStr(c.content), missing: optBool(c.missing) };
-        })
-      : null,
-    redactions: optStrs(raw.redactions),
+    bundle: mapBundleRow(raw),
+    components: componentsFromContents(body.contents),
+    redactions: null,
     note: optStr(raw.note),
   };
 }
 
-/** `GET /harness/bundles/{id}/diff` — the component-level diff against the parent. */
+/**
+ * `GET /harness/bundles/{id}/diff` — the contents diff against the active bundle.
+ *
+ * The route answers `{bundle_id, against, diff: {added, removed, changed}}`
+ * where each row is `{key, value}` / `{key, from, to}`, plus an optional
+ * `note` when there is no active baseline. The view renders key lists, so the
+ * keys are projected and the rest (kinds, digests, sizes) stays not-reported.
+ */
 export async function fetchHarnessBundleDiff(bundleId: string, options: HarnessDiffOptions = {}): Promise<HarnessDiffDetail> {
   const raw = rec(await get<unknown>(buildBundleDiffPath(bundleId, options)));
   const diff = optRec(raw.diff);
-  const contents = optRec(raw.contents);
-  const added: Record<string, string | null> | null = (() => {
-    const block = contents === null ? null : optRec(contents.added);
-    if (block === null) return null;
-    const out: Record<string, string | null> = {};
-    for (const [key, value] of Object.entries(block)) out[key] = optStr(value);
-    return out;
-  })();
-  const modified: Record<string, { before: string | null; after: string | null }> | null = (() => {
-    const block = contents === null ? null : optRec(contents.modified);
-    if (block === null) return null;
-    const out: Record<string, { before: string | null; after: string | null }> = {};
-    for (const [key, value] of Object.entries(block)) {
-      const row = rec(value);
-      out[key] = { before: optStr(row.before), after: optStr(row.after) };
-    }
-    return out;
-  })();
+  const keys = (v: unknown): string[] | null => Array.isArray(v)
+    ? v.map((row) => optStr(rec(row).key)).filter((key): key is string => key !== null)
+    : null;
   return {
     diff: diff === null ? null : {
-      base_bundle_id: optStr(diff.base_bundle_id),
-      candidate_bundle_id: optStr(diff.candidate_bundle_id),
-      added: optStrs(diff.added),
-      removed: optStrs(diff.removed),
-      modified: Array.isArray(diff.modified)
-        ? diff.modified.map((row) => {
-            const m = rec(row);
-            return {
-              component_id: optStr(m.component_id) ?? "",
-              kind: optStr(m.kind),
-              before_sha256: optStr(m.before_sha256),
-              after_sha256: optStr(m.after_sha256),
-              size_delta: optNum(m.size_delta),
-            };
-          })
+      base_bundle_id: optStr(raw.against),
+      candidate_bundle_id: optStr(raw.bundle_id),
+      added: keys(diff.added),
+      removed: keys(diff.removed),
+      modified: Array.isArray(diff.changed)
+        ? diff.changed.map((row) => ({
+            component_id: optStr(rec(row).key) ?? "",
+            kind: null,
+            before_sha256: null,
+            after_sha256: null,
+            size_delta: null,
+          }))
         : null,
-      unchanged: optStrs(diff.unchanged),
+      unchanged: null,
     },
-    contents: contents === null ? null : { added, modified },
-    redactions: optStrs(raw.redactions),
+    contents: null,
+    redactions: null,
     note: optStr(raw.note),
   };
 }
@@ -1121,31 +1162,58 @@ export async function fetchHarnessExperience(experienceId: string): Promise<Harn
   };
 }
 
-/** `GET /harness/promotions` — the durable promotion chain plus the ladder. */
+/**
+ * `GET /harness/promotions` — the promoted bundles, the active pointer and its
+ * activation history.
+ *
+ * The route answers `{promotions, count, active, history}`. There is no
+ * promotion-log row shape and no ladder in it, so the two sources are
+ * projected into log rows (`promoted` per bundle, `activated` per history
+ * entry, newest first) and the ladder stays null - the client never pins one.
+ */
 export async function fetchHarnessPromotions(): Promise<HarnessPromotionHistory> {
   const raw = rec(await get<unknown>("/harness/promotions"));
-  const ladder = optRec(raw.ladder);
+  const promotions = Array.isArray(raw.promotions) ? raw.promotions : null;
+  const history = Array.isArray(raw.history) ? raw.history : [];
+  const active = optStr(raw.active);
+  const events: HarnessPromotionEvent[] | null = promotions === null ? null : [
+    ...promotions.map((row) => {
+      const r = rec(row);
+      return {
+        event: "promoted",
+        bundle_id: optStr(r.id),
+        previous_bundle_id: null,
+        actor: null,
+        reason: null,
+        at: optStr(r.updated_at) ?? optStr(r.created_at),
+        granted: null,
+      };
+    }),
+    ...history.map((row) => {
+      const h = rec(row);
+      return {
+        event: "activated",
+        bundle_id: optStr(h.replaced_by),
+        previous_bundle_id: optStr(h.bundle_id),
+        actor: null,
+        reason: null,
+        at: optStr(h.at),
+        granted: null,
+      };
+    }),
+  ].sort((left, right) => (right.at ?? "").localeCompare(left.at ?? ""));
+  const lastActivation = [...history].reverse().map(rec).find((h) => optStr(h.replaced_by) === active) ?? null;
   return {
-    events: Array.isArray(raw.events)
-      ? raw.events.map((row) => {
-          const e = rec(row);
-          const gates = rec(e.gates);
-          return {
-            event: optStr(e.event),
-            bundle_id: optStr(e.bundle_id),
-            previous_bundle_id: optStr(e.previous_bundle_id),
-            actor: optStr(e.actor),
-            reason: optStr(e.reason),
-            at: optStr(e.at),
-            granted: optStrs(gates.granted),
-          };
-        })
-      : null,
-    unreadable: optStrs(raw.unreadable),
-    pointer: raw.pointer === undefined || raw.pointer === null ? null : mapActivePointer(raw.pointer),
-    pointer_error: optStr(raw.pointer_error),
-    ladder: ladder === null ? null : Object.fromEntries(Object.entries(ladder).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
-    durability: optStr(raw.durability),
+    events,
+    unreadable: null,
+    pointer: active === null ? null : {
+      ...pointerFromId(active),
+      previous_bundle_id: lastActivation === null ? null : optStr(lastActivation.bundle_id),
+      activated_at: lastActivation === null ? null : optStr(lastActivation.at),
+    },
+    pointer_error: null,
+    ladder: null,
+    durability: null,
   };
 }
 

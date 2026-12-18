@@ -859,6 +859,26 @@ export class VoiceSession {
     this.handlers.onError?.(microphoneAccessMessage(err));
   }
 
+  /**
+   * Wake capture after the server confirmed a ready wake engine.
+   *
+   * The arm acknowledgement is an `engine` frame (`capability: "wake_word"`,
+   * `status: "ready"`), not a `status` frame: the server never claims
+   * `wake_armed` itself. `arm_ok` is dispatched by the first audio frame that
+   * actually reaches the wire (see `onFrame`), so the UI never shows an armed
+   * state the server has not received audio for.
+   */
+  private beginWakeCapture(): void {
+    this.armPhase = "awaiting_frames";
+    this.modeValue = "wake";
+    this.startMic()
+      .then(() => {
+        if (this.modeValue !== "wake" || this.armPhase !== "awaiting_frames") this.teardownMic();
+        else this.handlers.onMediaAccess?.({ microphone: true });
+      })
+      .catch((err: unknown) => this.failArm(err));
+  }
+
   // -- Push-to-talk ---------------------------------------------------------
 
   async startPushToTalk(): Promise<void> {
@@ -1317,6 +1337,27 @@ export class VoiceSession {
     else this.handlers.onTranscript?.(text, meta);
   }
 
+  /** The transcript text under any of the spellings the runtime has used. */
+  private transcriptText(message: Record<string, unknown>): string {
+    return typeof message.text === "string" ? message.text
+      : typeof message.transcript === "string" ? message.transcript
+      : typeof message.delta === "string" ? message.delta
+      : typeof message.partial_text === "string" ? message.partial_text
+      : typeof message.partial === "string" ? message.partial
+      : "";
+  }
+
+  /** The engine/tier attribution, read from the flat or nested `source` block. */
+  private transcriptMeta(message: Record<string, unknown>): VoiceTranscriptMeta {
+    const source = message.source && typeof message.source === "object" ? message.source as Record<string, unknown> : {};
+    const engineValue = message.engine ?? source.engine ?? source.stt_engine ?? null;
+    const tierValue = message.tier ?? source.tier ?? source.stt_tier ?? null;
+    return {
+      engine: engineValue == null ? null : String(engineValue),
+      tier: tierValue == null ? null : String(tierValue),
+    };
+  }
+
   private handleServerEvent(raw: string): void {
     let msg: Record<string, unknown>;
     try {
@@ -1344,16 +1385,7 @@ export class VoiceSession {
           if ([8000, 16000, 32000, 48000].includes(sampleRate)) this.streamSampleRate = sampleRate;
           if ([10, 20, 30].includes(frameMs)) this.streamFrameMs = frameMs;
         }
-        if (state === "wake_armed" && msg.status === "ready") {
-          this.armPhase = "awaiting_frames";
-          this.modeValue = "wake";
-          this.startMic()
-            .then(() => {
-              if (this.modeValue !== "wake" || this.armPhase !== "awaiting_frames") this.teardownMic();
-              else this.handlers.onMediaAccess?.({ microphone: true });
-            })
-            .catch((err: unknown) => this.failArm(err));
-        } else if (this.modeValue === "conversation" && (event === "conversation_started" || event === "started" || event === "ready" || state === "speech_started" || state === "listening") && !this.conversationPaused && !this.conversationTurnPending) {
+        if (this.modeValue === "conversation" && (event === "conversation_started" || event === "started" || event === "ready" || state === "speech_started" || state === "listening") && !this.conversationPaused && !this.conversationTurnPending) {
           // The acknowledgement is informational; capture is already local.
           // Dispatching here keeps the UI honest if a server reports readiness
           // after a reconnect without requiring a second mic permission prompt.
@@ -1398,13 +1430,7 @@ export class VoiceSession {
         if (this.suppressStaleConversationEvents && this.utteranceId(msg) !== null) return;
         if (this.modeValue === "conversation" && (this.conversationPaused || this.conversationTurnPending)) return;
         if (!this.acceptUtterance(msg)) return;
-        const text = typeof msg.text === "string" ? msg.text : typeof msg.transcript === "string" ? msg.transcript : typeof msg.delta === "string" ? msg.delta : typeof msg.partial_text === "string" ? msg.partial_text : typeof msg.partial === "string" ? msg.partial : "";
-        const source = msg.source && typeof msg.source === "object" ? msg.source as Record<string, unknown> : {};
-        const engineValue = msg.engine ?? source.engine ?? source.stt_engine ?? null;
-        const tierValue = msg.tier ?? source.tier ?? source.stt_tier ?? null;
-        const engine = engineValue == null ? null : String(engineValue);
-        const tier = tierValue == null ? null : String(tierValue);
-        this.handlers.onPartialTranscript?.(text, { engine, tier });
+        this.handlers.onPartialTranscript?.(this.transcriptText(msg), this.transcriptMeta(msg));
         return;
       }
       case "transcript":
@@ -1412,15 +1438,11 @@ export class VoiceSession {
       case "transcript_final": {
         if (this.suppressStaleConversationEvents && this.utteranceId(msg) !== null) return;
         if (!this.acceptUtterance(msg)) return;
-        const text = typeof msg.text === "string" ? msg.text : typeof msg.transcript === "string" ? msg.transcript : typeof msg.delta === "string" ? msg.delta : typeof msg.partial_text === "string" ? msg.partial_text : typeof msg.partial === "string" ? msg.partial : "";
-        const source = msg.source && typeof msg.source === "object" ? msg.source as Record<string, unknown> : {};
-        const engineValue = msg.engine ?? source.engine ?? source.stt_engine ?? null;
-        const tierValue = msg.tier ?? source.tier ?? source.stt_tier ?? null;
-        const engine = engineValue == null ? null : String(engineValue);
-        const tier = tierValue == null ? null : String(tierValue);
+        const text = this.transcriptText(msg);
+        const meta = this.transcriptMeta(msg);
         const isFinal = classifyVoiceTranscriptEvent(msg) === "final";
         if (!isFinal) {
-          this.handlers.onPartialTranscript?.(text, { engine, tier });
+          this.handlers.onPartialTranscript?.(text, meta);
           return;
         }
         if (this.modeValue === "conversation") {
@@ -1435,20 +1457,49 @@ export class VoiceSession {
             void this.resumeConversation();
             return;
           }
-          this.emitFinalTranscript(text, { engine, tier });
+          this.emitFinalTranscript(text, meta);
           this.dispatch({ type: "conversation_transcript" });
         } else {
-          this.emitFinalTranscript(text, { engine, tier });
+          this.emitFinalTranscript(text, meta);
           this.dispatch({ type: "transcript" });
         }
+        return;
+      }
+      case "wake_transcript": {
+        // The wake word fired and the retained window was transcribed. Deliver
+        // it like any final transcript; the wake session stays armed on the
+        // server, so nothing here disarms or releases the microphone.
+        if (!this.acceptUtterance(msg)) return;
+        this.emitFinalTranscript(this.transcriptText(msg), this.transcriptMeta(msg));
+        this.dispatch({ type: "transcript" });
+        return;
+      }
+      case "wake_error": {
+        // The wake fired but transcription failed. Surface the server's own
+        // detail and stay armed: the scorer is healthy, the STT tier is not.
+        const detail = typeof msg.detail === "string" && msg.detail ? msg.detail : "wake transcription failed";
+        this.handlers.onError?.(detail);
+        this.dispatch({ type: "transcript_failed" });
         return;
       }
       case "engine": {
         const capability = typeof msg.capability === "string" ? msg.capability : "";
         const status = typeof msg.status === "string" ? msg.status : "";
         const detail = typeof msg.detail === "string" ? msg.detail : "";
+        if (capability === "wake_word" && status === "ready") {
+          // The arm acknowledgement. The server reports a ready wake engine
+          // here (there is no `status`/`wake_armed` frame), so this frame must
+          // start capture, not end the session. It is not an issue either:
+          // `onEngine` drives the UI's error line, and a ready engine would
+          // print its own detail as an error.
+          if (this.armPhase === "awaiting" && this.modeValue === "idle" && !isTerminalVoiceState(this.stateValue)) {
+            this.beginWakeCapture();
+          }
+          return;
+        }
         this.handlers.onEngine?.({ capability, status, detail });
-        // No engine served the attempted capability — honest terminal state.
+        // No engine served the attempted capability (or wake is not
+        // configured) - honest terminal state, never a fake armed state.
         this.dispatch({ type: "engine_missing", detail: `${capability} ${status || "unavailable"}${detail ? ` — ${detail}` : ""}` });
         this.send({ type: "disarm" }); // drop any server-side session; its ack is absorbed
         if (this.modeValue === "conversation") this.send({ type: "conversation_stop" });

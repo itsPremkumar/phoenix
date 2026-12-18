@@ -125,36 +125,12 @@ function apiFailure(status, message) {
 
 /* ── Fixtures ──────────────────────────────────────────────────────────── */
 
+// The real `GET /harness/status` envelope (parity harness router):
+// `{backend, counts: {collection: n}, active_bundle: <bundle id or null>}`.
 const STATUS = {
-  enabled: false,
-  enabled_note: "Harness improvement is disabled (config.yaml -> harness_improvement.enabled: false).",
-  mode: "sequential",
-  settings: { mode: "sequential" },
-  ceilings: { max_model_calls: 40 },
-  promotion_policy: { automatic_global_promotion: false },
-  config_hash: "hash_1",
-  harness_capability: {
-    capability: "harness_improvement_probe_execution",
-    state: "absent",
-    executes: false,
-    missing_wiring: [{ wiring_point: "harness_improvement.executor", why_absent: "the Gateway injects no executor" }],
-  },
-  durability: "single-process JSON/JSONL",
-  store: {
-    root: "/tmp/harness_improvement",
-    readable: true,
-    counts: { bundles: 1, runs: 2, experiences: 3 },
-    unreadable: [],
-    reason: null,
-  },
-  active_bundle: {
-    bundle_id: "b1",
-    previous_bundle_id: null,
-    activated_at: "2026-10-01T10:00:00+00:00",
-    actor: "admin",
-    reason: "operator activation",
-    manifest_error: "malformed bundle: bad json",
-  },
+  backend: "surrealdb",
+  counts: { harness_bundle: 4, harness_candidate: 2, harness_experience: 3, harness_run_control: 5 },
+  active_bundle: "bundle_1",
 };
 
 const RUN_ROW = {
@@ -214,36 +190,38 @@ const JOURNAL_LINE = {
   candidate_id: "cand_1",
 };
 
+// One `record_json` bundle as the ledger stores it.
 const BUNDLE_RAW = {
-  bundle_id: "b1",
-  parent_bundle_id: null,
+  id: "bundle_1",
+  collection: "harness_bundle",
+  state: "draft",
+  version: 3,
+  body: {
+    label: "baseline",
+    contents: { "prompts/agent.md": "be precise", "tools/list.json": { tools: ["search"] } },
+    notes: null,
+  },
   created_at: "2026-10-01T09:01:00+00:00",
-  created_by: "engine",
-  agent_profile: "default",
-  promotion_state: "draft",
-  component_count: 1,
-  components: [{ component_id: "c1", kind: "prompt", sha256: "aa", size_bytes: 12 }],
-  compatibility: { alpha_runtime_version: "1.0", tool_schema_version: "2", policy_version: "3" },
-  provenance: { source_run_id: "run_1", source_task_type: "general" },
+  updated_at: "2026-10-01T09:02:00+00:00",
 };
 
+// The real `GET /harness/promotions` envelope: promoted bundle records, the
+// active id and the activation history.
 const PROMOTIONS = {
-  events: [
+  promotions: [
     {
-      event: "approved",
-      bundle_id: "b1",
-      previous_bundle_id: null,
-      actor: "admin",
-      reason: "operator approval recorded",
-      at: "2026-10-01T10:00:00+00:00",
-      gates: { decision: {}, granted: ["scripts"] },
+      id: "b1",
+      collection: "harness_bundle",
+      state: "promoted",
+      version: 2,
+      body: { label: "candidate", contents: {}, notes: null },
+      created_at: "2026-10-01T09:00:00+00:00",
+      updated_at: "2026-10-01T10:00:00+00:00",
     },
   ],
-  unreadable: [],
-  pointer: { bundle_id: "b1", previous_bundle_id: "b0", activated_at: "2026-10-01T10:01:00+00:00", actor: "admin", reason: "operator activation" },
-  pointer_error: null,
-  ladder: { draft: "statically_validated", statically_validated: "probed" },
-  durability: "single-process JSON/JSONL",
+  count: 1,
+  active: "b1",
+  history: [{ bundle_id: "b0", replaced_by: "b1", at: "2026-10-01T10:01:00+00:00" }],
 };
 
 const BUDGETS = {
@@ -303,7 +281,8 @@ test("status reads /harness/status", async () => {
   assert.equal(lastCall().path, "/harness/status");
   assert.equal(lastCall().method, "GET");
   assert.equal(lastCall().body, undefined);
-  assert.equal(mapped.enabled, false);
+  assert.equal(mapped.store.counts.bundles, 4);
+  assert.equal(mapped.active_bundle.bundle_id, "bundle_1");
 });
 
 test("the unfiltered run list carries the server's default limit", async () => {
@@ -407,56 +386,61 @@ test("cancel POSTs {} when no reason is given and {reason} when one is", async (
 
 test("bundles list and one bundle read their paths", async () => {
   resetCalls();
-  record("GET /harness/bundles", { body: { bundles: [BUNDLE_RAW], unreadable: [], complete: true, active_bundle: null } });
+  record("GET /harness/bundles", { body: { bundles: [BUNDLE_RAW], count: 1 } });
   const list = await harness.fetchHarnessBundles();
   assert.equal(lastCall().path, "/harness/bundles");
-  assert.equal(list.bundles[0].source_run_id, "run_1");
-  assert.equal(list.active_bundle, null, "no pointer is null, not an empty pointer");
+  assert.equal(list.bundles[0].bundle_id, "bundle_1");
+  assert.equal(list.bundles[0].promotion_state, "draft");
+  assert.equal(list.bundles[0].component_count, 2);
+  assert.equal(list.active_bundle, null, "the route sends no pointer; null is not an empty pointer");
 
   resetCalls();
-  record("GET /harness/bundles/b1", {
-    body: {
-      bundle: BUNDLE_RAW,
-      components: [
-        { component_id: "c1", kind: "prompt", sha256: "aa", size_bytes: 12, content: "hello", missing: false },
-        { component_id: "c2", kind: "script", sha256: "cc", size_bytes: 5, content: null, missing: true },
-      ],
-      redactions: ["c2: credentials"],
-      note: "a missing component body means the store does not hold it",
-    },
+  record("GET /harness/bundles/bundle_1", {
+    body: { ...BUNDLE_RAW, events: [{ event_id: "e1", seq: 1, kind: "bundle_created", body: {}, at: "2026-10-01T09:02:00+00:00" }] },
   });
-  const detail = await harness.fetchHarnessBundle("b1");
-  assert.equal(lastCall().path, "/harness/bundles/b1");
-  assert.equal(detail.components[1].missing, true);
-  assert.equal(detail.components[1].content, null);
-  assert.deepEqual(detail.redactions, ["c2: credentials"]);
+  const detail = await harness.fetchHarnessBundle("bundle_1");
+  assert.equal(lastCall().path, "/harness/bundles/bundle_1");
+  assert.equal(detail.bundle.bundle_id, "bundle_1");
+  assert.equal(detail.components.length, 2, "the stored contents map is projected as component bodies");
+  assert.equal(detail.components[0].component_id, "prompts/agent.md");
+  assert.equal(detail.components[0].content, "be precise");
+  assert.equal(detail.components[1].content, JSON.stringify({ tools: ["search"] }));
+  assert.equal(detail.redactions, null, "the route redacts nothing and claims nothing");
+  assert.equal(detail.note, null);
 });
 
 test("the diff path carries base and include_contents only when set", async () => {
   resetCalls();
-  record("GET /harness/bundles/b1/diff", { body: { diff: { base_bundle_id: "b0", candidate_bundle_id: "b1", added: [], removed: [], modified: [], unchanged: [] }, contents: { added: {}, modified: {} }, redactions: [], note: "" } });
+  record("GET /harness/bundles/b1/diff", { body: { bundle_id: "b1", against: "b0", diff: { added: [], removed: [], changed: [] } } });
   await harness.fetchHarnessBundleDiff("b1");
-  assert.equal(lastCall().path, "/harness/bundles/b1/diff", "no options means the parent and bodies included, per the route's own defaults");
+  assert.equal(lastCall().path, "/harness/bundles/b1/diff");
 
   resetCalls();
-  record("GET /harness/bundles/b1/diff?base=b0&include_contents=false", { body: { diff: null, contents: null, redactions: [], note: "" } });
-  await harness.fetchHarnessBundleDiff("b1", { base: "b0", includeContents: false });
+  record("GET /harness/bundles/b1/diff?base=b0&include_contents=false", {
+    body: { bundle_id: "b1", against: null, diff: { added: [{ key: "x", value: 1 }], removed: [], changed: [] }, note: "no active bundle; the diff is against an empty baseline" },
+  });
+  const detail = await harness.fetchHarnessBundleDiff("b1", { base: "b0", includeContents: false });
   assert.equal(lastCall().path, "/harness/bundles/b1/diff?base=b0&include_contents=false");
+  assert.equal(detail.diff.base_bundle_id, null, "against:null is no baseline, not a fabricated id");
+  assert.deepEqual(detail.diff.added, ["x"]);
+  assert.equal(detail.note, "no active bundle; the diff is against an empty baseline");
 });
 
 test("an empty diff is still a valid answer, not a failure", async () => {
   resetCalls();
   record("GET /harness/bundles/b1/diff", {
     body: {
-      diff: { base_bundle_id: "b0", candidate_bundle_id: "b1", added: [], removed: [], modified: [], unchanged: ["c1"] },
-      contents: { added: {}, modified: {} },
-      redactions: [],
-      note: "an empty diff with retained_baseline composition is a valid outcome",
+      bundle_id: "b1",
+      against: "b0",
+      diff: { added: [], removed: [], changed: [{ key: "c1", from: "a", to: "b" }] },
     },
   });
   const detail = await harness.fetchHarnessBundleDiff("b1");
   assert.deepEqual(detail.diff.added, []);
-  assert.deepEqual(detail.diff.unchanged, ["c1"]);
+  assert.equal(detail.diff.modified[0].component_id, "c1");
+  assert.equal(detail.diff.unchanged, null, "the route reports no unchanged list; [] would be a claim");
+  assert.equal(detail.diff.base_bundle_id, "b0");
+  assert.equal(detail.diff.candidate_bundle_id, "b1");
 });
 
 test("experience filters reach the query string and empties are omitted", async () => {
@@ -487,8 +471,14 @@ test("experience detail and promotions read their paths", async () => {
   record("GET /harness/promotions", { body: PROMOTIONS });
   const promotions = await harness.fetchHarnessPromotions();
   assert.equal(lastCall().path, "/harness/promotions");
-  assert.deepEqual(promotions.ladder, { draft: "statically_validated", statically_validated: "probed" });
-  assert.deepEqual(promotions.events[0].granted, ["scripts"], "the granted kinds are read from the event's gates block");
+  assert.equal(promotions.ladder, null, "the route sends no ladder; the client never pins one");
+  assert.equal(promotions.pointer.bundle_id, "b1");
+  assert.equal(promotions.pointer.previous_bundle_id, "b0", "the previous pointer is the active bundle's last history entry");
+  assert.equal(promotions.pointer.activated_at, "2026-10-01T10:01:00+00:00");
+  assert.deepEqual(promotions.events.map((event) => event.event).sort(), ["activated", "promoted"]);
+  assert.equal(promotions.events.find((event) => event.event === "promoted").bundle_id, "b1");
+  assert.equal(promotions.events.find((event) => event.event === "activated").previous_bundle_id, "b0");
+  assert.equal(promotions.events[0].granted, null, "the route records no granted approvals");
 });
 
 test("approve POSTs {reason, approvals} and keeps its receipt", async () => {
@@ -575,52 +565,56 @@ test("an unknown stage string is preserved verbatim", () => {
   assert.equal(harness.mapRunRow({ ...RUN_ROW, stage: "teleported" }).stage, "teleported");
 });
 
-test("status maps the capability row, the store and the degraded pointer", () => {
+test("status maps the ledger counts and the active pointer from the real envelope", () => {
   const mapped = harness.mapStatus(STATUS);
-  assert.equal(mapped.enabled, false);
-  assert.equal(mapped.capability.state, "absent");
-  assert.equal(mapped.capability.executes, false);
-  assert.equal(mapped.capability.missing_wiring[0].wiring_point, "harness_improvement.executor");
-  assert.equal(mapped.store.readable, true);
-  assert.deepEqual(mapped.store.counts, { bundles: 1, runs: 2, experiences: 3 });
-  assert.equal(mapped.active_bundle.manifest, null, "the manifest did not arrive");
-  assert.equal(mapped.active_bundle.manifest_error, "malformed bundle: bad json", "a degraded pointer is named, never an absent one");
-  assert.deepEqual(mapped.promotion_policy, { automatic_global_promotion: false });
+  assert.equal(mapped.enabled, null, "the route reports no feature flag");
+  assert.equal(mapped.capability, null, "the route sends no capability row");
+  assert.equal(mapped.store.readable, true, "the route only answers after the store listed");
+  assert.deepEqual(mapped.store.counts, {
+    harness_bundle: 4,
+    harness_candidate: 2,
+    harness_experience: 3,
+    harness_run_control: 5,
+    bundles: 4,
+    runs: 5,
+    experiences: 3,
+  }, "raw collection counts are kept and aliased onto the labels the view renders");
+  assert.equal(mapped.active_bundle.bundle_id, "bundle_1");
+  assert.equal(mapped.active_bundle.manifest, null, "the route sends no manifest");
+  assert.equal(mapped.active_bundle.manifest_error, null);
+  assert.equal(mapped.promotion_policy, null);
 });
 
 test("an absent half of status is null, never a default claim", () => {
   const mapped = harness.mapStatus({});
   assert.equal(mapped.enabled, null, "false would claim the operator's setting");
   assert.equal(mapped.capability, null, "a missing capability row is not 'wiring complete'");
-  assert.equal(mapped.store, null, "a missing store block is not an empty store");
+  assert.equal(mapped.store, null, "a missing counts block is not an empty store");
   assert.equal(mapped.active_bundle, null, "a missing pointer is not an active bundle");
   assert.equal(mapped.ceilings, null);
 });
 
-test("a counts block on the store with a non-numeric value is unreadable, not partial", () => {
-  assert.equal(harness.mapStatus({ ...STATUS, store: { ...STATUS.store, counts: { bundles: 1, runs: "two" } } }).store.counts, null);
+test("a counts block with a non-numeric value is unreadable, not partial", () => {
+  assert.equal(harness.mapStatus({ counts: { harness_bundle: 1, harness_candidate: "two" } }).store.counts, null);
+  assert.equal(harness.mapStatus({ counts: { harness_bundle: 1, harness_candidate: "two" } }).store.readable, null);
 });
 
-test("the capability row's absent missing-wiring list stays null", () => {
-  const mapped = harness.mapStatus({ harness_capability: { state: "absent" } });
-  assert.equal(mapped.capability.missing_wiring, null, "[] would claim the wiring is complete");
-});
-
-test("a bundle row reads provenance and compatibility from their sub-records", () => {
+test("a bundle row reads the ledger record's id, state and stored contents", () => {
   const mapped = harness.mapBundleRow(BUNDLE_RAW);
-  assert.equal(mapped.bundle_id, "b1");
+  assert.equal(mapped.bundle_id, "bundle_1");
   assert.equal(mapped.promotion_state, "draft");
-  assert.equal(mapped.source_run_id, "run_1");
-  assert.equal(mapped.alpha_runtime_version, "1.0");
-  assert.equal(mapped.components.length, 1);
-  assert.equal(mapped.components[0].sha256, "aa");
+  assert.equal(mapped.created_at, "2026-10-01T09:01:00+00:00");
+  assert.equal(mapped.component_count, 2, "the stored contents map is counted, not invented");
+  assert.equal(mapped.source_run_id, null, "the record carries no provenance");
 });
 
-test("an absent provenance on a bundle row is null, not a fabricated identity", () => {
-  const mapped = harness.mapBundleRow({ bundle_id: "b1", promotion_state: "draft" });
-  assert.equal(mapped.source_run_id, null);
-  assert.equal(mapped.parent_bundle_id, null);
+test("an absent body on a bundle row is null, not a fabricated identity", () => {
+  const mapped = harness.mapBundleRow({ id: "b1", state: "promoted" });
+  assert.equal(mapped.bundle_id, "b1");
+  assert.equal(mapped.promotion_state, "promoted");
+  assert.equal(mapped.component_count, null);
   assert.equal(mapped.components, null);
+  assert.equal(mapped.parent_bundle_id, null);
 });
 
 test("the run record maps its task, history and counts", () => {
