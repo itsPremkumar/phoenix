@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -9,6 +9,37 @@ use std::sync::Arc;
 
 use crate::service::{MemoryKind, MemoryService};
 use crate::types::MemoryType;
+
+/// The scope memory records are written to when a caller names none. The host
+/// memory routes and [`MemoryService`] use the same default, so a plugin read
+/// without `?scope=` sees the records the runtime actually stored.
+const DEFAULT_MEMORY_SCOPE: &str = "workspace";
+
+/// `?scope=` for the status and overview reads.
+#[derive(Debug, Deserialize)]
+struct ScopeQuery {
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+fn scope_of(query: &ScopeQuery) -> String {
+    query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty())
+        .unwrap_or(DEFAULT_MEMORY_SCOPE)
+        .to_string()
+}
+
+/// One wire shape for per-type counts: `[{tier, count}]` with the same
+/// snake_case tier names the host routes and `frontend/src/lib/memory.ts` read.
+fn tier_counts(counts: Vec<(MemoryType, usize)>) -> Vec<Value> {
+    counts
+        .into_iter()
+        .map(|(memory_type, count)| json!({ "tier": memory_type.as_str(), "count": count }))
+        .collect()
+}
 
 #[derive(Clone)]
 pub struct MemoryApiState {
@@ -26,8 +57,6 @@ pub struct RecallRequest {
     pub strategy: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
-    #[serde(default)]
-    pub memory_type: Option<String>,
     #[serde(default)]
     pub about: Option<String>,
     #[serde(default)]
@@ -82,13 +111,21 @@ async fn health_check() -> impl IntoResponse {
     }))
 }
 
-async fn status_handler(State(state): State<Arc<MemoryApiState>>) -> impl IntoResponse {
-    let counts = state.service.overview("default").await.unwrap_or_default();
-    Json(json!({
-        "status": "active",
+async fn status_handler(
+    State(state): State<Arc<MemoryApiState>>,
+    Query(query): Query<ScopeQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let scope = scope_of(&query);
+    let counts = state
+        .service
+        .overview(&scope)
+        .await
+        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
+    Ok(Json(json!({
         "plugin_id": "phoenix.memory.core",
-        "breakdown": counts.into_iter().map(|(t, c)| (format!("{t:?}"), c)).collect::<std::collections::HashMap<_, _>>()
-    }))
+        "scope": scope,
+        "tiers": tier_counts(counts),
+    })))
 }
 
 async fn recall_handler(
@@ -116,7 +153,11 @@ async fn recall_handler(
         strat_query.about = payload.about.clone();
     }
     let recaller = MemoryServiceRecaller::new(state.service.clone());
-    let substrate_hits = recaller.recall(&strat_query).await.unwrap_or_default();
+    // A failed substrate recall must not look like an empty result set.
+    let hits = recaller
+        .recall(&strat_query)
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
 
     match state
         .service
@@ -125,9 +166,9 @@ async fn recall_handler(
     {
         Ok(items) => Ok(Json(json!({
             "query": payload.query,
-            "count": items.len().max(substrate_hits.len()),
+            "count": items.len(),
             "items": items,
-            "hits": substrate_hits,
+            "hits": hits,
         }))),
         Err(err) => Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
     }
@@ -268,12 +309,276 @@ async fn consolidate_handler(
 
 async fn overview_handler(
     State(state): State<Arc<MemoryApiState>>,
+    Query(query): Query<ScopeQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    match state.service.overview("default").await {
-        Ok(counts) => Ok(Json(json!({
-            "scope": "default",
-            "counts": counts
-        }))),
-        Err(err) => Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
+    let scope = scope_of(&query);
+    let counts = state
+        .service
+        .overview(&scope)
+        .await
+        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
+    Ok(Json(json!({
+        "scope": scope,
+        "tiers": tier_counts(counts),
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use phoenix_core::{PhoenixError, Result};
+    use phoenix_storage_surrealdb::memory_substrate::{
+        RecallHit as SubstrateHit, RecallQuery as SubstrateQuery,
+    };
+    use phoenix_storage_surrealdb::{
+        MemoryRecordFilter, MemoryRecordPatch, MemoryRepository, MemoryRow,
+    };
+    use std::sync::Mutex;
+
+    /// A repository double for the router's own control flow: it records the
+    /// scopes it was asked for and can fail the substrate recall on demand.
+    #[derive(Clone, Default)]
+    struct FakeMemoryRepository {
+        overview: Vec<(String, usize)>,
+        overview_error: Option<String>,
+        search_rows: Vec<MemoryRow>,
+        substrate_hits: Option<Vec<SubstrateHit>>,
+        substrate_error: Option<String>,
+        overview_scopes: Arc<Mutex<Vec<String>>>,
+        search_scopes: Arc<Mutex<Vec<Option<String>>>>,
+    }
+
+    fn poisoned(what: &str) -> PhoenixError {
+        PhoenixError::Internal(format!("{what} log lock poisoned"))
+    }
+
+    #[async_trait]
+    impl MemoryRepository for FakeMemoryRepository {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn MemoryRepository> {
+            Arc::new(self.clone())
+        }
+
+        async fn insert_memory_record(&self, _row: &MemoryRow, _index_body: &str) -> Result<()> {
+            Ok(())
+        }
+
+        async fn list_memory_records(
+            &self,
+            _filter: &MemoryRecordFilter,
+            _limit: usize,
+        ) -> Result<Vec<MemoryRow>> {
+            Ok(Vec::new())
+        }
+
+        async fn update_memory_record(
+            &self,
+            _id: &str,
+            _patch: &MemoryRecordPatch,
+        ) -> Result<bool> {
+            Ok(false)
+        }
+
+        async fn delete_memory_record(&self, _id: &str) -> Result<bool> {
+            Ok(false)
+        }
+
+        async fn get_memory(&self, _id: &str) -> Result<Option<MemoryRow>> {
+            Ok(None)
+        }
+
+        async fn count_memory_records_by_kind(&self, scope: &str) -> Result<Vec<(String, usize)>> {
+            self.overview_scopes
+                .lock()
+                .map_err(|_| poisoned("overview scope"))?
+                .push(scope.to_string());
+            match &self.overview_error {
+                Some(error) => Err(PhoenixError::Unavailable(error.clone())),
+                None => Ok(self.overview.clone()),
+            }
+        }
+
+        async fn search_memory_terms(
+            &self,
+            _terms: &[String],
+            scope: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<MemoryRow>> {
+            self.search_scopes
+                .lock()
+                .map_err(|_| poisoned("search scope"))?
+                .push(scope.map(str::to_string));
+            Ok(self.search_rows.clone())
+        }
+
+        async fn search_memory(
+            &self,
+            _query: &str,
+            scope: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<MemoryRow>> {
+            self.search_scopes
+                .lock()
+                .map_err(|_| poisoned("search scope"))?
+                .push(scope.map(str::to_string));
+            Ok(self.search_rows.clone())
+        }
+
+        async fn recall_substrate_records(
+            &self,
+            _query: &SubstrateQuery,
+        ) -> Result<Option<Vec<SubstrateHit>>> {
+            match &self.substrate_error {
+                Some(error) => Err(PhoenixError::Unavailable(error.clone())),
+                None => Ok(self.substrate_hits.clone()),
+            }
+        }
+    }
+
+    fn state_with(repository: FakeMemoryRepository) -> Arc<MemoryApiState> {
+        Arc::new(MemoryApiState {
+            service: MemoryService::new(Arc::new(repository)),
+        })
+    }
+
+    fn recall_request(query: &str) -> RecallRequest {
+        RecallRequest {
+            query: query.to_string(),
+            limit: Some(10),
+            scope: Some("workspace".to_string()),
+            strategy: None,
+            category: None,
+            about: None,
+            include_uncertain: false,
+        }
+    }
+
+    fn deployment_row() -> MemoryRow {
+        MemoryRow::new(
+            "mem-1",
+            "semantic",
+            "workspace",
+            "the deployment pipeline runs cargo build",
+        )
+    }
+
+    #[tokio::test]
+    async fn recall_count_is_the_number_of_returned_items() {
+        let repository = FakeMemoryRepository {
+            search_rows: vec![deployment_row()],
+            substrate_hits: Some(vec![
+                SubstrateHit {
+                    record_id: "sub-1".into(),
+                    score: 0.9,
+                    ..SubstrateHit::default()
+                },
+                SubstrateHit {
+                    record_id: "sub-2".into(),
+                    score: 0.8,
+                    ..SubstrateHit::default()
+                },
+                SubstrateHit {
+                    record_id: "sub-3".into(),
+                    score: 0.7,
+                    ..SubstrateHit::default()
+                },
+            ]),
+            ..FakeMemoryRepository::default()
+        };
+
+        let Json(body) = recall_handler(
+            State(state_with(repository)),
+            Json(recall_request("deployment pipeline")),
+        )
+        .await
+        .expect("recall should succeed");
+
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["items"].as_array().map(Vec::len), Some(1));
+        assert_eq!(body["hits"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[tokio::test]
+    async fn recall_reports_a_substrate_failure_instead_of_an_empty_hit_list() {
+        let repository = FakeMemoryRepository {
+            search_rows: vec![deployment_row()],
+            substrate_error: Some("the substrate recall is down".into()),
+            ..FakeMemoryRepository::default()
+        };
+
+        let error = recall_handler(
+            State(state_with(repository)),
+            Json(recall_request("deployment pipeline")),
+        )
+        .await
+        .expect_err("a failed substrate recall must not answer 200");
+
+        assert_eq!(error.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(error.1.contains("the substrate recall is down"));
+    }
+
+    #[tokio::test]
+    async fn status_and_overview_read_the_callers_scope_with_one_tier_shape() {
+        let repository = FakeMemoryRepository {
+            overview: vec![("episodic".into(), 4), ("semantic".into(), 2)],
+            ..FakeMemoryRepository::default()
+        };
+        let scopes = repository.overview_scopes.clone();
+        let state = state_with(repository);
+
+        let Json(status) = status_handler(
+            State(state.clone()),
+            Query(ScopeQuery {
+                scope: Some("team-a".into()),
+            }),
+        )
+        .await
+        .expect("status should read the overview");
+        let Json(overview) = overview_handler(
+            State(state.clone()),
+            Query(ScopeQuery {
+                scope: Some("team-a".into()),
+            }),
+        )
+        .await
+        .expect("overview should read the overview");
+        let Json(default_overview) =
+            overview_handler(State(state), Query(ScopeQuery { scope: None }))
+                .await
+                .expect("overview should read the default scope");
+
+        assert_eq!(status["scope"], "team-a");
+        assert_eq!(overview["scope"], "team-a");
+        assert_eq!(
+            status["tiers"],
+            json!([
+                { "tier": "episodic", "count": 4 },
+                { "tier": "semantic", "count": 2 },
+            ])
+        );
+        assert_eq!(overview["tiers"], status["tiers"]);
+        assert_eq!(default_overview["scope"], DEFAULT_MEMORY_SCOPE);
+        assert_eq!(
+            *scopes.lock().expect("scope log lock"),
+            vec!["team-a", "team-a", DEFAULT_MEMORY_SCOPE]
+        );
+    }
+
+    #[tokio::test]
+    async fn status_reports_a_failed_overview_read_instead_of_an_empty_breakdown() {
+        let repository = FakeMemoryRepository {
+            overview_error: Some("the memory store is down".into()),
+            ..FakeMemoryRepository::default()
+        };
+
+        let error = status_handler(
+            State(state_with(repository)),
+            Query(ScopeQuery { scope: None }),
+        )
+        .await
+        .expect_err("a failed overview read must not answer 200");
+
+        assert_eq!(error.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(error.1.contains("the memory store is down"));
     }
 }
